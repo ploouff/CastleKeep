@@ -195,9 +195,19 @@ func ethStatesLoad(rs []ethStateRec) []*ethState {
 	return out
 }
 
-// writeFile writes data next to path and then renames it into place, so a
+// Saved files are read and written through these two. The browser wallet
+// (browser_js.go) points them at the browser's own storage instead of a disk.
+var (
+	readStored  = os.ReadFile
+	writeStored = writeDisk
+)
+
+// writeFile saves data at path (on the disk, or in the browser wallet's storage).
+func writeFile(path string, data []byte) error { return writeStored(path, data) }
+
+// writeDisk writes data next to path and then renames it into place, so a
 // crash never leaves a half-written file.
-func writeFile(path string, data []byte) error {
+func writeDisk(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}

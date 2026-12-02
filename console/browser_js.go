@@ -1,0 +1,392 @@
+//go:build js
+
+package main
+
+// The browser wallet: this same wallet program, built for the browser
+// (GOOS=js GOARCH=wasm, see split_web.go) and run inside the wallet page by
+// web/boot.js. Its keys are made and kept in the browser's own storage
+// (localStorage) and never sent anywhere. It talks only to the server the
+// page came from: the chains service's gateway, the exchange and the
+// watchtower, at /chains, /exchange and /tower. The page's /api/... calls
+// come here instead of going to a program on the computer.
+// Test networks only.
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"sort"
+	"strings"
+	"sync"
+	"syscall/js"
+	"time"
+)
+
+// storePrefix starts the name of everything the wallet keeps in the
+// browser's storage, so it doesn't mix with the page's own settings.
+const storePrefix = "castlekeep:"
+
+type browserWallet struct {
+	mu       sync.Mutex
+	w        *Wallet
+	page     http.Handler
+	name     string
+	file     string
+	starting bool
+}
+
+var bw browserWallet
+
+// browserMain sets the wallet up for the page and waits for its calls.
+func browserMain() bool {
+	readStored, writeStored = readBrowser, writeBrowser
+	api := js.Global().Get("Object").New()
+	// start(name, server, onProgress): starts the wallet called name (a new
+	// one if this browser has none by that name) against server.
+	api.Set("start", js.FuncOf(func(_ js.Value, a []js.Value) any {
+		name, server, progress := argStr(a, 0), argStr(a, 1), argAt(a, 2)
+		return promise(func() (any, error) {
+			return bw.start(name, server, func(s string) {
+				if progress.Type() == js.TypeFunction {
+					progress.Invoke(s)
+				}
+			})
+		})
+	}))
+	// api(method, url, body): one of the page's /api/... calls. It answers
+	// {status, type, body}.
+	api.Set("api", js.FuncOf(func(_ js.Value, a []js.Value) any {
+		method, url, body := argStr(a, 0), argStr(a, 1), argStr(a, 2)
+		return promise(func() (any, error) { return bw.serve(method, url, body) })
+	}))
+	// backup(): the running wallet's file, to download as a backup.
+	api.Set("backup", js.FuncOf(func(_ js.Value, _ []js.Value) any {
+		return promise(func() (any, error) { return bw.backup() })
+	}))
+	// restore(text, replace): keeps a backup in this browser and answers its
+	// name. A wallet of that name that is different is only replaced if
+	// replace is true (otherwise the error says "exists").
+	api.Set("restore", js.FuncOf(func(_ js.Value, a []js.Value) any {
+		text, replace := argStr(a, 0), len(a) > 1 && a[1].Truthy()
+		return promise(func() (any, error) { return bw.restore(text, replace) })
+	}))
+	// wallets(): the names of the wallets kept in this browser.
+	api.Set("wallets", js.FuncOf(func(_ js.Value, _ []js.Value) any {
+		return promise(func() (any, error) {
+			out := js.Global().Get("Array").New()
+			for _, n := range browserWallets() {
+				out.Call("push", n)
+			}
+			return out, nil
+		})
+	}))
+	js.Global().Set("castlekeepWallet", api)
+	fmt.Println("Castlekeep browser wallet (test networks only): your keys stay in this browser.")
+	if f := js.Global().Get("castlekeepLoaded"); f.Type() == js.TypeFunction {
+		f.Invoke()
+	}
+	select {}
+}
+
+func (b *browserWallet) start(name, server string, progress func(string)) (any, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || !validName(name) {
+		return nil, userErr("Use only letters, digits, - and _ in your wallet's name (up to 32).")
+	}
+	b.mu.Lock()
+	switch {
+	case b.page != nil && strings.EqualFold(b.name, name):
+		b.mu.Unlock()
+		return b.name, nil
+	case b.page != nil || b.starting:
+		b.mu.Unlock()
+		return nil, userErr("Another wallet is already running in this tab. Reload the page to switch.")
+	}
+	b.starting = true
+	b.mu.Unlock()
+	defer func() {
+		b.mu.Lock()
+		b.starting = false
+		b.mu.Unlock()
+	}()
+
+	server = strings.TrimRight(server, "/")
+	chains, exch, tower := serverURLs(server)
+	var (
+		cfgs map[string]UTXOConfig
+		rpc  map[string]string
+		eps  map[string]*EthEndpoint
+	)
+	for {
+		c, r, e, waiting, err := readChains(chains)
+		if err == nil && waiting == "" {
+			cfgs, rpc, eps = c, r, e
+			break
+		}
+		if err != nil {
+			progress("Can't reach the server's test chains yet (" + err.Error() + "). Trying again…")
+		} else {
+			progress("Waiting for the server's test chains. " + waiting)
+		}
+		time.Sleep(3 * time.Second)
+	}
+	// A page can only reach the Bitcoin and Litecoin nodes through the chains
+	// service's gateway. The public EVM test networks' nodes take calls from any
+	// page; a private EVM test node on this computer is reached through
+	// go run . web (evmPass, split_web.go).
+	for id := range cfgs {
+		rpc[id] = chains + "/rpc/" + id
+	}
+	for id, ep := range eps {
+		if ep != nil && !ep.Public {
+			ep.URL = server + "/evm/" + id
+		}
+	}
+	progress("Opening your wallet…")
+	w, err := NewWallet(exch, cfgs, rpc)
+	if err != nil {
+		return nil, userErr("Couldn't reach the server's test nodes: %v", err)
+	}
+	for _, c := range evmChains {
+		if ep := eps[c.ID]; ep != nil {
+			w.AttachEVM(c.ID, *ep)
+			if ep.Public {
+				w.evm[c.ID].lookup = lookupContract(chains, c.ID)
+			}
+		}
+	}
+	file := walletFile(name)
+	if onPublic(cfgs, eps) {
+		file = publicFolder + "/" + file
+	}
+	loaded, err := w.Load(file)
+	if err != nil {
+		return nil, userErr("Couldn't open the wallet kept in this browser: %v", err)
+	}
+	if !loaded {
+		w.SetName(name)
+	}
+	w.SaveTo(file)
+	w.SetServer(server)
+	if w.TowerURL() == "" && towerAnswers(tower) {
+		w.UseTower(tower)
+	}
+	engines := walletEngines(w, cfgs, eps, chains, exch, loaded, func(s string) { fmt.Println(s) })
+	page := walletHandler(w, engines)
+	shown := w.Name
+	if shown == "" {
+		shown = name
+	}
+	b.mu.Lock()
+	b.w, b.page, b.name, b.file = w, page, shown, file
+	b.mu.Unlock()
+	return shown, nil
+}
+
+func (b *browserWallet) serve(method, url, body string) (any, error) {
+	b.mu.Lock()
+	page := b.page
+	b.mu.Unlock()
+	if page == nil {
+		return nil, errors.New("the wallet hasn't started yet")
+	}
+	req, err := http.NewRequest(method, "http://wallet"+url, strings.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	rec := &pageResponse{h: http.Header{}}
+	page.ServeHTTP(rec, req)
+	if rec.code == 0 {
+		rec.code = http.StatusOK
+	}
+	out := js.Global().Get("Object").New()
+	out.Set("status", rec.code)
+	out.Set("type", rec.h.Get("Content-Type"))
+	out.Set("body", rec.body.String())
+	return out, nil
+}
+
+// pageResponse collects one answer of the wallet's page handler.
+type pageResponse struct {
+	h    http.Header
+	code int
+	body bytes.Buffer
+}
+
+func (r *pageResponse) Header() http.Header { return r.h }
+func (r *pageResponse) WriteHeader(code int) {
+	if r.code == 0 {
+		r.code = code
+	}
+}
+func (r *pageResponse) Write(p []byte) (int, error) {
+	r.WriteHeader(http.StatusOK)
+	return r.body.Write(p)
+}
+
+func (b *browserWallet) backup() (any, error) {
+	b.mu.Lock()
+	w, file := b.w, b.file
+	b.mu.Unlock()
+	if w == nil {
+		return nil, errors.New("the wallet hasn't started yet")
+	}
+	w.Save()
+	data, err := readStored(file)
+	if err != nil {
+		return nil, err
+	}
+	out := js.Global().Get("Object").New()
+	out.Set("name", w.Name)
+	out.Set("text", string(data))
+	return out, nil
+}
+
+func (b *browserWallet) restore(text string, replace bool) (any, error) {
+	var s struct {
+		Version int
+		Name    string
+		Chains  map[string]struct{ Tag string }
+		EVM     map[string]json.RawMessage
+	}
+	if err := json.Unmarshal([]byte(text), &s); err != nil || s.Chains == nil {
+		if _, sealed := asSealed([]byte(text)); sealed {
+			return nil, userErr("That file has a password. Start that wallet once with -remove-password to save it plain, then load it here.")
+		}
+		return nil, userErr("That isn't a Castlekeep wallet file.")
+	}
+	if s.Version != saveVersion {
+		return nil, userErr("That wallet was saved by a different version of Castlekeep.")
+	}
+	name := s.Name
+	if name == "" || !validName(name) {
+		name = "restored"
+	}
+	file := walletFile(name)
+	if s.Chains["btc"].Tag == signetBlock1 || (len(s.Chains) == 0 && len(s.EVM) > 0) {
+		file = publicFolder + "/" + file
+	}
+	if old, err := readStored(file); err == nil && !bytes.Equal(old, []byte(text)) && !replace {
+		return nil, errors.New("exists") // the page asks before replacing
+	}
+	b.mu.Lock()
+	if b.w != nil && b.file == file {
+		// The running wallet must not save over the backup before the page reloads.
+		b.w.mu.Lock()
+		b.w.file = ""
+		b.w.mu.Unlock()
+	}
+	b.mu.Unlock()
+	if err := writeStored(file, []byte(text)); err != nil {
+		return nil, err
+	}
+	return name, nil
+}
+
+// browserWallets lists the names of the wallets kept in this browser.
+func browserWallets() []string {
+	ls := localStore()
+	if ls.IsUndefined() || ls.IsNull() {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	for i := 0; i < ls.Get("length").Int(); i++ {
+		k := ls.Call("key", i)
+		if k.Type() != js.TypeString {
+			continue
+		}
+		key := strings.TrimPrefix(k.String(), storePrefix)
+		if key == k.String() || !strings.HasSuffix(key, ".json") {
+			continue
+		}
+		base := key[strings.LastIndex(key, "/")+1:]
+		if !strings.HasPrefix(base, "wallet-") {
+			continue
+		}
+		var s struct{ Name string }
+		name := strings.TrimSuffix(strings.TrimPrefix(base, "wallet-"), ".json")
+		if json.Unmarshal([]byte(ls.Call("getItem", k).String()), &s) == nil && s.Name != "" {
+			name = s.Name
+		}
+		if !seen[strings.ToLower(name)] {
+			seen[strings.ToLower(name)] = true
+			out = append(out, name)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// ------------------------------------------------------------------ storage
+
+func localStore() js.Value { return js.Global().Get("localStorage") }
+
+func readBrowser(path string) ([]byte, error) {
+	ls := localStore()
+	if ls.IsUndefined() || ls.IsNull() {
+		return nil, errors.New("this browser has no storage for the wallet")
+	}
+	v := ls.Call("getItem", storePrefix+path)
+	if v.Type() != js.TypeString {
+		return nil, &fs.PathError{Op: "open", Path: path, Err: fs.ErrNotExist}
+	}
+	return []byte(v.String()), nil
+}
+
+func writeBrowser(path string, data []byte) (err error) {
+	ls := localStore()
+	if ls.IsUndefined() || ls.IsNull() {
+		return errors.New("this browser has no storage for the wallet")
+	}
+	defer func() {
+		// setItem throws when the browser's storage is full or turned off.
+		if r := recover(); r != nil {
+			err = fmt.Errorf("the browser wouldn't keep the wallet: %v", r)
+		}
+	}()
+	ls.Call("setItem", storePrefix+path, string(data))
+	return nil
+}
+
+// ------------------------------------------------------------------ calls from the page
+
+// promise runs fn on its own goroutine (a call from the page mustn't wait on
+// the network) and answers its result as a JavaScript Promise.
+func promise(fn func() (any, error)) js.Value {
+	var run js.Func
+	run = js.FuncOf(func(_ js.Value, a []js.Value) any {
+		resolve, reject := a[0], a[1]
+		go func() {
+			defer run.Release()
+			v, err := fn()
+			if err != nil {
+				reject.Invoke(js.Global().Get("Error").New(err.Error()))
+				return
+			}
+			resolve.Invoke(v)
+		}()
+		return nil
+	})
+	return js.Global().Get("Promise").New(run)
+}
+
+func argAt(a []js.Value, i int) js.Value {
+	if i < len(a) {
+		return a[i]
+	}
+	return js.Undefined()
+}
+
+func argStr(a []js.Value, i int) string {
+	if v := argAt(a, i); v.Type() == js.TypeString {
+		return v.String()
+	}
+	return ""
+}

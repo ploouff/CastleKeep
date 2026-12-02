@@ -3,16 +3,19 @@
 **Test networks only** (Bitcoin signet and the public EVM test networks). The coins have no
 value. The code has not been audited: don't put anything of value near it.
 
-This puts the chains program, the exchange and the watchtower on a small rented server.
-Your friends run only their **wallet**, on their own computer, so their keys never leave
-it. Everything they send the exchange is signed by their wallet.
+This puts the chains program, the exchange, the watchtower and the wallet's web page on a
+small rented server. Your friends open your server's address in their browser and type a
+name: their **wallet** runs inside that page, and its keys are made and kept in their
+browser, never sent to the server. (Or they run the wallet program on their own computer
+instead, step 8.) Everything they send the exchange is signed by their wallet.
 
 ```
- friend's PC                        your server (Caddy in front, HTTPS)
+ friend's browser                   your server (Caddy in front, HTTPS)
  ┌────────────────┐   https   ┌──────────────────────────────────────────────┐
- │ wallet (keys)  │ ────────▶ │ /exchange → exchange          127.0.0.1:9200 │
- │ page on        │ ────────▶ │ /chains   → chains + gateway  127.0.0.1:9100 │
- │ 127.0.0.1:9300 │ ────────▶ │ /tower    → watchtower        127.0.0.1:9400 │
+ │ wallet page,   │ ────────▶ │ /         → web (the page)    127.0.0.1:9500 │
+ │ keys kept in   │ ────────▶ │ /exchange → exchange          127.0.0.1:9200 │
+ │ the browser    │ ────────▶ │ /chains   → chains + gateway  127.0.0.1:9100 │
+ │                │ ────────▶ │ /tower    → watchtower        127.0.0.1:9400 │
  └────────────────┘           │ signet node; the public EVM test networks    │
                               └──────────────────────────────────────────────┘
 ```
@@ -67,9 +70,9 @@ exit
 (`btcd` ends up in `/home/castlekeep/go/bin`, where Castlekeep looks for it. Litecoin isn't
 used on the public test networks, so there's no `ltcd`.)
 
-## 4. Run the three programs as services
+## 4. Run the four programs as services
 
-Services start by themselves when the server starts, and restart if they stop. Create three
+Services start by themselves when the server starts, and restart if they stop. Create four
 files. The quickest way is to paste each block below into the terminal: `cat` writes
 everything up to the line `EOF` into the file.
 
@@ -125,14 +128,33 @@ WantedBy=multi-user.target
 EOF
 ```
 
+```
+cat > /etc/systemd/system/castlekeep-web.service <<'EOF'
+[Unit]
+Description=Castlekeep wallet page (shared)
+After=network-online.target
+
+[Service]
+User=castlekeep
+WorkingDirectory=/home/castlekeep/CastleKeep/console
+ExecStart=/home/castlekeep/CastleKeep/console/castlekeep web -shared
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+EOF
+```
+
 Start them:
 
 ```
 systemctl daemon-reload
-systemctl enable --now castlekeep-chains castlekeep-exchange castlekeep-watchtower
+systemctl enable --now castlekeep-chains castlekeep-exchange castlekeep-watchtower castlekeep-web
 ```
 
-The exchange and watchtower wait until the chains are ready. Watch the signet download with
+The web program builds the wallet for the browser when it starts (a minute or two the first
+time, and after each update); until then the page says so and reloads by itself. The
+exchange and watchtower wait until the chains are ready. Watch the signet download with
 `journalctl -u castlekeep-chains -f` (Ctrl+C stops watching, not the program).
 
 `-exit-window 1h` makes the exit window on the EVM networks one hour, so your friends can try
@@ -145,7 +167,7 @@ line and `-max-wallets 200` to the watchtower's.
 
 ## 5. HTTPS in front (Caddy)
 
-The three programs only listen on the server itself. Caddy answers on the internet with
+The four programs only listen on the server itself. Caddy answers on the internet with
 HTTPS (it gets the certificate by itself) and passes requests on. Replace the file
 `/etc/caddy/Caddyfile` (use your own address in the first line):
 
@@ -164,14 +186,15 @@ castlekeep.example.com {
 		reverse_proxy 127.0.0.1:9100
 	}
 	handle {
-		respond "Castlekeep test server: test networks only." 200
+		reverse_proxy 127.0.0.1:9500
 	}
 }
 EOF
 systemctl reload caddy
 ```
 
-Open `https://castlekeep.example.com` in a browser: it should say "Castlekeep test server".
+Open `https://castlekeep.example.com` in a browser: it should ask for a wallet's name (or
+say the wallet is still being prepared, the first few minutes).
 
 Optional, a firewall that only lets in SSH and the web:
 
@@ -210,7 +233,25 @@ puts the contract there. The watchtower needs only a little (0.01 is plenty) at 
 address on each EVM network, to pay gas if it ever has to step in:
 `journalctl -u castlekeep-watchtower | grep fee`.
 
-## 8. What your friends do (on their own computer)
+## 8. What your friends do
+
+**In their browser (nothing to install):** send them your server's address,
+`https://castlekeep.example.com`. They open it, type a name for their wallet and press
+**Start**. The wallet loads into the page (a few MB the first time), and the **Start here**
+box walks them through it: copy an address, get faucet coins, lock, trade, settle.
+
+- The name is only a label: two friends can both be "sam". Each wallet has its own keys.
+- The keys are kept in that browser on that computer. Next time the page opens the same
+  wallet by itself. Clearing the browser's data, or another browser or computer, gives a
+  different, empty wallet, so the page has a **Download a backup** button (under **Kept in
+  this browser**) and the start screen has **Load a backup**. Anyone with the backup file
+  can use that wallet.
+- One wallet runs in one tab at a time; a second tab with the same wallet says so.
+- Orders are signed while the page is open. Your server's watchtower keeps protecting the
+  vault while it's closed.
+
+**Or on their own computer** (the wallet program, closer to the real thing; see "What shared mode does, and
+what it doesn't" below):
 
 1. Install **Go** (go.dev/dl) and **Git** (git-scm.com). On Windows, the default options
    of both installers are fine.
@@ -239,12 +280,44 @@ that address by itself (at `/chains`, `/exchange` and `/tower`).
 su - castlekeep
 cd CastleKeep && git pull && cd console && go build -o castlekeep .
 exit
-systemctl restart castlekeep-chains castlekeep-exchange castlekeep-watchtower
+systemctl restart castlekeep-chains castlekeep-exchange castlekeep-watchtower castlekeep-web
 ```
 
 Everything is kept between restarts (in `/home/castlekeep/castlekeep-data`; the exchange's and
 watchtower's files are in its `testnets` folder, since the server runs the public test
-networks).
+networks). The web program builds the browser wallet again after an update (a minute or
+two, in `castlekeep-data/web`); friends' wallets stay in their browsers.
+
+### Adding the browser wallet to a server you set up before
+
+If your server has only the three programs (chains, exchange, watchtower):
+
+1. Update as above (the `su`, `git pull` and `go build` lines, then `exit`).
+2. Create the `castlekeep-web.service` file from step 4, then:
+   ```
+   systemctl daemon-reload
+   systemctl enable --now castlekeep-web
+   systemctl restart castlekeep-chains castlekeep-exchange castlekeep-watchtower
+   ```
+3. In `/etc/caddy/Caddyfile`, replace the line `respond "Castlekeep test server: test
+   networks only." 200` with `reverse_proxy 127.0.0.1:9500`, then `systemctl reload caddy`.
+4. Watch it build: `journalctl -u castlekeep-web -f` (Ctrl+C stops watching). When it says
+   "The browser wallet is ready", open your server's address.
+
+If it says "Couldn't build the browser wallet" with `signal: killed`, the server ran out of
+memory while building (2 GB is tight next to the Bitcoin node). Give it 1 GB of swap (disk
+space used as spare memory), then build again:
+
+```
+fallocate -l 1G /swapfile
+chmod 600 /swapfile
+mkswap /swapfile
+swapon /swapfile
+echo '/swapfile none swap sw 0 0' >> /etc/fstab
+systemctl restart castlekeep-web
+```
+
+The same goes for a first setup: `journalctl -u castlekeep-web` shows why a build failed.
 
 ## What shared mode does, and what it doesn't
 
@@ -268,7 +341,7 @@ networks).
 
   | What | Limit |
   | --- | --- |
-  | Requests from one internet address (each of the three programs) | 60 a second on average, up to 600 at once |
+  | Requests from one internet address (each program) | 60 a second on average, up to 600 at once |
   | Requests from one exchange account | 30 a second on average, up to 300 at once |
   | Accounts on the exchange, wallets on the watchtower | 100 each (`-max-accounts`, `-max-wallets`) |
   | New accounts (or watchtower wallets) from one address | 5 a day |
@@ -300,4 +373,11 @@ It does **not**:
 - Hide anything from the exchange: like any exchange, it sees every trade. The watchtower
   sees its users' vault transactions and amounts.
 - Protect a wallet's file on a friend's computer: keys are in plain text there unless they
-  start the wallet with `-password`.
+  start the wallet with `-password`. In the browser wallet the keys are in the browser's
+  storage for your server's address, in plain text, without a password: anyone using that
+  browser can use the wallet.
+- Make the browser wallet independent of your server. Each time a friend opens the page,
+  your server sends them the wallet program. A server that sent a changed one (because
+  someone broke into it, or its owner wanted to) could read their keys. The wallet program
+  on their own computer doesn't have this problem: it is only as trustworthy as the copy
+  they downloaded. That's the usual trade-off of a wallet in a web page.

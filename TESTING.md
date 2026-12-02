@@ -22,6 +22,10 @@ All commands are for PowerShell or Command Prompt on Windows, run from the folde
 If you use your own Hardhat node at 8545, stop any console that uses it first (Ctrl+C): both
 mine blocks and move its clock. Without Hardhat, the EVM tests are skipped with a message.
 
+`TestBrowserWallet` builds the browser version of the wallet and runs it in Node the way a
+browser would (trading on a local Bitcoin test chain, then opening again from what it saved,
+and loading backups). It needs Node; without it the test is skipped with a message.
+
 ## B. The one-program console
 
 ```
@@ -324,6 +328,24 @@ On the wallet page (any of the ways above):
 - **Request exit** asks for a second click ("Click again to request the exit"); left alone, it
   goes back after a few seconds and nothing happens.
 - Switch Windows to dark mode (Settings, Personalization, Colors): all three pages follow.
+
+## M. The browser wallet (just a link)
+
+1. In one window, from `console`: `go run . start`.
+2. In a second window, from `console`: `go run . web`. The first time it builds the browser
+   version (a minute or two) and prints "The browser wallet is ready". Opening
+   `http://127.0.0.1:9500` before that shows a page saying the wallet is being prepared,
+   which reloads by itself.
+3. Open `http://127.0.0.1:9500`, type a name and press Start. The usual wallet page appears,
+   with test coins on every chain. Lock, trade, settle and mine as on the normal page.
+4. Reload the page: the same wallet opens by itself, with the same vaults and coins.
+5. Open the same address in a second tab: it says the wallet is already open in another tab.
+6. In Your wallet, under **Kept in this browser**: **Download a backup** saves
+   `castlekeep-wallet-<name>.json`. **Switch wallet** goes back to the start screen, which
+   lists the wallets kept in this browser.
+7. On the start screen, **Load a backup** with that file: it asks before replacing a wallet
+   with the same name that's different, then opens it.
+8. Open the address in a private window (or another browser): it's a new, empty wallet.
 
 ## What a failure looks like
 

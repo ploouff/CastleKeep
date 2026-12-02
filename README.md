@@ -61,6 +61,7 @@ Exit output    (reached by an exit request both sides pre-sign when the vault op
 | [`console/`](console/) | A clickable web app for **Bitcoin, Litecoin, Ethereum, Polygon, Base, BNB Chain and Avalanche**. Lock, trade, settle, exit, move the chain forward and switch the exchange between honest, offline and malicious. **Start here.** |
 | `Start Castlekeep.bat` | Windows: double-click to run the test chains, the exchange, a watchtower and your wallet in one window (`go run . start`). |
 | `Join a server.bat` | Windows: double-click to run your wallet against a friend's server. Asks for your name and the server's address the first time. |
+| Browser wallet | `go run . web` serves a page where the wallet itself runs inside the browser (Go built for WebAssembly), so on a server friends only need a link. See [SERVER.md](SERVER.md). |
 | [`console/contract/`](console/contract/) | `CastleVault.sol`, the Ethereum smart contract. |
 | [`prototype/`](prototype/) | The original Bitcoin command-line version that runs four scenarios and checks every result. |
 | [`solana/`](solana/) | A Solana design and draft program (not yet compiled or tested), plus notes on other coins. |
@@ -119,6 +120,11 @@ go run . start
 
 On Windows you can also double-click **Start Castlekeep.bat** in the main folder.
 
+To try the wallet that runs inside a browser page, start `go run . web` in a second window
+while `go run . start` is running, and open `http://127.0.0.1:9500`. The first start builds
+the browser version of the wallet, which takes a minute or two. On a server set up with
+[SERVER.md](SERVER.md), friends just open the server's address and type a name.
+
 ## Prior art
 
 Castlekeep is a modern take on Arwen-style non-custodial exchange settlement. Arwen ran
@@ -141,6 +147,9 @@ This is a proof of concept, not a product.
   and revocation secrets in `castlekeep-data`. With `-password` the exchange's and each
   wallet's file is encrypted (scrypt and AES-256-GCM). That keeps test keys out of plain sight
   on disk; it is not a substitute for a real wallet's key storage.
+- **The browser wallet keeps its keys in the browser's storage, in plain text**, and trusts
+  the server to send the real wallet program every time the page opens. Clearing the
+  browser's data loses the wallet unless you downloaded a backup.
 
 ## Roadmap
 
@@ -163,6 +172,7 @@ This is a proof of concept, not a product.
 - [x] A page a newcomer can follow: a five-step first try, plain-language word list, and test-only buttons behind a "Test tools" switch
 - [x] Shared mode for a server friends can use (signed requests, an operator token, a gateway to the Bitcoin node, limits on requests, accounts, vaults and orders) and a step-by-step guide: [SERVER.md](SERVER.md)
 - [x] One command for the separate programs (`go run . start`), one address for a friend's server (`-server`), and a tidier page: one-row account bar, lock box in the vault, a message after every action
+- [x] A wallet that runs in the browser, so friends of a server only need a link (`go run . web`)
 - [ ] Real fee estimation (btcd usually has no estimate; a minimum rate is used)
 - [ ] Lightning-channel version for near-instant deposits and withdrawals
 

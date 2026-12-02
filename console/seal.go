@@ -27,7 +27,6 @@ import (
 	"time"
 
 	"golang.org/x/crypto/scrypt"
-	"golang.org/x/crypto/ssh/terminal"
 )
 
 const (
@@ -126,7 +125,7 @@ func unseal(sf *sealedFile, pass []byte) ([]byte, *sealKey, error) {
 // readSaved reads a save file, opening it with *k if it is sealed. It returns
 // os.ErrNotExist (wrapped) if there is no file.
 func readSaved(path string, k *sealKey) ([]byte, error) {
-	data, err := os.ReadFile(path)
+	data, err := readStored(path)
 	if err != nil {
 		return nil, err
 	}
@@ -161,8 +160,8 @@ func askPassword(prompt string) ([]byte, error) {
 	}
 	fmt.Print(prompt)
 	fd := int(os.Stdin.Fd())
-	if terminal.IsTerminal(fd) {
-		b, err := terminal.ReadPassword(fd)
+	if isTerminal(fd) {
+		b, err := readHidden(fd)
 		fmt.Println()
 		return b, err
 	}

@@ -353,6 +353,12 @@ select{font:inherit;color:inherit;border:1px solid var(--rule);border-radius:6px
       <p class="hint" id="wtHint">It watches exits for you and submits your newest signed state if an older one shows up.</p>
       <p class="hint" id="towerNote" hidden></p>
     </div>
+    <div id="browserBox" hidden>
+      <hr class="divider">
+      <h2 style="font-size:16px">Kept in this browser</h2>
+      <p class="hint">This wallet's keys are only in this browser. If you clear its data, or use another browser or computer, you get a different, empty wallet: keep a backup. Anyone with the backup file can use this wallet.</p>
+      <div class="field" style="margin-top:8px;flex-wrap:wrap"><button class="btn mini" type="button" id="bwBackup">Download a backup</button><button class="btn mini" type="button" id="bwSwitch">Switch wallet</button></div>
+    </div>
   </section>
 
   <section class="vault" aria-labelledby="v-h" id="vaultPanel"></section>
@@ -700,7 +706,7 @@ async function act(body) {
     }
     await loadAccount();
   } catch (e) {
-    toast("Lost contact with the program. Is it still running?", true);
+    toast(window.castlekeepBrowser ? "The wallet in this page stopped. Reload the page." : "Lost contact with the program. Is it still running?", true);
   } finally {
     busy = false; document.body.classList.remove("busy");
     if (pressed) pressed.classList.remove("working");
@@ -733,6 +739,8 @@ async function pollChains() {
 // soon as it's shown again.
 const every = ms => document.hidden ? 15000 : ms;
 let pollTimer = null, acctTimer = null, lostFor = 0;
+// In the browser wallet (go run . web, web/boot.js) the wallet runs inside this page.
+if (window.castlekeepBrowser) $("lostBanner").innerHTML = "<b>The wallet in this page stopped</b>Reload the page to start it again. (The numbers below are from before.)";
 // lost shows (after two failed refreshes) or hides the "lost contact" banner.
 function lost(failed) {
   lostFor = failed ? lostFor + 1 : 0;

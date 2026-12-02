@@ -336,6 +336,37 @@ the few calls they use; and limits on requests a second, accounts, vaults, order
 cash keep one wallet from slowing the server down for everyone (listed in SERVER.md). It works with the public test networks (`-network testnets`), not the
 private chains. Step by step, from renting the server to what friends type: [SERVER.md](../SERVER.md).
 
+### In the browser (friends only need a link)
+
+`go run . web` serves the usual page with the wallet itself running inside the browser: the
+same Go code, built for WebAssembly (about 5 MB to download, once per update). A friend opens
+the server's address, types a name, and the page makes their keys and keeps them in the
+browser's storage. Nothing is installed. On a server it runs as a fourth service behind the
+same web server (see [SERVER.md](../SERVER.md)); the page and the programs are then at one
+address.
+
+To try it on your own computer, with `go run . start` running in another window:
+
+```
+go run . web
+```
+
+and open `http://127.0.0.1:9500`. It reaches the chains, the exchange and the watchtower on
+their usual ports (`-chains`, `-exchange`, `-watchtower` to change them). The first start
+builds the browser version (a minute or two; the page says so meanwhile). After that it is
+rebuilt only when the code changes.
+
+- **The name is only a label.** Accounts are keyed by the wallet's own key, so two people can
+  pick the same name without seeing each other's coins.
+- **One tab per wallet.** A second tab with the same wallet is refused; reload a tab to switch
+  wallets ("Switch wallet" in Your wallet).
+- **Keep a backup.** "Download a backup" in Your wallet saves the wallet's file. Opening the
+  page in another browser, or after clearing the browser's data, gives a new, empty wallet;
+  "Load a backup" on the start screen brings the old one back. Anyone with the file can use
+  the wallet.
+- **The browser's storage is plain text** (no password option), and the page trusts the
+  server to send the real wallet program each time it opens.
+
 ### A separate watchtower (keeps watching while your wallet is closed)
 
 Your wallet's own watchtower only works while the wallet program runs. On Bitcoin, if the
@@ -509,6 +540,9 @@ the exchange to lock 1 ETH and mine a block. Click **Add $10,000 test cash**, ch
 | `split_limits.go` | Limits on a shared server: requests a second per address and per account, accounts, vaults, orders, test cash, what the watchtower keeps, calls to the node at once, request size; the wallet reuses what its page shows from the exchange for 2 seconds |
 | `split_start.go` | `go run . start`: the chains, exchange, watchtower and a wallet in one window (each still its own process); Ctrl+C stops them in order |
 | `split_server.go` | The wallet's `-server` option: a shared server's chains, exchange and watchtower from one address, remembered in the wallet's file |
+| `split_web.go`, `web/boot.js` | `go run . web`: builds the wallet for the browser and serves the page with a start screen (name, wallets kept in this browser, load a backup) |
+| `browser_js.go` | The wallet as it runs in the browser: start, the page's `/api/` requests, backups, files kept in the browser's storage |
+| `term_*.go`, `split_start_js.go`, `browser_other.go` | Small pieces that differ between the browser build and the normal one |
 
 ## Known limits
 
@@ -527,6 +561,8 @@ the exchange to lock 1 ETH and mine a block. Click **Add $10,000 test cash**, ch
   exchange and wallets drop vaults saved on the old contract (test coins only). Settle EVM
   vaults before updating. On the public test networks the exchange puts the new code up itself.
 - **The cash side is custodial**, as on any exchange. One cash balance is shared by all coins.
+- **The browser wallet trusts the server's code.** Its keys are in the browser's storage in
+  plain text, and it runs whatever wallet program the server sends when the page opens.
 - **Swaps are two signed states, not one transaction.** They are only as safe as the two
   vaults they touch, and there is no hash-locked atomic swap.
 - **Flat fees on Bitcoin and Litecoin**, and no fee bumping.
