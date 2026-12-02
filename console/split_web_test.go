@@ -1,0 +1,288 @@
+package main
+
+// The browser wallet (browser_js.go, split_web.go), run in Node the way a
+// browser runs it: built for the browser, loaded with Go's own wasm_exec.js,
+// its files kept in a stand-in for the browser's localStorage. It trades on
+// a local test chain through a shared exchange and the chains gateway, all
+// at one address as on a server, then opens again from what it saved.
+// Skipped if Node isn't installed. Test networks only.
+
+import (
+	"bufio"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// nodeRunner drives the browser wallet: node run.js <dir> <origin> <storage file> <phase>.
+const nodeRunner = `
+"use strict";
+const fs = require("fs"), path = require("path");
+const [dir, origin, storeFile, phase] = process.argv.slice(2);
+// Go's HTTP client uses the browser's fetch, except when it thinks it runs in
+// Node (process.argv0 starts with "node"): give the wallet a process that doesn't.
+const realProcess = process;
+Object.defineProperty(globalThis, "process", {value: Object.create(realProcess, {argv0: {value: "browser-test"}}), configurable: true, writable: true});
+const store = fs.existsSync(storeFile) ? JSON.parse(fs.readFileSync(storeFile, "utf8")) : {};
+const keep = () => fs.writeFileSync(storeFile, JSON.stringify(store));
+globalThis.localStorage = {
+  get length() { return Object.keys(store).length; },
+  key(i) { const k = Object.keys(store)[i]; return k === undefined ? null : k; },
+  getItem(k) { return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null; },
+  setItem(k, v) { store[k] = String(v); keep(); },
+  removeItem(k) { delete store[k]; keep(); },
+};
+require(path.join(dir, "wasm_exec.js"));
+const loaded = new Promise(r => { globalThis.castlekeepLoaded = r; });
+const go = new Go();
+WebAssembly.instantiate(fs.readFileSync(path.join(dir, "castlekeep.wasm")), go.importObject).then(r => go.run(r.instance));
+const W = () => globalThis.castlekeepWallet;
+async function api(method, url, body) {
+  const r = await W().api(method, url, body ? JSON.stringify(body) : "");
+  if (r.status !== 200) throw new Error(url + " answered " + r.status + ": " + r.body);
+  return JSON.parse(r.body);
+}
+async function act(body) {
+  const r = await api("POST", "/api/action", Object.assign({chain: "btc"}, body));
+  if (r.error) throw new Error(body.action + ": " + r.error);
+  return r;
+}
+const state = () => api("GET", "/api/state?chain=btc");
+(async () => {
+  await loaded;
+  const out = {};
+  out.started = await W().start("tom", origin, p => console.error("progress: " + p));
+  out.chains = (await api("GET", "/api/chains")).map(c => c.id);
+  out.wallets = await W().wallets();
+  if (phase === "first") {
+    out.walletBefore = (await state()).walletSats;
+    await act({action: "lock", sats: 50000000});
+    await act({action: "mine", n: 1});
+    await act({action: "order", side: "sell", sats: 10000000});
+    await act({action: "settle"});
+    await act({action: "mine", n: 1});
+    const s = await state();
+    out.vault = s.vault && s.vault.status;
+    out.states = s.vault ? s.vault.states.length : 0;
+    out.walletAfter = s.walletSats;
+    out.cash = (await api("GET", "/api/account")).cashCents;
+    const b = await W().backup();
+    out.backupName = b.name;
+    out.backupHasKeys = b.text.includes("AcctKey");
+  } else {
+    const s = await state();
+    out.vault = s.vault && s.vault.status;
+    out.walletAfter = s.walletSats;
+    const b = await W().backup();
+    out.sameBackup = await W().restore(b.text, false);
+    const changed = JSON.parse(b.text); changed.WT = !changed.WT;
+    try { await W().restore(JSON.stringify(changed), false); out.replacedUnasked = true; } catch (e) { out.refused = e.message; }
+    out.replaced = await W().restore(JSON.stringify(changed), true);
+    try { await W().restore("not a wallet", false); } catch (e) { out.notWallet = e.message; }
+    try { await W().start("bob", origin); } catch (e) { out.secondInTab = e.message; }
+  }
+  console.log("RESULT " + JSON.stringify(out));
+  realProcess.exit(0);
+})().catch(e => { console.log("FAILED " + (e && e.message ? e.message : e)); realProcess.exit(1); });
+`
+
+func TestBrowserWallet(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node isn't installed, so the browser wallet isn't tested")
+	}
+	dir := t.TempDir()
+	app := &webApp{dir: dir}
+	if err := webBuild(".", dir, "", func(s string) { t.Log(s) }); err != nil {
+		t.Fatal(err)
+	}
+	app.built = true
+	if err := os.WriteFile(filepath.Join(dir, "run.js"), []byte(nodeRunner), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	e := engine(t, "btc").(*UTXOEngine)
+	cfgs := map[string]UTXOConfig{"btc": e.cfg}
+	x, err := NewExchange(cfgs, map[string]string{"btc": e.RPCAddr()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	x.Shared()
+	op, err := e.Faucet(x.WalletScript("btc"), 10*unit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x.AddCoins("btc", op, 10*unit)
+	exch := httptest.NewServer(x.Handler())
+	t.Cleanup(exch.Close)
+	// The chains service, as the chains program answers on a shared server.
+	cm := http.NewServeMux()
+	cm.Handle("/chains", handle(func(empty) ([]ChainStatus, error) {
+		return []ChainStatus{{ID: "btc", RPC: e.RPCAddr(), Progress: "Ready", Ready: true, Gateway: "/rpc/btc", Shared: true}}, nil
+	}))
+	cm.Handle("/rpc/btc", rpcGateway(e.RPCAddr, nil))
+	cm.Handle("/faucet", handle(func(r FaucetReq) (FaucetResp, error) {
+		op, err := e.Faucet(r.Script, r.Sats)
+		return FaucetResp{op, r.Sats}, err
+	}))
+	cm.Handle("/mine", handle(func(r MineReq) (empty, error) {
+		err := e.Mine(r.N)
+		x.Tick()
+		return empty{}, err
+	}))
+	chains := httptest.NewServer(cm)
+	t.Cleanup(chains.Close)
+	// One address for the page and the programs, as Caddy gives on a server
+	// (no watchtower here: the wallet carries on without one).
+	h, err := app.handler(map[string]string{"/chains": chains.URL, "/exchange": exch.URL, "/tower": "http://127.0.0.1:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	site := httptest.NewServer(h)
+	t.Cleanup(site.Close)
+
+	t.Run("Page", func(t *testing.T) {
+		for path, want := range map[string]string{"/": `<script src="boot.js">`, "/boot.js": "castlekeepWallet", "/wasm_exec.js": "Go"} {
+			r, err := http.Get(site.URL + path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, _ := io.ReadAll(r.Body)
+			r.Body.Close()
+			if r.StatusCode != 200 || !strings.Contains(string(b), want) {
+				t.Fatalf("%s: %d, no %q in it", path, r.StatusCode, want)
+			}
+			if r.Header.Get("X-Frame-Options") != "DENY" {
+				t.Fatalf("%s may be framed by another site", path)
+			}
+		}
+		req, _ := http.NewRequest("GET", site.URL+"/castlekeep.wasm", nil)
+		req.Header.Set("Accept-Encoding", "gzip")
+		r, err := http.DefaultTransport.RoundTrip(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+		if r.Header.Get("Content-Type") != "application/wasm" || r.Header.Get("Content-Encoding") != "gzip" {
+			t.Fatalf("the wallet went out as %q, %q", r.Header.Get("Content-Type"), r.Header.Get("Content-Encoding"))
+		}
+		r, err = http.Get(site.URL + "/wallet-tom.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+		if r.StatusCode != http.StatusNotFound {
+			t.Fatalf("the page program answered %d for a path it doesn't have", r.StatusCode)
+		}
+	})
+
+	store := filepath.Join(dir, "storage.json")
+	run := func(phase string) map[string]any {
+		t.Helper()
+		cmd := exec.Command(node, filepath.Join(dir, "run.js"), dir, site.URL, store, phase)
+		cmd.Stderr = testLog{t}
+		outPipe, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{})
+		go func() {
+			select {
+			case <-done:
+			case <-time.After(5 * time.Minute):
+				cmd.Process.Kill()
+			}
+		}()
+		var result map[string]any
+		sc := bufio.NewScanner(outPipe)
+		sc.Buffer(make([]byte, 1<<16), 1<<22)
+		for sc.Scan() {
+			line := sc.Text()
+			switch {
+			case strings.HasPrefix(line, "RESULT "):
+				if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "RESULT ")), &result); err != nil {
+					t.Fatal(err)
+				}
+			case strings.HasPrefix(line, "FAILED "):
+				t.Errorf("%s: %s", phase, strings.TrimPrefix(line, "FAILED "))
+			default:
+				t.Logf("wallet: %s", line)
+			}
+		}
+		cmd.Wait()
+		close(done)
+		if result == nil {
+			t.Fatalf("%s: the browser wallet gave no result", phase)
+		}
+		t.Logf("%s: %v", phase, result)
+		return result
+	}
+
+	first := run("first")
+	if first["started"] != "tom" || first["backupName"] != "tom" || first["backupHasKeys"] != true {
+		t.Fatalf("first start: %v", first)
+	}
+	if fmtList(first["chains"]) != "btc" {
+		t.Fatalf("chains %v", first["chains"])
+	}
+	if first["vault"] != "closed" {
+		t.Fatalf("after settling the vault is %v", first["vault"])
+	}
+	if first["walletBefore"].(float64) < 2*unit-1 {
+		t.Fatalf("a new wallet on a private test chain should get test coins first: %v", first["walletBefore"])
+	}
+	if first["cash"].(float64) <= 0 {
+		t.Fatalf("selling should have paid cash: %v", first["cash"])
+	}
+
+	again := run("again")
+	if again["started"] != "tom" || fmtList(again["wallets"]) != "tom" {
+		t.Fatalf("second start: %v", again)
+	}
+	if again["vault"] != "closed" || again["walletAfter"] != first["walletAfter"] {
+		t.Fatalf("the wallet didn't carry on from what the browser kept: %v, first %v", again, first)
+	}
+	if again["sameBackup"] != "tom" || again["refused"] != "exists" || again["replaced"] != "tom" || again["replacedUnasked"] != nil {
+		t.Fatalf("restoring a backup: %v", again)
+	}
+	if !strings.Contains(asString(again["notWallet"]), "isn't a Castlekeep wallet") {
+		t.Fatalf("a file that isn't a wallet: %v", again["notWallet"])
+	}
+	if !strings.Contains(asString(again["secondInTab"]), "already running in this tab") {
+		t.Fatalf("a second wallet in the same tab: %v", again["secondInTab"])
+	}
+}
+
+func fmtList(v any) string {
+	l, _ := v.([]any)
+	var s []string
+	for _, x := range l {
+		s = append(s, asString(x))
+	}
+	return strings.Join(s, ",")
+}
+
+func asString(v any) string {
+	s, _ := v.(string)
+	return s
+}
+
+// testLog passes the Node program's error output (its progress lines) to the test log.
+type testLog struct{ t *testing.T }
+
+func (l testLog) Write(p []byte) (int, error) {
+	for _, line := range strings.Split(strings.TrimRight(string(p), "\n"), "\n") {
+		l.t.Logf("node: %s", line)
+	}
+	return len(p), nil
+}

@@ -66,8 +66,13 @@ func openBrowser(url string) {
 }
 
 func main() {
+	// Built for the browser, this is the browser wallet (browser_js.go).
+	if browserMain() {
+		return
+	}
 	// The separate programs: go run . chains | exchange | wallet | watchtower,
-	// or go run . start for all of them in one window (split_start.go).
+	// or go run . start for all of them in one window (split_start.go), and
+	// go run . web for the browser wallet's page (split_web.go).
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "chains":
@@ -84,6 +89,9 @@ func main() {
 			return
 		case "start":
 			runStart(os.Args[2:])
+			return
+		case "web":
+			runWeb(os.Args[2:])
 			return
 		}
 	}

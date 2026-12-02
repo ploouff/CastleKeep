@@ -342,36 +342,48 @@ func waitChains(url string) (map[string]UTXOConfig, map[string]string, map[strin
 	fmt.Println("Waiting for the test chains at", url, "…")
 	started, hinted := time.Now(), false
 	for {
-		var st []ChainStatus
-		err := call(url, "/chains", empty{}, &st)
+		cfgs, rpc, eps, waiting, err := readChains(url)
 		if err != nil && !hinted && time.Since(started) > 10*time.Second {
 			hinted = true
 			fmt.Println(waitHint(url))
 		}
-		if err == nil && len(st) > 0 {
-			rpc, ready, cfgs := map[string]string{}, true, map[string]UTXOConfig{}
-			eps := map[string]*EthEndpoint{}
-			for _, c := range st {
-				if strings.HasPrefix(c.Progress, "Failed") {
-					continue // a chain that couldn't start is left out
-				}
-				if isEVM(c.ID) {
-					eps[c.ID] = c.Eth
-				} else {
-					rpc[c.ID] = gatewayURL(url, c)
-					cfgs[c.ID] = splitConfigs()[c.ID]
-					if c.Network == "signet" {
-						cfgs[c.ID] = signetConfig(goBin("btcd"))
-					}
-				}
-				ready = ready && c.Ready
-			}
-			if ready {
-				return cfgs, rpc, eps
-			}
+		if err == nil && waiting == "" {
+			return cfgs, rpc, eps
 		}
 		time.Sleep(2 * time.Second)
 	}
+}
+
+// readChains asks the chains service once what waitChains waits for.
+// waiting is "" once every chain is ready; until then it says which chain
+// isn't, and how far it got.
+func readChains(url string) (cfgs map[string]UTXOConfig, rpc map[string]string, eps map[string]*EthEndpoint, waiting string, err error) {
+	var st []ChainStatus
+	if err = call(url, "/chains", empty{}, &st); err != nil {
+		return nil, nil, nil, "", err
+	}
+	if len(st) == 0 {
+		return nil, nil, nil, "The chains service has no chains yet.", nil
+	}
+	rpc, cfgs, eps = map[string]string{}, map[string]UTXOConfig{}, map[string]*EthEndpoint{}
+	for _, c := range st {
+		if strings.HasPrefix(c.Progress, "Failed") {
+			continue // a chain that couldn't start is left out
+		}
+		if isEVM(c.ID) {
+			eps[c.ID] = c.Eth
+		} else {
+			rpc[c.ID] = gatewayURL(url, c)
+			cfgs[c.ID] = splitConfigs()[c.ID]
+			if c.Network == "signet" {
+				cfgs[c.ID] = signetConfig(goBin("btcd"))
+			}
+		}
+		if !c.Ready && waiting == "" {
+			waiting = c.ID + ": " + c.Progress
+		}
+	}
+	return cfgs, rpc, eps, waiting, nil
 }
 
 // ------------------------------------------------------------------ exchange
@@ -724,16 +736,36 @@ func runWallet(args []string) {
 	if u := w.TowerURL(); u != "" {
 		fmt.Println("Separate watchtower:", u, "(it gets each new state before the old one is given up; -watchtower off to stop)")
 	}
+	engines := walletEngines(w, cfgs, eps, *chains, *exch, loaded, func(s string) { fmt.Println(s) })
+	page := walletHandler(w, engines)
+	ln, url := listen(*port)
+	fmt.Println("Castlekeep wallet (test networks only)")
+	if *name != "" {
+		fmt.Println("Wallet name:", *name)
+	}
+	fmt.Println("It holds only your keys. Exchange server:", *exch)
+	fmt.Println("Saved in:", file, savedHow(w.seal))
+	fmt.Println("Open:", url)
+	if !*noBrowser {
+		openBrowser(url)
+	}
+	http.Serve(ln, page)
+}
+
+// walletEngines makes the page's engines for each chain the wallet uses. On
+// a private test chain a new wallet first gets test coins from the faucet;
+// on a public test network say passes on where to send faucet coins.
+func walletEngines(w *Wallet, cfgs map[string]UTXOConfig, eps map[string]*EthEndpoint, chains, exch string, loaded bool, say func(string)) []Engine {
 	var engines []Engine
 	for _, id := range []string{"btc", "ltc"} {
 		if _, ok := cfgs[id]; !ok {
 			continue
 		}
-		we := &walletEngine{w: w, id: id, info: cfgs[id].Info, chains: *chains, exch: *exch}
+		we := &walletEngine{w: w, id: id, info: cfgs[id].Info, chains: chains, exch: exch}
 		we.info.Model = "Separate programs: your wallet holds only your keys and checks every signature from the exchange server. " + we.info.Model
 		we.info.DualFund, we.info.TestCash = true, true
 		if cfgs[id].Network == "signet" {
-			fmt.Println("Signet: send coins to your wallet at", w.Address(id), "(from a public signet faucet).")
+			say(fmt.Sprintf("Signet: send coins to your wallet at %s (from a public signet faucet).", w.Address(id)))
 		} else if loaded {
 			// its coins are in the saved file
 		} else if err := we.Do(ActionReq{Action: "faucet"}); err == nil {
@@ -746,13 +778,13 @@ func runWallet(args []string) {
 		if eps[c.ID] == nil {
 			continue
 		}
-		ee := &walletEthEngine{w: w, id: c.ID, info: evmConfig(c, "", "", "").Info, chains: *chains, exch: *exch}
+		ee := &walletEthEngine{w: w, id: c.ID, info: evmConfig(c, "", "", "").Info, chains: chains, exch: exch}
 		if eps[c.ID].Public {
 			ee.info = publicInfo(c, eps[c.ID].ExitDelay)
 		}
 		ee.info.Model = "Separate programs: your wallet holds only your " + c.Name + " key and checks the exchange's signature on every state. " + ee.info.Model
 		if ee.info.Public {
-			fmt.Printf("%s: send test %s to your wallet at %s (from a faucet for %s).\n", ee.info.Name, c.Ticker, w.EthAddress(c.ID), c.Network)
+			say(fmt.Sprintf("%s: send test %s to your wallet at %s (from a faucet for %s).", ee.info.Name, c.Ticker, w.EthAddress(c.ID), c.Network))
 		} else if loaded && w.EthBalance(c.ID) >= unit {
 			// funded on an earlier run
 		} else if ee.Do(ActionReq{Action: "faucet"}) == nil {
@@ -760,6 +792,13 @@ func runWallet(args []string) {
 		}
 		engines = append(engines, ee)
 	}
+	return engines
+}
+
+// walletHandler is the wallet's page and the API behind it, for these
+// engines. It also starts the wallet's clock: its watchtower, order fills
+// and the separate watchtower's updates run on every tick.
+func walletHandler(w *Wallet, engines []Engine) http.Handler {
 	go func() {
 		for range time.Tick(2 * time.Second) {
 			w.Tick()
@@ -781,18 +820,7 @@ func runWallet(args []string) {
 		}
 		return w.Swap(from.Info().ID, to.Info().ID, sats)
 	}
-	ln, url := listen(*port)
-	fmt.Println("Castlekeep wallet (test networks only)")
-	if *name != "" {
-		fmt.Println("Wallet name:", *name)
-	}
-	fmt.Println("It holds only your keys. Exchange server:", *exch)
-	fmt.Println("Saved in:", file, savedHow(w.seal))
-	fmt.Println("Open:", url)
-	if !*noBrowser {
-		openBrowser(url)
-	}
-	http.Serve(ln, consoleMux(engines, account, swapFn))
+	return consoleMux(engines, account, swapFn)
 }
 
 // walletEngine lets the usual page drive the separate wallet program.
