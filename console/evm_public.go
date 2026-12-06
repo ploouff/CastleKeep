@@ -201,19 +201,12 @@ func (c *rpcCache) setFinal(on bool, hash string, r int) {
 // codeOK reports whether addr holds exactly the CastleVault code built into
 // this program (the code a deployment leaves on the chain is part of the
 // compiled .bin).
-func (e *EthEngine) codeOK(addr string) bool {
-	code, err := e.callStr("eth_getCode", addr, "latest")
-	code = strings.ToLower(strings.TrimPrefix(code, "0x"))
-	if err != nil || len(code) < 200 {
-		return false
-	}
-	return strings.Contains(strings.ToLower(strings.TrimSpace(castleVaultBin)), code)
-}
+func (e *EthEngine) codeOK(addr string) bool { return e.codeIs(addr, castleVaultBin) }
 
-// deploy sends the CastleVault contract from addr (signed here). It returns
-// the transaction hash.
-func (e *EthEngine) deploy(from string) (string, error) {
-	tx := map[string]string{"from": from, "data": "0x" + strings.TrimSpace(castleVaultBin)}
+// deploy sends a contract (bin: castleVaultBin or castleVaultPQBin) from addr
+// (signed here). It returns the transaction hash.
+func (e *EthEngine) deploy(from, bin string) (string, error) {
+	tx := map[string]string{"from": from, "data": "0x" + strings.TrimSpace(bin)}
 	gas, err := e.callStr("eth_estimateGas", tx, "latest")
 	if err != nil {
 		return "", err
@@ -250,10 +243,11 @@ type publicEVM struct {
 	delay int64
 	file  string
 
-	mu       sync.Mutex
-	ready    bool
-	progress string
-	contract string
+	mu         sync.Mutex
+	ready      bool
+	progress   string
+	contract   string
+	pqContract string
 }
 
 func startPublicEVM(c evmChain, url string, delay int64, file string) *publicEVM {
@@ -270,6 +264,9 @@ func (p *publicEVM) check() {
 			p.ready, p.progress = true, "Ready"
 			if saved := keptContract(p.file); saved != "" && p.light().codeOK(saved) {
 				p.contract = saved
+			}
+			if saved := keptPQContract(p.file); saved != "" && p.light().pqCodeOK(saved) {
+				p.pqContract = saved
 			}
 			p.mu.Unlock()
 			fmt.Printf("%s: connected (%s).\n", p.c.netName(), p.url)
@@ -296,56 +293,76 @@ func (p *publicEVM) status() ChainStatus {
 	defer p.mu.Unlock()
 	cs := ChainStatus{ID: p.c.ID, RPC: p.url, Progress: p.progress, Ready: p.ready, Network: "public"}
 	if p.ready {
-		cs.Eth = &EthEndpoint{URL: p.url, Contract: p.contract, ChainID: fmt.Sprint(p.c.ChainID), ExitDelay: p.delay,
+		cs.Eth = &EthEndpoint{URL: p.url, Contract: p.contract, PQContract: p.pqContract, ChainID: fmt.Sprint(p.c.ChainID), ExitDelay: p.delay,
 			SignLocally: true, Public: true}
 	}
 	return cs
 }
 
-// register keeps the contract address the exchange reports, after checking
-// the code there.
-func (p *publicEVM) register(addr string) error {
+// register keeps the contract addresses the exchange reports, after checking
+// the code there. (pq: CastleVaultPQ, "" if the exchange has none yet.)
+func (p *publicEVM) register(addr, pq string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if !p.ready {
 		return userErr("%s isn't connected yet.", p.c.Network)
 	}
-	if strings.EqualFold(addr, p.contract) {
-		return nil
+	changed := false
+	if !strings.EqualFold(addr, p.contract) {
+		if !p.light().codeOK(addr) {
+			return userErr("There's no CastleVault contract (this version's code) at %s on %s.", addr, p.c.Network)
+		}
+		if p.contract != "" {
+			fmt.Printf("%s: the exchange moved to a new contract at %s (was %s).\n", p.c.netName(), addr, p.contract)
+		}
+		p.contract, changed = addr, true
+		fmt.Printf("%s: CastleVault contract at %s\n", p.c.netName(), addr)
 	}
-	if !p.light().codeOK(addr) {
-		return userErr("There's no CastleVault contract (this version's code) at %s on %s.", addr, p.c.Network)
+	if pq != "" && !strings.EqualFold(pq, p.pqContract) {
+		if !p.light().pqCodeOK(pq) {
+			return userErr("There's no CastleVaultPQ contract (this version's code) at %s on %s.", pq, p.c.Network)
+		}
+		p.pqContract, changed = pq, true
+		fmt.Printf("%s: CastleVaultPQ (quantum-resistant) contract at %s\n", p.c.netName(), pq)
 	}
-	if p.contract != "" {
-		fmt.Printf("%s: the exchange moved to a new contract at %s (was %s).\n", p.c.netName(), addr, p.contract)
+	if changed {
+		if err := saveContract(p.file, p.contract, p.pqContract); err != nil {
+			fmt.Println("Couldn't save the contract address:", err)
+		}
 	}
-	p.contract = addr
-	if err := saveContract(p.file, addr); err != nil {
-		fmt.Println("Couldn't save the contract address:", err)
-	}
-	fmt.Printf("%s: CastleVault contract at %s\n", p.c.netName(), addr)
 	return nil
 }
 
-// ContractReq tells the chains program where the exchange put the contract.
-type ContractReq struct{ Chain, Address string }
+// ContractReq tells the chains program where the exchange put the contracts.
+type ContractReq struct {
+	Chain, Address string
+	PQ             string `json:",omitempty"` // CastleVaultPQ
+}
 
 // ------------------------------------------------------------------ the exchange
 
-// evmSetup puts the contract on a public network once the exchange's
-// address has test coins, and tells the chains program where it is (x.mu held).
+// evmSetup puts the contracts on a public network once the exchange's
+// address has test coins (CastleVault first, then CastleVaultPQ), and tells
+// the chains program where they are (x.mu held).
 func (x *Exchange) evmSetup(xe *xEth) {
 	if !xe.c.public {
 		return
 	}
 	if xe.c.contract != "" {
-		if !xe.announced && xe.announce != nil && time.Since(xe.lastTry) >= 2*setupEvery {
+		if have := xe.c.contract + "/" + xe.q.contract; xe.announced != have && xe.announce != nil && time.Since(xe.lastTry) >= 2*setupEvery {
 			xe.lastTry = time.Now()
-			if err := xe.announce(xe.c.contract); err == nil {
-				xe.announced = true
+			if err := xe.announce(xe.c.contract, xe.q.contract); err == nil {
+				xe.announced = have
 			}
 		}
-		return
+		if xe.q.contract != "" {
+			return
+		}
+	}
+	// The contract to put on the network next.
+	c, bin, name := xe.c, castleVaultBin, "CastleVault"
+	if xe.c.contract != "" {
+		c, bin, name = xe.q, castleVaultPQBin, "CastleVaultPQ (quantum-resistant)"
 	}
 	if time.Since(xe.lastTry) < setupEvery {
 		return
@@ -356,9 +373,9 @@ func (x *Exchange) evmSetup(xe *xEth) {
 		case 0:
 			return
 		case 1:
-			if addr := xe.c.createdAt(xe.deployTx); addr != "" && xe.c.codeOK(addr) {
-				xe.c.contract, xe.setupNote = addr, ""
-				fmt.Printf("%s: the exchange put the CastleVault contract at %s\n", evmName(xe.id), addr)
+			if addr := xe.c.createdAt(xe.deployTx); addr != "" && c.codeIs(addr, bin) {
+				c.contract, xe.setupNote, xe.deployTx = addr, "", ""
+				fmt.Printf("%s: the exchange put the %s contract at %s\n", evmName(xe.id), name, addr)
 				xe.lastTry = time.Time{}
 				return
 			}
@@ -370,9 +387,9 @@ func (x *Exchange) evmSetup(xe *xEth) {
 		xe.setupNote = "Waiting for test coins at the address above, to put the contract on this network."
 		return
 	}
-	hash, err := xe.c.deploy(xe.addr)
+	hash, err := xe.c.deploy(xe.addr, bin)
 	if err != nil {
-		note := "Couldn't put the contract on the network yet: " + revertReason(err)
+		note := "Couldn't put the " + name + " contract on the network yet: " + revertReason(err)
 		if note != xe.setupNote {
 			fmt.Printf("%s: %s\n", evmName(xe.id), note)
 		}
@@ -380,24 +397,40 @@ func (x *Exchange) evmSetup(xe *xEth) {
 		return
 	}
 	xe.deployTx = hash
-	xe.setupNote = "Putting the contract on the network (transaction " + hash + ")."
-	fmt.Printf("%s: putting the CastleVault contract on the network (transaction %s)\n", evmName(xe.id), hash)
+	xe.setupNote = "Putting the " + name + " contract on the network (transaction " + hash + ")."
+	fmt.Printf("%s: putting the %s contract on the network (transaction %s)\n", evmName(xe.id), name, hash)
 }
 
 // ------------------------------------------------------------------ the wallet
 
-// evmSetup finds and checks the contract on a public network (w.mu held).
+// evmSetup finds and checks the contracts on a public network (w.mu held).
 func (w *Wallet) evmSetup(we *wEth) {
-	if !we.c.public || we.checked {
+	if !we.c.public || (we.checked && we.qChecked) {
 		return
 	}
 	if time.Since(we.lastLook) < lookEvery {
 		return
 	}
 	we.lastLook = time.Now()
-	addr := we.c.contract
-	if addr == "" && we.lookup != nil {
-		addr = we.lookup()
+	addr, pq := we.c.contract, we.q.contract
+	if (addr == "" || pq == "") && we.lookup != nil {
+		a, p := we.lookup()
+		if addr == "" {
+			addr = a
+		}
+		if pq == "" {
+			pq = p
+		}
+	}
+	if !we.qChecked && pq != "" {
+		if we.q.pqCodeOK(pq) {
+			we.q.contract, we.qChecked = pq, true
+		} else {
+			we.q.contract = ""
+		}
+	}
+	if we.checked {
+		return
 	}
 	if addr == "" {
 		we.setupNote = "The exchange hasn't put the contract on this network yet. It does that by itself once its address has test coins."
@@ -411,26 +444,27 @@ func (w *Wallet) evmSetup(we *wEth) {
 	we.c.contract, we.checked, we.setupNote = addr, true, ""
 }
 
-// lookupContract asks the chains program for a network's contract address.
-func lookupContract(chains, id string) func() string {
-	return func() string {
+// lookupContract asks the chains program for a network's contract addresses
+// (CastleVault and CastleVaultPQ).
+func lookupContract(chains, id string) func() (string, string) {
+	return func() (string, string) {
 		var st []ChainStatus
 		if call(chains, "/chains", empty{}, &st) != nil {
-			return ""
+			return "", ""
 		}
 		for _, c := range st {
 			if c.ID == id && c.Eth != nil {
-				return c.Eth.Contract
+				return c.Eth.Contract, c.Eth.PQContract
 			}
 		}
-		return ""
+		return "", ""
 	}
 }
 
-// announceContract tells the chains program where the exchange put a contract.
-func announceContract(chains, id string) func(string) error {
-	return func(addr string) error {
-		return call(chains, "/contract", ContractReq{id, addr}, nil)
+// announceContract tells the chains program where the exchange put the contracts.
+func announceContract(chains, id string) func(string, string) error {
+	return func(addr, pq string) error {
+		return call(chains, "/contract", ContractReq{id, addr, pq}, nil)
 	}
 }
 

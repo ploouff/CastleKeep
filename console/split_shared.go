@@ -302,6 +302,10 @@ func (x *Exchange) authorize(acct string, req any) error {
 		return evault(r.Chain, r.VaultID)
 	case EthSettleReq:
 		return evault(r.Chain, r.VaultID)
+	case EthBookReq:
+		return mine(r.Account)
+	case EthPagesReq:
+		return both(mine(r.Account), evault(r.Chain, r.VaultID))
 	case SwapReq:
 		return both(mine(r.Account), both(leg(r.From.Chain, r.From.VaultID), leg(r.To.Chain, r.To.VaultID)))
 	case PlaceReq:

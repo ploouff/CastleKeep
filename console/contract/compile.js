@@ -1,13 +1,16 @@
-// Compiles CastleVault.sol with the solc package that came with Hardhat.
-// Usage: node compile.js <solc module dir> <contract dir>
+// Compiles a contract with the solc package that came with Hardhat.
+// Usage: node compile.js <solc module dir> <contract dir> [name]
+// name is CastleVault (the default) or CastleVaultPQ; it writes <name>.bin
+// and <name>.abi.json next to <name>.sol.
 const path = require("path");
 const fs = require("fs");
 const solc = require(process.argv[2]);
 const dir = process.argv[3];
-const src = fs.readFileSync(path.join(dir, "CastleVault.sol"), "utf8");
+const name = process.argv[4] || "CastleVault";
+const src = fs.readFileSync(path.join(dir, name + ".sol"), "utf8");
 const input = {
   language: "Solidity",
-  sources: { "CastleVault.sol": { content: src } },
+  sources: { [name + ".sol"]: { content: src } },
   settings: {
     optimizer: { enabled: true, runs: 200 },
     evmVersion: "cancun",
@@ -21,7 +24,7 @@ for (const e of out.errors || []) {
   if (e.severity === "error") bad = true;
 }
 if (bad) process.exit(1);
-const c = out.contracts["CastleVault.sol"].CastleVault;
-fs.writeFileSync(path.join(dir, "CastleVault.bin"), c.evm.bytecode.object + "\n");
-fs.writeFileSync(path.join(dir, "CastleVault.abi.json"), JSON.stringify(c.abi, null, 1) + "\n");
-console.log("compiled with solc " + solc.version() + ", bytecode " + c.evm.bytecode.object.length / 2 + " bytes");
+const c = out.contracts[name + ".sol"][name];
+fs.writeFileSync(path.join(dir, name + ".bin"), c.evm.bytecode.object + "\n");
+fs.writeFileSync(path.join(dir, name + ".abi.json"), JSON.stringify(c.abi, null, 1) + "\n");
+console.log("compiled " + name + " with solc " + solc.version() + ", bytecode " + c.evm.bytecode.object.length / 2 + " bytes");

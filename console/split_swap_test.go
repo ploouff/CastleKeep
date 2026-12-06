@@ -97,7 +97,7 @@ func TestSplitSwap(t *testing.T) {
 	s := newSplitAll(t)
 	s.ok(s.w.Open("btc", oneCoin))
 	s.ok(s.w.Open("ltc", oneCoin))
-	s.ok(s.w.EthOpen("eth", oneCoin))
+	s.ok(s.w.EthOpen("eth", oneCoin, false))
 	s.mineAll()
 	s.ok(s.w.EthCapacity("eth", oneCoin))
 	s.ok(s.w.Capacity("ltc", oneCoin))

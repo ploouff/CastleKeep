@@ -177,7 +177,7 @@ func runChains(args []string) {
 				ec := evmConfig(c, "", "", *ethRPC)
 				ec.ExitDelay = delay
 				ethFile := filepath.Join(*data, "eth.json")
-				ec.Contract = keptContract(ethFile)
+				ec.Contract, ec.PQ, ec.PQContract = keptContract(ethFile), true, keptPQContract(ethFile)
 				ee := NewEthEngine(ec)
 				ee.Start()
 				go rememberContract(ee, ethFile)
@@ -199,7 +199,7 @@ func runChains(args []string) {
 			ec := evmConfig(c, "", "", k.URL)
 			ec.ExitDelay = delay
 			cf := filepath.Join(*data, "evm-"+c.ID+".json")
-			ec.Contract = keptContract(cf)
+			ec.Contract, ec.PQ, ec.PQContract = keptContract(cf), true, keptPQContract(cf)
 			k.Eng = NewEthEngine(ec)
 			k.Eng.Start()
 			go rememberContract(k.Eng, cf)
@@ -259,7 +259,7 @@ func runChains(args []string) {
 		if !ok {
 			return empty{}, userErr("%s isn't a public test network here.", r.Chain)
 		}
-		return empty{}, p.register(r.Address)
+		return empty{}, p.register(r.Address, r.PQ)
 	})))
 	m.Handle("/faucet", localOnly(*shared, handle(func(r FaucetReq) (FaucetResp, error) {
 		if p, ok := publics[r.Chain]; ok {
@@ -1054,7 +1054,8 @@ func rememberContract(ee *EthEngine, file string) {
 		}
 		time.Sleep(time.Second)
 	}
-	if err := saveContract(file, ee.Endpoint().Contract); err != nil {
+	ep := ee.Endpoint()
+	if err := saveContract(file, ep.Contract, ep.PQContract); err != nil {
 		fmt.Println("Couldn't save the contract address:", err)
 	}
 }

@@ -145,7 +145,7 @@ func newPublicEnv(t *testing.T, exitSecs int64) *publicEnv {
 	}
 	cm := http.NewServeMux()
 	cm.Handle("/chains", handle(func(empty) ([]ChainStatus, error) { return []ChainStatus{p.status()}, nil }))
-	cm.Handle("/contract", handle(func(r ContractReq) (empty, error) { return empty{}, p.register(r.Address) }))
+	cm.Handle("/contract", handle(func(r ContractReq) (empty, error) { return empty{}, p.register(r.Address, r.PQ) }))
 	chains := httptest.NewServer(cm)
 	t.Cleanup(chains.Close)
 
@@ -190,7 +190,7 @@ func TestPublicEVMNetwork(t *testing.T) {
 
 	// No coins yet: no contract, so nothing can be locked.
 	s.tick()
-	s.refused(s.w.EthOpen("eth", 1_000_000), "Not ready to lock yet")
+	s.refused(s.w.EthOpen("eth", 1_000_000, false), "Not ready to lock yet")
 	if !strings.Contains(s.xe.setupNote, "Waiting for test coins") {
 		t.Fatalf("exchange note: %q", s.xe.setupNote)
 	}
@@ -198,26 +198,33 @@ func TestPublicEVMNetwork(t *testing.T) {
 	// The exchange gets faucet coins and deploys the contract itself.
 	s.faucet(s.xe.addr, oneCoin)
 	s.faucet(s.we.addr, oneCoin)
-	for i := 0; s.we.c.contract == "" || !s.we.checked; i++ {
-		if i > 10 {
-			t.Fatalf("no contract: exchange %q, wallet %q", s.xe.setupNote, s.we.setupNote)
+	// Then the quantum-resistant one (split_pq.go).
+	for i := 0; s.we.c.contract == "" || !s.we.checked || !s.we.qChecked; i++ {
+		if i > 20 {
+			t.Fatalf("no contracts: exchange %q, wallet %q", s.xe.setupNote, s.we.setupNote)
 		}
 		s.tick()
 	}
 	if s.p.status().Eth.Contract != s.xe.c.contract || !strings.EqualFold(s.we.c.contract, s.xe.c.contract) {
 		t.Fatalf("contract: chains %s, exchange %s, wallet %s", s.p.status().Eth.Contract, s.xe.c.contract, s.we.c.contract)
 	}
-	if keptContract(s.p.file) != s.xe.c.contract {
-		t.Fatal("the chains program didn't keep the contract address")
+	if s.p.status().Eth.PQContract != s.xe.q.contract || !strings.EqualFold(s.we.q.contract, s.xe.q.contract) || s.xe.q.contract == s.xe.c.contract {
+		t.Fatalf("quantum-resistant contract: chains %s, exchange %s, wallet %s", s.p.status().Eth.PQContract, s.xe.q.contract, s.we.q.contract)
 	}
-	// The chains program refuses an address without the CastleVault code.
-	if err := s.p.register(s.we.addr); err == nil {
+	if keptContract(s.p.file) != s.xe.c.contract || keptPQContract(s.p.file) != s.xe.q.contract {
+		t.Fatal("the chains program didn't keep the contract addresses")
+	}
+	// The chains program refuses an address without the right code.
+	if err := s.p.register(s.we.addr, ""); err == nil {
 		t.Fatal("an address with no contract was accepted")
+	}
+	if err := s.p.register(s.xe.c.contract, s.xe.c.contract); err == nil {
+		t.Fatal("CastleVault was accepted as the quantum-resistant contract")
 	}
 
 	// Lock, trade, top up twice, settle: every transaction signed locally.
 	start := s.w.EthBalance("eth")
-	s.ok(s.w.EthOpen("eth", 10_000_000)) // 0.1
+	s.ok(s.w.EthOpen("eth", 10_000_000, false)) // 0.1
 	s.tick()
 	if _, _, n, _ := s.w.EthVault("eth"); n != 1 {
 		t.Fatalf("state #0 not agreed (%d states)", n)
@@ -248,7 +255,7 @@ func TestPublicEVMNetwork(t *testing.T) {
 
 	// The exit window is the chains program's (here 2 minutes), on the
 	// chain's own clock.
-	s.ok(s.w.EthOpen("eth", 10_000_000))
+	s.ok(s.w.EthOpen("eth", 10_000_000, false))
 	s.tick()
 	s.ok(s.w.Admin("eth", "offline", 0))
 	s.ok(s.w.EthExit("eth"))
@@ -260,6 +267,24 @@ func TestPublicEVMNetwork(t *testing.T) {
 	s.tick()
 	if _, _, _, closed := s.w.EthVault("eth"); closed != "finalized" {
 		t.Fatalf("not paid out: %q", closed)
+	}
+
+	// A quantum-resistant vault: lock, trade, settle, all signed locally.
+	s.ok(s.w.Admin("eth", "honest", 0))
+	start = s.w.EthBalance("eth")
+	s.ok(s.w.EthOpen("eth", 10_000_000, true))
+	s.tick()
+	if _, _, n, _ := s.w.EthVault("eth"); n != 1 || s.we.vault.pq == nil {
+		t.Fatalf("quantum-resistant state #0 not agreed (%d states)", n)
+	}
+	s.ok(s.w.EthOrder("eth", "sell", 3_000_000))
+	s.ok(s.w.EthSettle("eth"))
+	s.tick()
+	if _, _, _, closed := s.w.EthVault("eth"); closed != "settled" {
+		t.Fatalf("quantum-resistant vault not settled: %q", closed)
+	}
+	if got := s.w.EthBalance("eth") - start; got > -3_000_000 || got < -3_000_000-ethGas {
+		t.Fatalf("quantum-resistant vault: wallet change %d, want -3000000 less gas", got)
 	}
 }
 
@@ -275,7 +300,7 @@ func TestPublicEVMRestart(t *testing.T) {
 		}
 		s.tick()
 	}
-	s.ok(s.w.EthOpen("eth", 10_000_000))
+	s.ok(s.w.EthOpen("eth", 10_000_000, false))
 	s.tick()
 	dir := t.TempDir()
 	xf, wf := filepath.Join(dir, "exchange.json"), filepath.Join(dir, "wallet.json")

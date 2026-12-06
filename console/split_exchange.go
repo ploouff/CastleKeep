@@ -143,6 +143,8 @@ func (x *Exchange) Handler() http.Handler {
 	m.Handle("/v1/eth/capacity", authed(x, x.ethCapacity))
 	m.Handle("/v1/eth/capacity/offer", authed(x, x.ethCapacityOffer))
 	m.Handle("/v1/eth/settle", authed(x, x.ethSettle))
+	m.Handle("/v1/eth/pq/book", authed(x, x.ethBook))
+	m.Handle("/v1/eth/pq/pages", authed(x, x.ethPages))
 	m.Handle("/v1/swap", authed(x, x.swap))
 	m.Handle("/v1/book/place", authed(x, x.place))
 	m.Handle("/v1/book/cancel", authed(x, x.cancel))

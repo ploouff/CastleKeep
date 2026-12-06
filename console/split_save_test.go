@@ -17,6 +17,11 @@ func TestSaveBitcoin(t *testing.T)  { runSave(t, "btc") }
 func TestSaveLitecoin(t *testing.T) { runSave(t, "ltc") }
 func TestSaveEthereum(t *testing.T) { runSave(t, "eth") }
 func TestSaveBase(t *testing.T)     { runSave(t, "base") }
+func TestSaveEthereumQuantum(t *testing.T) {
+	bookPQ = true
+	defer func() { bookPQ = false }()
+	runSave(t, "eth")
+}
 
 // restart builds a new exchange and new wallets from the saved files, the way
 // the programs do when they start again, and points the test at them.

@@ -40,6 +40,8 @@ type EthConfig struct {
 	ExitDelay    int64 // seconds
 	DefaultPrice int64
 	Contract     string // reuse this deployed contract if it is still on the node
+	PQ           bool   // also put CastleVaultPQ on the node (the separate programs; evm_pq.go)
+	PQContract   string // reuse this deployed CastleVaultPQ if it is still on the node
 }
 
 type ethState struct {
@@ -77,6 +79,9 @@ type EthEngine struct {
 	cfg EthConfig
 	mu  sync.Mutex
 
+	keysMu sync.Mutex
+	keys   map[string]keyLook // keyShown's answers by address
+
 	available   bool
 	unavailable string
 	ready       bool
@@ -96,6 +101,7 @@ type EthEngine struct {
 	userAddr, exchAddr string
 	faucetAddr         string
 	contract           string
+	pqContract         string // CastleVaultPQ, if this node has it (evm_pq.go)
 	exchStart          *big.Int
 	exchReceived       int64
 
@@ -187,13 +193,18 @@ func (e *EthEngine) settleDigest(id *big.Int, nonce int64, userUnits int64) []by
 }
 
 func (e *EthEngine) digest(tag string, id *big.Int, nonce int64, userUnits int64) []byte {
+	return keccak([]byte("\x19Ethereum Signed Message:\n32"), e.message(tag, id, nonce, userUnits))
+}
+
+// message is the contract's stateHash or settleHash (tag says which) for
+// this engine's contract.
+func (e *EthEngine) message(tag string, id *big.Int, nonce int64, userUnits int64) []byte {
 	nb := make([]byte, 8)
 	for i := 0; i < 8; i++ {
 		nb[7-i] = byte(nonce >> (8 * i))
 	}
 	ca, _ := hex.DecodeString(strings.TrimPrefix(e.contract, "0x"))
-	h := keccak([]byte(tag), wordInt(e.chainID), ca, wordInt(id), nb, wordInt(toWei(userUnits)))
-	return keccak([]byte("\x19Ethereum Signed Message:\n32"), h)
+	return keccak([]byte(tag), wordInt(e.chainID), ca, wordInt(id), nb, wordInt(toWei(userUnits)))
 }
 
 // signState returns r||s||v (65 bytes, v = 27/28).
@@ -296,6 +307,35 @@ func (e *EthEngine) chainTime() int64 {
 	}
 	json.Unmarshal(r, &b)
 	return hexBig(b.Timestamp).Int64()
+}
+
+type keyLook struct {
+	shown bool
+	at    time.Time
+}
+
+// keyShown says whether addr has sent a transaction. An address is a hash
+// of its public key, and the first transaction it sends shows the key itself
+// on the chain. Once shown it stays shown, so a yes is kept; a no is asked
+// again after 15 seconds (keeping requests to public nodes down).
+func (e *EthEngine) keyShown(addr string) bool {
+	e.keysMu.Lock()
+	k := e.keys[addr]
+	e.keysMu.Unlock()
+	if k.shown || time.Since(k.at) < 15*time.Second {
+		return k.shown
+	}
+	k = keyLook{at: time.Now()}
+	if n, err := e.callStr("eth_getTransactionCount", addr, "latest"); err == nil {
+		k.shown = hexBig(n).Sign() > 0
+	}
+	e.keysMu.Lock()
+	if e.keys == nil {
+		e.keys = map[string]keyLook{}
+	}
+	e.keys[addr] = k
+	e.keysMu.Unlock()
+	return k.shown
 }
 
 func (e *EthEngine) balance(addr string) *big.Int {
@@ -516,6 +556,11 @@ func (e *EthEngine) start() error {
 			return errors.New("contract deployment failed")
 		}
 		e.contract = rc.ContractAddress
+	}
+	if e.cfg.PQ {
+		if err := e.deployPQ(); err != nil {
+			return err
+		}
 	}
 
 	// Fund and unlock the two parties.
@@ -1100,6 +1145,8 @@ func (e *EthEngine) Snapshot() Snapshot {
 		s.Mempool = len(b.Transactions)
 	}
 	s.WalletSats = fromWei(e.balance(e.userAddr))
+	shown := e.keyShown(e.userAddr)
+	s.KeyShown = &shown
 	s.ExchSats = fromWei(new(big.Int).Sub(e.balance(e.exchAddr), e.exchStart))
 	for _, t := range e.txs {
 		if t.Status == "mempool" {
@@ -1151,6 +1198,7 @@ func (e *EthEngine) Snapshot() Snapshot {
 // the same node and contract.
 type EthEndpoint struct {
 	URL, Contract, Client string
+	PQContract            string `json:",omitempty"` // CastleVaultPQ, the quantum-resistant vault (evm_pq.go)
 	ChainID               string // decimal
 	ExitDelay             int64
 	SignLocally           bool // each program signs its own transactions (public networks; evm_sign.go)
@@ -1164,14 +1212,14 @@ func (e *EthEngine) Endpoint() EthEndpoint {
 	if e.chainID != nil {
 		id = e.chainID.String()
 	}
-	return EthEndpoint{URL: e.url, Contract: e.contract, Client: e.client, ChainID: id, ExitDelay: e.cfg.ExitDelay, SignLocally: e.signLocal, Public: e.public}
+	return EthEndpoint{URL: e.url, Contract: e.contract, PQContract: e.pqContract, Client: e.client, ChainID: id, ExitDelay: e.cfg.ExitDelay, SignLocally: e.signLocal, Public: e.public}
 }
 
 // newEthLight is a bare EthEngine used only for its RPC, contract and
 // signing helpers by the separate programs. It holds no keys of its own.
 func newEthLight(ep EthEndpoint) *EthEngine {
 	id, _ := new(big.Int).SetString(ep.ChainID, 10)
-	return &EthEngine{url: ep.URL, contract: ep.Contract, client: ep.Client, chainID: id,
+	return &EthEngine{url: ep.URL, contract: ep.Contract, pqContract: ep.PQContract, client: ep.Client, chainID: id,
 		cfg: EthConfig{ExitDelay: ep.ExitDelay}, txs: map[string]*TxInfo{}, ready: true, signLocal: ep.SignLocally || ep.Public, public: ep.Public}
 }
 
@@ -1238,6 +1286,10 @@ func (e *EthEngine) settleCall(id *big.Int, nonce, userUnits int64, userSig, exc
 
 // submitCall is the calldata for submitState() with both state signatures.
 func (e *EthEngine) submitCall(id *big.Int, nonce, userUnits int64, userSig, exchSig []byte) string {
+	return submitData(id, nonce, userUnits, userSig, exchSig)
+}
+
+func submitData(id *big.Int, nonce, userUnits int64, userSig, exchSig []byte) string {
 	return calldata("submitState(uint256,uint64,uint256,(uint8,bytes32,bytes32),(uint8,bytes32,bytes32))",
 		wordInt(id), wordU(nonce), wordInt(toWei(userUnits)), sigWords(userSig), sigWords(exchSig))
 }
