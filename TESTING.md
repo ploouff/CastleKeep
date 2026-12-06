@@ -328,6 +328,10 @@ On the wallet page (any of the ways above):
 - **Request exit** asks for a second click ("Click again to request the exit"); left alone, it
   goes back after a few seconds and nothing happens.
 - Switch Windows to dark mode (Settings, Personalization, Colors): all three pages follow.
+- Open **What's exposed on the chain** at the bottom of the vault panel. On Bitcoin it says
+  your wallet's key is visible (Taproot), and once a vault is open, the vault's key too, plus
+  the revocation hash locks. On an Ethereum-style tab that hasn't sent anything, your key is
+  hidden; lock some coins and within about 15 seconds it says the key is visible.
 
 ## M. The browser wallet (just a link)
 
@@ -346,6 +350,41 @@ On the wallet page (any of the ways above):
 7. On the start screen, **Load a backup** with that file: it asks before replacing a wallet
    with the same name that's different, then opens it.
 8. Open the address in a private window (or another browser): it's a new, empty wallet.
+
+## N. Quantum-resistant vaults (EVM chains, separate programs)
+
+These vaults use hash-based one-time keys (our own build, not audited) instead of ECDSA for
+the vault's signatures. Only the coins in the vault are covered: wallet addresses, gas and
+payouts still use ordinary Ethereum keys.
+
+Automatic tests, from `console`:
+```
+go test -run "PQ|Quantum" -v
+```
+They check that the contract accepts good signatures and refuses forged, edited or reused
+ones, print the gas each step takes next to an ordinary vault, run a full open, trade,
+settle and exit, refuse a one-time key the exchange has already seen, restore an old backup
+without reusing a key, and request an exit with the exchange offline.
+
+By hand:
+
+1. From `console`: `go run . start`. When the page opens, pick the **Base** tab (any EVM
+   coin works).
+2. In the vault panel, tick **Quantum-resistant vault**, type an amount and lock it. Mine a
+   block. The vault says "Open for trading", and a line under it says how many one-time keys
+   each side has used (1 each after opening, out of 1,023).
+3. Sell a little. Both numbers go up by one.
+4. Open **What's exposed on the chain** at the bottom of the vault panel: it lists
+   "Hash-based keys" for this vault.
+5. **Settle with the exchange**, then mine a block: "Settled with the exchange".
+6. Open another quantum-resistant vault and click **Request exit** twice. It uses the key
+   kept for exits, so it works even if every other key were used. Finish as for any EVM
+   vault.
+7. With a watchtower running, its page (`http://127.0.0.1:9400`) lists the vault as
+   "quantum-resistant #N".
+
+Settling or exiting a quantum-resistant vault costs roughly 4 to 5 times the gas of an
+ordinary one, because each signature is about 2.5 KB.
 
 ## What a failure looks like
 

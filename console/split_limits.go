@@ -436,10 +436,22 @@ func sizeText(n int) string {
 // towerEVMSize is roughly what one EVM vault's record takes.
 const towerEVMSize = 512
 
+// towerEVMRecSize: a quantum-resistant vault's two signatures are about
+// 2.5 KB each.
+func towerEVMRecSize(v *TowerEVMVault) int {
+	if v.PQ {
+		return towerEVMSize + 2*pqSigLen
+	}
+	return towerEVMSize
+}
+
 // towerSize is roughly how much a wallet's record takes: its signed
 // transactions, in hex.
 func towerSize(tw *towerWallet) int {
-	n := len(tw.EVM) * towerEVMSize
+	n := 0
+	for _, v := range tw.EVM {
+		n += towerEVMRecSize(v)
+	}
 	for _, v := range tw.UTXO {
 		for _, g := range v.Gens {
 			n += len(g.ExitTxid) + len(g.Latest)
@@ -494,10 +506,10 @@ func towerGrowth(tw *towerWallet, u TowerUpdate) (vaults, bytes int) {
 	}
 	evm := map[string]bool{}
 	for _, in := range u.EVM {
-		key := in.Chain + "/" + in.VaultID
+		key := towerEVMKey(in)
 		if tw.EVM[key] == nil && !evm[key] {
 			vaults++
-			bytes += towerEVMSize
+			bytes += towerEVMRecSize(in)
 		}
 		evm[key] = true
 	}

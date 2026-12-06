@@ -143,7 +143,7 @@ func TestSharedExchange(t *testing.T) {
 func TestSharedEVMClaim(t *testing.T) {
 	s := newSplitEth(t, "eth")
 	s.x.Shared()
-	s.ok(s.w.EthOpen("eth", oneCoin))
+	s.ok(s.w.EthOpen("eth", oneCoin, false))
 	s.ok(s.ee.MineEth(1, 0)) // the deposit is on the chain; Alice's wallet hasn't registered it yet
 	id := s.w.evm["eth"].vault.id.String()
 	mallory, err := NewWallet(s.w.base, nil, nil)

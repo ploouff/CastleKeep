@@ -54,6 +54,7 @@ type ActionReq struct {
 	On     bool   `json:"on"`
 	To     string `json:"to"` // swap: the chain whose coin you buy
 	ID     int    `json:"id"` // order book: the order to cancel
+	PQ     bool   `json:"pq"` // lock: a quantum-resistant vault (EVM chains, separate programs)
 }
 
 type Event struct {
@@ -116,6 +117,7 @@ type VaultView struct {
 	UserDeposit  int64       `json:"userDeposit"`
 	ExchDeposit  int64       `json:"exchDeposit"`
 	FundPending  bool        `json:"fundPending"`
+	PQ           *PQView     `json:"pq,omitempty"` // a quantum-resistant vault (split_pq.go)
 	// Bitcoin and Litecoin only: the state the exchange published (-1 if
 	// none), the delay on its share, and who took that share.
 	Revocation     bool   `json:"revocation"`
@@ -124,6 +126,13 @@ type VaultView struct {
 	PublishedBy    string `json:"publishedBy,omitempty"` // "exchange" or "user"
 	SweepKind      string `json:"sweepKind,omitempty"`
 	SweepTxid      string `json:"sweepTxid,omitempty"`
+}
+
+// PQView is how many one-time keys each side of a quantum-resistant vault has used.
+type PQView struct {
+	Used      int `json:"used"`      // yours
+	TheirUsed int `json:"theirUsed"` // the exchange's, as far as your wallet has seen
+	Total     int `json:"total"`     // pages for signing (one more is kept for the exit request)
 }
 
 type Labelled struct {
@@ -160,6 +169,8 @@ type Snapshot struct {
 	Tower       string     `json:"tower,omitempty"`        // separate programs: the separate watchtower, in a line
 	ExchDown    string     `json:"exchangeDown,omitempty"` // separate programs: why the exchange can't be reached right now
 	Exchange    string     `json:"exchange,omitempty"`     // separate programs: the exchange's address
+	KeyShown    *bool      `json:"keyShown,omitempty"`     // EVM: your address has sent a transaction, so its public key is on the chain
+	PQReady     bool       `json:"pqReady,omitempty"`      // EVM, separate programs: a quantum-resistant vault can be opened here
 }
 
 type Engine interface {

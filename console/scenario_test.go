@@ -73,9 +73,9 @@ func engine(t *testing.T, chain string) Engine {
 			url := ethRPCURL()
 			switch {
 			case ethReachable(url):
-				e = NewEthEngine(ethConfig("", url))
+				e = NewEthEngine(withPQ(ethConfig("", url)))
 			case hardhatInstalled(defaultHardhatDir()):
-				e = NewEthEngine(evmConfig(evmChains[0], "", defaultHardhatDir(), ""))
+				e = NewEthEngine(withPQ(evmConfig(evmChains[0], "", defaultHardhatDir(), "")))
 			default:
 				t.Skipf("no Ethereum node at %s and no Hardhat in %s; start Hardhat (npx hardhat node) to run the Ethereum tests", url, defaultHardhatDir())
 			}
@@ -87,7 +87,7 @@ func engine(t *testing.T, chain string) Engine {
 			if !hardhatInstalled(defaultHardhatDir()) {
 				t.Skipf("Hardhat isn't installed in %s, needed to start a %s test node", defaultHardhatDir(), c.Name)
 			}
-			e = NewEthEngine(evmConfig(c, "", defaultHardhatDir(), ""))
+			e = NewEthEngine(withPQ(evmConfig(c, "", defaultHardhatDir(), "")))
 		}
 		if s := e.Snapshot(); !s.Available {
 			t.Skipf("%s not available: %s", chain, s.Unavailable)
@@ -906,4 +906,11 @@ func ethOldStateCantSettle(h *harness) {
 	h.mine(1)
 	h.expectStatus("closed")
 	h.ethWithin("wallet change", h.wallet()-w0, -60_000_000)
+}
+
+// withPQ also puts CastleVaultPQ on a test node, as the chains program does
+// (the one-program console doesn't use it).
+func withPQ(c EthConfig) EthConfig {
+	c.PQ = true
+	return c
 }

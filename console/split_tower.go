@@ -76,6 +76,7 @@ type TowerUTXOVault struct {
 
 type TowerEVMVault struct {
 	Chain, VaultID, Contract string
+	PQ                       bool `json:",omitempty"` // on CastleVaultPQ: the signatures are one-time hash-based ones (split_pq.go)
 	Index                    int
 	UserSats                 int64
 	UserSig, ExchSig         []byte
@@ -343,7 +344,11 @@ func checkTowerUTXO(v *TowerUTXOVault) error {
 }
 
 func checkTowerEVM(v *TowerEVMVault) error {
-	if v == nil || !isEVM(v.Chain) || len(v.UserSig) != 65 || len(v.ExchSig) != 65 || v.Index < 0 || v.UserSats < 0 {
+	n := 65
+	if v != nil && v.PQ {
+		n = pqSigLen
+	}
+	if v == nil || !isEVM(v.Chain) || len(v.UserSig) != n || len(v.ExchSig) != n || v.Index < 0 || v.UserSats < 0 {
 		return userErr("An EVM vault in the update is malformed.")
 	}
 	if _, ok := new(big.Int).SetString(v.VaultID, 10); !ok {
@@ -388,11 +393,20 @@ func mergeTowerUTXO(tw *towerWallet, in *TowerUTXOVault) {
 	have.Done = have.Done || in.Done
 }
 
+// towerEVMKey names an EVM vault in a wallet's record (the two contracts
+// number their vaults separately).
+func towerEVMKey(v *TowerEVMVault) string {
+	if v.PQ {
+		return v.Chain + "/q" + v.VaultID
+	}
+	return v.Chain + "/" + v.VaultID
+}
+
 func mergeTowerEVM(tw *towerWallet, in *TowerEVMVault) {
-	key := in.Chain + "/" + in.VaultID
+	key := towerEVMKey(in)
 	have := tw.EVM[key]
 	if have == nil {
-		have = &TowerEVMVault{Chain: in.Chain, VaultID: in.VaultID, Index: -1}
+		have = &TowerEVMVault{Chain: in.Chain, VaultID: in.VaultID, PQ: in.PQ, Index: -1}
 		tw.EVM[key] = have
 	}
 	if have.Contract == "" {
@@ -544,7 +558,7 @@ func (t *Tower) watchEVM(tw *towerWallet, te *towerEVM, v *TowerEVMVault, now in
 	if !need {
 		return
 	}
-	hash, err := te.c.send(t.addr, nil, te.c.submitCall(id, int64(v.Index), v.UserSats, v.UserSig, v.ExchSig),
+	hash, err := te.c.send(t.addr, nil, ethSubmit(v.PQ, id, &ethState{Index: v.Index, UserSats: v.UserSats, userSig: v.UserSig, exchSig: v.ExchSig}),
 		&TxInfo{Label: "Watchtower submits"}, "submitted", "refused")
 	if err != nil {
 		note := revertReason(err)
@@ -698,7 +712,11 @@ func (t *Tower) View() TowerView {
 			if _, ok := t.evm[v.Chain]; !ok {
 				st += " (this watchtower isn't running that chain)"
 			}
-			wv.Vaults = append(wv.Vaults, TowerVaultView{v.Chain, "#" + v.VaultID, st})
+			name := "#" + v.VaultID
+			if v.PQ {
+				name = "quantum-resistant #" + v.VaultID
+			}
+			wv.Vaults = append(wv.Vaults, TowerVaultView{v.Chain, name, st})
 		}
 		sort.Slice(wv.Vaults, func(i, j int) bool {
 			a, b := wv.Vaults[i], wv.Vaults[j]
@@ -889,7 +907,7 @@ func (w *Wallet) towerUpdate() TowerUpdate {
 			continue
 		}
 		l := v.latest()
-		u.EVM = append(u.EVM, &TowerEVMVault{Chain: id, VaultID: v.id.String(), Contract: we.c.contract, Index: l.Index,
+		u.EVM = append(u.EVM, &TowerEVMVault{Chain: id, VaultID: v.id.String(), Contract: we.cv(v).contract, PQ: v.pq != nil, Index: l.Index,
 			UserSats: l.UserSats, UserSig: l.userSig, ExchSig: l.exchSig, Done: v.closed != ""})
 	}
 	return u
@@ -911,7 +929,7 @@ func (w *Wallet) towerPrint() string {
 	}
 	for _, id := range sortedKeys(w.evm) {
 		if v := w.evm[id].vault; v != nil {
-			fmt.Fprintf(&b, "%s/%s/%d/%s;", id, v.id, len(v.states), v.closed)
+			fmt.Fprintf(&b, "%s/%s/%d/%s;", id, v.key(), len(v.states), v.closed)
 		}
 	}
 	return b.String()

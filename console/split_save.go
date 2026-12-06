@@ -16,7 +16,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math/big"
 	"os"
 	"path/filepath"
 	"sort"
@@ -262,15 +261,59 @@ type xVaultRec struct {
 }
 
 type xEthRec struct {
-	Key      keyHex
-	Contract string // the vaults below only make sense on this contract
-	Price    int64
-	Mode     string
-	Vaults   []xEthVaultRec
+	Key        keyHex
+	Contract   string // the vaults below only make sense on this contract
+	PQContract string `json:",omitempty"` // and quantum-resistant vaults ("q" IDs) on this one
+	Price      int64
+	Mode       string
+	Vaults     []xEthVaultRec
+	PQPending  map[string][]pqBookRec `json:",omitempty"` // books made for vaults not opened yet, by account
+}
+
+// pqBookRec is a book of one-time keys: its secret seed and the first page
+// not used yet. (The tree is rebuilt from the seed.)
+type pqBookRec struct {
+	Seed []byte
+	Next int
+	Key  []byte
+}
+
+// pqSideRec is one side's part of a quantum-resistant vault.
+type pqSideRec struct {
+	Book     pqBookRec
+	TheirKey []byte
+	TheirMax int
+}
+
+func pqBookRecOf(b *pqBook) pqBookRec { return pqBookRec{b.seed, b.next, b.Key()} }
+
+func (r pqBookRec) load() *pqBook {
+	b := pqBookFrom(r.Seed, r.Next)
+	if len(r.Key) == 32 {
+		b.key = r.Key
+	}
+	return b
+}
+
+func pqSideRecOf(p *pqSide) *pqSideRec {
+	if p == nil {
+		return nil
+	}
+	return &pqSideRec{pqBookRecOf(p.book), p.theirKey, p.theirMax}
+}
+
+// load gives the side back. The wallet asks the exchange about its pages
+// again before signing (synced false): the file may be an old backup.
+func (r *pqSideRec) load() *pqSide {
+	if r == nil {
+		return nil
+	}
+	return &pqSide{book: r.Book.load(), theirKey: r.TheirKey, theirMax: r.TheirMax}
 }
 
 type xEthVaultRec struct {
 	ID, Account, User string
+	PQ                *pqSideRec `json:",omitempty"`
 	States            []ethStateRec
 	FundTx            string
 	FundAmt           int64
@@ -377,12 +420,23 @@ func (x *Exchange) record() xSave {
 	s.Vaults = append(s.Vaults, x.kept.Vaults...)
 	sortBy(s.Vaults, func(v xVaultRec) string { return v.ID })
 	for id, xe := range x.evm {
-		er := &xEthRec{Key: keyRec(xe.key), Contract: xe.c.contract, Price: xe.price, Mode: xe.mode}
+		er := &xEthRec{Key: keyRec(xe.key), Contract: xe.c.contract, PQContract: xe.q.contract, Price: xe.price, Mode: xe.mode}
 		for _, v := range xe.vaults {
-			er.Vaults = append(er.Vaults, xEthVaultRec{v.id.String(), v.account, v.user, ethStateRecs(v.states), v.fundTx, v.fundAmt,
+			er.Vaults = append(er.Vaults, xEthVaultRec{ethVaultKey(v.pq != nil, v.id), v.account, v.user, pqSideRecOf(v.pq), ethStateRecs(v.states), v.fundTx, v.fundAmt,
 				v.settling, v.exchLast, v.exchPend, v.closed, v.events})
 		}
-		sortBy(er.Vaults, func(v xEthVaultRec) string { return fmt.Sprintf("%020s", v.ID) })
+		sortBy(er.Vaults, func(v xEthVaultRec) string { return fmt.Sprintf("%021s", v.ID) })
+		for acct, books := range xe.pqPending {
+			if len(books) == 0 {
+				continue
+			}
+			if er.PQPending == nil {
+				er.PQPending = map[string][]pqBookRec{}
+			}
+			for _, b := range books {
+				er.PQPending[acct] = append(er.PQPending[acct], pqBookRecOf(b))
+			}
+		}
 		if s.EVM == nil {
 			s.EVM = map[string]*xEthRec{}
 		}
@@ -502,18 +556,34 @@ func (x *Exchange) Load(path string) (bool, error) {
 		if xe.c.public && xe.c.contract == "" && er.Contract != "" && xe.c.codeOK(er.Contract) {
 			xe.c.contract = er.Contract // the chains program forgot it; the exchange tells it again
 		}
-		if strings.EqualFold(er.Contract, xe.c.contract) {
-			for _, vr := range er.Vaults {
-				id, ok := new(big.Int).SetString(vr.ID, 10)
-				if !ok {
-					continue
-				}
-				xe.vaults[vr.ID] = &xEthVault{id: id, account: vr.Account, user: vr.User, states: ethStatesLoad(vr.States),
-					fundTx: vr.FundTx, fundAmt: vr.FundAmt, settling: vr.Settling, exchLast: vr.ExchLast, exchPend: vr.ExchPend,
-					closed: vr.Closed, events: vr.Events}
+		if xe.c.public && xe.q.contract == "" && er.PQContract != "" && xe.q.pqCodeOK(er.PQContract) {
+			xe.q.contract = er.PQContract
+		}
+		mainOK, pqOK := strings.EqualFold(er.Contract, xe.c.contract), er.PQContract != "" && strings.EqualFold(er.PQContract, xe.q.contract)
+		left := 0
+		for _, vr := range er.Vaults {
+			pq, id, ok := parseEthVault(vr.ID)
+			if !ok || (pq && vr.PQ == nil) {
+				continue
 			}
-		} else if len(er.Vaults) > 0 {
+			if (pq && !pqOK) || (!pq && !mainOK) {
+				left++
+				continue
+			}
+			xe.vaults[vr.ID] = &xEthVault{id: id, pq: vr.PQ.load(), account: vr.Account, user: vr.User, states: ethStatesLoad(vr.States),
+				fundTx: vr.FundTx, fundAmt: vr.FundAmt, settling: vr.Settling, exchLast: vr.ExchLast, exchPend: vr.ExchPend,
+				closed: vr.Closed, events: vr.Events}
+		}
+		if left > 0 {
 			fmt.Printf("The %s contract changed (a restarted test node, or a new version of the contract), so the vaults saved on the old one are left out.\n", evmName(chain))
+		}
+		if pqOK {
+			xe.pqPending = map[string][]*pqBook{}
+			for acct, books := range er.PQPending {
+				for _, b := range books {
+					xe.pqPending[acct] = append(xe.pqPending[acct], b.load())
+				}
+			}
 		}
 	}
 	x.books = map[string]*book{}
@@ -571,7 +641,8 @@ type wChainRec struct {
 }
 
 type wEthVaultRec struct {
-	ID              string
+	ID              string     // "q" and the number for a quantum-resistant vault
+	PQ              *pqSideRec `json:",omitempty"`
 	States          []ethStateRec
 	OpenTx, ExitTx  string
 	CloseTx, Closed string
@@ -584,10 +655,11 @@ type wEthVaultRec struct {
 }
 
 type wEthRec struct {
-	Key      keyHex
-	Contract string
-	ExchAddr string
-	Vault    *wEthVaultRec
+	Key        keyHex
+	Contract   string
+	PQContract string `json:",omitempty"`
+	ExchAddr   string
+	Vault      *wEthVaultRec
 }
 
 type wSave struct {
@@ -660,9 +732,9 @@ func (w *Wallet) record() wSave {
 		s.Chains[id] = cr
 	}
 	for id, we := range w.evm {
-		er := &wEthRec{Key: keyRec(we.key), Contract: we.c.contract, ExchAddr: we.exchAddr}
+		er := &wEthRec{Key: keyRec(we.key), Contract: we.c.contract, PQContract: we.q.contract, ExchAddr: we.exchAddr}
 		if v := we.vault; v != nil {
-			er.Vault = &wEthVaultRec{v.id.String(), ethStateRecs(v.states), v.openTx, v.exitTx, v.closeTx, v.closed,
+			er.Vault = &wEthVaultRec{v.key(), pqSideRecOf(v.pq), ethStateRecs(v.states), v.openTx, v.exitTx, v.closeTx, v.closed,
 				v.capPending, v.capSats, v.userLast, v.userPend, v.exchFault, v.Events}
 		}
 		if s.EVM == nil {
@@ -788,10 +860,18 @@ func (w *Wallet) Load(path string) (bool, error) {
 		if we.c.public && we.c.contract == "" && er.Contract != "" && we.c.codeOK(er.Contract) {
 			we.c.contract = er.Contract // the chains program forgot it
 		}
+		if we.c.public && we.q.contract == "" && er.PQContract != "" && we.q.pqCodeOK(er.PQContract) {
+			we.q.contract = er.PQContract
+		}
 		if vr := er.Vault; vr != nil {
-			id, ok := new(big.Int).SetString(vr.ID, 10)
-			if ok && strings.EqualFold(er.Contract, we.c.contract) {
-				we.vault = &wEthVault{id: id, states: ethStatesLoad(vr.States), openTx: vr.OpenTx, exitTx: vr.ExitTx,
+			pq, id, ok := parseEthVault(vr.ID)
+			same := strings.EqualFold(er.Contract, we.c.contract)
+			if pq {
+				ok = ok && vr.PQ != nil
+				same = er.PQContract != "" && strings.EqualFold(er.PQContract, we.q.contract)
+			}
+			if ok && same {
+				we.vault = &wEthVault{id: id, pq: vr.PQ.load(), states: ethStatesLoad(vr.States), openTx: vr.OpenTx, exitTx: vr.ExitTx,
 					closeTx: vr.CloseTx, closed: vr.Closed, capPending: vr.CapPending, capSats: vr.CapSats,
 					userLast: vr.UserLast, userPend: vr.UserPend, exchFault: vr.ExchFault, Events: vr.Events}
 			} else if ok {
@@ -962,22 +1042,44 @@ func madeOnPublic(path string) bool {
 // hash of the compiled code, and only reuses it for the same code.
 type contractRec struct {
 	Contract, Code string
+	PQ, PQCode     string `json:",omitempty"` // CastleVaultPQ (evm_pq.go)
 }
 
-func codeHash() string {
-	return hex.EncodeToString(hash32([]byte(strings.TrimSpace(castleVaultBin))))[:16]
+func codeHash() string { return binHash(castleVaultBin) }
+
+func binHash(bin string) string {
+	return hex.EncodeToString(hash32([]byte(strings.TrimSpace(bin))))[:16]
+}
+
+func readContractRec(path string) contractRec {
+	var r contractRec
+	if data, err := os.ReadFile(path); err == nil {
+		json.Unmarshal(data, &r)
+	}
+	return r
 }
 
 func keptContract(path string) string {
-	var r contractRec
-	if data, err := os.ReadFile(path); err == nil && json.Unmarshal(data, &r) == nil && r.Code == codeHash() {
+	if r := readContractRec(path); r.Code == codeHash() {
 		return r.Contract
 	}
 	return ""
 }
 
-func saveContract(path, addr string) error {
-	b, _ := json.MarshalIndent(contractRec{addr, codeHash()}, "", " ")
+func keptPQContract(path string) string {
+	if r := readContractRec(path); r.PQCode == binHash(castleVaultPQBin) {
+		return r.PQ
+	}
+	return ""
+}
+
+// saveContract remembers both contracts' addresses (pq may be "").
+func saveContract(path, addr, pq string) error {
+	r := contractRec{Contract: addr, Code: codeHash()}
+	if pq != "" {
+		r.PQ, r.PQCode = pq, binHash(castleVaultPQBin)
+	}
+	b, _ := json.MarshalIndent(r, "", " ")
 	return writeFile(path, b)
 }
 

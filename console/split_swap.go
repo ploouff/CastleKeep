@@ -91,7 +91,12 @@ func (x *Exchange) swapLeg(l SwapLeg, account, side string, sats, cost int64, la
 		st := &ethState{Index: len(v.states), Label: label, UserSats: user, ExchSats: exch}
 		off := SwapOfferLeg{Eth: &EthStateOffer{l.VaultID, st.Index, label, user, exch}}
 		if side == "buy" {
-			off.EthExchSig = x.maybeTamper(signDigest(xe.key, xe.c.stateDigest(v.id, int64(st.Index), user)))
+			sig, err := x.ethSign(xe, v, "castlekeep-state", st.Index, user)
+			if err != nil {
+				return SwapOfferLeg{}, nil, err
+			}
+			st.exchSig = sig // ethCommit sends this one rather than signing again
+			off.EthExchSig = x.maybeTamper(sig)
 		}
 		return off, func() { v.pend = &xEthPend{kind: "order", side: pendSide, cost: cost, st: st, done: done} }, nil
 	}
@@ -213,7 +218,7 @@ func (w *Wallet) Swap(from, to string, sats int64) error {
 			if len(v.states) == 0 || v.exchFault != "" || v.capPending {
 				return side{}, userErr("Your %s vault isn't ready to trade.", we.ticker)
 			}
-			return side{leg: SwapLeg{Chain: chain, VaultID: v.id.String()}, before: v.latest().UserSats}, nil
+			return side{leg: SwapLeg{Chain: chain, VaultID: v.key()}, before: v.latest().UserSats}, nil
 		}
 		_, v, err := w.openVault(chain)
 		if err != nil {
@@ -247,7 +252,7 @@ func (w *Wallet) Swap(from, to string, sats int64) error {
 	if isEVM(to) {
 		we, v, _ := w.ethVault(to)
 		if r.Buy.Eth == nil || r.Buy.Eth.UserSats != st.before+r.Got ||
-			!strings.EqualFold(recoverAddr(we.c.stateDigest(v.id, int64(r.Buy.Eth.Nonce), r.Buy.Eth.UserSats), r.Buy.EthExchSig), we.exchAddr) {
+			!we.exchSigOK(v, "castlekeep-state", r.Buy.Eth.Nonce, r.Buy.Eth.UserSats, r.Buy.EthExchSig) {
 			return userErr("The exchange's signature on the coin you'd buy doesn't check out. Nothing was signed.")
 		}
 	} else if r.Buy.UTXO == nil {

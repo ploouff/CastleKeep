@@ -249,11 +249,13 @@ func TestTowerRules(t *testing.T) {
 	}
 }
 
-func TestTowerEthereum(t *testing.T) { runTowerEVM(t, "eth") }
-func TestTowerBase(t *testing.T)     { runTowerEVM(t, "base") }
+func TestTowerEthereum(t *testing.T)        { runTowerEVM(t, "eth", false) }
+func TestTowerBase(t *testing.T)            { runTowerEVM(t, "base", false) }
+func TestTowerEthereumQuantum(t *testing.T) { runTowerEVM(t, "eth", true) }
 
-func runTowerEVM(t *testing.T, chain string) {
+func runTowerEVM(t *testing.T, chain string, pq bool) {
 	s := newSplitEth(t, chain)
+	s.pq = pq
 	tw, err := NewTower(nil, nil)
 	s.ok(err)
 	s.ok(s.ee.FundAddress(tw.AttachEVM(chain, s.ee.Endpoint()), unit))
@@ -277,7 +279,8 @@ func runTowerEVM(t *testing.T, chain string) {
 		t.Fatalf("the watchtower didn't submit: %v", tw.wallets[s.w.Account].Events)
 	}
 	away()
-	cv, err := s.ee.readVaultID(s.w.evm[chain].vault.id)
+	we := s.w.evm[chain]
+	cv, err := we.cv(we.vault).readVaultID(we.vault.id)
 	s.ok(err)
 	if !cv.hasBest || cv.bestNonce != 2 {
 		t.Fatalf("the contract holds state #%d, want #2", cv.bestNonce)

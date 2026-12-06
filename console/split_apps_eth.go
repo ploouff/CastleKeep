@@ -99,8 +99,12 @@ func (e *walletEthEngine) Do(r ActionReq) error {
 			ok = "Moved the " + e.info.Name + " test chain forward"
 		}
 	case "lock":
-		if err = w.EthOpen(e.id, r.Sats); err == nil {
-			ok = "Locked " + fmtCoin(r.Sats, e.info.Ticker) + ". " + e.nextBlock() + "; your wallet then agrees state #0 with the exchange"
+		if err = w.EthOpen(e.id, r.Sats, r.PQ); err == nil {
+			kind := ""
+			if r.PQ {
+				kind = " into a quantum-resistant vault"
+			}
+			ok = "Locked " + fmtCoin(r.Sats, e.info.Ticker) + kind + ". " + e.nextBlock() + "; your wallet then agrees state #0 with the exchange"
 		}
 	case "order":
 		if err = w.EthOrder(e.id, r.Side, r.Sats); err == nil {
@@ -178,6 +182,9 @@ func (e *walletEthEngine) Snapshot() Snapshot {
 	now := c.chainTime()
 	s.ChainTime = time.Unix(now, 0).UTC().Format("2 Jan 15:04 UTC")
 	s.WalletSats = fromWei(c.balance(we.addr))
+	shown := c.keyShown(we.addr)
+	s.KeyShown = &shown
+	s.PQReady = we.pqReady()
 	if e.info.Public {
 		s.ReceiveAddr = we.addr
 		if we.setupNote != "" && we.setupNote != e.lastNote {
@@ -194,6 +201,7 @@ func (e *walletEthEngine) Snapshot() Snapshot {
 		e.add(s.Height, "sign", v.Events[e.copied], "", "")
 	}
 	s.Events = e.events
+	c = we.cv(v)
 	cv, _ := c.readVaultID(v.id)
 	vv := &VaultView{Locked: cv.amount, BestState: -1, PublishedState: -1, ClockTotal: we.delay, States: []StateView{},
 		UserDeposit: cv.userDep, ExchDeposit: cv.exchDep, FundPending: v.capPending, ExitSent: cv.exitStart != 0,
@@ -203,6 +211,17 @@ func (e *walletEthEngine) Snapshot() Snapshot {
 			{"During the " + durText(we.delay) + " exit window", "submitState(...)\nrequire(nonce > bestNonce)   // only a newer state wins"},
 			{"After the window", "finalize(id)\npays the newest submitted state, or refunds each side its own deposit if nobody submitted one"},
 		}}
+	if p := v.pq; p != nil {
+		vv.Address = c.contract + " (quantum-resistant vault #" + v.id.String() + ")"
+		vv.PQ = &PQView{Used: p.book.next, TheirUsed: p.theirMax + 1, Total: pqExitPage}
+		pqRule := "each signature is a one-time hash-based signature (WOTS+ in a Merkle tree, keccak256),\nchecked against the 32-byte key of each side's book of 1,024 one-time keys"
+		vv.Scripts = []Labelled{
+			{"Settle now: both sign a separate settle message for the latest state", "settle(id, nonce, userAmount, userSig, exchangeSig)\n" + pqRule},
+			{"Start the exit window", "requestExit(id, byExchange, sig)\nsig: a one-time signature on exitHash(id) from your book (or the exchange's)"},
+			{"During the " + durText(we.delay) + " exit window", "submitState(id, nonce, userAmount, userSig, exchangeSig)\nrequire(nonce > bestNonce)   // only a newer state wins"},
+			{"After the window", "finalize(id)\npays the newest submitted state, or refunds each side its own deposit if nobody submitted one\npayouts go to the ordinary addresses that opened and funded the vault"},
+		}
+	}
 	if len(v.states) > 0 {
 		l := v.latest()
 		vv.UserSats, vv.ExchSats = l.UserSats, l.ExchSats
@@ -231,7 +250,7 @@ func (e *walletEthEngine) Snapshot() Snapshot {
 		}
 	case v.closeTx != "":
 		vv.Status = "closing"
-	case c.receipt(v.openTx) != 1 || len(v.states) == 0 || v.capPending:
+	case (v.openTx != "found" && c.receipt(v.openTx) != 1) || len(v.states) == 0 || v.capPending:
 		vv.Status = "funding"
 	case v.exitTx != "" && cv.exitStart == 0:
 		vv.Status = "exit_pending"

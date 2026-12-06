@@ -115,8 +115,18 @@ details pre{background:var(--card);border:1px solid var(--rule-soft);border-radi
 .empty p{max-width:46ch;margin:8px auto 0;color:var(--steel)}
 .capbox{margin-top:14px;padding:10px 14px;border:1px dashed var(--rule);border-radius:8px;background:var(--card)}
 .capbox summary{color:var(--ink);font-weight:600;font-size:14px}
+.expose{margin-top:14px;padding:10px 14px;border:1px solid var(--rule);border-radius:8px;background:var(--card)}
+.expose summary{color:var(--ink);font-weight:600;font-size:14px;cursor:pointer}
+.expose ul{list-style:none;margin:0;padding:0;display:grid;gap:12px}
+.expose li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;align-items:start}
+.expose li b{font-size:14px}
+.expose li .why{grid-column:1/-1;font-size:13px;color:var(--steel)}
+.ex{font-size:12px;font-weight:600;padding:2px 9px;border-radius:999px;white-space:nowrap;background:var(--rule-soft);color:var(--ink)}
+.ex.seen{background:var(--amber-tint);color:var(--amber-ink)}
+.ex.hid{background:var(--pine-tint);color:var(--pine)}
 .lockbox{margin:4px 0 16px;padding:14px 16px;border:1px dashed var(--pine);border-radius:8px;background:var(--card)}
 .lockbox label{color:var(--ink);font-weight:600}
+.lockbox .switch{margin-top:10px;font-weight:500}
 .hint.why{color:var(--ink)}
 .btn.working:disabled{opacity:1}
 .btn.working::after{content:"";display:inline-block;width:11px;height:11px;margin-left:8px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .7s linear infinite;vertical-align:-1px}
@@ -928,18 +938,22 @@ function clockWords(v) {
 
 // lockForm is where you lock coins into a new vault: in the empty vault
 // panel, and on a closed vault to open the next one.
+let lockPQ = false; // "Quantum-resistant vault" ticked (kept across re-renders)
+document.addEventListener("change", e => { if (e.target.id === "lockPQ") lockPQ = e.target.checked; });
 function lockForm(c, title) {
   const confirm = isPublic(c) ? blockWait(c) : "mine a block";
   const hint = S.walletSats > 0
     ? `Opens a vault that needs your key and the exchange's to move. Then ${confirm} to confirm the deposit.`
     : S.walletPending > 0 ? `Your coins are on their way: they need a block first.`
     : `Get some test ${esc(c.ticker)} first (under Your wallet).`;
+  const pq = c.evm && S.pqReady ? `<label class="switch"><input type="checkbox" id="lockPQ" ${lockPQ ? "checked" : ""} aria-describedby="pqHint"> Quantum-resistant vault</label>
+      <p class="hint" id="pqHint" style="margin-top:4px">Every signature that moves the vault is a one-time hash-based signature instead of an ordinary (ECDSA) one, on a second contract. Your wallet address, gas and payouts stay ordinary. Each signature is about 2.5 KB, so settling or an exit costs about 4 to 5 times the gas. Our own build, for testing.</p>` : "";
   return `<div class="lockbox" id="lockBox">
       <label for="lockAmt">${title}</label>
       <div class="field"><input id="lockAmt" type="number" min="0.001" step="0.1" value="${esc(c.defaultLock)}" inputmode="decimal" aria-describedby="lockHint">
         <button class="btn mini" type="button" data-max="lockAmt" title="All your wallet holds, less the network fee">Max</button>
         <button class="btn primary" id="lock" ${S.walletSats > 0 ? "" : "disabled"}>Lock ${esc(c.ticker)}</button></div>
-      <p class="hint" id="lockHint">${hint}</p>
+      <p class="hint" id="lockHint">${hint}</p>${pq}
     </div>`;
 }
 // exchangeName: the exchange's address in a few words (separate wallet).
@@ -962,7 +976,7 @@ function confirmFirst(fn) {
 // What's left to lock once the network fee is paid (gas on the EVM chains).
 const lockable = () => Math.max(0, S.walletSats - (S.chain.evm ? 1e6 : 3000));
 function bindLock() {
-  if ($("lock")) $("lock").onclick = () => act({action: "lock", sats: Math.round((parseFloat($("lockAmt").value) || 0) * 1e8)});
+  if ($("lock")) $("lock").onclick = () => act({action: "lock", sats: Math.round((parseFloat($("lockAmt").value) || 0) * 1e8), pq: !!($("lockPQ") && $("lockPQ").checked)});
   capInput("lockAmt", lockable());
 }
 
@@ -974,7 +988,8 @@ function renderVault() {
         <svg width="56" height="56" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5" fill="none" stroke="var(--pine)" stroke-width="1.5"/><circle cx="12" cy="12" r="3.5" fill="none" stroke="var(--pine)" stroke-width="1.5"/><path d="M12 8.5v-1M12 16.5v-1M8.5 12h-1M16.5 12h-1" stroke="var(--pine)" stroke-width="1.5"/></svg>
         <p>No vault open yet. Lock some ${esc(c.ticker)} to open one: moving it then needs your key and the exchange's, and you can always get it back on your own.</p>
       </div>
-      ${lockForm(c, `Lock ${esc(c.ticker)} into a new vault`)}`);
+      ${lockForm(c, `Lock ${esc(c.ticker)} into a new vault`)}
+      ${exposure(c, null)}`);
     bindLock();
     return;
   }
@@ -1033,6 +1048,7 @@ function renderVault() {
       <span class="key">${keySvg("var(--slate)")}Exchange key</span>
     </div>
     <p class="keys-note">Both keys must sign to move these coins. The only exception is the exit window, which protects you if the exchange stops cooperating.</p>
+    ${v.pq ? `<p class="keys-note" style="margin-top:-12px">Quantum-resistant vault: each key is a book of one-time hash-based keys, and each signature uses a new one. You've used <b>${v.pq.used}</b> of ${v.pq.total.toLocaleString()}, the exchange <b>${v.pq.theirUsed}</b>. One more of yours is kept for an exit request.</p>` : ""}
     ${closed && closeNotes[v.closeKind] ? `<p class="small" style="margin:-6px 0 14px;color:var(--slate)">${closeNotes[v.closeKind]}${sweepNote ? " " + esc(sweepNote) : ""}</p>` : ""}
     ${v.closeTxid ? lockForm(c, `This vault is ${v.status === "closed" ? "closed" : "closing"}. Lock ${esc(c.ticker)} to open a new one`) : ""}
     <div class="split-top"><span class="small muted">Who owns what now (the latest split you both signed)</span></div>
@@ -1064,7 +1080,8 @@ function renderVault() {
     <table class="states"><thead><tr><th>#</th><th>What happened</th><th class="r">Yours</th><th class="r">${exchLabel}</th>${rev ? "<th>Revocation</th>" : ""}</tr></thead><tbody>${rows}</tbody></table>${revNote}
     <details style="margin-top:14px"><summary>${c.evm ? "Show the contract's rules" : "Show the vault's scripts"}</summary>
       <p class="small muted" style="margin:10px 0 4px">${c.evm ? "Contract and vault" : "Vault address"}</p><pre class="mono">${esc(v.address)}</pre>${c.explorer && c.evm ? `<p class="small" style="margin:4px 0 0"><a href="${esc(c.explorer)}/address/${esc(v.address.split(" ")[0])}" target="_blank" rel="noopener">See the contract on the block explorer</a></p>` : ""}${scripts}
-    </details>`);
+    </details>
+    ${exposure(c, v)}`);
   bindLock();
   const capBtn = $("capBtn");
   if (capBtn) capBtn.onclick =() => act({action: "capacity", sats: Math.round((parseFloat($("capAmt").value) || 0) * 1e8)});
@@ -1099,6 +1116,47 @@ function capacityBlock(v, c) {
 // Whether you opened or closed the buying-capacity box (null: not touched yet).
 let capOpen = null;
 document.addEventListener("toggle", e => { if (e.target.id === "capBox") capOpen = e.target.open; }, true);
+
+// exposure: which of your public keys can be seen on this chain right now,
+// and what would be at stake if its signatures could ever be forged.
+let exposeOpen = false;
+document.addEventListener("toggle", e => { if (e.target.id === "exposeBox") exposeOpen = e.target.open; }, true);
+function exposure(c, v) {
+  const live = !!v && v.status !== "closed"; // coins still in the vault, or on their way out
+  const hasCoins = S.walletSats + S.walletPending > 0;
+  const items = [];
+  const item = (what, badge, cls, why) => items.push(`<li><b>${what}</b><span class="ex ${cls}">${badge}</span><span class="why">${why}</span></li>`);
+  const pq = c.evm && !!v && !!v.pq;
+  if (c.evm) {
+    const shown = S.keyShown === true || !!v;
+    item("Your wallet address", shown ? "Key visible" : "Key hidden", shown ? "seen" : "hid", shown
+      ? "Your address has sent a transaction, and every transaction shows the public key behind it."
+      : "An address is a hash of your public key. The key only appears once the address sends a transaction (locking coins sends one).");
+    if (pq) item("Your vault", live ? "Hash-based keys" : "Empty", live ? "hid" : "", live
+      ? "The quantum-resistant contract holds the coins. On the chain are only the 32-byte keys of each side's book of one-time keys. A signature sent to the chain (a settlement, an exit request or a state during an exit) shows one one-time key, which is never used again. Forging a signature would mean breaking keccak256, not ECDSA."
+      : "No coins are in a vault on this chain right now.");
+    else item("Your vault", live ? "Guarded by signatures" : "Empty", live ? "seen" : "", live
+      ? "The contract holds the coins and pays out only with signatures from your key and the exchange's, or by its own rules after the exit window."
+      : "No coins are in a vault on this chain right now.");
+  } else {
+    item("Your wallet address", "Key visible", hasCoins ? "seen" : "", `A Taproot address holds a public key, not a hash of one, so anyone who sees the address sees the key. ${hasCoins ? "Your wallet's coins sit behind it." : "No coins there right now."}`);
+    item("Your vault", live ? "Key visible" : "Empty", live ? "seen" : "", live
+      ? "The vault's address is a Taproot key too. It's on the chain for as long as the coins are in it (and so is the exit output's, during an exit)."
+      : "No coins are in a vault on this chain right now.");
+    if (v && v.revocation) item("Revocation secrets", "Hash locks", "hid", "The secrets rely on SHA-256, not on signatures, and the known quantum attacks only weaken hash functions. Using one still needs a signature, though.");
+  }
+  const stake = pq
+    ? "Someone who could forge ordinary signatures (ECDSA) still couldn't sign states, settlements or exit requests for this vault. They could move coins out of your wallet address, and the vault pays out to that address, so your coins would be at risk once they leave the vault. The one-time keys are this program's own build, not a certified implementation, and nobody has audited it."
+    : c.evm
+    ? `Someone who could forge these signatures (ECDSA) could sign states and settlements as you and as the exchange, choose how the vault is split between your address and the exchange's, and then move coins out of your address. A contract can check other kinds of signatures, such as hash-based ones, which would keep a vault's rules working even then. ${S.pqReady ? "Tick <b>Quantum-resistant vault</b> when you lock to use one." : "This one doesn't."}`
+    : "Someone who could work out a private key from a public key could spend your wallet's coins, and the whole vault straight through Taproot's key path, without your signature or the exchange's. The exit window and the revocation secrets wouldn't stop that. Older address types show only a hash of the key until coins move, which leaves a much shorter window. Bitcoin and Litecoin have no quantum-resistant signatures yet. Proposals exist for Bitcoin, but none is in use.";
+  return `<details class="expose" id="exposeBox" ${exposeOpen ? "open" : ""}>
+    <summary>What's exposed on the chain</summary>
+    <p class="hint" style="margin:8px 0 12px">Coins on ${esc(c.name)} are guarded by signatures. This shows which of your public keys can be seen on the chain right now, and what would be at stake if those signatures could ever be forged. No one has shown that being done.</p>
+    <ul>${items.join("")}</ul>
+    <p class="small" style="margin:12px 0 0"><b>If they could be forged:</b> ${stake}</p>
+  </details>`;
+}
 
 function renderLog() {
   const log = $("log"), key = S.chain.id + ":" + S.events.length;
@@ -1381,7 +1439,7 @@ $("start").addEventListener("click", e => {
   const [what, arg] = b.dataset.step.split(":");
   if (what === "show") return showMe(arg);
   if (what === "faucet") return act({action: "faucet"});
-  if (what === "lock") return act({action: "lock", sats: Math.round(parseFloat(arg) * 1e8)});
+  if (what === "lock") return act({action: "lock", sats: Math.round(parseFloat(arg) * 1e8), pq: lockPQ && !!S.pqReady});
   if (what === "mine") { const m = S.chain.mineButtons[0]; return act({action: "mine", n: m.n || 0, secs: m.secs || 0}); }
   if (what === "claim") return act({action: "claim"});
 });

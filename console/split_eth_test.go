@@ -14,6 +14,7 @@ type splitEth struct {
 	*splitEnv
 	ee    *EthEngine
 	start int64
+	pq    bool // open quantum-resistant vaults (split_pq.go)
 }
 
 func newSplitEth(t *testing.T, chain string) *splitEth {
@@ -75,7 +76,7 @@ func (s *splitEth) within(what string, want int64) {
 
 func (s *splitEth) open() {
 	s.t.Helper()
-	s.ok(s.w.EthOpen(s.chain, oneCoin))
+	s.ok(s.w.EthOpen(s.chain, oneCoin, s.pq))
 	s.refused(s.w.EthOrder(s.chain, "sell", 1000), "hasn't confirmed")
 	s.mine(1) // the deposit confirms; the wallet agrees state #0 with the exchange
 	if _, _, n, _ := s.w.EthVault(s.chain); n != 1 {
@@ -90,13 +91,22 @@ func (s *splitEth) finish() {
 	s.mine(1)
 }
 
-func TestSplitEthereum(t *testing.T)  { runSplitEVM(t, "eth") }
-func TestSplitPolygon(t *testing.T)   { runSplitEVM(t, "pol") }
-func TestSplitBase(t *testing.T)      { runSplitEVM(t, "base") }
-func TestSplitBNBChain(t *testing.T)  { runSplitEVM(t, "bnb") }
-func TestSplitAvalanche(t *testing.T) { runSplitEVM(t, "avax") }
+func TestSplitEthereum(t *testing.T)  { runSplitEVM(t, "eth", false) }
+func TestSplitPolygon(t *testing.T)   { runSplitEVM(t, "pol", false) }
+func TestSplitBase(t *testing.T)      { runSplitEVM(t, "base", false) }
+func TestSplitBNBChain(t *testing.T)  { runSplitEVM(t, "bnb", false) }
+func TestSplitAvalanche(t *testing.T) { runSplitEVM(t, "avax", false) }
 
-func runSplitEVM(t *testing.T, chain string) {
+// The same runs with quantum-resistant vaults (CastleVaultPQ).
+func TestSplitEthereumQuantum(t *testing.T)  { runSplitEVM(t, "eth", true) }
+func TestSplitAvalancheQuantum(t *testing.T) { runSplitEVM(t, "avax", true) }
+
+func runSplitEVM(t *testing.T, chain string, pq bool) {
+	newSplitEth := func(t *testing.T, chain string) *splitEth {
+		s := newSplitEth(t, chain)
+		s.pq = pq
+		return s
+	}
 	t.Run("NormalTradeAndSettle", func(t *testing.T) {
 		s := newSplitEth(t, chain)
 		s.open()
@@ -112,8 +122,9 @@ func runSplitEVM(t *testing.T, chain string) {
 		// The exchange gave a settle signature for state #0. If it kept
 		// trading, the wallet could settle later with that old split.
 		we, v := s.w.evm[s.chain], s.w.evm[s.chain].vault
-		d := we.c.settleDigest(v.id, 0, v.latest().UserSats)
-		s.ok(call(s.w.base, "/v1/eth/settle", EthSettleReq{v.id.String(), signDigest(we.key, d), s.chain}, &EthSettleResp{}))
+		us, err := s.w.ethSign(we, v, "castlekeep-settle", 0, v.latest().UserSats)
+		s.ok(err)
+		s.ok(call(s.w.base, "/v1/eth/settle", EthSettleReq{v.key(), us, s.chain}, &EthSettleResp{}))
 		s.refused(s.w.EthOrder(s.chain, "sell", 10_000_000), "settlement was signed")
 	})
 
@@ -189,8 +200,12 @@ func runSplitEVM(t *testing.T, chain string) {
 		// A bad wallet signature: the exchange refuses it.
 		v := s.w.evm[s.chain].vault
 		var off EthStateOffer
-		s.ok(call(s.w.base, "/v1/eth/order", EthOrderReq{v.id.String(), "sell", 10_000_000, s.chain}, &off))
-		err := call(s.w.base, "/v1/eth/commit", EthCommitReq{v.id.String(), off.Nonce, make([]byte, 65), s.chain}, nil)
+		s.ok(call(s.w.base, "/v1/eth/order", EthOrderReq{v.key(), "sell", 10_000_000, s.chain}, &off))
+		bad := make([]byte, 65)
+		if s.pq {
+			bad = make([]byte, pqSigLen)
+		}
+		err := call(s.w.base, "/v1/eth/commit", EthCommitReq{v.key(), off.Nonce, bad, s.chain}, nil)
 		s.refused(err, "doesn't check out")
 		// A bad exchange signature: the wallet stops trading.
 		s.x.SetTamper()

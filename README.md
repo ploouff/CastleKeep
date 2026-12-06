@@ -147,6 +147,12 @@ This is a proof of concept, not a product.
   and revocation secrets in `castlekeep-data`. With `-password` the exchange's and each
   wallet's file is encrypted (scrypt and AES-256-GCM). That keeps test keys out of plain sight
   on disk; it is not a substitute for a real wallet's key storage.
+- **Quantum-resistant vaults cover only the vault.** On the EVM chains you can tick
+  "Quantum-resistant vault": the contract then checks hash-based one-time signatures
+  (an XMSS-like scheme we wrote ourselves, not a certified implementation) instead of ECDSA
+  for trades, settling and the exit request. Your wallet address, gas and the payouts after a
+  vault closes still use ordinary Ethereum keys, and settling or exiting costs about 4 to 5
+  times the gas. Bitcoin and Litecoin vaults have no such option.
 - **The browser wallet keeps its keys in the browser's storage, in plain text**, and trusts
   the server to send the real wallet program every time the page opens. Clearing the
   browser's data loses the wallet unless you downloaded a backup.
@@ -173,6 +179,7 @@ This is a proof of concept, not a product.
 - [x] Shared mode for a server friends can use (signed requests, an operator token, a gateway to the Bitcoin node, limits on requests, accounts, vaults and orders) and a step-by-step guide: [SERVER.md](SERVER.md)
 - [x] One command for the separate programs (`go run . start`), one address for a friend's server (`-server`), and a tidier page: one-row account bar, lock box in the vault, a message after every action
 - [x] A wallet that runs in the browser, so friends of a server only need a link (`go run . web`)
+- [x] Quantum-resistant vaults on the EVM chains: hash-based one-time keys checked by a second contract (separate programs and browser wallet; our own build)
 - [ ] Real fee estimation (btcd usually has no estimate; a minimum rate is used)
 - [ ] Lightning-channel version for near-instant deposits and withdrawals
 

@@ -15,10 +15,11 @@ type bookEnv struct {
 	alice, bob *Wallet
 	mineFn     func()
 	price      int64
+	pq         bool // EVM: quantum-resistant vaults (split_pq.go)
 }
 
 func newBookEnv(t *testing.T, chain string) *bookEnv {
-	e := &bookEnv{t: t, chain: chain}
+	e := &bookEnv{t: t, chain: chain, pq: bookPQ}
 	cfgs, rpc := map[string]UTXOConfig{}, map[string]string{}
 	var ue *UTXOEngine
 	var ee *EthEngine
@@ -96,7 +97,7 @@ func (e *bookEnv) refused(err error, contains string) {
 func (e *bookEnv) open(w *Wallet) {
 	e.t.Helper()
 	if isEVM(e.chain) {
-		e.ok(w.EthOpen(e.chain, oneCoin))
+		e.ok(w.EthOpen(e.chain, oneCoin, e.pq))
 	} else {
 		e.ok(w.Open(e.chain, oneCoin))
 	}
@@ -138,7 +139,16 @@ func (e *bookEnv) cash(w *Wallet, cents int64) {
 func TestBookBitcoin(t *testing.T)  { runBook(t, "btc") }
 func TestBookLitecoin(t *testing.T) { runBook(t, "ltc") }
 func TestBookEthereum(t *testing.T) { runBook(t, "eth") }
-func TestBookPolygon(t *testing.T)  { runBook(t, "pol") }
+func TestBookEthereumQuantum(t *testing.T) {
+	bookPQ = true
+	defer func() { bookPQ = false }()
+	runBook(t, "eth")
+}
+
+// bookPQ makes newBookEnv's EVM vaults quantum-resistant.
+var bookPQ bool
+
+func TestBookPolygon(t *testing.T) { runBook(t, "pol") }
 
 func runBook(t *testing.T, chain string) {
 	e := newBookEnv(t, chain)

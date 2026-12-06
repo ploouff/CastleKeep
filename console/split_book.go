@@ -22,7 +22,6 @@ package main
 import (
 	"fmt"
 	"sort"
-	"strings"
 	"time"
 )
 
@@ -366,7 +365,7 @@ func (w *Wallet) vaultID(chain string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return v.id.String(), nil
+		return v.key(), nil
 	}
 	_, v, err := w.openVault(chain)
 	if err != nil {
@@ -444,7 +443,7 @@ func (w *Wallet) signFills(chain string) error {
 		}
 		if isEVM(chain) && f.Side == "buy" {
 			we, v, _ := w.ethVault(chain)
-			if f.Leg.Eth == nil || !strings.EqualFold(recoverAddr(we.c.stateDigest(v.id, int64(f.Leg.Eth.Nonce), want), f.Leg.EthExchSig), we.exchAddr) {
+			if f.Leg.Eth == nil || !we.exchSigOK(v, "castlekeep-state", f.Leg.Eth.Nonce, want, f.Leg.EthExchSig) {
 				return userErr("The exchange's signature on a fill doesn't check out. Not signing it.")
 			}
 		}
