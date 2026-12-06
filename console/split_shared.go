@@ -135,10 +135,15 @@ func (x *Exchange) Shared() string {
 // authed wraps an exchange endpoint: on a shared exchange the request must be
 // signed, and may only touch the signer's own account and vaults.
 func authed[Req, Resp any](x *Exchange, fn func(Req) (Resp, error)) http.HandlerFunc {
-	inner := handle(fn)
+	return authedH[Req](x, handle(fn))
+}
+
+// authedH is authed for a handler that needs the request itself (the
+// starter coins' per-connection limit, split_starter.go).
+func authedH[Req any](x *Exchange, inner http.Handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !x.shared {
-			inner(w, r)
+			inner.ServeHTTP(w, r)
 			return
 		}
 		most := int64(1 << 20)
@@ -170,7 +175,7 @@ func authed[Req, Resp any](x *Exchange, fn func(Req) (Resp, error)) http.Handler
 			return
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
-		inner(w, r)
+		inner.ServeHTTP(w, r)
 	}
 }
 
@@ -318,6 +323,10 @@ func (x *Exchange) authorize(acct string, req any) error {
 		}
 		return mine(r.Account)
 	case FillReq:
+		return mine(r.Account)
+	case StarterInfoReq:
+		return mine(r.Account)
+	case StarterReq:
 		return mine(r.Account)
 	}
 	return userErr("That request isn't allowed on a shared exchange.")

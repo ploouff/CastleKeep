@@ -179,6 +179,7 @@ This is a proof of concept, not a product.
 - [x] Shared mode for a server friends can use (signed requests, an operator token, a gateway to the Bitcoin node, limits on requests, accounts, vaults and orders) and a step-by-step guide: [SERVER.md](SERVER.md)
 - [x] One command for the separate programs (`go run . start`), one address for a friend's server (`-server`), and a tidier page: one-row account bar, lock box in the vault, a message after every action
 - [x] A wallet that runs in the browser, so friends of a server only need a link (`go run . web`)
+- [x] Starter coins: the server can give each new wallet a little test coin, so friends don't need a faucet (off until the operator turns it on)
 - [x] Quantum-resistant vaults on the EVM chains: hash-based one-time keys checked by a second contract (separate programs and browser wallet; our own build)
 - [ ] Real fee estimation (btcd usually has no estimate; a minimum rate is used)
 - [ ] Lightning-channel version for near-instant deposits and withdrawals

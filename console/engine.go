@@ -141,36 +141,44 @@ type Labelled struct {
 }
 
 type Snapshot struct {
-	Chain       ChainInfo  `json:"chain"`
-	Available   bool       `json:"available"`
-	Unavailable string     `json:"unavailable,omitempty"`
-	Ready       bool       `json:"ready"`
-	Progress    string     `json:"progress"`
-	InitErr     string     `json:"initErr,omitempty"`
-	Height      int64      `json:"height"`
-	Mempool     int        `json:"mempool"`
-	ChainTime   string     `json:"chainTime,omitempty"`
-	Price       int64      `json:"price"`
-	Mode        string     `json:"mode"`
-	Watchtower  bool       `json:"watchtower"`
-	HasUserWT   bool       `json:"hasUserWatchtower"`
-	WalletSats  int64      `json:"walletSats"`
-	WalletPend  int64      `json:"walletPending"`
-	CashCents   int64      `json:"cashCents"`
-	ExchSats    int64      `json:"exchWalletSats"`
-	Vault       *VaultView `json:"vault"`
-	Events      []Event    `json:"events"`
-	Txs         []*TxInfo  `json:"txs"`
-	ReceiveAddr string     `json:"receiveAddr,omitempty"`  // signet: where to send coins to this wallet
-	Who         string     `json:"who,omitempty"`          // separate programs: the wallet's name
-	Bumpable    int        `json:"bumpable,omitempty"`     // separate programs: your transactions waiting for a block that can be sped up
-	FeeNote     string     `json:"feeNote,omitempty"`      // separate programs: the node's fee estimate
-	Book        *BookResp  `json:"book,omitempty"`         // separate programs: this coin's order book
-	Tower       string     `json:"tower,omitempty"`        // separate programs: the separate watchtower, in a line
-	ExchDown    string     `json:"exchangeDown,omitempty"` // separate programs: why the exchange can't be reached right now
-	Exchange    string     `json:"exchange,omitempty"`     // separate programs: the exchange's address
-	KeyShown    *bool      `json:"keyShown,omitempty"`     // EVM: your address has sent a transaction, so its public key is on the chain
-	PQReady     bool       `json:"pqReady,omitempty"`      // EVM, separate programs: a quantum-resistant vault can be opened here
+	Chain       ChainInfo    `json:"chain"`
+	Available   bool         `json:"available"`
+	Unavailable string       `json:"unavailable,omitempty"`
+	Ready       bool         `json:"ready"`
+	Progress    string       `json:"progress"`
+	InitErr     string       `json:"initErr,omitempty"`
+	Height      int64        `json:"height"`
+	Mempool     int          `json:"mempool"`
+	ChainTime   string       `json:"chainTime,omitempty"`
+	Price       int64        `json:"price"`
+	Mode        string       `json:"mode"`
+	Watchtower  bool         `json:"watchtower"`
+	HasUserWT   bool         `json:"hasUserWatchtower"`
+	WalletSats  int64        `json:"walletSats"`
+	WalletPend  int64        `json:"walletPending"`
+	CashCents   int64        `json:"cashCents"`
+	ExchSats    int64        `json:"exchWalletSats"`
+	Vault       *VaultView   `json:"vault"`
+	Events      []Event      `json:"events"`
+	Txs         []*TxInfo    `json:"txs"`
+	ReceiveAddr string       `json:"receiveAddr,omitempty"`  // signet: where to send coins to this wallet
+	Who         string       `json:"who,omitempty"`          // separate programs: the wallet's name
+	Bumpable    int          `json:"bumpable,omitempty"`     // separate programs: your transactions waiting for a block that can be sped up
+	FeeNote     string       `json:"feeNote,omitempty"`      // separate programs: the node's fee estimate
+	Book        *BookResp    `json:"book,omitempty"`         // separate programs: this coin's order book
+	Tower       string       `json:"tower,omitempty"`        // separate programs: the separate watchtower, in a line
+	ExchDown    string       `json:"exchangeDown,omitempty"` // separate programs: why the exchange can't be reached right now
+	Exchange    string       `json:"exchange,omitempty"`     // separate programs: the exchange's address
+	KeyShown    *bool        `json:"keyShown,omitempty"`     // EVM: your address has sent a transaction, so its public key is on the chain
+	PQReady     bool         `json:"pqReady,omitempty"`      // EVM, separate programs: a quantum-resistant vault can be opened here
+	Starter     *StarterView `json:"starter,omitempty"`      // separate programs, public test networks: starter coins the server gives new wallets
+}
+
+// StarterView: the server gives each new wallet Sats here once (split_starter.go).
+type StarterView struct {
+	Sats int64  `json:"sats"`
+	Got  bool   `json:"got"`            // this wallet already had them
+	Note string `json:"note,omitempty"` // why not right now (today's are all given out)
 }
 
 type Engine interface {

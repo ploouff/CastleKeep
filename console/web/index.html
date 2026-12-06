@@ -351,6 +351,8 @@ select{font:inherit;color:inherit;border:1px solid var(--rule);border-radius:6px
         <button class="btn mini" type="button" id="copyAddr" title="Copy the address, to paste into a faucet">Copy</button></div>
       <p class="small" id="recvLink" style="margin:4px 0 0"></p>
     </div>
+    <button class="btn block primary" id="starter" hidden style="margin-top:12px">Get starter coins</button>
+    <p class="hint" id="starterNote" hidden style="margin:8px 0 0"></p>
     <button class="btn block" id="faucet" style="margin-top:12px">Get 1 test coin</button>
     <div id="bumpBox" hidden style="margin-top:10px">
       <button class="btn block" id="speedup">Speed up waiting transactions</button>
@@ -610,7 +612,11 @@ function startSteps() {
   if (lockable <= 0 && spare > 0) lockable = Math.floor(spare * 1e4) / 1e4;
   const lockBtn = lockable > 0 ? ["lock:" + lockable, `Lock ${lockable} ${t}`]
     : S.walletPending > 0 && mine1 ? ["mine", mine1.label] : ["show:lockBox", "Show me"];
+  const sv = S.starter, starter = pub && !!sv && !sv.got && !sv.note;
   return [
+    starter ? {done: S.walletSats + S.walletPending > 0 || !!v, title: `Get some test ${t}`,
+     text: `This server gives each new wallet ${coin(sv.sats)} to start with. Press the button to get yours. They have no value.`,
+     btn: ["starter", "Get starter coins"]} :
     {done: S.walletSats + S.walletPending > 0 || !!v, title: `Get some test ${t}`,
      text: !pub ? "Free coins on this private test chain. They have no value."
        : c.signet ? `Copy your signet address under Your wallet, get free coins from a signet faucet (search "signet faucet"), then press the button. They have no value.`
@@ -1262,6 +1268,12 @@ function render() {
   $("recvAddr").textContent = S.receiveAddr || "";
   $("recvLink").innerHTML = c.explorer && S.receiveAddr
     ? `<a href="${esc(c.explorer)}/address/${esc(S.receiveAddr)}" target="_blank" rel="noopener">See this address and its transactions on the block explorer</a>` : "";
+  // Starter coins (separate programs, public test networks): the server gives each new wallet a little, once.
+  const sv = S.starter, starterOK = !!sv && !sv.got && !sv.note;
+  $("starter").hidden = !starterOK;
+  if (starterOK) $("starter").textContent = `Get ${coin(sv.sats)} of starter coins`;
+  $("starterNote").hidden = !(sv && !sv.got && sv.note);
+  $("starterNote").textContent = sv && !sv.got && sv.note ? sv.note : "";
   $("price").textContent = S.exchangeDown ? "–" : usd(S.price);
   // The exchange not answering (separate programs): say so, and what still works.
   $("exchDown").hidden = !S.exchangeDown;
@@ -1412,6 +1424,7 @@ $("bookTable").addEventListener("click", e => {
 $("setPrice").onclick = () => { const v = parseInt($("priceInput").value, 10); if (v) act({action: "price", usd: v}); };
 $("priceInput").onkeydown = e => { if (e.key === "Enter") $("setPrice").click(); };
 $("faucet").onclick = () => act({action: "faucet"});
+$("starter").onclick = () => act({action: "starter"});
 $("speedup").onclick = () => act({action: "speedup"});
 $("order").onclick = () => act({action: "order", side, sats: Math.round((parseFloat($("orderAmt").value) || 0) * 1e8)});
 $("orderAmt").oninput = render;
@@ -1439,6 +1452,7 @@ $("start").addEventListener("click", e => {
   const [what, arg] = b.dataset.step.split(":");
   if (what === "show") return showMe(arg);
   if (what === "faucet") return act({action: "faucet"});
+  if (what === "starter") return act({action: "starter"});
   if (what === "lock") return act({action: "lock", sats: Math.round(parseFloat(arg) * 1e8), pq: lockPQ && !!S.pqReady});
   if (what === "mine") { const m = S.chain.mineButtons[0]; return act({action: "mine", n: m.n || 0, secs: m.secs || 0}); }
   if (what === "claim") return act({action: "claim"});
