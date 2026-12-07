@@ -76,6 +76,11 @@ func (e *walletEthEngine) Do(r ActionReq) error {
 	var err error
 	ok := ""
 	switch r.Action {
+	case "starter":
+		var got int64
+		if got, err = w.Starter(e.id); err == nil {
+			ok = "Received " + fmtCoin(got, e.info.Ticker) + " of starter coins from the server. " + e.nextBlock()
+		}
 	case "faucet":
 		if e.info.Public {
 			if bal := w.EthBalance(e.id); bal > 0 {
@@ -173,6 +178,7 @@ func (e *walletEthEngine) Snapshot() Snapshot {
 		s.CashCents = cr.CashCents
 	}
 	s.Who, s.Book = e.w.Name, e.w.bookSnapshot(e.id)
+	s.Starter = e.w.starterView(e.id, e.info.Public)
 	e.w.mu.Lock()
 	defer e.w.mu.Unlock()
 	s.Tower = e.w.towerNote(e.id)

@@ -29,8 +29,39 @@ type xChain struct {
 	pay      []byte
 	coins    []utxo
 	price    int64
-	mode     string    // honest, offline, malicious
-	lastScan time.Time // signet: last look for coins sent to the exchange
+	mode     string                 // honest, offline, malicious
+	lastScan time.Time              // signet: last look for coins sent to the exchange
+	spent    map[wire.OutPoint]bool // coins this exchange spent in transactions that may still be waiting for a block
+}
+
+// spendable: the coin is unspent and not already spent by one of the
+// exchange's own transactions that is still waiting for a block (the node's
+// gettxout only sees spends once they're in a block).
+func (xc *xChain) spendable(op wire.OutPoint) bool {
+	if xc.spent[op] {
+		return false
+	}
+	_, ok := xc.c.unspent(op)
+	return ok
+}
+
+// markSpent remembers the coins tx spends (see spendable).
+func (xc *xChain) markSpent(tx *wire.MsgTx) {
+	if xc.spent == nil {
+		xc.spent = map[wire.OutPoint]bool{}
+	}
+	for _, in := range tx.TxIn {
+		xc.spent[in.PreviousOutPoint] = true
+	}
+}
+
+// pruneSpent forgets marked coins the node itself now shows as spent.
+func (xc *xChain) pruneSpent() {
+	for op := range xc.spent {
+		if _, ok := xc.c.unspent(op); !ok {
+			delete(xc.spent, op)
+		}
+	}
 }
 
 type xVault struct {
@@ -94,6 +125,8 @@ type Exchange struct {
 	acctKeys   map[string]string // account -> its key (x-only, hex), from its first signed request; saved
 	seen       map[string]int64  // signatures already used -> when
 	guard      *guard            // limits (split_limits.go)
+
+	starter starterCfg // starter coins for new wallets (split_starter.go); saved
 }
 
 // NewExchange connects to each chain's node. rpc maps chain id to the
@@ -151,6 +184,9 @@ func (x *Exchange) Handler() http.Handler {
 	m.Handle("/v1/book", authed(x, x.bookView))
 	m.Handle("/v1/fills/next", authed(x, x.nextFill))
 	m.Handle("/v1/info", authed(x, x.info))
+	m.Handle("/v1/starter/info", authed(x, x.starterInfo))
+	m.Handle("/v1/starter", x.starterHandler())
+	m.Handle("/v1/admin/starter", adminOnly(x.adminOK, handle(x.starterSet)))
 	m.Handle("/v1/state", adminOnly(x.adminOK, handle(x.state)))
 	m.Handle("/v1/tick", adminOnly(x.adminOK, handle(func(empty) (empty, error) { x.Tick(); return empty{}, nil })))
 	// Save after every request (only writes when something changed).
@@ -496,7 +532,7 @@ func (x *Exchange) capacity(r CapacityReq) (CapacityOffer, error) {
 		if in >= r.Sats+txFee {
 			break
 		}
-		if _, ok := xc.c.unspent(u.op); ok {
+		if xc.spendable(u.op) {
 			ins = append(ins, spliceIn{u.op, u.amt, xc.pay})
 			in += u.amt
 		}
@@ -589,6 +625,7 @@ func (x *Exchange) capacityCommit(r CapacityCommitReq) (empty, error) {
 	if err := xc.c.send(tx); err != nil {
 		return empty{}, err
 	}
+	xc.markSpent(tx)
 	ng.exitSigU, ng.refundSigU, st.userSigE = r.ExitSig, r.RefundSig, r.UserSigE
 	v.gens = append(v.gens, ng)
 	v.states = append(v.states, st)
@@ -632,6 +669,7 @@ func (x *Exchange) Tick() {
 	defer x.mu.Unlock()
 	for _, xc := range x.chains {
 		x.scan(xc)
+		xc.pruneSpent()
 	}
 	for _, v := range x.vaults {
 		if v.opened && len(v.gens) > 0 {

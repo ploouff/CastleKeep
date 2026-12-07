@@ -409,9 +409,10 @@ type XChainView struct {
 	Note             string // public test networks: setting up the contract
 }
 type XStateResp struct {
-	Chains []XChainView
-	Vaults []XVaultView
-	Books  []XBookView
+	Chains  []XChainView
+	Vaults  []XVaultView
+	Books   []XBookView
+	Starter *XStarterView `json:",omitempty"` // public test networks: starter coins (split_starter.go)
 }
 
 func (x *Exchange) info(r InfoReq) (InfoResp, error) {
@@ -458,6 +459,7 @@ func (x *Exchange) state(empty) (XStateResp, error) {
 	x.ethAdminView(&out)
 	sort.SliceStable(out.Chains, func(i, j int) bool { return chainOrder(out.Chains[i].ID) < chainOrder(out.Chains[j].ID) })
 	x.bookAdminView(&out)
+	x.starterAdminView(&out)
 	sort.Slice(out.Vaults, func(i, j int) bool { return out.Vaults[i].ID < out.Vaults[j].ID })
 	return out, nil
 }
@@ -846,6 +848,14 @@ func (e *walletEngine) Do(r ActionReq) error {
 	switch r.Action {
 	case "speedup":
 		ok, err = w.SpeedUp(e.id)
+	case "starter":
+		var got int64
+		if got, err = w.Starter(e.id); err == nil {
+			ok = "Received " + fmtCoin(got, e.info.Ticker) + " of starter coins from the server. They can be locked once they're in a block"
+			if e.info.Signet {
+				ok += " (about 10 minutes)"
+			}
+		}
 	case "faucet":
 		if e.info.Signet {
 			var got int64
@@ -948,6 +958,7 @@ func (e *walletEngine) Snapshot() Snapshot {
 		s.CashCents = cr.CashCents
 	}
 	s.Who, s.Book = e.w.Name, e.w.bookSnapshot(e.id)
+	s.Starter = e.w.starterView(e.id, e.info.Signet)
 	if e.info.Signet {
 		s.ReceiveAddr = e.w.Address(e.id)
 	}

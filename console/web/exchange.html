@@ -46,6 +46,12 @@ th{color:var(--steel);font-weight:600;font-size:13px}
 </header>
 <main>
   <section class="panel"><h2>Chains</h2><div class="chains" id="chains"></div><p class="err" id="err"></p></section>
+  <section class="panel" id="starterPanel" hidden><h2>Starter coins</h2>
+    <p class="muted" id="starterIntro"></p>
+    <div class="row"><label for="starterDay">Wallets a day on each network</label><input type="number" min="1" id="starterDay">
+      <button class="btn" data-starterday="1">Save</button></div>
+    <table style="margin-top:10px"><thead><tr><th>Network</th><th>Each new wallet gets</th><th>Given today</th><th>In all</th></tr></thead><tbody id="starterRows"></tbody></table>
+  </section>
   <section class="panel"><h2>Vaults</h2>
     <p class="muted">Every vault a wallet has opened with this exchange, as the exchange sees it.</p>
     <table><thead><tr><th>Vault</th><th>Account</th><th>Chain</th><th>Status</th><th>User's side</th><th>Exchange's side</th><th>States</th><th>Latest events</th></tr></thead><tbody id="vaults"></tbody></table>
@@ -114,6 +120,18 @@ async function refresh() {
         <div class="row" role="group" aria-label="${esc(c.Ticker)} exchange behaviour">${Object.keys(modes).map(m =>
           `<button class="btn" data-chain="${esc(c.ID)}" data-mode="${m}" aria-pressed="${c.Mode === m}">${modes[m]}</button>`).join("")}</div>
       </div>`).join("");
+    // Starter coins (public test networks): the setting and what was given.
+    const st = s.Starter;
+    $("starterPanel").hidden = !st;
+    if (st && !editing) {
+      $("starterIntro").textContent = `New wallets can ask for a small amount of test coins, once on each network, paid from the exchange's wallet above. An amount of 0 is off, which is how it starts. Limits: once per wallet on each network, at most ${st.PerAddress} wallets from one internet connection a day, and the number of wallets a day you set here. Keep enough in the exchange's wallet for people buying coins too.`;
+      $("starterDay").value = st.PerDay;
+      $("starterRows").innerHTML = st.Chains.map(c => `<tr><td>${label(c.ID)}</td>
+        <td><div class="row" style="margin:0"><input type="number" min="0" step="any" data-starteramt="${esc(c.ID)}" value="${c.Sats / 1e8}" aria-label="Starter coins on ${esc(c.Name)}, in ${esc(c.Ticker)}"> ${esc(c.Ticker)}
+          <button class="btn" data-starter="${esc(c.ID)}">Save</button></div>
+          <div class="muted">${c.Sats > 0 ? "On" : "Off"}</div></td>
+        <td>${c.Today} of ${st.PerDay}</td><td>${c.Total}</td></tr>`).join("");
+    }
     $("vaults").innerHTML = (s.Vaults || []).map(v => {
       const t = tick(v.Chain);
       return `<tr><td class="mono">${esc(v.ID.slice(0, 8))}</td><td class="mono">${esc(v.Account)}</td><td>${label(v.Chain)}</td><td>${esc(v.Status)}</td>
@@ -145,13 +163,24 @@ document.addEventListener("click", async e => {
       const v = parseInt(document.querySelector(`[data-price="${b.dataset.setprice}"]`).value, 10);
       if (v > 0) await post("/v1/admin", {Chain: b.dataset.setprice, USD: v});
     }
+    if (b.dataset.starter) {
+      const v = parseFloat(document.querySelector(`[data-starteramt="${b.dataset.starter}"]`).value);
+      if (v >= 0) await post("/v1/admin/starter", {Chain: b.dataset.starter, Sats: Math.round(v * 1e8)});
+    }
+    if (b.dataset.starterday) {
+      const n = parseInt($("starterDay").value, 10);
+      if (n > 0) await post("/v1/admin/starter", {PerDay: n});
+    }
   } catch (err) { $("err").textContent = err.message; }
   editing = false; refresh();
 });
 // Enter in a price box sets the price.
 document.addEventListener("keydown", e => {
-  if (e.key !== "Enter" || !e.target.dataset || !e.target.dataset.price) return;
-  const b = document.querySelector(`[data-setprice="${e.target.dataset.price}"]`);
+  if (e.key !== "Enter" || !e.target.dataset) return;
+  const d = e.target.dataset;
+  const b = d.price ? document.querySelector(`[data-setprice="${d.price}"]`)
+    : d.starteramt ? document.querySelector(`[data-starter="${d.starteramt}"]`)
+    : e.target.id === "starterDay" ? document.querySelector("[data-starterday]") : null;
   if (b) b.click();
 });
 document.addEventListener("focusin", e => { if (e.target.matches("input")) editing = true; });

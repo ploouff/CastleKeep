@@ -233,12 +233,22 @@ puts the contract there. The watchtower needs only a little (0.01 is plenty) at 
 address on each EVM network, to pay gas if it ever has to step in:
 `journalctl -u castlekeep-watchtower | grep fee`.
 
+**Starter coins (optional).** So friends don't have to hunt for a faucet, the exchange can
+give each new wallet a little of its own test coins, once on each network. It's off until
+you turn it on: on your admin page, in the **Starter coins** box, type an amount for a
+network (for example 0.001 on signet) and press **Save**. 0 turns it off again. Friends then
+see a **Get starter coins** button. Limits: once per wallet on each network, at most 3
+wallets from one internet connection a day, and the number of wallets a day you set in the
+same box (10 to begin with). The coins come out of the exchange's wallet, which also pays
+when people buy coins, so keep enough in it for both.
+
 ## 8. What your friends do
 
 **In their browser (nothing to install):** send them your server's address,
 `https://castlekeep.example.com`. They open it, type a name for their wallet and press
 **Start**. The wallet loads into the page (a few MB the first time), and the **Start here**
-box walks them through it: copy an address, get faucet coins, lock, trade, settle.
+box walks them through it: get coins (starter coins if you turned them on, or from a
+faucet), lock, trade, settle.
 
 - The name is only a label: two friends can both be "sam". Each wallet has its own keys.
 - The keys are kept in that browser on that computer. Next time the page opens the same

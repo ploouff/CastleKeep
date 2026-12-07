@@ -386,6 +386,35 @@ By hand:
 Settling or exiting a quantum-resistant vault costs roughly 4 to 5 times the gas of an
 ordinary one, because each signature is about 2.5 KB.
 
+## O. Starter coins (public test networks)
+
+The exchange can give each new wallet a little test coin once on each network, so friends
+don't need a faucet. It only does this on the public test networks, and it's off until the
+operator turns it on.
+
+Automatic tests, from `console`: `go test -run Starter -v`. They check that it's off at
+first, that only the operator can change it, that the coins arrive, that a second request
+is refused, the limit per internet connection and per day, that the exchange keeps enough
+for its own gas, and that the record survives a restart.
+
+By hand, on the private test chains (the variable lets the exchange give starter coins
+there too, for trying only):
+
+1. From `console`, in Command Prompt:
+   ```
+   set CASTLEKEEP_STARTER_LOCAL=1
+   go run . start
+   ```
+2. Open the exchange's admin page (`http://127.0.0.1:9200`). The **Starter coins** box lists
+   every network as Off. Type `0.01` for Bitcoin and press **Save**: it says On.
+3. On the wallet page's Bitcoin tab, **Your wallet** now has a **Get 0.01 BTC of starter
+   coins** button. Press it: the wallet shows 0.01 BTC waiting for a block, and the button
+   goes away. Mine a block.
+4. Back on the admin page, Bitcoin says "1 of 10" given today.
+5. Press Ctrl+C to stop everything, and clear the variable (`set CASTLEKEEP_STARTER_LOCAL=`).
+
+On a public test network the **Start here** box's first step offers the same button.
+
 ## What a failure looks like
 
 - Automatic tests: a `--- FAIL` line with the expected and actual values.
