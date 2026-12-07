@@ -36,6 +36,11 @@ th{color:var(--steel);font-weight:600;font-size:13px}
 .summary{margin-top:8px!important;color:var(--ink)!important;font-size:15px!important}
 .btn[data-mode="malicious"][aria-pressed="true"]{background:var(--red);border-color:var(--red)}
 .btn[data-mode="offline"][aria-pressed="true"]{background:var(--amber);border-color:var(--amber)}
+.btn.sm{padding:1px 8px;font-size:12.5px}
+.warn{color:var(--amber)}
+.ok{color:var(--pine)}
+.scroll{overflow-x:auto}
+.amt{font:600 16px var(--display);white-space:nowrap}
 </style>
 </head>
 <body>
@@ -45,6 +50,11 @@ th{color:var(--steel);font-weight:600;font-size:13px}
   <p class="summary" id="summary"></p>
 </header>
 <main>
+  <section class="panel"><h2>Funds</h2>
+    <p class="muted">How much of each test coin the exchange holds. Its wallet pays for people buying, for starter coins and, on the EVM networks, for gas. Its side of open vaults comes back to it when they close. New coins show up a few minutes after they're sent.</p>
+    <div class="scroll"><table><thead><tr><th>Network</th><th>Exchange's wallet</th><th>Its side of open vaults</th><th>Starter coins</th><th>Status</th><th>Address</th></tr></thead><tbody id="funds"></tbody></table></div>
+    <p class="muted" id="fundsTotal" style="margin:8px 0 0"></p>
+  </section>
   <section class="panel"><h2>Chains</h2><div class="chains" id="chains"></div><p class="err" id="err"></p></section>
   <section class="panel" id="starterPanel" hidden><h2>Starter coins</h2>
     <p class="muted" id="starterIntro"></p>
@@ -89,6 +99,7 @@ async function post(path, body) {
   return j;
 }
 let editing = false;
+let copied = "", copiedAt = 0; // the address last copied, to say so on its button
 async function refresh() {
   try {
     const s = await post("/v1/state");
@@ -107,6 +118,32 @@ async function refresh() {
       const odd = (s.Chains || []).filter(c => c.Mode !== "honest").map(c => `${c.Name || c.Ticker} is ${c.Mode}`);
       $("summary").textContent = `${plural(accts, "account")} with vaults · ${plural(open, "vault")} open, ${vs.length - open} closed · ${plural(orders, "open order")}`
         + (odd.length ? ` · Test setting: ${odd.join(", ")}` : "");
+    }
+    { // funds on each network, in one table
+      const inVaults = {}, nVaults = {};
+      for (const v of s.Vaults) if (isOpen(v)) { inVaults[v.Chain] = (inVaults[v.Chain] || 0) + v.ExchSats; nVaults[v.Chain] = (nVaults[v.Chain] || 0) + 1; }
+      const starter = s.Starter ? Object.fromEntries((s.Starter.Chains || []).map(c => [c.ID, c.Sats])) : null;
+      let walletUSD = 0, vaultUSD = 0;
+      $("funds").innerHTML = (s.Chains || []).map(c => {
+        const t = c.Ticker, iv = inVaults[c.ID] || 0, n = nVaults[c.ID] || 0;
+        walletUSD += c.Wallet / 1e8 * c.Price; vaultUSD += iv / 1e8 * c.Price;
+        let st = `<span class="muted">Not offered here</span>`;
+        if (starter && c.ID in starter) {
+          const each = starter[c.ID];
+          st = each > 0 ? `${esc(coin(each, t))} each<div class="muted">enough for about ${Math.floor(c.Wallet / each)} more</div>` : `<span class="muted">Off</span>`;
+        }
+        const status = c.Note ? `<span class="warn">${esc(c.Note)}</span>` : `<span class="ok">Ready</span>`;
+        const addr = c.Address ? `<span class="mono" style="word-break:break-all">${esc(c.Address)}</span>
+          <div class="row" style="margin-top:4px"><button class="btn sm" data-copy="${esc(c.Address)}">${copied === c.Address && Date.now() - copiedAt < 2500 ? "Copied" : "Copy"}</button>
+          ${c.Explorer ? `<a href="${esc(c.Explorer)}/address/${esc(c.Address)}" target="_blank" rel="noopener">Explorer</a>` : ""}
+          ${c.Faucet ? `<a href="${esc(c.Faucet)}" target="_blank" rel="noopener">Get more (faucet)</a>` : ""}</div>`
+          : `<span class="muted">Private test chain</span>`;
+        return `<tr><td style="white-space:nowrap">${label(c.ID)}</td><td class="amt">${esc(coin(c.Wallet, t))}</td>
+          <td>${n ? `${esc(coin(iv, t))}<div class="muted">in ${n} vault${n === 1 ? "" : "s"}</div>` : `<span class="muted">None open</span>`}</td>
+          <td>${st}</td><td>${status}</td><td>${addr}</td></tr>`;
+      }).join("") || `<tr><td colspan="6" class="muted">No chains yet.</td></tr>`;
+      $("fundsTotal").textContent = (s.Chains || []).length
+        ? `At the test prices set below: about ${usd(walletUSD)} in the exchange's wallets and ${usd(vaultUSD)} as its side of open vaults. Test coins have no real value.` : "";
     }
     if (!editing) $("chains").innerHTML = (s.Chains || []).map(c => `
       <div>
@@ -158,6 +195,10 @@ document.addEventListener("click", async e => {
   const b = e.target.closest("button");
   if (!b) return;
   try {
+    if (b.dataset.copy) {
+      try { await navigator.clipboard.writeText(b.dataset.copy); copied = b.dataset.copy; copiedAt = Date.now(); }
+      catch { $("err").textContent = "The browser didn't allow copying here: select the address and copy it instead."; return; }
+    }
     if (b.dataset.mode) await post("/v1/admin", {Chain: b.dataset.chain, Mode: b.dataset.mode});
     if (b.dataset.setprice) {
       const v = parseInt(document.querySelector(`[data-price="${b.dataset.setprice}"]`).value, 10);

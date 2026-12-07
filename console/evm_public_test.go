@@ -194,6 +194,24 @@ func TestPublicEVMNetwork(t *testing.T) {
 	if !strings.Contains(s.xe.setupNote, "Waiting for test coins") {
 		t.Fatalf("exchange note: %q", s.xe.setupNote)
 	}
+	// The admin page's Funds table: address, explorer, faucet and the note.
+	fundsRow := func() XChainView {
+		st, err := s.x.state(empty{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range st.Chains {
+			if c.ID == "eth" {
+				return c
+			}
+		}
+		t.Fatal("no Ethereum row on the admin page")
+		return XChainView{}
+	}
+	if r := fundsRow(); !strings.EqualFold(r.Address, s.xe.addr) || r.Explorer != "https://sepolia.etherscan.io" ||
+		r.Faucet != faucetFor["eth"] || r.Wallet != 0 || !strings.Contains(r.Note, "Waiting for test coins") {
+		t.Fatalf("admin page's funds before coins: %+v", r)
+	}
 
 	// The exchange gets faucet coins and deploys the contract itself.
 	s.faucet(s.xe.addr, oneCoin)
@@ -213,6 +231,9 @@ func TestPublicEVMNetwork(t *testing.T) {
 	}
 	if keptContract(s.p.file) != s.xe.c.contract || keptPQContract(s.p.file) != s.xe.q.contract {
 		t.Fatal("the chains program didn't keep the contract addresses")
+	}
+	if r := fundsRow(); r.Note != "" || r.Wallet <= 0 || r.Wallet >= oneCoin {
+		t.Fatalf("admin page's funds once the contracts are up (some of the coin paid for them): %+v", r)
 	}
 	// The chains program refuses an address without the right code.
 	if err := s.p.register(s.we.addr, ""); err == nil {
