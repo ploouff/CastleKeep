@@ -402,11 +402,31 @@ type XVaultView struct {
 type XChainView struct {
 	ID, Ticker, Mode string
 	Price, Wallet    int64
-	Address          string // signet: where to send coins to the exchange's wallet
+	Address          string // public test networks: where to send coins to the exchange's wallet
 	Name, Color      string // for the admin page's coin icons
 	Badge            string
 	Note             string // public test networks: setting up the contract
+	Explorer         string // public test networks: the block explorer, for a link to Address
+	Faucet           string // public test networks: a faucet to get more (faucetFor), if there is one
 }
+
+// faucetFor is a faucet for each public test network that, when checked on
+// 2026-12-07, could pay the exchange's address without the address holding
+// any real coins. Base's needs a free Coinbase sign-in (not checked past
+// that), and Avalanche's a free Builder Hub sign-in; it pays the console's
+// own wallet, so the coins then have to be sent on. Every Amoy and BNB Chain
+// testnet faucet tried wanted a balance on the real network, so those have
+// none. Faucets change: the admin page only links to them.
+var faucetFor = map[string]string{
+	"btc":  "https://bitcoinsignetfaucet.com/",
+	"eth":  "https://sepolia-faucet.pk910.de/",
+	"base": "https://portal.cdp.coinbase.com/products/faucet",
+	"avax": "https://build.avax.network/console/primary-network/faucet",
+}
+
+// signetExplorer is a block explorer for Bitcoin's public signet.
+const signetExplorer = "https://mempool.space/signet"
+
 type XStateResp struct {
 	Chains  []XChainView
 	Vaults  []XVaultView
@@ -438,10 +458,12 @@ func (x *Exchange) state(empty) (XStateResp, error) {
 				bal += a
 			}
 		}
-		out.Chains = append(out.Chains, XChainView{id, xc.cfg.Info.Ticker, xc.mode, xc.price, bal, "", xc.cfg.Info.Name, xc.cfg.Info.Color, xc.cfg.Info.Badge, ""})
+		cv := XChainView{ID: id, Ticker: xc.cfg.Info.Ticker, Mode: xc.mode, Price: xc.price, Wallet: bal,
+			Name: xc.cfg.Info.Name, Color: xc.cfg.Info.Color, Badge: xc.cfg.Info.Badge}
 		if xc.cfg.Network == "signet" {
-			out.Chains[len(out.Chains)-1].Address = address(xc.pay, &xc.cfg.Params)
+			cv.Address, cv.Explorer, cv.Faucet = address(xc.pay, &xc.cfg.Params), signetExplorer, faucetFor[id]
 		}
+		out.Chains = append(out.Chains, cv)
 	}
 	sort.Slice(out.Chains, func(i, j int) bool { return out.Chains[i].ID < out.Chains[j].ID })
 	for _, v := range x.vaults {

@@ -33,12 +33,13 @@ func (x *Exchange) ethAdminView(out *XStateResp) {
 }
 
 func (x *Exchange) evmAdminView(xe *xEth, out *XStateResp) {
-	name, addr := evmName(xe.id), ""
+	cv := XChainView{ID: xe.id, Ticker: xe.ticker, Mode: xe.mode, Price: xe.price, Wallet: fromWei(xe.c.balance(xe.addr)),
+		Name: evmName(xe.id), Color: evmColor(xe.id), Badge: evmBadge(xe.id), Note: xe.setupNote}
 	if xe.c.public {
 		c, _ := evmByID(xe.id)
-		name, addr = c.netName(), xe.addr
+		cv.Name, cv.Address, cv.Explorer, cv.Faucet = c.netName(), xe.addr, c.Explorer, faucetFor[xe.id]
 	}
-	out.Chains = append(out.Chains, XChainView{xe.id, xe.ticker, xe.mode, xe.price, fromWei(xe.c.balance(xe.addr)), addr, name, evmColor(xe.id), evmBadge(xe.id), xe.setupNote})
+	out.Chains = append(out.Chains, cv)
 	for id, v := range xe.vaults {
 		if len(v.states) == 0 {
 			continue
