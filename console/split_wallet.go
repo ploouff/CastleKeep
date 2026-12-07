@@ -85,6 +85,10 @@ type Wallet struct {
 	reads readCache
 
 	server string // a shared server it uses (-server, split_server.go); saved
+
+	backup *wBackup // an encrypted backup kept by the watchtower (split_backup.go); saved
+
+	res *wReserves // its checks of the exchange's proof of reserves (split_reserves.go); not saved
 }
 
 func NewWallet(exchangeURL string, cfgs map[string]UTXOConfig, rpc map[string]string) (*Wallet, error) {
@@ -722,6 +726,7 @@ func (w *Wallet) Tick() {
 		}
 	}
 	w.towerSend(false)
+	w.reservesTick(time.Now())
 	w.save()
 }
 

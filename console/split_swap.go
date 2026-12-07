@@ -177,7 +177,7 @@ func (x *Exchange) swap(r SwapReq) (SwapResp, error) {
 	setSell()
 	// The buying side is signed: take its price from cash now. The sale's
 	// money comes back when the wallet signs the selling side.
-	x.cash[r.Account] -= cost
+	x.cashMove(r.Account, -cost)
 	return SwapResp{Sell: sell, Buy: buy, Got: got, Proceeds: proceeds, PriceFrom: pf, PriceTo: pt}, nil
 }
 

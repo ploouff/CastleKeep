@@ -143,6 +143,21 @@ go run . wallet -name bob -port 9301
    buying capacity, or buying with too little cash.
 7. The admin page's **Order books** section lists every open order by account
    (`alice-…`, `bob-…`) and the recent trades.
+8. **The exchange's own orders (market maker).** The exchange program turns this on unless its
+   admin page's **Market maker** panel saved something else. Every book also shows orders
+   marked **exchange**, about 0.5%, 1% and 2% either side of the price, each worth about
+   $1,000.
+   - Sell `0.01` at a price at or below the best **exchange** bid: it fills at once at the
+     exchange's price, one new state in your vault, like Trade now. The price doesn't change.
+   - Place a sell 3% above the price: it waits. On the admin page, set the price 6% higher:
+     the exchange's new bids reach your order, which fills at your own price.
+   - At the same price, another wallet's order fills before the exchange's.
+   - Prices move a little by themselves once a minute (the panel says when next), and the
+     exchange's orders move with them. Prices are whole dollars, so POL at $1 gets none.
+   - Untick a coin, or press **On** to turn it **Off**, and its orders disappear.
+
+   Automatic tests: `go test -run Maker -v` (Bitcoin, Litecoin, Ethereum, hidden-key and
+   quantum-resistant vaults).
 
 Works the same on Litecoin and on every EVM chain (there, Bob asks the exchange to lock that
 chain's coin, for example AVAX).
@@ -450,6 +465,76 @@ By hand:
    latest state; your share arrives at a new address of your wallet after a block.
 6. **Get 1 test coin** twice: the coins arrive at two different addresses (the inspector shows
    each transaction's outputs).
+
+## Q. Encrypted backup on the server (browser wallet)
+
+A browser wallet lives only in that browser. With **Backup on the server** the server's
+watchtower keeps a copy, locked with a password the server never sees. Not audited; test
+networks only.
+
+Automatic tests, from `console`:
+```
+go test -run "Backup|BrowserWallet" -v
+```
+They check the key made from the name and password (the same for "Alice" and "alice", different
+for anything else, a wrong password or a changed copy refused), the watchtower's rules (a first
+copy only once, never an older copy over a newer one, the token needed to read, replace or
+delete, the size limit, the limit on how many it keeps, saving), and a wallet that backs itself
+up after a change, is restored, notices a newer copy from another device, changes its password
+and turns backups off. The browser wallet test restores the wallet in a second, empty browser
+and checks it is the same wallet and still backing up.
+
+By hand (with `go run . start`, then `go run . web` in another window):
+
+1. Open `http://127.0.0.1:9500`, start a wallet called `zed`.
+2. In **Your wallet**, under **Kept in this browser**, find **Backup on the server**. Type a
+   password of at least 12 characters twice and press **Back up**. It says "On, under the name
+   "zed". Last copy: ..." and the time moves on a few seconds after each change (lock some
+   coins to see it).
+3. Open `http://localhost:9500` (another address, so the browser keeps separate storage, like
+   another computer). On the start screen, **Restore from the server**, name `zed` (any case)
+   and the password. The same wallet opens: same coins, same vaults, and the backup box says On.
+4. A wrong password says there is no backup for that name and password.
+5. **Change password**, then **Stop backing up** (asks first): the watchtower's page
+   (`http://127.0.0.1:9400`) counts the backups it keeps.
+
+## R. Proof of reserves (separate programs and browser wallet)
+
+Once an hour, if anything changed, the exchange writes down what it owes every wallet (its cash
+and its side of each open vault) in a sum tree, shows the totals on a public page, and records a
+digest in a transaction from its own address to itself on Ethereum's test network (Sepolia on
+the public test networks; the local Ethereum chain otherwise). Each wallet checks by itself that
+it is counted with the right amounts. Our own design, not audited; test networks only.
+
+Automatic tests, from `console`:
+```
+go test -run Reserves -v
+```
+`TestReservesTree` checks the tree by itself: every path leads to the root, a changed entry, a
+branch with a negative total and other totals are refused, and the digest changes when any
+figure does. Then, on Bitcoin, Litecoin, Ethereum, hidden-key and quantum-resistant vaults, an
+exchange takes snapshots and a wallet checks them: everything checks out while the exchange is
+honest, and the wallet finds it out when the exchange counts less cash, less in a vault, leaves a
+vault, its coins or the whole account out, publishes lower totals than its tree, changes the
+page after recording it, or (Ethereum) points at another transaction. A vault opened after a
+snapshot, or a state that hasn't reached the wallet yet, is checked again later, not reported.
+Also: only the account itself gets its entry on a shared server, the public part needs no
+signature, a snapshot only when something changed (the first within a minute of someone having
+cash or a vault), and the last 24 are saved.
+
+By hand (with `go run . start`):
+
+1. In a wallet, lock some coins and add some test cash. On the exchange's admin page
+   (`http://127.0.0.1:9200`), **Proof of reserves**: press **Take a snapshot now**. The line
+   below says the snapshot number, the accounts and the cash owed, and "Record: waiting for a
+   block".
+2. Mine a block on the Ethereum tab. The admin page then says "Record: in a block".
+3. **Open the public page** (`http://127.0.0.1:9200/reserves`): the totals per coin against the
+   coins in the vaults ("covered"), the record, the root and digest, and the vaults' coins.
+4. In the wallet, **Your wallet**, **Proof of reserves**: press **Check now**. Every line has a
+   tick: your entry, your cash, each vault and its coins, the vault coins overall and the record.
+   A line with a dash is checked again later (for example a record still waiting for a block).
+5. Trade, take another snapshot, check again: the vault line shows the new state number.
 
 ## What a failure looks like
 

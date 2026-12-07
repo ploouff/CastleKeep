@@ -27,7 +27,7 @@ import (
 	"github.com/btcsuite/btcd/wire"
 )
 
-//go:embed web/exchange.html
+//go:embed web/exchange.html web/reserves.html
 var exchangeFS embed.FS
 
 // splitConfigs are the chains the separate programs support so far.
@@ -428,10 +428,12 @@ var faucetFor = map[string]string{
 const signetExplorer = "https://mempool.space/signet"
 
 type XStateResp struct {
-	Chains  []XChainView
-	Vaults  []XVaultView
-	Books   []XBookView
-	Starter *XStarterView `json:",omitempty"` // public test networks: starter coins (split_starter.go)
+	Chains   []XChainView
+	Vaults   []XVaultView
+	Books    []XBookView
+	Starter  *XStarterView  `json:",omitempty"` // public test networks: starter coins (split_starter.go)
+	Maker    *XMakerView    `json:",omitempty"` // the exchange's own quotes and moving prices (split_maker.go)
+	Reserves *XReservesView `json:",omitempty"` // proof of reserves (split_reserves.go)
 }
 
 func (x *Exchange) info(r InfoReq) (InfoResp, error) {
@@ -481,6 +483,9 @@ func (x *Exchange) state(empty) (XStateResp, error) {
 	sort.SliceStable(out.Chains, func(i, j int) bool { return chainOrder(out.Chains[i].ID) < chainOrder(out.Chains[j].ID) })
 	x.bookAdminView(&out)
 	x.starterAdminView(&out)
+	out.Maker = x.makerView()
+	rv := x.reservesAdmin()
+	out.Reserves = &rv
 	sort.Slice(out.Vaults, func(i, j int) bool { return out.Vaults[i].ID < out.Vaults[j].ID })
 	return out, nil
 }
@@ -546,6 +551,8 @@ func runExchange(args []string) {
 			os.Exit(1)
 		}
 	}
+	x.DefaultMaker()    // the exchange's own quotes, prices moving by themselves (split_maker.go), unless the operator set them
+	x.DefaultReserves() // hourly proof of reserves (split_reserves.go), unless the operator set it
 	x.SaveTo(file)
 	adminQuery := ""
 	if *shared {
@@ -562,6 +569,7 @@ func runExchange(args []string) {
 	m := http.NewServeMux()
 	h := x.Handler()
 	m.Handle("/v1/", h)
+	m.HandleFunc("/reserves", reservesPage) // the public proof of reserves page
 	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		b, _ := exchangeFS.ReadFile("web/exchange.html")
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -843,7 +851,10 @@ func walletHandler(w *Wallet, engines []Engine) http.Handler {
 		}
 		return w.Swap(from.Info().ID, to.Info().ID, sats)
 	}
-	return consoleMux(engines, account, swapFn)
+	mux := consoleMux(engines, account, swapFn)
+	mux.HandleFunc("/api/backup", backupAPI(w))     // split_backup.go
+	mux.HandleFunc("/api/reserves", reservesAPI(w)) // split_reserves.go
+	return mux
 }
 
 // walletEngine lets the usual page drive the separate wallet program.

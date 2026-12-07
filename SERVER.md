@@ -242,6 +242,15 @@ wallets from one internet connection a day, and the number of wallets a day you 
 same box (10 to begin with). The coins come out of the exchange's wallet, which also pays
 when people buy coins, so keep enough in it for both.
 
+**Proof of reserves** is on by itself after an update. Once an hour, if anything changed, the
+exchange writes down what it owes every wallet and records a digest of it in a transaction
+from its Sepolia address to itself, so that address pays a small fee each time (it skips the
+record, and says so, while the address holds less than 0.001 ETH). Anyone can see the totals at
+`https://castlekeep.example.com/exchange/reserves`, and each friend's wallet checks that it is
+counted (in **Your wallet**, under **Proof of reserves**). The admin page's **Proof of
+reserves** panel turns it off, picks the chain the record goes on (or none), and takes a
+snapshot now.
+
 ## 8. What your friends do
 
 **In their browser (nothing to install):** send them your server's address,
@@ -256,6 +265,12 @@ faucet), lock, trade, settle.
   different, empty wallet, so the page has a **Download a backup** button (under **Kept in
   this browser**) and the start screen has **Load a backup**. Anyone with the backup file
   can use that wallet.
+- Or **Backup on the server** (also under **Kept in this browser**): your watchtower keeps a
+  copy locked with a password the friend chooses (at least 12 characters; the server never
+  sees it) and gets a new copy after every change. On another device: **Restore from the
+  server** on the start screen, with the wallet's name and that password. The copies are in
+  `watchtower.json`; whoever has that file can try passwords offline, so tell friends to use a
+  long one (four random words), and keep the server's files to yourself.
 - One wallet runs in one tab at a time; a second tab with the same wallet says so.
 - Orders are signed while the page is open. Your server's watchtower keeps protecting the
   vault while it's closed.

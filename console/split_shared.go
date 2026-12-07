@@ -326,6 +326,8 @@ func (x *Exchange) authorize(acct string, req any) error {
 		return mine(r.Account)
 	case StarterInfoReq:
 		return mine(r.Account)
+	case ReservesProofReq:
+		return mine(r.Account)
 	case StarterReq:
 		return mine(r.Account)
 	}

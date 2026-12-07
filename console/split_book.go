@@ -41,7 +41,10 @@ type CancelReq struct {
 	OrderID int
 }
 type BookReq struct{ Chain, Account string }
-type BookLevel struct{ Price, Sats int64 }
+type BookLevel struct {
+	Price, Sats int64
+	House       int64 `json:",omitempty"` // how much of Sats is the exchange's own quote (split_maker.go)
+}
 type BookTrade struct {
 	Price, Sats int64
 	Time        string
@@ -56,6 +59,7 @@ type BookResp struct {
 	Trades     []BookTrade
 	Mine       []BookOrderView
 	Price      int64
+	Maker      string `json:",omitempty"` // what the exchange's own quotes are, if it has any here
 }
 type FillReq struct {
 	Account, Chain string
@@ -78,6 +82,7 @@ type bookOrder struct {
 	price, sats, left     int64
 	seq                   int
 	status                string // open, filled, cancelled
+	house                 bool   // the exchange's own quote (split_maker.go): no account, vault or id, not saved
 }
 
 // fillLeg is one user's side of a match, waiting for that user's signature.
@@ -232,19 +237,23 @@ func (x *Exchange) modeOf(chain string) string {
 }
 
 // match fills o against the other side of the book while prices cross.
-// The trade price is the resting order's price.
+// The trade price is the resting order's price. At the same price a
+// friend's order goes before the exchange's own quote, then the oldest first.
+// The exchange's quotes (house) never match each other, and only friends'
+// sides become fills to sign: the exchange's side of a fill is the other
+// side of the same state in the friend's vault.
 func (x *Exchange) match(b *book, o *bookOrder) (matched int64) {
 	for o.left > 0 {
 		var best *bookOrder
 		for _, r := range b.orders {
-			if r.status != "open" || r.side == o.side || r.account == o.account || r == o {
+			if r.status != "open" || r.side == o.side || r == o || (r.house && o.house) || (!r.house && !o.house && r.account == o.account) {
 				continue
 			}
 			if (o.side == "buy" && r.price > o.price) || (o.side == "sell" && r.price < o.price) {
 				continue
 			}
 			if best == nil || (o.side == "buy" && r.price < best.price) || (o.side == "sell" && r.price > best.price) ||
-				(r.price == best.price && r.seq < best.seq) {
+				(r.price == best.price && (best.house && !r.house || best.house == r.house && r.seq < best.seq)) {
 				best = r
 			}
 		}
@@ -259,13 +268,17 @@ func (x *Exchange) match(b *book, o *bookOrder) (matched int64) {
 			if oo.left == 0 {
 				oo.status = "filled"
 			}
-			b.legs = append(b.legs, &fillLeg{order: oo, side: oo.side, price: price, sats: q})
+			if !oo.house {
+				b.legs = append(b.legs, &fillLeg{order: oo, side: oo.side, price: price, sats: q})
+			}
 		}
 		b.trades = append(b.trades, BookTrade{price, q, time.Now().Format("15:04:05")})
 		if len(b.trades) > 50 {
 			b.trades = b.trades[len(b.trades)-50:]
 		}
-		x.setPrice(o.chain, price)
+		if !o.house && !best.house {
+			x.setPrice(o.chain, price) // a trade between friends sets the price
+		}
 		matched += q
 	}
 	return
@@ -284,7 +297,7 @@ func (x *Exchange) cancel(r CancelReq) (empty, error) {
 	defer x.mu.Unlock()
 	for _, b := range x.books {
 		for _, o := range b.orders {
-			if o.id == r.OrderID && o.account == r.Account {
+			if o.id == r.OrderID && o.account == r.Account && !o.house {
 				if o.status != "open" {
 					return empty{}, userErr("That order is already %s.", o.status)
 				}
@@ -304,21 +317,29 @@ func (x *Exchange) bookView(r BookReq) (BookResp, error) {
 	if err != nil {
 		return BookResp{}, err
 	}
-	out := BookResp{Price: price, Trades: append([]BookTrade(nil), b.trades...)}
-	levels := map[string]map[int64]int64{"buy": {}, "sell": {}}
+	out := BookResp{Price: price, Trades: append([]BookTrade(nil), b.trades...), Maker: x.makerNote(r.Chain)}
+	levels := map[string]map[int64]*BookLevel{"buy": {}, "sell": {}}
 	for _, o := range b.orders {
-		if o.status == "open" {
-			levels[o.side][o.price] += o.left
+		if o.status == "open" && o.left > 0 {
+			l := levels[o.side][o.price]
+			if l == nil {
+				l = &BookLevel{Price: o.price}
+				levels[o.side][o.price] = l
+			}
+			l.Sats += o.left
+			if o.house {
+				l.House += o.left
+			}
 		}
-		if o.account == r.Account && r.Account != "" {
+		if !o.house && o.account == r.Account && r.Account != "" {
 			out.Mine = append(out.Mine, BookOrderView{o.id, o.side, o.status, o.price, o.sats, o.left})
 		}
 	}
-	for p, s := range levels["buy"] {
-		out.Bids = append(out.Bids, BookLevel{p, s})
+	for _, l := range levels["buy"] {
+		out.Bids = append(out.Bids, *l)
 	}
-	for p, s := range levels["sell"] {
-		out.Asks = append(out.Asks, BookLevel{p, s})
+	for _, l := range levels["sell"] {
+		out.Asks = append(out.Asks, *l)
 	}
 	sort.Slice(out.Bids, func(i, j int) bool { return out.Bids[i].Price > out.Bids[j].Price })
 	sort.Slice(out.Asks, func(i, j int) bool { return out.Asks[i].Price < out.Asks[j].Price })
@@ -522,6 +543,7 @@ type XOrderView struct {
 	Account, Side     string
 	Status            string
 	Price, Sats, Left int64
+	House             bool `json:",omitempty"` // the exchange's own quote
 }
 type XBookView struct {
 	Chain    string
@@ -536,7 +558,7 @@ func (x *Exchange) bookAdminView(out *XStateResp) {
 		bv := XBookView{Chain: chain, Trades: append([]BookTrade(nil), b.trades...)}
 		for _, o := range b.orders {
 			if o.status == "open" {
-				bv.Orders = append(bv.Orders, XOrderView{o.id, o.account, o.side, o.status, o.price, o.sats, o.left})
+				bv.Orders = append(bv.Orders, XOrderView{o.id, o.account, o.side, o.status, o.price, o.sats, o.left, o.house})
 			}
 		}
 		for _, l := range b.legs {

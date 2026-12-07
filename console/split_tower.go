@@ -153,6 +153,8 @@ type Tower struct {
 	shared     bool
 	adminToken string // saved
 	guard      *guard // limits (split_limits.go)
+
+	backups map[string]*backupRec // encrypted wallet backups by id (split_backup.go); saved
 }
 
 // towerFeeMin is what the watchtower wants on an EVM chain to pay for a
@@ -209,6 +211,7 @@ func (t *Tower) Handler() http.Handler {
 	m.Handle("/v1/tower/status", handle(t.status))
 	m.Handle("/v1/tower/forget", handle(t.forget))
 	m.Handle("/v1/tower/view", adminOnly(t.adminOK, handle(func(empty) (TowerView, error) { return t.View(), nil })))
+	t.backupHandlers(m)
 	return perAddress(t.limits, m)
 }
 
@@ -642,6 +645,7 @@ type TowerView struct {
 	Chains    []string
 	LastCheck int64
 	Wallets   []TowerWalletView
+	Backups   int // encrypted wallet backups it keeps (split_backup.go); it can't read them
 }
 
 type TowerWalletView struct {
@@ -657,7 +661,7 @@ type TowerVaultView struct {
 func (t *Tower) View() TowerView {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	out := TowerView{}
+	out := TowerView{Backups: len(t.backups)}
 	if len(t.evm) > 0 {
 		out.FeeAddr = t.addr
 	}
@@ -739,7 +743,8 @@ type towerSave struct {
 	Version    int
 	Key        keyHex // the fee key on the EVM chains
 	Wallets    map[string]*towerWallet
-	AdminToken string `json:",omitempty"` // shared mode: for its page
+	AdminToken string                `json:",omitempty"` // shared mode: for its page
+	Backups    map[string]*backupRec `json:",omitempty"` // encrypted wallet backups (split_backup.go)
 }
 
 func (t *Tower) SaveTo(path string) {
@@ -753,7 +758,7 @@ func (t *Tower) save() {
 	if t.file == "" {
 		return
 	}
-	data, err := json.MarshalIndent(towerSave{saveVersion, keyRec(t.key), t.wallets, t.adminToken}, "", " ")
+	data, err := json.MarshalIndent(towerSave{saveVersion, keyRec(t.key), t.wallets, t.adminToken, t.backups}, "", " ")
 	if err == nil && string(data) == string(t.lastSaved) {
 		return
 	}
@@ -794,6 +799,7 @@ func (t *Tower) Load(path string) (bool, error) {
 	defer t.mu.Unlock()
 	t.key, t.addr = k, ethAddress(k)
 	t.adminToken = s.AdminToken
+	t.backups = s.Backups
 	t.wallets = map[string]*towerWallet{}
 	for id, tw := range s.Wallets {
 		if tw.UTXO == nil {

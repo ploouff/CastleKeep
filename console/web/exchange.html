@@ -24,6 +24,7 @@ h2{font:600 19px var(--display);margin:0 0 10px;letter-spacing:.02em}
 .btn{border:1px solid var(--rule);background:var(--card);color:inherit;border-radius:6px;padding:6px 12px;cursor:pointer;font:inherit}
 .btn[aria-pressed="true"]{background:var(--sel-bg);color:var(--sel-ink);border-color:var(--sel-bg)}
 input{font:inherit;border:1px solid var(--rule);background:var(--card);color:inherit;border-radius:6px;padding:6px 10px;width:120px}
+select{font:inherit;border:1px solid var(--rule);background:var(--card);color:inherit;border-radius:6px;padding:5px 8px}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}
 .big{font:600 24px var(--display)}
 .muted{color:var(--steel);font-size:13.5px}
@@ -62,6 +63,24 @@ th{color:var(--steel);font-weight:600;font-size:13px}
       <button class="btn" data-starterday="1">Save</button></div>
     <table style="margin-top:10px"><thead><tr><th>Network</th><th>Each new wallet gets</th><th>Given today</th><th>In all</th></tr></thead><tbody id="starterRows"></tbody></table>
   </section>
+  <section class="panel" id="makerPanel" hidden><h2>Market maker</h2>
+    <p class="muted">The exchange keeps its own buy and sell orders on every order book, a little below and above the price, so friends always have someone to trade with. A friend's order that reaches one fills against the exchange: one state change in that friend's own vault, like "Trade now", so it needs no extra coins (buying is still limited by the exchange's side of their vault). At the same price friends' orders fill first. Once a minute each price moves by a random step, and the orders move with it; prices are whole dollars, so a coin at $1 gets no orders and doesn't move.</p>
+    <div class="row"><button class="btn" id="mkOn" aria-pressed="false">On</button>
+      <label for="mkLevels">Distance from the price (%)</label><input id="mkLevels" style="width:140px" placeholder="0.5, 1, 2">
+      <label for="mkUSD">Each order worth ($)</label><input id="mkUSD" type="number" min="1">
+      <label for="mkStep">Price step each minute, at most (%)</label><input id="mkStep" type="number" min="0" max="5" step="0.01" style="width:90px">
+      <button class="btn" id="mkSave">Save</button></div>
+    <div class="row" id="mkCoins"></div>
+    <p class="muted" id="mkNext" style="margin:6px 0 0"></p>
+  </section>
+  <section class="panel" id="resPanel" hidden><h2>Proof of reserves</h2>
+    <p class="muted">Once an hour, if anything changed, the exchange writes down what it owes every wallet (its cash, and its side of each open vault), shows the totals on a public page, and records a digest of them in a transaction from its own address to itself. Each wallet checks by itself that it is counted with the right amounts. Each record costs a small fee on that chain, paid from the exchange's address there.</p>
+    <div class="row"><button class="btn" id="resOn" aria-pressed="false">On</button>
+      <label for="resChain">Record on</label><select id="resChain"></select>
+      <button class="btn" id="resNow">Take a snapshot now</button>
+      <a href="reserves" target="_blank" rel="noopener">Open the public page</a></div>
+    <p class="muted" id="resLast" style="margin:6px 0 0"></p>
+  </section>
   <section class="panel"><h2>Vaults</h2>
     <p class="muted">Every vault a wallet has opened with this exchange, as the exchange sees it.</p>
     <table><thead><tr><th>Vault</th><th>Account</th><th>Chain</th><th>Status</th><th>User's side</th><th>Exchange's side</th><th>States</th><th>Latest events</th></tr></thead><tbody id="vaults"></tbody></table>
@@ -99,6 +118,8 @@ async function post(path, body) {
   return j;
 }
 let editing = false;
+let maker = null; // the market maker's setting, as last shown
+let reserves = null; // the proof of reserves setting, as last shown
 let copied = "", copiedAt = 0; // the address last copied, to say so on its button
 async function refresh() {
   try {
@@ -113,7 +134,7 @@ async function refresh() {
     { // at a glance
       const vs = s.Vaults, open = vs.filter(isOpen).length;
       const accts = new Set(vs.map(v => v.Account)).size;
-      const orders = s.Books.reduce((n, b) => n + (b.Orders || []).length, 0);
+      const orders = s.Books.reduce((n, b) => n + (b.Orders || []).filter(o => !o.House).length, 0);
       const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
       const odd = (s.Chains || []).filter(c => c.Mode !== "honest").map(c => `${c.Name || c.Ticker} is ${c.Mode}`);
       $("summary").textContent = `${plural(accts, "account")} with vaults · ${plural(open, "vault")} open, ${vs.length - open} closed · ${plural(orders, "open order")}`
@@ -169,6 +190,38 @@ async function refresh() {
           <div class="muted">${c.Sats > 0 ? "On" : "Off"}</div></td>
         <td>${c.Today} of ${st.PerDay}</td><td>${c.Total}</td></tr>`).join("");
     }
+    // The market maker: the exchange's own quotes and prices that move by themselves.
+    const mk = s.Maker;
+    $("makerPanel").hidden = !mk;
+    if (mk && !editing) {
+      maker = mk;
+      $("mkOn").setAttribute("aria-pressed", String(mk.On));
+      $("mkOn").textContent = mk.On ? "On" : "Off";
+      $("mkLevels").value = (mk.Levels || []).map(l => l / 100).join(", ");
+      $("mkUSD").value = mk.USD;
+      $("mkStep").value = mk.Step / 100;
+      $("mkCoins").innerHTML = `<span class="muted">Coins:</span> ` + (s.Chains || []).map(c =>
+        `<label style="white-space:nowrap"><input type="checkbox" style="width:auto" data-mkcoin="${esc(c.ID)}" ${mk.Off && mk.Off[c.ID] ? "" : "checked"}> ${label(c.ID)}</label>`).join(" ");
+    }
+    if (mk) $("mkNext").textContent = mk.Step > 0 ? (mk.Next ? `Prices next move at about ${mk.Next}.` : "") : "Prices don't move by themselves (step 0): only when you set them or friends trade with each other.";
+    // Proof of reserves (split_reserves.go).
+    const rv = s.Reserves;
+    $("resPanel").hidden = !rv;
+    if (rv) {
+      reserves = rv;
+      $("resOn").setAttribute("aria-pressed", String(rv.On));
+      $("resOn").textContent = rv.On ? "On" : "Off";
+      if (document.activeElement !== $("resChain"))
+        $("resChain").innerHTML = `<option value="" ${rv.Chain ? "" : "selected"}>Nowhere</option>` + (rv.Chains || []).map(c =>
+          `<option value="${esc(c)}" ${c === rv.Chain ? "selected" : ""}>${esc((byChain[c] && byChain[c].Name) || c)}</option>`).join("");
+      const l = rv.Last, a = l && l.Anchor;
+      const rec = !l ? "" : !a ? "Not recorded on a chain." : !a.Tx ? `Not recorded: ${esc(a.Note || "")}.`
+        : `Record: ${esc({recorded: "in a block", waiting: "waiting for a block", failed: "failed"}[a.Status] || a.Status)}`
+          + (a.Explorer ? ` (<a href="${esc(a.Explorer)}/tx/${esc(a.Tx)}" target="_blank" rel="noopener">transaction</a>).` : ".");
+      $("resLast").innerHTML = (!l ? (rv.On ? "No snapshot yet." : "Off: no snapshots are taken.")
+        : `Snapshot #${l.N}, ${esc(new Date(l.Time).toLocaleString())}: ${l.Accounts} account${l.Accounts === 1 ? "" : "s"}, ${usd(l.Sums[0] / 100)} of cash owed. ${rec}`)
+        + (rv.Next ? ` Next look: ${esc(rv.Next)}.` : "");
+    }
     $("vaults").innerHTML = (s.Vaults || []).map(v => {
       const t = tick(v.Chain);
       return `<tr><td class="mono">${esc(v.ID.slice(0, 8))}</td><td class="mono">${esc(v.Account)}</td><td>${label(v.Chain)}</td><td>${esc(v.Status)}</td>
@@ -177,7 +230,7 @@ async function refresh() {
     }).join("") || `<tr><td colspan="8" class="muted">No vaults yet. Open one from a wallet.</td></tr>`;
     $("books").innerHTML = (s.Books || []).map(b => {
       const t = tick(b.Chain);
-      const orders = (b.Orders || []).map(o => `<tr><td>${o.ID}</td><td class="mono">${esc(o.Account)}</td><td>${esc(o.Side)}</td><td>${usd(o.Price)}</td><td>${esc(coin(o.Left, ""))}of ${esc(coin(o.Sats, t))}</td></tr>`).join("")
+      const orders = (b.Orders || []).map(o => `<tr><td>${o.House ? "" : o.ID}</td><td class="${o.House ? "muted" : "mono"}">${o.House ? "exchange (market maker)" : esc(o.Account)}</td><td>${esc(o.Side)}</td><td>${usd(o.Price)}</td><td>${esc(coin(o.Left, ""))}of ${esc(coin(o.Sats, t))}</td></tr>`).join("")
         || `<tr><td colspan="5" class="muted">No open orders.</td></tr>`;
       const trades = (b.Trades || []).slice(-8).reverse().map(x => `<tr><td>${esc(x.Time)}</td><td>${usd(x.Price)}</td><td>${esc(coin(x.Sats, t))}</td></tr>`).join("")
         || `<tr><td colspan="3" class="muted">No trades yet.</td></tr>`;
@@ -208,6 +261,18 @@ document.addEventListener("click", async e => {
       const v = parseFloat(document.querySelector(`[data-starteramt="${b.dataset.starter}"]`).value);
       if (v >= 0) await post("/v1/admin/starter", {Chain: b.dataset.starter, Sats: Math.round(v * 1e8)});
     }
+    if (b.id === "resOn" && reserves) await post("/v1/admin/reserves", {On: !reserves.On});
+    if (b.id === "resNow") await post("/v1/admin/reserves", {Now: true});
+    if (b.id === "mkOn" && maker) {
+      await post("/v1/admin/maker", {...maker, On: !maker.On});
+    }
+    if (b.id === "mkSave" && maker) {
+      const levels = $("mkLevels").value.split(/[ ,;]+/).filter(Boolean).map(v => Math.round(parseFloat(v) * 100));
+      const off = {};
+      for (const el of document.querySelectorAll("[data-mkcoin]")) if (!el.checked) off[el.dataset.mkcoin] = true;
+      await post("/v1/admin/maker", {On: maker.On, Levels: levels, USD: parseInt($("mkUSD").value, 10) || 0,
+        Step: Math.round((parseFloat($("mkStep").value) || 0) * 100), Off: off});
+    }
     if (b.dataset.starterday) {
       const n = parseInt($("starterDay").value, 10);
       if (n > 0) await post("/v1/admin/starter", {PerDay: n});
@@ -221,11 +286,16 @@ document.addEventListener("keydown", e => {
   const d = e.target.dataset;
   const b = d.price ? document.querySelector(`[data-setprice="${d.price}"]`)
     : d.starteramt ? document.querySelector(`[data-starter="${d.starteramt}"]`)
-    : e.target.id === "starterDay" ? document.querySelector("[data-starterday]") : null;
+    : e.target.id === "starterDay" ? document.querySelector("[data-starterday]")
+    : ["mkLevels", "mkUSD", "mkStep"].includes(e.target.id) ? $("mkSave") : null;
   if (b) b.click();
 });
 document.addEventListener("focusin", e => { if (e.target.matches("input")) editing = true; });
 document.addEventListener("focusout", e => { if (e.target.matches("input")) setTimeout(() => editing = false, 300); });
+$("resChain").addEventListener("change", async e => {
+  try { await post("/v1/admin/reserves", {Chain: e.target.value}); } catch (err) { $("err").textContent = err.message; }
+  e.target.blur(); refresh();
+});
 refresh(); setInterval(refresh, 2000);
 </script>
 </body>

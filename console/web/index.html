@@ -73,6 +73,11 @@ label{display:block;font-size:13.5px;color:var(--steel);margin-bottom:5px}
 .field input{flex:1;min-width:0;width:100%;border:1px solid var(--rule);border-radius:6px;padding:7px 10px;background:var(--card)}
 .field input.over{border-color:var(--over);box-shadow:0 0 0 1px var(--over)}
 .hint{font-size:13px;color:var(--steel);margin:6px 0 0}
+.resList{list-style:none;padding:0;margin:8px 0 0;font-size:13px}
+.resList li{margin:4px 0;padding-left:20px;text-indent:-20px}
+.resList b{font-weight:600}
+.r-ok{color:var(--pine)} .r-bad{color:var(--red)} .r-skip{color:var(--steel)}
+a.btn{text-decoration:none;display:inline-block}
 
 /* vault */
 .vault{border:2px solid var(--pine);background:var(--vault-bg);border-radius:12px;padding:22px 24px}
@@ -153,6 +158,7 @@ details pre{background:var(--card);border:1px solid var(--rule-soft);border-radi
 .bt tr.pick{cursor:pointer}
 .bt tr.pick:hover td{background:var(--slate-tint)}
 .btn.mini{padding:4px 9px;font-size:13px;align-self:center}
+.bt .house{font-size:11px;font-weight:600;color:var(--steel);border:1px solid var(--rule);border-radius:4px;padding:0 4px;margin-left:6px;vertical-align:1px}
 @media (max-width:1100px){.bookp{grid-template-columns:1fr}}
 
 /* bottom */
@@ -365,11 +371,31 @@ select{font:inherit;color:inherit;border:1px solid var(--rule);border-radius:6px
       <p class="hint" id="wtHint">It watches exits for you and submits your newest signed state if an older one shows up.</p>
       <p class="hint" id="towerNote" hidden></p>
     </div>
+    <div id="resBox" hidden>
+      <hr class="divider">
+      <h2 style="font-size:16px">Proof of reserves</h2>
+      <p class="hint" id="resStatus" role="status" aria-live="polite"></p>
+      <ul class="resList" id="resItems"></ul>
+      <div class="field" style="margin-top:8px;flex-wrap:wrap"><button class="btn mini" type="button" id="resCheck">Check now</button><a class="btn mini" id="resPage" target="_blank" rel="noopener">See the public page</a></div>
+      <p class="hint">Once an hour the exchange publishes the total it owes everyone and records it on a chain. Your wallet checks by itself that you are counted, with the cash the exchange shows you and each vault's side from the states you signed.</p>
+    </div>
     <div id="browserBox" hidden>
       <hr class="divider">
       <h2 style="font-size:16px">Kept in this browser</h2>
       <p class="hint">This wallet's keys are only in this browser. If you clear its data, or use another browser or computer, you get a different, empty wallet: keep a backup. Anyone with the backup file can use this wallet.</p>
       <div class="field" style="margin-top:8px;flex-wrap:wrap"><button class="btn mini" type="button" id="bwBackup">Download a backup</button><button class="btn mini" type="button" id="bwSwitch">Switch wallet</button></div>
+      <div id="bkBox" hidden>
+        <h3 style="font:600 15px var(--display);margin:16px 0 4px">Backup on the server</h3>
+        <p class="hint" id="bkStatus" role="status" aria-live="polite"></p>
+        <form id="bkForm" novalidate>
+          <label for="bkPass" style="display:block;margin-top:6px">Password <span class="muted small">(at least 12 characters)</span></label>
+          <div class="field"><input id="bkPass" type="password" autocomplete="new-password" spellcheck="false"></div>
+          <label for="bkPass2" style="display:block;margin-top:6px">The same password again</label>
+          <div class="field"><input id="bkPass2" type="password" autocomplete="new-password" spellcheck="false"><button class="btn mini" type="submit" id="bkGo">Back up</button></div>
+        </form>
+        <div class="field" id="bkOnBtns" style="margin-top:8px;flex-wrap:wrap"><button class="btn mini" type="button" id="bkChange">Change password</button><button class="btn mini" type="button" id="bkResume" hidden>Send from here again</button><button class="btn mini" type="button" id="bkOff">Stop backing up</button></div>
+        <p class="hint" id="bkHelp">The server's watchtower keeps a copy of this wallet, locked with a password only you know, and gets a new copy a few seconds after every change. To get the wallet back on another device, or after clearing this browser, choose <b>Restore from the server</b> on the start screen and type the wallet's name and the password. The server never sees the password. Use a long one, for example four random words: anyone who copies the server's data can try passwords on their own computer, and a short or common one could be guessed. Whoever guesses it has this wallet's keys. If you forget it, the backup can't be opened.</p>
+      </div>
     </div>
   </section>
 
@@ -439,6 +465,7 @@ select{font:inherit;color:inherit;border:1px solid var(--rule);border-radius:6px
   <div>
     <h2 id="b-h">Order book</h2>
     <p class="sub">Trade with other wallets on this exchange, at a price you choose. Sells (asks) on top, buys (bids) below.</p>
+    <p class="hint" id="bookMaker" hidden></p>
     <table class="bt" id="bookTable"></table>
   </div>
   <div>
@@ -785,6 +812,93 @@ async function pollAccount() {
   clearTimeout(acctTimer); acctTimer = setTimeout(pollAccount, every(2500));
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { poll(); pollAccount(); } });
+
+// The browser wallet's backup on the server's watchtower (split_backup.go).
+let bk = null, bkTimer = null, bkMode = "on"; // bkMode: what the password form does ("on" or "change")
+async function backupCall(body) {
+  const r = await fetch("/api/backup", body ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : undefined);
+  const j = await r.json();
+  if (j.backup) { bk = j.backup; renderBackup(); }
+  if (j.error) throw new Error(j.error);
+}
+function renderBackup() {
+  if (!bk) return;
+  $("bkBox").hidden = !bk.Available && !bk.On;
+  const form = !bk.On || bkMode === "change";
+  $("bkForm").hidden = !form;
+  $("bkOnBtns").hidden = !bk.On || bkMode === "change";
+  $("bkGo").textContent = bkMode === "change" ? "Change" : "Back up";
+  $("bkResume").hidden = !bk.Err;
+  $("bkStatus").style.color = bk.Err ? "var(--red)" : "";
+  $("bkStatus").textContent = !bk.On ? "Off. This wallet is only in this browser."
+    : bk.Err ? `Not backed up since ${bk.Last || "it was turned on"}: ${bk.Err}`
+    : bkMode === "change" ? "Type the new password twice."
+    : `On, under the name "${bk.Name}". Last copy: ${bk.Last || "being sent"}${bk.Waiting ? " (a newer one is on its way)" : ""}.`;
+}
+async function pollBackup() {
+  clearTimeout(bkTimer);
+  try { await backupCall(); } catch (e) {}
+  bkTimer = setTimeout(pollBackup, every(4000));
+}
+$("bkForm").onsubmit = async e => {
+  e.preventDefault();
+  const p = $("bkPass").value, p2 = $("bkPass2").value;
+  if (p !== p2) { toast("The two passwords aren't the same.", true); return; }
+  if ([...p].length < 12) { toast("Use at least 12 characters, for example four random words.", true); return; }
+  $("bkGo").disabled = true; $("bkGo").classList.add("working");
+  $("bkStatus").textContent = "Locking the wallet with the password and sending it (a few seconds)…";
+  try {
+    await backupCall({op: bkMode, password: p});
+    toast(bkMode === "change" ? "The backup is now under the new password." : "Backed up. The server gets a new copy after every change.");
+    $("bkPass").value = $("bkPass2").value = ""; bkMode = "on";
+  } catch (err) { toast(err.message, true); }
+  finally { $("bkGo").disabled = false; $("bkGo").classList.remove("working"); renderBackup(); }
+};
+$("bkChange").onclick = () => { bkMode = "change"; renderBackup(); $("bkPass").focus(); };
+$("bkResume").onclick = async () => { try { await backupCall({op: "resume"}); toast("Sending from here again."); } catch (err) { toast(err.message, true); } };
+$("bkOff").onclick = async () => {
+  if (!confirm("Delete the backup from the server and stop backing up? This wallet is then only in this browser.")) return;
+  try { await backupCall({op: "off"}); toast("The backup was deleted from the server."); } catch (err) { toast(err.message, true); }
+};
+document.addEventListener("keydown", e => { if (e.key === "Escape" && bkMode === "change") { bkMode = "on"; renderBackup(); } });
+if (window.castlekeepBrowser) pollBackup();
+
+// Proof of reserves: the wallet's own check of the exchange's latest snapshot
+// (split_reserves.go). Only the separate wallet programs answer /api/reserves.
+let res = null, resTimer = null;
+async function reservesCall(post) {
+  const r = await fetch("/api/reserves", post ? {method: "POST"} : undefined);
+  if (!r.ok) throw new Error(r.statusText);
+  res = (await r.json()).reserves;
+  renderReserves();
+}
+function renderReserves() {
+  if (!res) return;
+  $("resBox").hidden = !res.On && !res.Check;
+  $("resPage").href = res.Page || "#";
+  const c = res.Check;
+  const st = $("resStatus");
+  st.style.color = c && c.Bad ? "var(--red)" : "";
+  st.textContent = res.Err && !c ? res.Err
+    : !c ? "The exchange hasn't taken a snapshot yet."
+    : `Snapshot #${c.N}, taken ${new Date(c.Time).toLocaleString()}: `
+      + (c.Bad ? `${c.Bad} problem${c.Bad === 1 ? "" : "s"} found.` : c.Skipped ? "nothing wrong found; some items are checked again later." : "everything checked out.")
+      + ` Checked ${new Date(c.Checked).toLocaleTimeString()}.`;
+  const mark = {ok: "✓", bad: "✗", skip: "–"};
+  $("resItems").innerHTML = c ? c.Items.map(i => `<li class="r-${esc(i.Result)}"><span aria-hidden="true">${mark[i.Result] || "·"}</span> <b>${esc(i.What)}</b>: ${esc(i.Note)}</li>`).join("") : "";
+}
+async function pollReserves() {
+  clearTimeout(resTimer);
+  try { await reservesCall(); } catch (e) { return; } // the one-program console has no exchange to check
+  resTimer = setTimeout(pollReserves, every(20000));
+}
+$("resCheck").onclick = async () => {
+  $("resCheck").disabled = true; $("resCheck").classList.add("working");
+  try { await reservesCall(true); toast(res.Check && res.Check.Bad ? "Problems found: see Proof of reserves." : "Checked."); }
+  catch (err) { toast(err.message, true); }
+  finally { $("resCheck").disabled = false; $("resCheck").classList.remove("working"); }
+};
+pollReserves();
 
 // The account bar: every coin, the shared cash and the total, on every tab.
 // Pick a coin to go to its tab. On a narrow screen only the totals show,
@@ -1349,14 +1463,17 @@ function renderBook() {
   if (S.who) document.title = `Castlekeep: ${S.who}, ${c.name}`;
   if (!b) return;
   if (lpChain !== c.id) { lpChain = c.id; $("lpPrice").value = b.Price || S.price; $("lpUnit").textContent = c.ticker; }
+  $("bookMaker").hidden = !b.Maker;
+  $("bookMaker").textContent = b.Maker || "";
   const asks = (b.Asks || []).slice().reverse(), bids = b.Bids || [];
   const row = (cls, l) => {
     const s = cls === "ask" ? "buy" : "sell";
-    return `<tr class="${cls} pick" data-bookprice="${l.Price}" data-bookside="${s}" title="${s === "buy" ? "Buy from this seller" : "Sell to this buyer"} at ${usd(l.Price)}: fills in a limit order"><td>${usd(l.Price)}</td><td class="r">${esc(coin(l.Sats, 6))}</td><td class="r">${usd(l.Price * l.Sats / 1e8)}</td></tr>`;
+    const who = l.House ? (l.House === l.Sats ? "the exchange" : "the exchange and other wallets") : s === "buy" ? "this seller" : "this buyer";
+    return `<tr class="${cls} pick" data-bookprice="${l.Price}" data-bookside="${s}" title="${s === "buy" ? "Buy from" : "Sell to"} ${who} at ${usd(l.Price)}: fills in a limit order"><td>${usd(l.Price)}${l.House ? `<span class="house">exchange</span>` : ""}</td><td class="r">${esc(coin(l.Sats, 6))}</td><td class="r">${usd(l.Price * l.Sats / 1e8)}</td></tr>`;
   };
   setHTML("bookTable", `<tr><th>Price</th><th class="r">Amount</th><th class="r">Total</th></tr>` +
     (asks.length ? asks.map(l => row("ask", l)).join("") : `<tr><td colspan="3" class="muted small">No sell orders</td></tr>`) +
-    `<tr class="mid"><td colspan="3">Last price ${usd(b.Price)}</td></tr>` +
+    `<tr class="mid"><td colspan="3">Price ${usd(b.Price)}</td></tr>` +
     (bids.length ? bids.map(l => row("bid", l)).join("") : `<tr><td colspan="3" class="muted small">No buy orders</td></tr>`));
   const mine = (b.Mine || []).slice().reverse();
   setHTML("myOrders", mine.length

@@ -377,6 +377,9 @@ type xSave struct {
 	Accounts   map[string]string `json:",omitempty"` // shared mode: each account's key (split_shared.go)
 	AdminToken string            `json:",omitempty"` // shared mode: the operator's token
 	Starter    *starterRec       `json:",omitempty"` // starter coins: the setting and what was given (split_starter.go)
+	Maker      *makerRec         `json:",omitempty"` // the exchange's own quotes and moving prices (split_maker.go)
+	CashSeq    map[string]int64  `json:",omitempty"` // how many times each account's cash changed (split_reserves.go)
+	Reserves   *reservesRec      `json:",omitempty"` // proof of reserves setting and snapshots (split_reserves.go)
 }
 
 // SaveTo makes the exchange save itself to path after every change.
@@ -420,6 +423,9 @@ func (x *Exchange) record() xSave {
 	}
 	s.AdminToken = x.adminToken
 	s.Starter = x.starterRecord()
+	s.Maker = x.makerRecord()
+	s.CashSeq = x.cashSeq
+	s.Reserves = x.reservesRecord()
 	for id, xc := range x.chains {
 		s.Chains[id] = xChainRec{xc.c.tag(), keyRec(xc.key), utxoRecs(xc.coins), xc.price, xc.mode}
 	}
@@ -472,6 +478,9 @@ func (x *Exchange) record() xSave {
 	for chain, b := range x.books {
 		br := bookRec{Trades: b.trades, Seq: b.seq, Orders: []orderRec{}, Legs: []legRec{}}
 		for _, o := range b.orders {
+			if o.house {
+				continue // the exchange's own quotes are made again from the setting
+			}
 			br.Orders = append(br.Orders, orderRec{o.id, o.account, o.chain, o.vault, o.side, o.price, o.sats, o.left, o.seq, o.status})
 		}
 		for _, l := range b.legs {
@@ -630,6 +639,11 @@ func (x *Exchange) Load(path string) (bool, error) {
 		x.adminToken = s.AdminToken
 	}
 	x.starterLoad(s.Starter)
+	x.makerLoad(s.Maker)
+	if s.CashSeq != nil {
+		x.cashSeq = s.CashSeq
+	}
+	x.reservesLoad(s.Reserves)
 	return true, nil
 }
 
@@ -695,9 +709,10 @@ type wSave struct {
 	EVM           map[string]*wEthRec // eth, pol, base, bnb, avax
 	Eth           *wEthRec            // files saved before the other EVM chains: Ethereum only
 	Orders        []wOrder
-	Tower         *wTowerRec `json:",omitempty"` // a separate watchtower in use (split_tower.go)
-	AcctKey       keyHex     `json:",omitempty"` // signs requests to the exchange (split_shared.go)
-	Server        string     `json:",omitempty"` // a shared server it uses (-server, split_server.go)
+	Tower         *wTowerRec  `json:",omitempty"` // a separate watchtower in use (split_tower.go)
+	AcctKey       keyHex      `json:",omitempty"` // signs requests to the exchange (split_shared.go)
+	Server        string      `json:",omitempty"` // a shared server it uses (-server, split_server.go)
+	Backup        *wBackupRec `json:",omitempty"` // an encrypted backup on the watchtower (split_backup.go)
 }
 
 // SaveTo makes the wallet save itself to path after every change.
@@ -737,6 +752,7 @@ func (w *Wallet) save() {
 		return
 	}
 	w.lastSaved, w.saveErr = data, ""
+	w.backupSaved(data)
 }
 
 func (w *Wallet) record() wSave {
@@ -746,6 +762,9 @@ func (w *Wallet) record() wSave {
 	}
 	s.AcctKey = keyRec(w.acctKey)
 	s.Server = w.server
+	if w.backup != nil {
+		s.Backup = w.backup.record()
+	}
 	for id, wc := range w.chains {
 		recv := wc.hd.recv
 		cr := wChainRec{Tag: wc.c.tag(), Key: keyRec(wc.key), Coins: utxoRecs(wc.coins), Seed: wc.hd.seed, Next: wc.hd.next, Recv: &recv, Shown: wc.hd.shown}
@@ -810,6 +829,7 @@ func (w *Wallet) Load(path string) (bool, error) {
 	defer w.mu.Unlock()
 	w.Account, w.Name, w.WT = s.Account, s.Name, s.WT
 	w.server = s.Server
+	w.backup = s.Backup.load()
 	if s.Tower != nil {
 		w.tower, w.towerToken = s.Tower.URL, s.Tower.Token
 	}

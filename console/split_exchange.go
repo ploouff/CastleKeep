@@ -127,6 +127,10 @@ type Exchange struct {
 	guard      *guard            // limits (split_limits.go)
 
 	starter starterCfg // starter coins for new wallets (split_starter.go); saved
+	maker   makerCfg   // the exchange's own quotes and moving prices (split_maker.go); saved
+
+	cashSeq  map[string]int64 // account -> how many times its cash changed (split_reserves.go); saved
+	reserves reservesCfg      // proof of reserves snapshots (split_reserves.go); saved
 }
 
 // NewExchange connects to each chain's node. rpc maps chain id to the
@@ -167,7 +171,11 @@ func (x *Exchange) Handler() http.Handler {
 	m.Handle("/v1/capacity/commit", authed(x, x.capacityCommit))
 	m.Handle("/v1/capacity/finish", authed(x, x.capacityFinish))
 	m.Handle("/v1/cash", authed(x, x.addCash))
-	m.Handle("/v1/cashbalance", authed(x, func(r CashReq) (CashResp, error) { return CashResp{x.Cash(r.Account)}, nil }))
+	m.Handle("/v1/cashbalance", authed(x, func(r CashReq) (CashResp, error) {
+		x.mu.Lock()
+		defer x.mu.Unlock()
+		return CashResp{x.cash[r.Account], x.cashSeq[r.Account]}, nil
+	}))
 	m.Handle("/v1/admin", adminOnly(x.adminOK, handle(x.admin)))
 	m.Handle("/v1/eth/info", authed(x, x.ethInfo))
 	m.Handle("/v1/eth/open", authed(x, x.ethOpen))
@@ -187,6 +195,10 @@ func (x *Exchange) Handler() http.Handler {
 	m.Handle("/v1/starter/info", authed(x, x.starterInfo))
 	m.Handle("/v1/starter", x.starterHandler())
 	m.Handle("/v1/admin/starter", adminOnly(x.adminOK, handle(x.starterSet)))
+	m.Handle("/v1/admin/maker", adminOnly(x.adminOK, handle(x.makerSet)))
+	m.Handle("/v1/admin/reserves", adminOnly(x.adminOK, handle(x.reservesSet)))
+	m.HandleFunc(reservesPath, func(w http.ResponseWriter, r *http.Request) { writeJSON(w, x.Reserves()) }) // public: anyone may look
+	m.Handle(reservesProof, authed(x, x.reservesProofFor))
 	m.Handle("/v1/state", adminOnly(x.adminOK, handle(x.state)))
 	m.Handle("/v1/tick", adminOnly(x.adminOK, handle(func(empty) (empty, error) { x.Tick(); return empty{}, nil })))
 	// Save after every request (only writes when something changed).
@@ -416,9 +428,9 @@ func (x *Exchange) commit(r CommitReq) (CommitResp, error) {
 		if p.cost > x.cash[v.account] {
 			return CommitResp{}, userErr("Not enough cash any more.")
 		}
-		x.cash[v.account] -= p.cost
+		x.cashMove(v.account, -p.cost)
 	} else {
-		x.cash[v.account] += p.cost
+		x.cashMove(v.account, p.cost)
 	}
 	p.st.userSigE = r.UserSigE
 	prev.uSecret, prev.revoked = r.USecretPrev, true
@@ -480,8 +492,8 @@ func (x *Exchange) addCash(r CashReq) (CashResp, error) {
 	if err != nil {
 		return CashResp{}, err
 	}
-	x.cash[r.Account] += add
-	return CashResp{x.cash[r.Account]}, nil
+	x.cashMove(r.Account, add)
+	return CashResp{x.cash[r.Account], x.cashSeq[r.Account]}, nil
 }
 
 func (x *Exchange) admin(r AdminReq) (empty, error) {
@@ -498,6 +510,7 @@ func (x *Exchange) admin(r AdminReq) (empty, error) {
 		if r.USD > 0 {
 			xe.price = r.USD
 		}
+		x.requote(r.Chain) // the exchange's own quotes follow the new price or mode
 		return empty{}, nil
 	}
 	xc, ok := x.chains[r.Chain]
@@ -514,6 +527,7 @@ func (x *Exchange) admin(r AdminReq) (empty, error) {
 	if r.USD > 0 {
 		xc.price = r.USD
 	}
+	x.requote(r.Chain)
 	return empty{}, nil
 }
 
@@ -702,6 +716,8 @@ func (x *Exchange) Tick() {
 		}
 	}
 	x.ethTick()
+	x.makerTick(time.Now())
+	x.reservesTick(time.Now())
 	x.save()
 }
 
