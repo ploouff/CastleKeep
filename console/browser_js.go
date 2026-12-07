@@ -73,6 +73,14 @@ func browserMain() bool {
 		text, replace := argStr(a, 0), len(a) > 1 && a[1].Truthy()
 		return promise(func() (any, error) { return bw.restore(text, replace) })
 	}))
+	// restoreServer(name, password, server, replace): fetches the encrypted
+	// backup kept under name and password by server's watchtower
+	// (split_backup.go), keeps it in this browser like restore, and answers
+	// {name, saved}.
+	api.Set("restoreServer", js.FuncOf(func(_ js.Value, a []js.Value) any {
+		name, password, server, replace := argStr(a, 0), argStr(a, 1), argStr(a, 2), len(a) > 3 && a[3].Truthy()
+		return promise(func() (any, error) { return bw.restoreServer(name, password, server, replace) })
+	}))
 	// wallets(): the names of the wallets kept in this browser.
 	api.Set("wallets", js.FuncOf(func(_ js.Value, _ []js.Value) any {
 		return promise(func() (any, error) {
@@ -171,6 +179,7 @@ func (b *browserWallet) start(name, server string, progress func(string)) (any, 
 	}
 	w.SaveTo(file)
 	w.SetServer(server)
+	w.BackupAt(tower) // split_backup.go
 	if w.TowerURL() == "" && towerAnswers(tower) {
 		w.UseTower(tower)
 	}
@@ -287,6 +296,24 @@ func (b *browserWallet) restore(text string, replace bool) (any, error) {
 		return nil, err
 	}
 	return name, nil
+}
+
+// restoreServer restores the backup a server's watchtower keeps under a
+// wallet's name and password (split_backup.go).
+func (b *browserWallet) restoreServer(name, password, server string, replace bool) (any, error) {
+	_, _, tower := serverURLs(strings.TrimRight(server, "/"))
+	data, saved, err := FetchBackup(tower, name, password)
+	if err != nil {
+		return nil, err
+	}
+	got, err := b.restore(string(data), replace)
+	if err != nil {
+		return nil, err
+	}
+	out := js.Global().Get("Object").New()
+	out.Set("name", got)
+	out.Set("saved", saved)
+	return out, nil
 }
 
 // browserWallets lists the names of the wallets kept in this browser.

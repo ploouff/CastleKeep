@@ -58,6 +58,14 @@ const state = () => api("GET", "/api/state?chain=btc");
 (async () => {
   await loaded;
   const out = {};
+  if (phase === "server") {
+    // A new browser: the wallet comes back from the server's watchtower.
+    out.walletsBefore = await W().wallets();
+    try { await W().restoreServer("tom", "not the right password", origin, false); } catch (e) { out.wrongPassword = e.message; }
+    const r = await W().restoreServer("TOM", "correct horse battery staple", origin, false);
+    out.restored = r.name;
+    out.restoredSaved = r.saved;
+  }
   out.started = await W().start("tom", origin, p => console.error("progress: " + p));
   out.chains = (await api("GET", "/api/chains")).map(c => c.id);
   out.wallets = await W().wallets();
@@ -76,6 +84,15 @@ const state = () => api("GET", "/api/state?chain=btc");
     const b = await W().backup();
     out.backupName = b.name;
     out.backupHasKeys = b.text.includes("AcctKey");
+    try { await api("POST", "/api/backup", {op: "on", password: "short"}).then(r => { if (r.error) throw new Error(r.error); }); } catch (e) { out.shortPassword = e.message; }
+    const on = await api("POST", "/api/backup", {op: "on", password: "correct horse battery staple"});
+    out.backupError = on.error || "";
+    out.backupOn = on.backup.On;
+  } else if (phase === "server") {
+    const s = await state();
+    out.vault = s.vault && s.vault.status;
+    out.walletAfter = s.walletSats;
+    out.backupOn = (await api("GET", "/api/backup")).backup.On;
   } else {
     const s = await state();
     out.vault = s.vault && s.vault.status;
@@ -139,9 +156,15 @@ func TestBrowserWallet(t *testing.T) {
 	}))
 	chains := httptest.NewServer(cm)
 	t.Cleanup(chains.Close)
-	// One address for the page and the programs, as Caddy gives on a server
-	// (no watchtower here: the wallet carries on without one).
-	h, err := app.handler(map[string]string{"/chains": chains.URL, "/exchange": exch.URL, "/tower": "http://127.0.0.1:1"})
+	// The watchtower, which also keeps encrypted backups (split_backup.go).
+	tw, err := NewTower(cfgs, map[string]string{"btc": e.RPCAddr()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tower := httptest.NewServer(tw.Handler())
+	t.Cleanup(tower.Close)
+	// One address for the page and the programs, as Caddy gives on a server.
+	h, err := app.handler(map[string]string{"/chains": chains.URL, "/exchange": exch.URL, "/tower": tower.URL})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +209,11 @@ func TestBrowserWallet(t *testing.T) {
 	store := filepath.Join(dir, "storage.json")
 	run := func(phase string) map[string]any {
 		t.Helper()
-		cmd := exec.Command(node, filepath.Join(dir, "run.js"), dir, site.URL, store, phase)
+		st := store
+		if phase == "server" {
+			st = filepath.Join(dir, "other-browser.json") // nothing kept yet
+		}
+		cmd := exec.Command(node, filepath.Join(dir, "run.js"), dir, site.URL, st, phase)
 		cmd.Stderr = testLog{t}
 		outPipe, err := cmd.StdoutPipe()
 		if err != nil {
@@ -260,6 +287,21 @@ func TestBrowserWallet(t *testing.T) {
 	}
 	if !strings.Contains(asString(again["secondInTab"]), "already running in this tab") {
 		t.Fatalf("a second wallet in the same tab: %v", again["secondInTab"])
+	}
+
+	// The backup on the server's watchtower, opened in another browser.
+	if first["backupOn"] != true || first["backupError"] != "" || !strings.Contains(asString(first["shortPassword"]), "at least 12") {
+		t.Fatalf("turning the backup on: %v", first)
+	}
+	other := run("server")
+	if fmtList(other["walletsBefore"]) != "" || !strings.Contains(asString(other["wrongPassword"]), "No backup") {
+		t.Fatalf("before restoring: %v", other)
+	}
+	if other["restored"] != "tom" || asString(other["restoredSaved"]) == "" || other["started"] != "tom" {
+		t.Fatalf("restoring from the server: %v", other)
+	}
+	if other["vault"] != "closed" || other["walletAfter"] != first["walletAfter"] || other["backupOn"] != true {
+		t.Fatalf("the restored wallet isn't the same one: %v, first %v", other, first)
 	}
 }
 

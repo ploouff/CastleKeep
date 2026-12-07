@@ -256,6 +256,12 @@ faucet), lock, trade, settle.
   different, empty wallet, so the page has a **Download a backup** button (under **Kept in
   this browser**) and the start screen has **Load a backup**. Anyone with the backup file
   can use that wallet.
+- Or **Backup on the server** (also under **Kept in this browser**): your watchtower keeps a
+  copy locked with a password the friend chooses (at least 12 characters; the server never
+  sees it) and gets a new copy after every change. On another device: **Restore from the
+  server** on the start screen, with the wallet's name and that password. The copies are in
+  `watchtower.json`; whoever has that file can try passwords offline, so tell friends to use a
+  long one (four random words), and keep the server's files to yourself.
 - One wallet runs in one tab at a time; a second tab with the same wallet says so.
 - Orders are signed while the page is open. Your server's watchtower keeps protecting the
   vault while it's closed.

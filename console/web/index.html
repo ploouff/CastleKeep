@@ -371,6 +371,18 @@ select{font:inherit;color:inherit;border:1px solid var(--rule);border-radius:6px
       <h2 style="font-size:16px">Kept in this browser</h2>
       <p class="hint">This wallet's keys are only in this browser. If you clear its data, or use another browser or computer, you get a different, empty wallet: keep a backup. Anyone with the backup file can use this wallet.</p>
       <div class="field" style="margin-top:8px;flex-wrap:wrap"><button class="btn mini" type="button" id="bwBackup">Download a backup</button><button class="btn mini" type="button" id="bwSwitch">Switch wallet</button></div>
+      <div id="bkBox" hidden>
+        <h3 style="font:600 15px var(--display);margin:16px 0 4px">Backup on the server</h3>
+        <p class="hint" id="bkStatus" role="status" aria-live="polite"></p>
+        <form id="bkForm" novalidate>
+          <label for="bkPass" style="display:block;margin-top:6px">Password <span class="muted small">(at least 12 characters)</span></label>
+          <div class="field"><input id="bkPass" type="password" autocomplete="new-password" spellcheck="false"></div>
+          <label for="bkPass2" style="display:block;margin-top:6px">The same password again</label>
+          <div class="field"><input id="bkPass2" type="password" autocomplete="new-password" spellcheck="false"><button class="btn mini" type="submit" id="bkGo">Back up</button></div>
+        </form>
+        <div class="field" id="bkOnBtns" style="margin-top:8px;flex-wrap:wrap"><button class="btn mini" type="button" id="bkChange">Change password</button><button class="btn mini" type="button" id="bkResume" hidden>Send from here again</button><button class="btn mini" type="button" id="bkOff">Stop backing up</button></div>
+        <p class="hint" id="bkHelp">The server's watchtower keeps a copy of this wallet, locked with a password only you know, and gets a new copy a few seconds after every change. To get the wallet back on another device, or after clearing this browser, choose <b>Restore from the server</b> on the start screen and type the wallet's name and the password. The server never sees the password. Use a long one, for example four random words: anyone who copies the server's data can try passwords on their own computer, and a short or common one could be guessed. Whoever guesses it has this wallet's keys. If you forget it, the backup can't be opened.</p>
+      </div>
     </div>
   </section>
 
@@ -787,6 +799,56 @@ async function pollAccount() {
   clearTimeout(acctTimer); acctTimer = setTimeout(pollAccount, every(2500));
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { poll(); pollAccount(); } });
+
+// The browser wallet's backup on the server's watchtower (split_backup.go).
+let bk = null, bkTimer = null, bkMode = "on"; // bkMode: what the password form does ("on" or "change")
+async function backupCall(body) {
+  const r = await fetch("/api/backup", body ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : undefined);
+  const j = await r.json();
+  if (j.backup) { bk = j.backup; renderBackup(); }
+  if (j.error) throw new Error(j.error);
+}
+function renderBackup() {
+  if (!bk) return;
+  $("bkBox").hidden = !bk.Available && !bk.On;
+  const form = !bk.On || bkMode === "change";
+  $("bkForm").hidden = !form;
+  $("bkOnBtns").hidden = !bk.On || bkMode === "change";
+  $("bkGo").textContent = bkMode === "change" ? "Change" : "Back up";
+  $("bkResume").hidden = !bk.Err;
+  $("bkStatus").style.color = bk.Err ? "var(--red)" : "";
+  $("bkStatus").textContent = !bk.On ? "Off. This wallet is only in this browser."
+    : bk.Err ? `Not backed up since ${bk.Last || "it was turned on"}: ${bk.Err}`
+    : bkMode === "change" ? "Type the new password twice."
+    : `On, under the name "${bk.Name}". Last copy: ${bk.Last || "being sent"}${bk.Waiting ? " (a newer one is on its way)" : ""}.`;
+}
+async function pollBackup() {
+  clearTimeout(bkTimer);
+  try { await backupCall(); } catch (e) {}
+  bkTimer = setTimeout(pollBackup, every(4000));
+}
+$("bkForm").onsubmit = async e => {
+  e.preventDefault();
+  const p = $("bkPass").value, p2 = $("bkPass2").value;
+  if (p !== p2) { toast("The two passwords aren't the same.", true); return; }
+  if ([...p].length < 12) { toast("Use at least 12 characters, for example four random words.", true); return; }
+  $("bkGo").disabled = true; $("bkGo").classList.add("working");
+  $("bkStatus").textContent = "Locking the wallet with the password and sending it (a few seconds)…";
+  try {
+    await backupCall({op: bkMode, password: p});
+    toast(bkMode === "change" ? "The backup is now under the new password." : "Backed up. The server gets a new copy after every change.");
+    $("bkPass").value = $("bkPass2").value = ""; bkMode = "on";
+  } catch (err) { toast(err.message, true); }
+  finally { $("bkGo").disabled = false; $("bkGo").classList.remove("working"); renderBackup(); }
+};
+$("bkChange").onclick = () => { bkMode = "change"; renderBackup(); $("bkPass").focus(); };
+$("bkResume").onclick = async () => { try { await backupCall({op: "resume"}); toast("Sending from here again."); } catch (err) { toast(err.message, true); } };
+$("bkOff").onclick = async () => {
+  if (!confirm("Delete the backup from the server and stop backing up? This wallet is then only in this browser.")) return;
+  try { await backupCall({op: "off"}); toast("The backup was deleted from the server."); } catch (err) { toast(err.message, true); }
+};
+document.addEventListener("keydown", e => { if (e.key === "Escape" && bkMode === "change") { bkMode = "on"; renderBackup(); } });
+if (window.castlekeepBrowser) pollBackup();
 
 // The account bar: every coin, the shared cash and the total, on every tab.
 // Pick a coin to go to its tab. On a narrow screen only the totals show,

@@ -846,7 +846,9 @@ func walletHandler(w *Wallet, engines []Engine) http.Handler {
 		}
 		return w.Swap(from.Info().ID, to.Info().ID, sats)
 	}
-	return consoleMux(engines, account, swapFn)
+	mux := consoleMux(engines, account, swapFn)
+	mux.HandleFunc("/api/backup", backupAPI(w)) // split_backup.go
+	return mux
 }
 
 // walletEngine lets the usual page drive the separate wallet program.

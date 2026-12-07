@@ -58,7 +58,7 @@
 .bw-card h2{font-size:15px;margin:18px 0 8px}
 .bw-lede{margin:0 0 14px;color:var(--steel)}
 .bw-card label{display:block;font-weight:600;margin:14px 0 6px}
-.bw-card input[type=text]{flex:1;min-width:0;font:inherit;color:inherit;background:var(--card);border:1px solid var(--rule);border-radius:6px;padding:8px 10px}
+.bw-card input[type=text],.bw-card input[type=password]{flex:1;min-width:0;font:inherit;color:inherit;background:var(--card);border:1px solid var(--rule);border-radius:6px;padding:8px 10px}
 .bw-list{display:flex;flex-direction:column;gap:6px}
 .bw-list .btn{text-align:left}
 .bw-status{min-height:1.4em;margin:12px 0 0;font-size:14px}
@@ -84,12 +84,23 @@
   </form>
   <p class="bw-status" id="bwStatus" role="status" aria-live="polite"></p>
   <p class="hint bw-keys">Your wallet runs inside this page. Its keys are made and kept in this browser and never sent to the server, so the exchange can't move your coins on its own.
-    <button class="link" type="button" id="bwLoad">Load a backup</button><input type="file" id="bwFile" accept=".json,application/json" hidden></p>
+    <button class="link" type="button" id="bwLoad">Load a backup</button><input type="file" id="bwFile" accept=".json,application/json" hidden>
+    · <button class="link" type="button" id="bwSrv">Restore from the server</button></p>
+  <form id="bwRestore" novalidate hidden>
+    <h2>Restore from the server</h2>
+    <p class="hint">If you turned on <b>Backup on the server</b> in a wallet, its name and password get it back here.</p>
+    <label for="bwRName">The wallet's name</label>
+    <div class="field"><input type="text" id="bwRName" maxlength="32" autocomplete="username" spellcheck="false"></div>
+    <label for="bwRPass">Its backup password</label>
+    <div class="field"><input type="password" id="bwRPass" autocomplete="current-password" spellcheck="false"><button class="btn primary" type="submit">Restore</button></div>
+  </form>
 </div>`;
     document.body.appendChild(d);
     $("bwForm").onsubmit = e => { e.preventDefault(); open($("bwName").value.trim()); };
     $("bwLoad").onclick = () => $("bwFile").click();
     $("bwFile").onchange = () => { const f = $("bwFile").files[0]; $("bwFile").value = ""; if (f) loadBackup(f); };
+    $("bwSrv").onclick = () => { $("bwRestore").hidden = false; $("bwRName").value = $("bwRName").value || $("bwName").value.trim(); ($("bwRName").value ? $("bwRPass") : $("bwRName")).focus(); };
+    $("bwRestore").onsubmit = e => { e.preventDefault(); restoreServer($("bwRName").value.trim(), $("bwRPass").value); };
   }
 
   function say(text, kind) {
@@ -164,6 +175,36 @@
       }
       remember(name);
       location.reload();
+    } catch (e) {
+      lockForm(false);
+      say(e && e.message ? e.message : String(e), "bad");
+    }
+  }
+
+  // restoreServer gets the backup the server's watchtower keeps under a
+  // wallet's name and password (split_backup.go) and opens it.
+  async function restoreServer(name, password) {
+    if (!valid(name)) { say("Type the wallet's name: letters, digits, - and _.", "bad"); $("bwRName").focus(); return; }
+    if (!password) { say("Type the backup's password.", "bad"); $("bwRPass").focus(); return; }
+    lockForm(true);
+    say("Unlocking the backup with the password (a few seconds)…", "busy");
+    try {
+      await boot;
+      let r;
+      try {
+        r = await window.castlekeepWallet.restoreServer(name, password, location.origin, false);
+      } catch (e) {
+        if (!e || e.message !== "exists") throw e;
+        if (!confirm(`This browser already has a different wallet called ${name}. Replace it with the backup from the server?\n\nThe wallet here is lost unless you have a backup of it.`)) {
+          lockForm(false); say("");
+          return;
+        }
+        say("Unlocking the backup again…", "busy");
+        r = await window.castlekeepWallet.restoreServer(name, password, location.origin, true);
+      }
+      remember(r.name);
+      say(`Restored ${r.name}'s wallet${r.saved ? " as it was on " + r.saved : ""}. Opening it…`, "busy");
+      setTimeout(() => location.reload(), 1200);
     } catch (e) {
       lockForm(false);
       say(e && e.message ? e.message : String(e), "bad");

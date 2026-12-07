@@ -466,6 +466,38 @@ By hand:
 6. **Get 1 test coin** twice: the coins arrive at two different addresses (the inspector shows
    each transaction's outputs).
 
+## Q. Encrypted backup on the server (browser wallet)
+
+A browser wallet lives only in that browser. With **Backup on the server** the server's
+watchtower keeps a copy, locked with a password the server never sees. Not audited; test
+networks only.
+
+Automatic tests, from `console`:
+```
+go test -run "Backup|BrowserWallet" -v
+```
+They check the key made from the name and password (the same for "Alice" and "alice", different
+for anything else, a wrong password or a changed copy refused), the watchtower's rules (a first
+copy only once, never an older copy over a newer one, the token needed to read, replace or
+delete, the size limit, the limit on how many it keeps, saving), and a wallet that backs itself
+up after a change, is restored, notices a newer copy from another device, changes its password
+and turns backups off. The browser wallet test restores the wallet in a second, empty browser
+and checks it is the same wallet and still backing up.
+
+By hand (with `go run . start`, then `go run . web` in another window):
+
+1. Open `http://127.0.0.1:9500`, start a wallet called `zed`.
+2. In **Your wallet**, under **Kept in this browser**, find **Backup on the server**. Type a
+   password of at least 12 characters twice and press **Back up**. It says "On, under the name
+   "zed". Last copy: ..." and the time moves on a few seconds after each change (lock some
+   coins to see it).
+3. Open `http://localhost:9500` (another address, so the browser keeps separate storage, like
+   another computer). On the start screen, **Restore from the server**, name `zed` (any case)
+   and the password. The same wallet opens: same coins, same vaults, and the backup box says On.
+4. A wrong password says there is no backup for that name and password.
+5. **Change password**, then **Stop backing up** (asks first): the watchtower's page
+   (`http://127.0.0.1:9400`) counts the backups it keeps.
+
 ## What a failure looks like
 
 - Automatic tests: a `--- FAIL` line with the expected and actual values.

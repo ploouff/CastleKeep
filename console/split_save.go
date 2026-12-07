@@ -701,9 +701,10 @@ type wSave struct {
 	EVM           map[string]*wEthRec // eth, pol, base, bnb, avax
 	Eth           *wEthRec            // files saved before the other EVM chains: Ethereum only
 	Orders        []wOrder
-	Tower         *wTowerRec `json:",omitempty"` // a separate watchtower in use (split_tower.go)
-	AcctKey       keyHex     `json:",omitempty"` // signs requests to the exchange (split_shared.go)
-	Server        string     `json:",omitempty"` // a shared server it uses (-server, split_server.go)
+	Tower         *wTowerRec  `json:",omitempty"` // a separate watchtower in use (split_tower.go)
+	AcctKey       keyHex      `json:",omitempty"` // signs requests to the exchange (split_shared.go)
+	Server        string      `json:",omitempty"` // a shared server it uses (-server, split_server.go)
+	Backup        *wBackupRec `json:",omitempty"` // an encrypted backup on the watchtower (split_backup.go)
 }
 
 // SaveTo makes the wallet save itself to path after every change.
@@ -743,6 +744,7 @@ func (w *Wallet) save() {
 		return
 	}
 	w.lastSaved, w.saveErr = data, ""
+	w.backupSaved(data)
 }
 
 func (w *Wallet) record() wSave {
@@ -752,6 +754,9 @@ func (w *Wallet) record() wSave {
 	}
 	s.AcctKey = keyRec(w.acctKey)
 	s.Server = w.server
+	if w.backup != nil {
+		s.Backup = w.backup.record()
+	}
 	for id, wc := range w.chains {
 		recv := wc.hd.recv
 		cr := wChainRec{Tag: wc.c.tag(), Key: keyRec(wc.key), Coins: utxoRecs(wc.coins), Seed: wc.hd.seed, Next: wc.hd.next, Recv: &recv, Shown: wc.hd.shown}
@@ -816,6 +821,7 @@ func (w *Wallet) Load(path string) (bool, error) {
 	defer w.mu.Unlock()
 	w.Account, w.Name, w.WT = s.Account, s.Name, s.WT
 	w.server = s.Server
+	w.backup = s.Backup.load()
 	if s.Tower != nil {
 		w.tower, w.towerToken = s.Tower.URL, s.Tower.Token
 	}
