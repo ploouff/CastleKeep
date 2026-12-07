@@ -52,9 +52,10 @@ type ActionReq struct {
 	Side   string `json:"side"`
 	By     string `json:"by"`
 	On     bool   `json:"on"`
-	To     string `json:"to"` // swap: the chain whose coin you buy
-	ID     int    `json:"id"` // order book: the order to cancel
-	PQ     bool   `json:"pq"` // lock: a quantum-resistant vault (EVM chains, separate programs)
+	To     string `json:"to"`     // swap: the chain whose coin you buy
+	ID     int    `json:"id"`     // order book: the order to cancel
+	PQ     bool   `json:"pq"`     // lock: a quantum-resistant vault (EVM chains, separate programs)
+	Hidden bool   `json:"hidden"` // lock: a hidden-key vault (Bitcoin/Litecoin, separate programs; hidden.go)
 }
 
 type Event struct {
@@ -117,7 +118,8 @@ type VaultView struct {
 	UserDeposit  int64       `json:"userDeposit"`
 	ExchDeposit  int64       `json:"exchDeposit"`
 	FundPending  bool        `json:"fundPending"`
-	PQ           *PQView     `json:"pq,omitempty"` // a quantum-resistant vault (split_pq.go)
+	PQ           *PQView     `json:"pq,omitempty"`     // a quantum-resistant vault (split_pq.go)
+	Hidden       bool        `json:"hidden,omitempty"` // a hidden-key vault (hidden.go)
 	// Bitcoin and Litecoin only: the state the exchange published (-1 if
 	// none), the delay on its share, and who took that share.
 	Revocation     bool   `json:"revocation"`
@@ -171,6 +173,8 @@ type Snapshot struct {
 	Exchange    string       `json:"exchange,omitempty"`     // separate programs: the exchange's address
 	KeyShown    *bool        `json:"keyShown,omitempty"`     // EVM: your address has sent a transaction, so its public key is on the chain
 	PQReady     bool         `json:"pqReady,omitempty"`      // EVM, separate programs: a quantum-resistant vault can be opened here
+	HiddenReady bool         `json:"hiddenReady,omitempty"`  // Bitcoin/Litecoin, separate programs: a hidden-key vault can be opened here
+	TaprootSats int64        `json:"taprootSats,omitempty"`  // separate wallet: coins at its first, Taproot, address (wallet_hd.go)
 	Starter     *StarterView `json:"starter,omitempty"`      // separate programs, public test networks: starter coins the server gives new wallets
 }
 

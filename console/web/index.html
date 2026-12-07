@@ -945,7 +945,11 @@ function clockWords(v) {
 // lockForm is where you lock coins into a new vault: in the empty vault
 // panel, and on a closed vault to open the next one.
 let lockPQ = false; // "Quantum-resistant vault" ticked (kept across re-renders)
-document.addEventListener("change", e => { if (e.target.id === "lockPQ") lockPQ = e.target.checked; });
+let lockHidden = false; // "Hidden keys" ticked (Bitcoin/Litecoin, separate wallet)
+document.addEventListener("change", e => {
+  if (e.target.id === "lockPQ") lockPQ = e.target.checked;
+  if (e.target.id === "lockHidden") lockHidden = e.target.checked;
+});
 function lockForm(c, title) {
   const confirm = isPublic(c) ? blockWait(c) : "mine a block";
   const hint = S.walletSats > 0
@@ -953,7 +957,9 @@ function lockForm(c, title) {
     : S.walletPending > 0 ? `Your coins are on their way: they need a block first.`
     : `Get some test ${esc(c.ticker)} first (under Your wallet).`;
   const pq = c.evm && S.pqReady ? `<label class="switch"><input type="checkbox" id="lockPQ" ${lockPQ ? "checked" : ""} aria-describedby="pqHint"> Quantum-resistant vault</label>
-      <p class="hint" id="pqHint" style="margin-top:4px">Every signature that moves the vault is a one-time hash-based signature instead of an ordinary (ECDSA) one, on a second contract. Your wallet address, gas and payouts stay ordinary. Each signature is about 2.5 KB, so settling or an exit costs about 4 to 5 times the gas. Our own build, for testing.</p>` : "";
+      <p class="hint" id="pqHint" style="margin-top:4px">Every signature that moves the vault is a one-time hash-based signature instead of an ordinary (ECDSA) one, on a second contract. Your wallet address, gas and payouts stay ordinary. Each signature is about 2.5 KB, so settling or an exit costs about 4 to 5 times the gas. Our own build, for testing.</p>`
+    : !c.evm && S.hiddenReady ? `<label class="switch"><input type="checkbox" id="lockHidden" ${lockHidden ? "checked" : ""} aria-describedby="hiddenHint"> Hidden keys</label>
+      <p class="hint" id="hiddenHint" style="margin-top:4px">The same vault rules in the older SegWit form, so the chain shows only hashes of the scripts until coins move, and every step gets new keys. Settling shows two signatures instead of one combined one, so it costs a little more.</p>` : "";
   return `<div class="lockbox" id="lockBox">
       <label for="lockAmt">${title}</label>
       <div class="field"><input id="lockAmt" type="number" min="0.001" step="0.1" value="${esc(c.defaultLock)}" inputmode="decimal" aria-describedby="lockHint">
@@ -982,7 +988,7 @@ function confirmFirst(fn) {
 // What's left to lock once the network fee is paid (gas on the EVM chains).
 const lockable = () => Math.max(0, S.walletSats - (S.chain.evm ? 1e6 : 3000));
 function bindLock() {
-  if ($("lock")) $("lock").onclick = () => act({action: "lock", sats: Math.round((parseFloat($("lockAmt").value) || 0) * 1e8), pq: !!($("lockPQ") && $("lockPQ").checked)});
+  if ($("lock")) $("lock").onclick = () => act({action: "lock", sats: Math.round((parseFloat($("lockAmt").value) || 0) * 1e8), pq: !!($("lockPQ") && $("lockPQ").checked), hidden: !!($("lockHidden") && $("lockHidden").checked)});
   capInput("lockAmt", lockable());
 }
 
@@ -1055,6 +1061,7 @@ function renderVault() {
     </div>
     <p class="keys-note">Both keys must sign to move these coins. The only exception is the exit window, which protects you if the exchange stops cooperating.</p>
     ${v.pq ? `<p class="keys-note" style="margin-top:-12px">Quantum-resistant vault: each key is a book of one-time hash-based keys, and each signature uses a new one. You've used <b>${v.pq.used}</b> of ${v.pq.total.toLocaleString()}, the exchange <b>${v.pq.theirUsed}</b>. One more of yours is kept for an exit request.</p>` : ""}
+    ${v.hidden ? `<p class="keys-note" style="margin-top:-12px">Hidden keys: the chain shows only a hash of each of this vault's scripts until coins move, and every output has new keys, yours and the exchange's. Payouts go to new addresses in your wallet.</p>` : ""}
     ${closed && closeNotes[v.closeKind] ? `<p class="small" style="margin:-6px 0 14px;color:var(--slate)">${closeNotes[v.closeKind]}${sweepNote ? " " + esc(sweepNote) : ""}</p>` : ""}
     ${v.closeTxid ? lockForm(c, `This vault is ${v.status === "closed" ? "closed" : "closing"}. Lock ${esc(c.ticker)} to open a new one`) : ""}
     <div class="split-top"><span class="small muted">Who owns what now (the latest split you both signed)</span></div>
@@ -1144,6 +1151,18 @@ function exposure(c, v) {
     else item("Your vault", live ? "Guarded by signatures" : "Empty", live ? "seen" : "", live
       ? "The contract holds the coins and pays out only with signatures from your key and the exchange's, or by its own rules after the exit window."
       : "No coins are in a vault on this chain right now.");
+  } else if (S.hiddenReady) {
+    // The separate wallet: a new SegWit address for every use (wallet_hd.go).
+    const tap = S.taprootSats || 0;
+    if (tap > 0) item("Your wallet's first address", "Key visible", "seen", `${coin(tap)} sit at the Taproot address this wallet started with. A Taproot address holds a public key, not a hash of one. Locking or spending them moves them behind a hash.`);
+    item(tap > 0 ? "Your other wallet addresses" : "Your wallet addresses", "Key hidden", "hid", "The wallet uses a new address each time it receives coins or gets change. Such an address is a hash of its key: the key appears only when coins are spent from it, and the wallet spends every coin at that address together, so none stays behind.");
+    if (v && v.hidden) item("Your vault", live ? "Hash only" : "Empty", live ? "hid" : "", live
+      ? "The vault's address is a hash of its script. Its keys appear only when its coins move (an exit request, a settlement, or the exchange adding coins), and each next output has new keys. While a transaction that spends an output waits for a block, that output's keys are visible."
+      : "No coins are in a vault on this chain right now.");
+    else item("Your vault", live ? "Key visible" : "Empty", live ? "seen" : "", live
+      ? "The vault's address is a Taproot key. It's on the chain for as long as the coins are in it (and so is the exit output's, during an exit). Lock with Hidden keys to keep keys off the chain."
+      : "No coins are in a vault on this chain right now.");
+    if (v && v.revocation) item("Revocation secrets", "Hash locks", "hid", "The secrets rely on SHA-256, not on signatures, and the known quantum attacks only weaken hash functions. Using one still needs a signature, though.");
   } else {
     item("Your wallet address", "Key visible", hasCoins ? "seen" : "", `A Taproot address holds a public key, not a hash of one, so anyone who sees the address sees the key. ${hasCoins ? "Your wallet's coins sit behind it." : "No coins there right now."}`);
     item("Your vault", live ? "Key visible" : "Empty", live ? "seen" : "", live
@@ -1155,7 +1174,9 @@ function exposure(c, v) {
     ? "Someone who could forge ordinary signatures (ECDSA) still couldn't sign states, settlements or exit requests for this vault. They could move coins out of your wallet address, and the vault pays out to that address, so your coins would be at risk once they leave the vault. The one-time keys are this program's own build, not a certified implementation, and nobody has audited it."
     : c.evm
     ? `Someone who could forge these signatures (ECDSA) could sign states and settlements as you and as the exchange, choose how the vault is split between your address and the exchange's, and then move coins out of your address. A contract can check other kinds of signatures, such as hash-based ones, which would keep a vault's rules working even then. ${S.pqReady ? "Tick <b>Quantum-resistant vault</b> when you lock to use one." : "This one doesn't."}`
-    : "Someone who could work out a private key from a public key could spend your wallet's coins, and the whole vault straight through Taproot's key path, without your signature or the exchange's. The exit window and the revocation secrets wouldn't stop that. Older address types show only a hash of the key until coins move, which leaves a much shorter window. Bitcoin and Litecoin have no quantum-resistant signatures yet. Proposals exist for Bitcoin, but none is in use.";
+    : v && v.hidden
+    ? "Someone who could work out a private key from a public key would only have the time a key is visible: from when a transaction spending that output is sent until it's in a block. A settlement or an exit shows the keys of the output it spends, so for those minutes they could try to replace it. The exchange knows your vault's public keys (it checks your signatures); someone who got its records and could break one key could work out your other keys for this vault. Bitcoin and Litecoin have no quantum-resistant signatures yet. Proposals exist for Bitcoin, but none is in use."
+    : "Someone who could work out a private key from a public key could spend your wallet's coins, and the whole vault straight through Taproot's key path, without your signature or the exchange's. The exit window and the revocation secrets wouldn't stop that. Older address types show only a hash of the key until coins move, which leaves a much shorter window" + (S.hiddenReady ? " (tick <b>Hidden keys</b> when you lock to use them)" : "") + ". Bitcoin and Litecoin have no quantum-resistant signatures yet. Proposals exist for Bitcoin, but none is in use.";
   return `<details class="expose" id="exposeBox" ${exposeOpen ? "open" : ""}>
     <summary>What's exposed on the chain</summary>
     <p class="hint" style="margin:8px 0 12px">Coins on ${esc(c.name)} are guarded by signatures. This shows which of your public keys can be seen on the chain right now, and what would be at stake if those signatures could ever be forged. No one has shown that being done.</p>
@@ -1214,7 +1235,7 @@ function renderStatic() {
   $("faucet").textContent = isPublic(c) ? "Check for coins sent to your address" : `Get 1 test ${c.ticker}`;
   $("recvText").textContent = c.public
     ? `Your ${c.name} address. Get free test ${c.ticker} from a faucet for this network and send them here. They have no value.`
-    : "Your signet address. Get free signet coins from a public signet faucet (search \"signet faucet\") and send them here. They have no value.";
+    : "Your next signet address. Get free signet coins from a public signet faucet (search \"signet faucet\") and send them here. They have no value. Once coins arrive the wallet shows a new address (older ones still work), so each address is used once.";
   // A new chain: the vault panel starts again from that chain's amounts.
   $("vaultPanel").innerHTML = ""; $("vaultPanel").dataset.h = "";
   $("orderAmt").value = c.defaultOrder;
@@ -1453,7 +1474,7 @@ $("start").addEventListener("click", e => {
   if (what === "show") return showMe(arg);
   if (what === "faucet") return act({action: "faucet"});
   if (what === "starter") return act({action: "starter"});
-  if (what === "lock") return act({action: "lock", sats: Math.round(parseFloat(arg) * 1e8), pq: lockPQ && !!S.pqReady});
+  if (what === "lock") return act({action: "lock", sats: Math.round(parseFloat(arg) * 1e8), pq: lockPQ && !!S.pqReady, hidden: lockHidden && !!S.hiddenReady});
   if (what === "mine") { const m = S.chain.mineButtons[0]; return act({action: "mine", n: m.n || 0, secs: m.secs || 0}); }
   if (what === "claim") return act({action: "claim"});
 });

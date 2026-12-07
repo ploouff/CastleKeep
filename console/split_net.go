@@ -119,13 +119,20 @@ func parseTxHex(s string) (*wire.MsgTx, error) {
 type OpenKeysReq struct {
 	Account, Chain   string
 	UserPub, UserPay []byte
+	// A hidden-key vault (hidden.go): the user's public key chain instead of
+	// UserPub, and two more new addresses (exit request anchor, penalty sweep).
+	Hidden                bool   `json:",omitempty"`
+	UserChain             []byte `json:",omitempty"`
+	UserAnchor, UserSweep []byte `json:",omitempty"`
 }
 type OpenKeysResp struct {
 	VaultID          string
 	ExchPub, ExchPay []byte
 	Delay, D2        int64
-	Anchors          bool // the exit request has a small output for each side, to speed it up (fees.go)
-	MuSig2           bool // the vault output has both keys combined (MuSig2), so settling looks like a normal payment (musig.go)
+	Anchors          bool   // the exit request has a small output for each side, to speed it up (fees.go)
+	MuSig2           bool   // the vault output has both keys combined (MuSig2), so settling looks like a normal payment (musig.go)
+	Hidden           bool   `json:",omitempty"` // a hidden-key vault: ExchChain instead of ExchPub
+	ExchChain        []byte `json:",omitempty"`
 }
 type OpenStartReq struct {
 	VaultID string

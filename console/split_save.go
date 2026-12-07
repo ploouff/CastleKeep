@@ -63,14 +63,15 @@ func txLoad(s string) (*wire.MsgTx, error) {
 }
 
 type utxoRec struct {
-	Op  wire.OutPoint
-	Amt int64
+	Op     wire.OutPoint
+	Amt    int64
+	Script []byte `json:",omitempty"` // the wallet address it pays (none: the wallet's first, Taproot, address)
 }
 
 func utxoRecs(us []utxo) []utxoRec {
 	out := []utxoRec{}
 	for _, u := range us {
-		out = append(out, utxoRec{u.op, u.amt})
+		out = append(out, utxoRec{u.op, u.amt, u.script})
 	}
 	return out
 }
@@ -78,7 +79,7 @@ func utxoRecs(us []utxo) []utxoRec {
 func utxoLoad(rs []utxoRec) []utxo {
 	var out []utxo
 	for _, r := range rs {
-		out = append(out, utxo{r.Op, r.Amt})
+		out = append(out, utxo{r.Op, r.Amt, r.Script})
 	}
 	return out
 }
@@ -88,6 +89,10 @@ type defRec struct {
 	Delay, D2                    int64
 	Anchors                      bool `json:",omitempty"`
 	MuSig2                       bool `json:",omitempty"`
+	// hidden-key vaults (hidden.go)
+	Hidden                bool   `json:",omitempty"`
+	UserChain, ExchChain  []byte `json:",omitempty"`
+	UserAnchor, UserSweep []byte `json:",omitempty"`
 }
 
 type genRec struct {
@@ -112,7 +117,11 @@ type vaultRec struct {
 }
 
 func saveVault(d *vaultDef, gens []*vgen, states []*pstate) vaultRec {
-	r := vaultRec{Def: defRec{d.user, d.exch, d.userPay, d.exchPay, d.delay, d.d2, d.anchors, d.musig}}
+	r := vaultRec{Def: defRec{User: d.user, Exch: d.exch, UserPay: d.userPay, ExchPay: d.exchPay, Delay: d.delay, D2: d.d2,
+		Anchors: d.anchors, MuSig2: d.musig}}
+	if d.hidden {
+		r.Def.Hidden, r.Def.UserChain, r.Def.ExchChain, r.Def.UserAnchor, r.Def.UserSweep = true, d.ucRaw, d.xcRaw, d.userAnchor, d.userSweep
+	}
 	for _, g := range gens {
 		r.Gens = append(r.Gens, genRec{g.vaultOut, g.vaultAmt, g.userDep, g.exchDep, g.exitSigU, g.exitSigX, g.refundSigU, g.refundSigX})
 	}
@@ -125,17 +134,25 @@ func saveVault(d *vaultDef, gens []*vgen, states []*pstate) vaultRec {
 
 // load rebuilds the vault definition, its generations and states.
 func (r vaultRec) load() (*vaultDef, []*vgen, []*pstate, error) {
-	d, err := newVaultDef(r.Def.User, r.Def.Exch, r.Def.UserPay, r.Def.ExchPay, r.Def.Delay, r.Def.D2)
+	var d *vaultDef
+	var err error
+	if r.Def.Hidden {
+		d, err = newHiddenDef(r.Def.UserChain, r.Def.ExchChain, r.Def.UserPay, r.Def.UserAnchor, r.Def.UserSweep, r.Def.ExchPay, r.Def.Delay, r.Def.D2)
+	} else {
+		d, err = newVaultDef(r.Def.User, r.Def.Exch, r.Def.UserPay, r.Def.ExchPay, r.Def.Delay, r.Def.D2)
+	}
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	d.anchors = r.Def.Anchors
-	if err := d.setMuSig2(r.Def.MuSig2); err != nil {
-		return nil, nil, nil, err
+	if !d.hidden {
+		d.anchors = r.Def.Anchors
+		if err := d.setMuSig2(r.Def.MuSig2); err != nil {
+			return nil, nil, nil, err
+		}
 	}
 	var gens []*vgen
-	for _, gr := range r.Gens {
-		g := d.buildGen(gr.Out, gr.Amt, gr.UserDep, gr.ExchDep)
+	for i, gr := range r.Gens {
+		g := d.buildGen(i, gr.Out, gr.Amt, gr.UserDep, gr.ExchDep)
 		g.exitSigU, g.exitSigX, g.refundSigU, g.refundSigX = gr.ExitSigU, gr.ExitSigX, gr.RefundSigU, gr.RefundSigX
 		gens = append(gens, g)
 	}
@@ -641,6 +658,11 @@ type wChainRec struct {
 	Key   keyHex
 	Coins []utxoRec
 	Vault *wVaultRec
+	// new addresses, one per use (wallet_hd.go); files saved before have none
+	Seed  []byte   `json:",omitempty"`
+	Next  uint32   `json:",omitempty"`
+	Recv  *int     `json:",omitempty"`
+	Shown []uint32 `json:",omitempty"`
 }
 
 type wEthVaultRec struct {
@@ -725,7 +747,8 @@ func (w *Wallet) record() wSave {
 	s.AcctKey = keyRec(w.acctKey)
 	s.Server = w.server
 	for id, wc := range w.chains {
-		cr := wChainRec{Tag: wc.c.tag(), Key: keyRec(wc.key), Coins: utxoRecs(wc.coins)}
+		recv := wc.hd.recv
+		cr := wChainRec{Tag: wc.c.tag(), Key: keyRec(wc.key), Coins: utxoRecs(wc.coins), Seed: wc.hd.seed, Next: wc.hd.next, Recv: &recv, Shown: wc.hd.shown}
 		if v := wc.vault; v != nil {
 			cr.Vault = &wVaultRec{ID: v.id, Key: keyRec(v.key), Vault: saveVault(v.def, v.gens, v.states), Fund: txRec(v.fund),
 				SpliceTx: txRec(v.spliceTx), SpliceFinished: v.spliceFinished, ExchFault: v.exchFault, ExitSent: v.exitSent,
@@ -824,7 +847,15 @@ func (w *Wallet) Load(path string) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		wc.key, wc.pay, wc.coins, wc.vault = k, walletScript(k), utxoLoad(cr.Coins), nil
+		recv := -1
+		if cr.Recv != nil {
+			recv = *cr.Recv
+		}
+		hd, err := newHDWallet(cr.Seed, cr.Next, recv, cr.Shown) // a file without a seed gets a new one
+		if err != nil {
+			return false, err
+		}
+		wc.key, wc.pay, wc.hd, wc.coins, wc.spent, wc.vault = k, walletScript(k), hd, utxoLoad(cr.Coins), nil, nil
 		vr := cr.Vault
 		if vr == nil {
 			continue

@@ -75,6 +75,7 @@ running the contract), not from the app's own logic.
 | --- | --- | --- |
 | Bitcoin | Taproot 2-of-2 script with a 144-block timelock, plus exchange coins added by a splice so you can buy new BTC. Settling and splices use one MuSig2 key (looks like a normal payment) | Two-way revocation secrets: whoever publishes an old state loses their share of it |
 | Litecoin | The same Taproot scripts, 576-block timelock | Same revocation design as Bitcoin |
+| Bitcoin, Litecoin: hidden keys | The same rules as older SegWit scripts (P2WSH), new keys for every output, so only hashes are on the chain until coins move (separate programs and browser wallet; tick "Hidden keys" when locking) | Same revocation design as Bitcoin |
 | Ethereum | Smart contract where only a newer signed state can replace an older one, plus exchange-funded buying | **Closed** |
 | Polygon, Base, BNB Chain, Avalanche | The same contract as Ethereum, each on its own local test chain, or on its public test network | **Closed** |
 | Solana | Program design following the Ethereum model | Design only |
@@ -152,7 +153,15 @@ This is a proof of concept, not a product.
   (an XMSS-like scheme we wrote ourselves, not a certified implementation) instead of ECDSA
   for trades, settling and the exit request. Your wallet address, gas and the payouts after a
   vault closes still use ordinary Ethereum keys, and settling or exiting costs about 4 to 5
-  times the gas. Bitcoin and Litecoin vaults have no such option.
+  times the gas. Bitcoin and Litecoin have no quantum-resistant signatures to use instead.
+- **Hidden-key vaults hide keys; they don't replace them.** On Bitcoin and Litecoin you can
+  tick "Hidden keys": the vault's scripts are the older SegWit kind, so the chain shows only
+  their hashes until coins move, and every output gets new keys. A key still shows while a
+  transaction spending its output waits for a block, the exchange knows your vault's public
+  keys, and someone who had a side's key-chain records and broke one of its keys could work out
+  the rest of that side's keys for that vault. There's no combined MuSig2 key, so settling
+  costs a little more. The separate wallet now uses a new SegWit address for every coin it
+  receives or gets back as change; coins at its first (Taproot) address still spend.
 - **The browser wallet keeps its keys in the browser's storage, in plain text**, and trusts
   the server to send the real wallet program every time the page opens. Clearing the
   browser's data loses the wallet unless you downloaded a backup.
@@ -181,6 +190,7 @@ This is a proof of concept, not a product.
 - [x] A wallet that runs in the browser, so friends of a server only need a link (`go run . web`)
 - [x] Starter coins: the server can give each new wallet a little test coin, so friends don't need a faucet (off until the operator turns it on)
 - [x] Quantum-resistant vaults on the EVM chains: hash-based one-time keys checked by a second contract (separate programs and browser wallet; our own build)
+- [x] Hidden-key vaults on Bitcoin and Litecoin: older SegWit scripts with new keys for every step, and a new wallet address for every use, so keys stay off the chain until coins move (separate programs and browser wallet)
 - [ ] Real fee estimation (btcd usually has no estimate; a minimum rate is used)
 - [ ] Lightning-channel version for near-instant deposits and withdrawals
 

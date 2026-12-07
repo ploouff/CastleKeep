@@ -52,10 +52,12 @@ func towerSaid(tw *Tower, wallet, contains string) bool {
 	return false
 }
 
-func TestTowerBitcoin(t *testing.T)  { runTower(t, "btc") }
-func TestTowerLitecoin(t *testing.T) { runTower(t, "ltc") }
+func TestTowerBitcoin(t *testing.T)  { runTower(t, "btc", false) }
+func TestTowerLitecoin(t *testing.T) { runTower(t, "ltc", false) }
 
-func runTower(t *testing.T, chain string) {
+// runTower: with hidden set, the vaults are hidden-key vaults (hidden_test.go).
+func runTower(t *testing.T, chain string, hidden bool) {
+	newSplit := func(t *testing.T, chain string) *splitEnv { return newSplitKind(t, chain, hidden) }
 	t.Run("PenaltySweepWhileWalletClosed", func(t *testing.T) {
 		s := newSplit(t, chain)
 		tw, _ := s.withTower()
@@ -97,6 +99,7 @@ func runTower(t *testing.T, chain string) {
 		}
 		s.mine(int(s.vault().def.d2)) // the exchange can't take its share any more
 		s.balance("whole vault back", -4*txFee, 1500)
+		s.keysHidden()
 	})
 
 	t.Run("PublishesNewestStateWhileWalletClosed", func(t *testing.T) {
@@ -124,6 +127,7 @@ func runTower(t *testing.T, chain string) {
 		}
 		s.mine(1)
 		s.balance("kept the bought coins", 79_800_000-4*txFee, 1500)
+		s.keysHidden()
 	})
 
 	t.Run("NoTradeWhileWatchtowerDown", func(t *testing.T) {

@@ -7,7 +7,6 @@ package main
 // Test networks only. Not audited.
 
 import (
-	"bytes"
 	"encoding/hex"
 	"fmt"
 	"sync"
@@ -24,11 +23,14 @@ type wChain struct {
 	id        string
 	cfg       UTXOConfig
 	c         *chainConn
-	key       *btcec.PrivateKey // wallet key
+	key       *btcec.PrivateKey // the wallet's first key: a Taproot address (wallets made before wallet_hd.go received here)
 	pay       []byte
+	hd        *hdWallet // new addresses, one per use (wallet_hd.go)
 	coins     []utxo
+	spent     map[wire.OutPoint]bool // coins spent by transactions that may still be waiting for a block
 	vault     *wVault
 	lastScan  time.Time                // signet: last look for coins sent to the wallet
+	scans     int                      // signet: looks so far (split_signet.go)
 	firstSeen map[chainhash.Hash]int64 // when each waiting transaction was first seen (fees.go)
 }
 
@@ -95,7 +97,11 @@ func NewWallet(exchangeURL string, cfgs map[string]UTXOConfig, rpc map[string]st
 			return nil, err
 		}
 		wk, _ := btcec.NewPrivateKey()
-		w.chains[id] = &wChain{id: id, cfg: cfg, c: c, key: wk, pay: walletScript(wk)}
+		hd, err := newHDWallet(nil, 0, -1, nil)
+		if err != nil {
+			return nil, err
+		}
+		w.chains[id] = &wChain{id: id, cfg: cfg, c: c, key: wk, pay: walletScript(wk), hd: hd}
 	}
 	return w, nil
 }
@@ -104,12 +110,46 @@ func (v *wVault) log(f string, a ...any) { v.Events = append(v.Events, fmt.Sprin
 func (v *wVault) gen() *vgen             { return v.gens[len(v.gens)-1] }
 func (v *wVault) latest() *pstate        { return v.states[len(v.states)-1] }
 
-func (w *Wallet) WalletScript(chain string) []byte { return w.chains[chain].pay }
+// WalletScript is the wallet's address for receiving coins: a new one each
+// time coins have arrived at the last (wallet_hd.go).
+func (w *Wallet) WalletScript(chain string) []byte {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.chains[chain].hd.receive()
+}
 
+// AddCoins records a coin paid to the wallet (usually to WalletScript).
 func (w *Wallet) AddCoins(chain string, op wire.OutPoint, amt int64) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.chains[chain].coins = append(w.chains[chain].coins, utxo{op, amt})
+	wc := w.chains[chain]
+	script := wc.hd.receive()
+	if r, err := wc.c.rpc.GetTxOut(&op.Hash, op.Index, true); err == nil && r != nil {
+		if s, err := hex.DecodeString(r.ScriptPubKey.Hex); err == nil && wc.ours(s) {
+			script = s
+		}
+	}
+	wc.addCoin(op, amt, script)
+}
+
+// live: the coin is unspent, and not spent by one of the wallet's own
+// transactions still waiting for a block (the node's gettxout only sees
+// spends once they're in a block).
+func (wc *wChain) live(u utxo) bool {
+	if wc.spent[u.op] {
+		return false
+	}
+	_, ok := wc.c.unspent(u.op)
+	return ok
+}
+
+// pruneSpent forgets marked coins the node itself now shows as spent.
+func (wc *wChain) pruneSpent() {
+	for op := range wc.spent {
+		if _, ok := wc.c.unspent(op); !ok {
+			delete(wc.spent, op)
+		}
+	}
 }
 
 // Balance is the wallet's unspent coins on a chain (mempool included).
@@ -119,27 +159,71 @@ func (w *Wallet) Balance(chain string) int64 {
 	wc := w.chains[chain]
 	var sum int64
 	for _, u := range wc.coins {
-		if _, ok := wc.c.unspent(u.op); ok {
+		if wc.live(u) {
 			sum += u.amt
 		}
 	}
 	return sum
 }
 
-// learn adds any output of tx that pays the wallet.
+// learn adds any output of tx that pays the wallet, and marks the wallet's
+// coins tx spends as spent (tx was sent, or seen on the chain).
 func (wc *wChain) learn(tx *wire.MsgTx) {
 	for i, o := range tx.TxOut {
-		if bytes.Equal(o.PkScript, wc.pay) {
-			op := wire.OutPoint{Hash: tx.TxHash(), Index: uint32(i)}
-			known := false
-			for _, u := range wc.coins {
-				known = known || u.op == op
-			}
-			if !known {
-				wc.coins = append(wc.coins, utxo{op, o.Value})
+		if wc.ours(o.PkScript) {
+			wc.addCoin(wire.OutPoint{Hash: tx.TxHash(), Index: uint32(i)}, o.Value, o.PkScript)
+		}
+	}
+	for _, in := range tx.TxIn {
+		for _, u := range wc.coins {
+			if u.op == in.PreviousOutPoint {
+				if wc.spent == nil {
+					wc.spent = map[wire.OutPoint]bool{}
+				}
+				wc.spent[u.op] = true
 			}
 		}
 	}
+}
+
+// pick chooses unspent coins worth at least need, oldest first (confirmed
+// only if confirmed is set, none of those in skip), plus any other coins at
+// the same addresses, so no coin stays behind at an address whose key the
+// spend shows.
+func (wc *wChain) pick(need int64, confirmed bool, skip map[wire.OutPoint]*wire.TxOut) ([]utxo, int64) {
+	var out []utxo
+	var in int64
+	taken := map[wire.OutPoint]bool{}
+	usable := func(u utxo) bool {
+		if _, ok := skip[u.op]; ok || taken[u.op] || !wc.live(u) {
+			return false
+		}
+		if confirmed {
+			if n, ok := wc.c.seen(u.op.Hash); !ok || n < 1 {
+				return false
+			}
+		}
+		return true
+	}
+	for _, u := range wc.coins {
+		if in >= need {
+			break
+		}
+		if !usable(u) {
+			continue
+		}
+		taken[u.op] = true
+		out = append(out, u)
+		in += u.amt
+		for _, o := range wc.coins {
+			if string(wc.scriptOf(o)) == string(wc.scriptOf(u)) && string(wc.scriptOf(u)) != string(wc.pay) && usable(o) {
+				taken[o.op] = true
+				out = append(out, o)
+				in += o.amt
+			}
+		}
+	}
+	return out, in
 }
 
 func (w *Wallet) chain(id string) (*wChain, error) {
@@ -166,7 +250,13 @@ func (w *Wallet) openVault(id string) (*wChain, *wVault, error) {
 // Open locks sats into a new vault. The deposit is built and signed first,
 // but only broadcast once the exchange's signatures on the exit request, the
 // pay-back and state #0 have all been checked.
-func (w *Wallet) Open(chain string, sats int64) error {
+func (w *Wallet) Open(chain string, sats int64) error { return w.open(chain, sats, false) }
+
+// OpenHidden locks sats into a hidden-key vault (hidden.go): only hashes of
+// its scripts are on the chain until coins move, with new keys for every step.
+func (w *Wallet) OpenHidden(chain string, sats int64) error { return w.open(chain, sats, true) }
+
+func (w *Wallet) open(chain string, sats int64, hidden bool) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	wc, err := w.chain(chain)
@@ -177,23 +267,47 @@ func (w *Wallet) Open(chain string, sats int64) error {
 		return userErr("You already have an open vault.")
 	}
 	vk, _ := btcec.NewPrivateKey()
+	req := OpenKeysReq{Account: w.Account, Chain: chain, UserPay: wc.hd.fresh()}
+	if hidden {
+		// vk only seeds this vault's key chain; the payouts get new addresses.
+		c, err := privateChain(vk)
+		if err != nil {
+			return err
+		}
+		req.Hidden, req.UserChain, req.UserAnchor, req.UserSweep = true, c.public(), wc.hd.fresh(), wc.hd.fresh()
+	} else {
+		req.UserPub = xonly(vk)
+	}
 	var keys OpenKeysResp
-	if err := w.call("/v1/open/keys", OpenKeysReq{w.Account, chain, xonly(vk), wc.pay}, &keys); err != nil {
+	if err := w.call("/v1/open/keys", req, &keys); err != nil {
 		return err
 	}
 	// Our own rules, not the exchange's: the delays must be the ones we expect.
 	if keys.Delay != wc.cfg.ExitDelay || keys.D2 != wc.cfg.PenaltyDelay {
 		return userErr("The exchange asked for different exit delays (%d/%d). Refusing.", keys.Delay, keys.D2)
 	}
-	def, err := newVaultDef(xonly(vk), keys.ExchPub, wc.pay, keys.ExchPay, wc.cfg.ExitDelay, wc.cfg.PenaltyDelay)
-	if err != nil {
-		return userErr("The exchange sent a bad key: %v", err)
+	// Its payout address must be a standard one, or our copy of a state couldn't be relayed.
+	if !payable(keys.ExchPay) {
+		return userErr("The exchange's payout address isn't a standard one. Refusing.")
 	}
-	def.anchors = keys.Anchors
-	if err := def.setMuSig2(keys.MuSig2); err != nil {
-		return userErr("The exchange sent keys that can't be combined: %v", err)
+	if keys.Hidden != hidden {
+		return userErr("The exchange opened a different kind of vault than asked for. Refusing.")
 	}
-	fund, err := wc.buildDeposit(def.V.pkScript, sats)
+	var def *vaultDef
+	if hidden {
+		if def, err = newHiddenDef(req.UserChain, keys.ExchChain, req.UserPay, req.UserAnchor, req.UserSweep, keys.ExchPay, wc.cfg.ExitDelay, wc.cfg.PenaltyDelay); err != nil {
+			return userErr("The exchange sent a bad key chain: %v", err)
+		}
+	} else {
+		if def, err = newVaultDef(xonly(vk), keys.ExchPub, req.UserPay, keys.ExchPay, wc.cfg.ExitDelay, wc.cfg.PenaltyDelay); err != nil {
+			return userErr("The exchange sent a bad key: %v", err)
+		}
+		def.anchors = keys.Anchors
+		if err := def.setMuSig2(keys.MuSig2); err != nil {
+			return userErr("The exchange sent keys that can't be combined: %v", err)
+		}
+	}
+	fund, err := wc.buildDeposit(def.vaultScript(0), sats)
 	if err != nil {
 		return err
 	}
@@ -203,20 +317,19 @@ func (w *Wallet) Open(chain string, sats int64) error {
 	if err := w.call("/v1/open/start", OpenStartReq{keys.VaultID, sats, out, uh}, &st); err != nil {
 		return err
 	}
-	g := def.buildGen(out, sats, sats, 0)
+	g := def.buildGen(0, out, sats, sats, 0)
 	s0, err := def.buildState(g, 0, 0, "Opening balance", sats, 0, st.RHash, uh)
 	if err != nil {
 		return err
 	}
-	if !checkLeafSig(g.exitTx, 0, def.exitFetch(g), def.ms, def.exch, st.ExitSig) ||
-		!checkLeafSig(g.refundTx, 0, def.eFetch(g), def.dl, def.exch, st.RefundSig) ||
-		!checkLeafSig(s0.utx, 0, def.eFetch(g), def.ms, def.exch, st.ExchSigU) {
+	vp, rp, sp := def.vaultPath(g), def.refundPath(g), def.statePath(g)
+	if !vp.exchOK(g.exitTx, st.ExitSig) || !rp.exchOK(g.refundTx, st.RefundSig) || !sp.exchOK(s0.utx, st.ExchSigU) {
 		return userErr("A signature from the exchange doesn't check out, so the deposit was not sent.")
 	}
 	g.exitSigX, g.refundSigX, s0.exchSigU, s0.uSecret = st.ExitSig, st.RefundSig, st.ExchSigU, us
-	g.exitSigU = signLeaf(g.exitTx, 0, def.exitFetch(g), def.ms, vk)
-	g.refundSigU = signLeaf(g.refundTx, 0, def.eFetch(g), def.dl, vk)
-	s0.userSigE = signLeaf(s0.etx, 0, def.eFetch(g), def.ms, vk)
+	g.exitSigU = vp.sign(g.exitTx, vk)
+	g.refundSigU = rp.sign(g.refundTx, vk)
+	s0.userSigE = sp.sign(s0.etx, vk)
 	if err := w.call("/v1/open/finish", OpenFinishReq{keys.VaultID, g.exitSigU, g.refundSigU, s0.userSigE}, nil); err != nil {
 		return err
 	}
@@ -225,42 +338,34 @@ func (w *Wallet) Open(chain string, sats int64) error {
 	}
 	wc.learn(fund)
 	wc.vault = &wVault{id: keys.VaultID, key: vk, def: def, gens: []*vgen{g}, states: []*pstate{s0}, fund: fund}
-	wc.vault.log("Locked %s into a new vault; the exchange signed the exit request and pay-back first", fmtCoin(sats, wc.cfg.Info.Ticker))
+	kind := "a new vault"
+	if hidden {
+		kind = "a new hidden-key vault"
+	}
+	wc.vault.log("Locked %s into %s; the exchange signed the exit request and pay-back first", fmtCoin(sats, wc.cfg.Info.Ticker), kind)
 	return nil
 }
 
-// buildDeposit signs (but doesn't send) a payment of sats to script.
+// buildDeposit signs (but doesn't send) a payment of sats to script. Change
+// goes to a new address.
 func (wc *wChain) buildDeposit(script []byte, sats int64) (*wire.MsgTx, error) {
 	tx := wire.NewMsgTx(2)
 	prevs := map[wire.OutPoint]*wire.TxOut{}
-	var in int64
-	for _, u := range wc.coins {
-		if in >= sats+txFee {
-			break
-		}
-		if _, ok := wc.c.unspent(u.op); !ok {
-			continue
-		}
-		op := u.op
-		tx.AddTxIn(wire.NewTxIn(&op, nil, nil))
-		prevs[op] = wire.NewTxOut(u.amt, wc.pay)
-		in += u.amt
-	}
+	coins, in := wc.pick(sats+txFee, false, nil)
 	if in < sats+txFee {
 		return nil, userErr("Your wallet holds %s.", fmtCoin(in, wc.cfg.Info.Ticker))
 	}
+	for _, u := range coins {
+		op := u.op
+		tx.AddTxIn(wire.NewTxIn(&op, nil, nil))
+		prevs[op] = wire.NewTxOut(u.amt, wc.scriptOf(u))
+	}
 	tx.AddTxOut(wire.NewTxOut(sats, script))
 	if ch := in - sats - txFee; ch > 546 {
-		tx.AddTxOut(wire.NewTxOut(ch, wc.pay))
+		tx.AddTxOut(wire.NewTxOut(ch, wc.hd.fresh()))
 	}
-	hashes := txscript.NewTxSigHashes(tx, txscript.NewMultiPrevOutFetcher(prevs))
-	for i, in := range tx.TxIn {
-		p := prevs[in.PreviousOutPoint]
-		wit, err := txscript.TaprootWitnessSignature(tx, hashes, i, p.Value, p.PkScript, txscript.SigHashDefault, wc.key)
-		if err != nil {
-			return nil, err
-		}
-		tx.TxIn[i].Witness = wit
+	if err := wc.signInputs(tx, prevs); err != nil {
+		return nil, err
 	}
 	return tx, nil
 }
@@ -306,11 +411,12 @@ func (w *Wallet) utxoAgree(v *wVault, off StateOffer, want int64, us, uh []byte)
 	if err != nil {
 		return err
 	}
-	if !checkLeafSig(st.utx, 0, v.def.eFetch(g), v.def.ms, v.def.exch, off.ExchSigU) {
+	sp := v.def.statePath(g)
+	if !sp.exchOK(st.utx, off.ExchSigU) {
 		return userErr("The exchange's signature on the new state doesn't check out. Nothing was signed.")
 	}
 	st.exchSigU, st.uSecret = off.ExchSigU, us
-	st.userSigE = signLeaf(st.etx, 0, v.def.eFetch(g), v.def.ms, v.key)
+	st.userSigE = sp.sign(st.etx, v.key)
 	// A separate watchtower must hold the new state before we hand over our
 	// secret for the old one. Otherwise, after an exit, it could still publish
 	// the old state for us, and the exchange would take our share with that
@@ -347,7 +453,8 @@ func (w *Wallet) Settle(chain string) error {
 	}
 	g := v.gen()
 	tx := v.def.settleTx(g, v.latest())
-	fetch := one(v.def.V, g.vaultAmt)
+	vp := v.def.vaultPath(g)
+	fetch := vp.fetch()
 	req := SettleReq{VaultID: v.id}
 	var nonce *musigNonce
 	if v.def.musig {
@@ -383,10 +490,10 @@ func (w *Wallet) Settle(chain string) error {
 		}
 		full = withKeySig(tx, sig)
 	} else {
-		if !checkLeafSig(tx, 0, fetch, v.def.ms, v.def.exch, sr.ExchSig) {
+		if !vp.exchOK(tx, sr.ExchSig) {
 			return userErr("The exchange's settlement signature doesn't check out.")
 		}
-		full = withBoth(tx, v.def.V, v.def.ms, signLeaf(tx, 0, fetch, v.def.ms, v.key), sr.ExchSig)
+		full = vp.both(tx, vp.sign(tx, v.key), sr.ExchSig)
 	}
 	if err := wc.c.send(full); err != nil {
 		return err
@@ -451,7 +558,8 @@ func (w *Wallet) Cheat(chain string) error {
 			pick = s
 		}
 	}
-	tx := withBoth(pick.utx, v.def.E, v.def.ms, signLeaf(pick.utx, 0, v.def.eFetch(g), v.def.ms, v.key), pick.exchSigU)
+	sp := v.def.statePath(g)
+	tx := sp.both(pick.utx, sp.sign(pick.utx, v.key), pick.exchSigU)
 	if err := wc.c.send(tx); err != nil {
 		return err
 	}
@@ -505,13 +613,13 @@ func (w *Wallet) Capacity(chain string, sats int64) error {
 		}
 		prevs[p.Op] = wire.NewTxOut(p.Amt, p.Script)
 	}
-	prevs[g.vaultOut] = wire.NewTxOut(g.vaultAmt, v.def.V.pkScript)
+	prevs[g.vaultOut] = wire.NewTxOut(g.vaultAmt, v.def.vaultScript(g.num))
 	fetch := txscript.NewMultiPrevOutFetcher(prevs)
 	fee := capacityFee(sats)
 	if off.State.UserSats != l.UserSats-fee || off.State.ExchSats != l.ExchSats+sats+fee || off.State.Index != len(v.states) {
 		return userErr("The exchange's new split isn't the one agreed (0.2%% fee from your share). Refusing.")
 	}
-	ng := v.def.buildGen(wire.OutPoint{Hash: tx.TxHash(), Index: 0}, g.vaultAmt+sats, g.userDep, g.exchDep+sats)
+	ng := v.def.buildGen(len(v.gens), wire.OutPoint{Hash: tx.TxHash(), Index: 0}, g.vaultAmt+sats, g.userDep, g.exchDep+sats)
 	st, err := v.def.buildState(ng, off.State.Index, len(v.gens), off.State.Label, off.State.UserSats, off.State.ExchSats, off.RHash, uh)
 	if err != nil {
 		return err
@@ -521,18 +629,19 @@ func (w *Wallet) Capacity(chain string, sats int64) error {
 	var ks *keySpend
 	var theirs *musig2.PartialSignature
 	spliceOK := false
+	vp := v.def.vaultPath(g)
 	if v.def.musig {
 		if ks, err = v.def.vaultSpend(tx, 0, fetch); err != nil {
 			return err
 		}
 		theirs, spliceOK = ks.verifyPartial(off.SplicePartial, v.def.exch, off.SpliceNonce, req.UserNonce)
 	} else {
-		spliceOK = checkLeafSig(tx, 0, fetch, v.def.ms, v.def.exch, off.SpliceSig)
+		spliceOK = vp.okIn(tx, 0, fetch, vp.exch, off.SpliceSig)
 	}
 	if !spliceOK ||
-		!checkLeafSig(ng.exitTx, 0, v.def.exitFetch(ng), v.def.ms, v.def.exch, off.ExitSig) ||
-		!checkLeafSig(ng.refundTx, 0, v.def.eFetch(ng), v.def.dl, v.def.exch, off.RefundSig) ||
-		!checkLeafSig(st.utx, 0, v.def.eFetch(ng), v.def.ms, v.def.exch, off.ExchSigU) {
+		!v.def.vaultPath(ng).exchOK(ng.exitTx, off.ExitSig) ||
+		!v.def.refundPath(ng).exchOK(ng.refundTx, off.RefundSig) ||
+		!v.def.statePath(ng).exchOK(st.utx, off.ExchSigU) {
 		return userErr("A signature from the exchange doesn't check out. Nothing was signed.")
 	}
 	ng.exitSigX, ng.refundSigX, st.exchSigU, st.uSecret = off.ExitSig, off.RefundSig, off.ExchSigU, us
@@ -549,12 +658,12 @@ func (w *Wallet) Capacity(chain string, sats int64) error {
 		}
 		commit.SplicePartial, witness = encodePartial(mine), wire.TxWitness{sig}
 	} else {
-		commit.SpliceSig = signLeaf(tx, 0, fetch, v.def.ms, v.key)
-		witness = wire.TxWitness{off.SpliceSig, commit.SpliceSig, v.def.ms.Script, v.def.V.controlBlock(v.def.ms)}
+		commit.SpliceSig = vp.signIn(tx, 0, fetch, v.key)
+		witness = vp.bothWitness(commit.SpliceSig, off.SpliceSig)
 	}
-	ng.exitSigU = signLeaf(ng.exitTx, 0, v.def.exitFetch(ng), v.def.ms, v.key)
-	ng.refundSigU = signLeaf(ng.refundTx, 0, v.def.eFetch(ng), v.def.dl, v.key)
-	st.userSigE = signLeaf(st.etx, 0, v.def.eFetch(ng), v.def.ms, v.key)
+	ng.exitSigU = v.def.vaultPath(ng).sign(ng.exitTx, v.key)
+	ng.refundSigU = v.def.refundPath(ng).sign(ng.refundTx, v.key)
+	st.userSigE = v.def.statePath(ng).sign(st.etx, v.key)
 	commit.ExitSig, commit.RefundSig, commit.UserSigE = ng.exitSigU, ng.refundSigU, st.userSigE
 	if err := w.call("/v1/capacity/commit", commit, nil); err != nil {
 		return err
@@ -595,6 +704,7 @@ func (w *Wallet) Tick() {
 	defer w.mu.Unlock()
 	for _, wc := range w.chains {
 		w.scan(wc, false)
+		wc.pruneSpent()
 		if v := wc.vault; v != nil {
 			w.finishSplice(wc, v)
 			w.watch(wc, v)
@@ -711,7 +821,7 @@ func (w *Wallet) watch(wc *wChain, v *wVault) {
 	}
 	if v.publishedBy == "user" && s.uIdx >= 0 && c.confs(s.utx) >= v.def.d2 {
 		if _, ok := c.unspent(s.uOut()); ok {
-			tx := spendLeaf(s.uOut(), s.uAmt, s.U.out, s.U.own, v.def.d2, v.key, v.def.userPay)
+			tx := s.U.ownPath(v.def, s.uAmt).sweepTx(s.uOut(), v.def.d2, v.key, v.def.userPay)
 			if c.send(tx) == nil {
 				wc.learn(tx)
 				v.sweepKind = "user"
