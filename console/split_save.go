@@ -378,6 +378,8 @@ type xSave struct {
 	AdminToken string            `json:",omitempty"` // shared mode: the operator's token
 	Starter    *starterRec       `json:",omitempty"` // starter coins: the setting and what was given (split_starter.go)
 	Maker      *makerRec         `json:",omitempty"` // the exchange's own quotes and moving prices (split_maker.go)
+	CashSeq    map[string]int64  `json:",omitempty"` // how many times each account's cash changed (split_reserves.go)
+	Reserves   *reservesRec      `json:",omitempty"` // proof of reserves setting and snapshots (split_reserves.go)
 }
 
 // SaveTo makes the exchange save itself to path after every change.
@@ -422,6 +424,8 @@ func (x *Exchange) record() xSave {
 	s.AdminToken = x.adminToken
 	s.Starter = x.starterRecord()
 	s.Maker = x.makerRecord()
+	s.CashSeq = x.cashSeq
+	s.Reserves = x.reservesRecord()
 	for id, xc := range x.chains {
 		s.Chains[id] = xChainRec{xc.c.tag(), keyRec(xc.key), utxoRecs(xc.coins), xc.price, xc.mode}
 	}
@@ -636,6 +640,10 @@ func (x *Exchange) Load(path string) (bool, error) {
 	}
 	x.starterLoad(s.Starter)
 	x.makerLoad(s.Maker)
+	if s.CashSeq != nil {
+		x.cashSeq = s.CashSeq
+	}
+	x.reservesLoad(s.Reserves)
 	return true, nil
 }
 

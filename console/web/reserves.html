@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Castlekeep proof of reserves</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='2' y='4' width='28' height='24' rx='5' fill='%232D5D4C'/%3E%3Cpath d='M9 22V12l7-4 7 4v10z' fill='none' stroke='white' stroke-width='2.5' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+:root{--paper:#E8ECF0;--panel:#F6F8F9;--ink:#17212B;--steel:#55636F;--rule:#C3CCD5;--pine:#2D5D4C;--red:#A3322A;--amber:#AD7210;
+  --display:"Bahnschrift","DIN Alternate","Roboto Condensed","Arial Narrow",sans-serif;--body:"Segoe UI",system-ui,Arial,sans-serif;--mono:"Cascadia Mono",Consolas,monospace}
+:root{--card:#fff;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root{--paper:#11171D;--panel:#182028;--ink:#E3E8ED;--steel:#9BA8B4;--rule:#34414D;--pine:#5BAA8C;--red:#E26F64;--amber:#D69D3E;--card:#1F2830}}
+a{color:#3E5878}
+@media (prefers-color-scheme:dark){a{color:#93AFD0}}
+*{box-sizing:border-box}
+html{background:var(--paper)}
+body{margin:0;font:15px/1.5 var(--body);color:var(--ink);font-variant-numeric:tabular-nums}
+header{padding:18px 28px;border-bottom:1px solid var(--rule);background:var(--panel)}
+h1{font:600 26px/1 var(--display);margin:0 0 4px;letter-spacing:.02em}
+header p{margin:0;color:var(--steel);font-size:14px;max-width:80ch}
+main{padding:22px 28px;display:grid;gap:22px;max-width:1100px}
+.panel{background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:18px 20px}
+h2{font:600 19px var(--display);margin:0 0 10px;letter-spacing:.02em}
+.muted{color:var(--steel);font-size:13.5px}
+table{width:100%;border-collapse:collapse;font-size:14px;margin-top:8px}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--rule);vertical-align:top}
+th{color:var(--steel);font-weight:600;font-size:13px}
+td.num,th.num{text-align:right}
+.mono{font-family:var(--mono);font-size:12.5px;word-break:break-all}
+.ok{color:var(--pine);font-weight:600}
+.bad{color:var(--red);font-weight:600}
+.wait{color:var(--amber);font-weight:600}
+.err{color:var(--red)}
+details{margin-top:12px}
+summary{cursor:pointer;font-weight:600}
+p{max-width:85ch}
+</style>
+</head>
+<body>
+<header>
+  <h1>Castlekeep proof of reserves</h1>
+  <p>What this exchange says it owes everyone, and the coins in the vaults on the chains. Each wallet checks
+  that it's counted with the right amounts. Test networks only: none of these coins or dollars are real.</p>
+</header>
+<main>
+  <section class="panel" aria-labelledby="now-h"><h2 id="now-h">Latest snapshot</h2><div id="now"><p class="muted">Loading…</p></div><p class="err" id="err"></p></section>
+  <section class="panel" aria-labelledby="old-h" id="oldBox" hidden><h2 id="old-h">Earlier snapshots</h2><div id="old"></div></section>
+  <section class="panel" aria-labelledby="how-h">
+    <h2 id="how-h">How it works</h2>
+    <p>Once an hour, if anything changed, the exchange writes down what it owes each account: its test cash, and its
+    side of each open vault in that vault's latest state. The entries go into a tree in which every branch carries the
+    totals below it, so the root's totals are the sum of every entry and no branch can be negative. Each entry has a
+    random salt, so the tree doesn't show who is in it.</p>
+    <p>A digest of everything on this page (the root, the totals, the list of vault coins) goes into a transaction from
+    the exchange's own address, so the exchange can't quietly show different figures later.</p>
+    <p>Each wallet asks for its own entry and the path from it to the root, then checks by itself, without trusting the
+    exchange: that the path leads to the root above, that its cash is what the exchange shows it, that each of its
+    vaults is counted with the side it signed in that state, that its vault's coins are in the list, and that the
+    digest is in the transaction on the chain. A wallet shows the result in Your wallet, under "Proof of reserves".</p>
+    <p><b>What it doesn't show.</b> A wallet that never checks could be left out without anyone noticing. The list of
+    vault coins isn't proven to be vaults: each wallet only finds its own there. Test cash is a number the exchange
+    keeps, with nothing on a chain behind it. A wallet's path shows the totals of the branches it passes. This is our
+    own design for a prototype, not audited.</p>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const usd = c => "$" + (c / 100).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const coin = (s, t) => (s / 1e8).toLocaleString("en-US", {maximumFractionDigits: 8}) + " " + (t || "");
+const when = t => { const d = new Date(t); return isNaN(d) ? t : d.toLocaleString(); };
+let R = null;
+
+function record(a, plain) {
+  if (!a) return plain ? "not recorded" : `<span class="muted">Not recorded on a chain (the exchange has it off).</span>`;
+  const name = esc((R.Names || {})[a.Chain] || a.Chain);
+  if (!a.Tx) return plain ? "not sent" : `<span class="wait">Not recorded on ${name}:</span> ${esc(a.Note || "")}`;
+  const link = a.Explorer ? `<a href="${esc(a.Explorer)}/tx/${esc(a.Tx)}" target="_blank" rel="noopener">${plain ? "transaction" : "See the transaction"}</a>` : "";
+  const st = {recorded: `<span class="ok">Recorded</span>`, waiting: `<span class="wait">Waiting for a block</span>`, failed: `<span class="bad">Failed</span>`}[a.Status] || esc(a.Status);
+  if (plain) return `${st} ${link}`;
+  return `${st} on ${name}, in a transaction from the exchange's address <span class="mono">${esc(a.From || "")}</span> to itself.
+    ${link}<br><span class="muted">Transaction:</span> <span class="mono">${esc(a.Tx)}</span>`;
+}
+
+function render() {
+  const snaps = R.Snaps || [];
+  if (!snaps.length) {
+    $("now").innerHTML = `<p class="muted">${R.On ? "No snapshot yet: the first is taken once someone has cash or a vault." : "The exchange doesn't take snapshots (its operator turned them off)."}</p>`;
+    $("oldBox").hidden = true;
+    return;
+  }
+  const s = snaps[0], tk = c => (R.Tickers || {})[c] || c, nm = c => (R.Names || {})[c] || c;
+  const held = {}, count = {};
+  (s.Assets || []).forEach(a => { held[a.Chain] = (held[a.Chain] || 0) + a.Sats; count[a.Chain] = (count[a.Chain] || 0) + 1; });
+  let rows = `<tr><td>Test cash</td><td class="num">${usd(s.Sums[0])}</td><td class="num muted">nothing on a chain</td><td></td></tr>`;
+  s.Columns.slice(1).forEach((c, i) => {
+    const owed = s.Sums[i + 1], h = held[c] || 0;
+    if (!owed && !h) return;
+    rows += `<tr><td>${esc(nm(c))}</td><td class="num">${coin(owed, esc(tk(c)))}</td><td class="num">${coin(h, esc(tk(c)))} in ${count[c] || 0} vault${count[c] === 1 ? "" : "s"}</td>
+      <td>${h >= owed ? `<span class="ok">covered</span>` : `<span class="bad">short</span>`}</td></tr>`;
+  });
+  const quiet = s.Columns.slice(1).filter((c, i) => !s.Sums[i + 1] && !held[c]).map(nm);
+  const ex = R.Explorers || {};
+  const assetRows = (s.Assets || []).map(a => {
+    const where = a.Tx ? `${a.Tx}:${a.Vout}` : `${a.Contract} vault ${a.ID}`;
+    const link = ex[a.Chain] ? (a.Tx ? `${ex[a.Chain]}/tx/${a.Tx}` : `${ex[a.Chain]}/address/${a.Contract}`) : "";
+    return `<tr><td>${esc(nm(a.Chain))}</td><td class="mono">${link ? `<a href="${esc(link)}" target="_blank" rel="noopener">${esc(where)}</a>` : esc(where)}</td><td class="num">${coin(a.Sats, esc(tk(a.Chain)))}</td></tr>`;
+  }).join("");
+  $("now").innerHTML = `
+    <p><b>Snapshot #${s.N}</b>, taken ${esc(when(s.Time))}. It counts ${s.Accounts} account${s.Accounts === 1 ? "" : "s"}.</p>
+    <table>
+      <thead><tr><th>What</th><th class="num">Owed to users</th><th class="num">In the vaults on the chain</th><th></th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+    ${quiet.length ? `<p class="muted">Nothing owed or held on ${esc(quiet.join(", "))}.</p>` : ""}
+    <p class="muted" style="margin-top:10px">"Owed to users" on a chain is users' side of the open vaults there, in each vault's latest state. The
+    rest of a vault's coins are the exchange's side.</p>
+    <p style="margin-top:14px">${record(s.Anchor)}</p>
+    <p class="muted" style="margin:10px 0 2px">Root of the tree</p><div class="mono">${esc(s.Root)}</div>
+    <p class="muted" style="margin:10px 0 2px">Digest (what the transaction carries, after the text "castlekeep-reserves-1:")</p><div class="mono">${esc(s.Digest)}</div>
+    ${assetRows ? `<details><summary>The vaults' coins (${s.Assets.length})</summary>
+      <table><thead><tr><th>Chain</th><th>Where</th><th class="num">Coins</th></tr></thead><tbody>${assetRows}</tbody></table></details>` : ""}`;
+  $("oldBox").hidden = snaps.length < 2;
+  $("old").innerHTML = snaps.length < 2 ? "" : `<table><thead><tr><th>#</th><th>Taken</th><th class="num">Accounts</th><th class="num">Cash owed</th><th>Record</th></tr></thead><tbody>${
+    snaps.slice(1).map(o => `<tr><td>${o.N}</td><td>${esc(when(o.Time))}</td><td class="num">${o.Accounts}</td><td class="num">${usd(o.Sums[0])}</td><td>${record(o.Anchor, true)}</td></tr>`).join("")
+  }</tbody></table><p class="muted">The exchange keeps the last 24.</p>`;
+}
+
+async function load() {
+  try {
+    const r = await fetch("v1/reserves", {cache: "no-store"});
+    const v = await r.json();
+    if (!r.ok) throw new Error(v.Error || r.statusText);
+    R = v; $("err").textContent = "";
+    render();
+  } catch (e) {
+    $("err").textContent = "Couldn't reach the exchange: " + e.message;
+  }
+  setTimeout(load, 30000);
+}
+load();
+</script>
+</body>
+</html>

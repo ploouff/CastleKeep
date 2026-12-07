@@ -498,6 +498,44 @@ By hand (with `go run . start`, then `go run . web` in another window):
 5. **Change password**, then **Stop backing up** (asks first): the watchtower's page
    (`http://127.0.0.1:9400`) counts the backups it keeps.
 
+## R. Proof of reserves (separate programs and browser wallet)
+
+Once an hour, if anything changed, the exchange writes down what it owes every wallet (its cash
+and its side of each open vault) in a sum tree, shows the totals on a public page, and records a
+digest in a transaction from its own address to itself on Ethereum's test network (Sepolia on
+the public test networks; the local Ethereum chain otherwise). Each wallet checks by itself that
+it is counted with the right amounts. Our own design, not audited; test networks only.
+
+Automatic tests, from `console`:
+```
+go test -run Reserves -v
+```
+`TestReservesTree` checks the tree by itself: every path leads to the root, a changed entry, a
+branch with a negative total and other totals are refused, and the digest changes when any
+figure does. Then, on Bitcoin, Litecoin, Ethereum, hidden-key and quantum-resistant vaults, an
+exchange takes snapshots and a wallet checks them: everything checks out while the exchange is
+honest, and the wallet finds it out when the exchange counts less cash, less in a vault, leaves a
+vault, its coins or the whole account out, publishes lower totals than its tree, changes the
+page after recording it, or (Ethereum) points at another transaction. A vault opened after a
+snapshot, or a state that hasn't reached the wallet yet, is checked again later, not reported.
+Also: only the account itself gets its entry on a shared server, the public part needs no
+signature, a snapshot only when something changed (the first within a minute of someone having
+cash or a vault), and the last 24 are saved.
+
+By hand (with `go run . start`):
+
+1. In a wallet, lock some coins and add some test cash. On the exchange's admin page
+   (`http://127.0.0.1:9200`), **Proof of reserves**: press **Take a snapshot now**. The line
+   below says the snapshot number, the accounts and the cash owed, and "Record: waiting for a
+   block".
+2. Mine a block on the Ethereum tab. The admin page then says "Record: in a block".
+3. **Open the public page** (`http://127.0.0.1:9200/reserves`): the totals per coin against the
+   coins in the vaults ("covered"), the record, the root and digest, and the vaults' coins.
+4. In the wallet, **Your wallet**, **Proof of reserves**: press **Check now**. Every line has a
+   tick: your entry, your cash, each vault and its coins, the vault coins overall and the record.
+   A line with a dash is checked again later (for example a record still waiting for a block).
+5. Trade, take another snapshot, check again: the vault line shows the new state number.
+
 ## What a failure looks like
 
 - Automatic tests: a `--- FAIL` line with the expected and actual values.

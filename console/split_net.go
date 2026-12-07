@@ -214,7 +214,10 @@ type CapacityFinishReq struct {
 }
 
 type CashReq struct{ Account string }
-type CashResp struct{ CashCents int64 }
+type CashResp struct {
+	CashCents int64
+	Seq       int64 // how many times the cash has changed (split_reserves.go)
+}
 
 type AdminReq struct {
 	Chain, Mode string

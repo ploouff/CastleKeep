@@ -261,7 +261,7 @@ type readAnswer struct {
 
 // sent is told about every call the wallet makes.
 func (c *readCache) sent(path string) {
-	if pageReads[path] || path == fillsPath {
+	if pageReads[path] || path == fillsPath || path == reservesPath || path == reservesProof {
 		return
 	}
 	c.mu.Lock()

@@ -178,6 +178,7 @@ This is a proof of concept, not a product.
 - [x] Order book between several users (separate programs)
 - [x] Encrypted backup on the server for browser wallets: locked with a password the server never sees, restored on any device with the wallet's name and password
 - [x] A market maker: the exchange keeps its own buy and sell orders on every book, so there is always someone to trade with, and prices move a little by themselves
+- [x] Proof of reserves: an hourly snapshot of what the exchange owes everyone, a public page, a digest recorded on Sepolia, and a check in every wallet that it is counted correctly
 - [x] Save the exchange, wallets and test chains between runs
 - [ ] Compile and test the Solana program
 - [x] Polygon, Base, BNB Chain and Avalanche (the Ethereum contract on local test chains)

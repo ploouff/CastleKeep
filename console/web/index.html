@@ -73,6 +73,11 @@ label{display:block;font-size:13.5px;color:var(--steel);margin-bottom:5px}
 .field input{flex:1;min-width:0;width:100%;border:1px solid var(--rule);border-radius:6px;padding:7px 10px;background:var(--card)}
 .field input.over{border-color:var(--over);box-shadow:0 0 0 1px var(--over)}
 .hint{font-size:13px;color:var(--steel);margin:6px 0 0}
+.resList{list-style:none;padding:0;margin:8px 0 0;font-size:13px}
+.resList li{margin:4px 0;padding-left:20px;text-indent:-20px}
+.resList b{font-weight:600}
+.r-ok{color:var(--pine)} .r-bad{color:var(--red)} .r-skip{color:var(--steel)}
+a.btn{text-decoration:none;display:inline-block}
 
 /* vault */
 .vault{border:2px solid var(--pine);background:var(--vault-bg);border-radius:12px;padding:22px 24px}
@@ -365,6 +370,14 @@ select{font:inherit;color:inherit;border:1px solid var(--rule);border-radius:6px
       <label class="switch" style="margin-top:8px"><input type="checkbox" id="wt"> <span id="wtLabel">Your watchtower is on</span></label>
       <p class="hint" id="wtHint">It watches exits for you and submits your newest signed state if an older one shows up.</p>
       <p class="hint" id="towerNote" hidden></p>
+    </div>
+    <div id="resBox" hidden>
+      <hr class="divider">
+      <h2 style="font-size:16px">Proof of reserves</h2>
+      <p class="hint" id="resStatus" role="status" aria-live="polite"></p>
+      <ul class="resList" id="resItems"></ul>
+      <div class="field" style="margin-top:8px;flex-wrap:wrap"><button class="btn mini" type="button" id="resCheck">Check now</button><a class="btn mini" id="resPage" target="_blank" rel="noopener">See the public page</a></div>
+      <p class="hint">Once an hour the exchange publishes the total it owes everyone and records it on a chain. Your wallet checks by itself that you are counted, with the cash the exchange shows you and each vault's side from the states you signed.</p>
     </div>
     <div id="browserBox" hidden>
       <hr class="divider">
@@ -849,6 +862,43 @@ $("bkOff").onclick = async () => {
 };
 document.addEventListener("keydown", e => { if (e.key === "Escape" && bkMode === "change") { bkMode = "on"; renderBackup(); } });
 if (window.castlekeepBrowser) pollBackup();
+
+// Proof of reserves: the wallet's own check of the exchange's latest snapshot
+// (split_reserves.go). Only the separate wallet programs answer /api/reserves.
+let res = null, resTimer = null;
+async function reservesCall(post) {
+  const r = await fetch("/api/reserves", post ? {method: "POST"} : undefined);
+  if (!r.ok) throw new Error(r.statusText);
+  res = (await r.json()).reserves;
+  renderReserves();
+}
+function renderReserves() {
+  if (!res) return;
+  $("resBox").hidden = !res.On && !res.Check;
+  $("resPage").href = res.Page || "#";
+  const c = res.Check;
+  const st = $("resStatus");
+  st.style.color = c && c.Bad ? "var(--red)" : "";
+  st.textContent = res.Err && !c ? res.Err
+    : !c ? "The exchange hasn't taken a snapshot yet."
+    : `Snapshot #${c.N}, taken ${new Date(c.Time).toLocaleString()}: `
+      + (c.Bad ? `${c.Bad} problem${c.Bad === 1 ? "" : "s"} found.` : c.Skipped ? "nothing wrong found; some items are checked again later." : "everything checked out.")
+      + ` Checked ${new Date(c.Checked).toLocaleTimeString()}.`;
+  const mark = {ok: "✓", bad: "✗", skip: "–"};
+  $("resItems").innerHTML = c ? c.Items.map(i => `<li class="r-${esc(i.Result)}"><span aria-hidden="true">${mark[i.Result] || "·"}</span> <b>${esc(i.What)}</b>: ${esc(i.Note)}</li>`).join("") : "";
+}
+async function pollReserves() {
+  clearTimeout(resTimer);
+  try { await reservesCall(); } catch (e) { return; } // the one-program console has no exchange to check
+  resTimer = setTimeout(pollReserves, every(20000));
+}
+$("resCheck").onclick = async () => {
+  $("resCheck").disabled = true; $("resCheck").classList.add("working");
+  try { await reservesCall(true); toast(res.Check && res.Check.Bad ? "Problems found: see Proof of reserves." : "Checked."); }
+  catch (err) { toast(err.message, true); }
+  finally { $("resCheck").disabled = false; $("resCheck").classList.remove("working"); }
+};
+pollReserves();
 
 // The account bar: every coin, the shared cash and the total, on every tab.
 // Pick a coin to go to its tab. On a narrow screen only the totals show,

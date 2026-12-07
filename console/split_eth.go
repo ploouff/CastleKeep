@@ -353,9 +353,9 @@ func (x *Exchange) ethCommit(r EthCommitReq) (EthCommitResp, error) {
 	}
 	if p.kind == "order" {
 		if pays {
-			x.cash[v.account] -= p.cost
+			x.cashMove(v.account, -p.cost)
 		} else {
-			x.cash[v.account] += p.cost
+			x.cashMove(v.account, p.cost)
 		}
 	}
 	p.st.userSig = r.UserSig
