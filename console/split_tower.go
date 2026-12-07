@@ -858,14 +858,15 @@ func (w *Wallet) TowerURL() string {
 
 // userCopy is the user's copy of state s, signed by both.
 func (v *wVault) userCopy(g *vgen, s *pstate) *wire.MsgTx {
-	return withBoth(s.utx, v.def.E, v.def.ms, signLeaf(s.utx, 0, v.def.eFetch(g), v.def.ms, v.key), s.exchSigU)
+	sp := v.def.statePath(g)
+	return sp.both(s.utx, sp.sign(s.utx, v.key), s.exchSigU)
 }
 
 // penaltySweep takes the exchange's share of revoked state s with its secret.
 // Its txid doesn't depend on the signature, so the wallet can recognise the
 // watchtower's copy on the chain.
 func (v *wVault) penaltySweep(s *pstate) *wire.MsgTx {
-	return spendLeaf(s.rOut(), s.rAmt, s.R.out, s.R.rev, 0, v.key, v.def.userPay, s.rSecret)
+	return s.R.revPath(v.def, s.rAmt).sweepTx(s.rOut(), 0, v.key, v.def.userSweep, s.rSecret)
 }
 
 // towerUpdate is everything the watchtower needs. (w.mu held.)

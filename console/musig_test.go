@@ -67,7 +67,7 @@ func TestMuSig2NonceOnce(t *testing.T) {
 	tx := wire.NewMsgTx(2)
 	tx.AddTxIn(wire.NewTxIn(&wire.OutPoint{Index: 0}, nil, nil))
 	tx.AddTxOut(wire.NewTxOut(1000, walletScript(u)))
-	ks, err := d.vaultSpend(tx, 0, one(d.V, 5000))
+	ks, err := d.vaultSpend(tx, 0, spendPath{pkScript: d.V.pkScript, amt: 5000}.fetch())
 	if err != nil {
 		t.Fatal(err)
 	}

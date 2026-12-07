@@ -26,7 +26,6 @@ import (
 
 	"github.com/btcsuite/btcd/btcutil"
 	"github.com/btcsuite/btcd/chaincfg/chainhash"
-	"github.com/btcsuite/btcd/txscript"
 	"github.com/btcsuite/btcd/wire"
 )
 
@@ -35,7 +34,7 @@ const (
 	minFeeRate     = 2   // sat/vB used when the node has no estimate
 	feeRateTarget  = 6   // blocks: estimate for confirmation within about an hour (BTC)
 	bumpAfter      = 2   // blocks a transaction may wait before the watchtower speeds it up
-	childInputVB   = 58  // a Taproot key-path input, in virtual bytes (rounded up)
+	childInputVB   = 68  // a SegWit v0 (P2WPKH) input, in virtual bytes; a Taproot one is 58
 	childOutputVB  = 43  // a Taproot output
 	childOverheadB = 11  // version, counts, locktime, segwit marker
 )
@@ -108,7 +107,7 @@ func (wc *wChain) bumpable() []*wire.MsgTx {
 			continue
 		}
 		seen[tx.TxHash()] = true
-		pi := payIndex(tx, wc.pay)
+		pi := wc.payIndex(tx)
 		if pi < 0 {
 			continue
 		}
@@ -141,9 +140,10 @@ func (c *chainConn) hasChild(tx *wire.MsgTx) bool {
 	return false
 }
 
-func payIndex(tx *wire.MsgTx, script []byte) int {
+// payIndex is the first output of tx that pays the wallet, or -1.
+func (wc *wChain) payIndex(tx *wire.MsgTx) int {
 	for i, o := range tx.TxOut {
-		if string(o.PkScript) == string(script) {
+		if wc.ours(o.PkScript) {
 			return i
 		}
 	}
@@ -159,19 +159,19 @@ func (wc *wChain) bump(parent *wire.MsgTx, rate int64) (int64, error) {
 	if !ok {
 		return 0, userErr("That transaction isn't waiting for a block any more.")
 	}
-	pi := payIndex(parent, wc.pay)
+	pi := wc.payIndex(parent)
 	if pi < 0 {
 		return 0, userErr("That transaction has no output your wallet can spend.")
 	}
 	child := wire.NewMsgTx(2)
 	prevs := map[wire.OutPoint]*wire.TxOut{}
-	add := func(op wire.OutPoint, amt int64) {
+	add := func(op wire.OutPoint, amt int64, script []byte) {
 		child.AddTxIn(wire.NewTxIn(&op, nil, nil))
-		prevs[op] = wire.NewTxOut(amt, wc.pay)
+		prevs[op] = wire.NewTxOut(amt, script)
 	}
 	pop := wire.OutPoint{Hash: parent.TxHash(), Index: uint32(pi)}
 	in := parent.TxOut[pi].Value
-	add(pop, in)
+	add(pop, in, parent.TxOut[pi].PkScript)
 	need := func() int64 {
 		cv := int64(childOverheadB + childOutputVB + childInputVB*len(child.TxIn))
 		fee := rate*(pv+cv) - pfee
@@ -180,36 +180,25 @@ func (wc *wChain) bump(parent *wire.MsgTx, rate int64) (int64, error) {
 		}
 		return fee
 	}
-	// Add confirmed wallet coins until the output stays above the dust limit.
-	for _, u := range wc.coins {
-		if in-need() > anchorAmt {
+	// Add confirmed wallet coins until the output stays above the dust limit
+	// (one at a time, since each input adds to the fee).
+	for in-need() <= anchorAmt {
+		coins, got := wc.pick(1, true, prevs)
+		if got == 0 {
 			break
 		}
-		if u.op == pop {
-			continue
+		for _, u := range coins {
+			add(u.op, u.amt, wc.scriptOf(u))
+			in += u.amt
 		}
-		if confs, ok := wc.c.seen(u.op.Hash); !ok || confs < 1 {
-			continue
-		}
-		if _, ok := wc.c.unspent(u.op); !ok {
-			continue
-		}
-		add(u.op, u.amt)
-		in += u.amt
 	}
 	fee := need()
 	if in-fee <= anchorAmt {
 		return 0, userErr("Your wallet needs about %s more to pay for speeding this up.", fmtCoin(fee+anchorAmt-in+1, wc.cfg.Info.Ticker))
 	}
-	child.AddTxOut(wire.NewTxOut(in-fee, wc.pay))
-	hashes := txscript.NewTxSigHashes(child, txscript.NewMultiPrevOutFetcher(prevs))
-	for i, txin := range child.TxIn {
-		p := prevs[txin.PreviousOutPoint]
-		wit, err := txscript.TaprootWitnessSignature(child, hashes, i, p.Value, p.PkScript, txscript.SigHashDefault, wc.key)
-		if err != nil {
-			return 0, err
-		}
-		child.TxIn[i].Witness = wit
+	child.AddTxOut(wire.NewTxOut(in-fee, wc.hd.fresh()))
+	if err := wc.signInputs(child, prevs); err != nil {
+		return 0, err
 	}
 	if err := wc.c.send(child); err != nil {
 		return 0, err

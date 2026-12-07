@@ -328,10 +328,12 @@ On the wallet page (any of the ways above):
 - **Request exit** asks for a second click ("Click again to request the exit"); left alone, it
   goes back after a few seconds and nothing happens.
 - Switch Windows to dark mode (Settings, Personalization, Colors): all three pages follow.
-- Open **What's exposed on the chain** at the bottom of the vault panel. On Bitcoin it says
-  your wallet's key is visible (Taproot), and once a vault is open, the vault's key too, plus
-  the revocation hash locks. On an Ethereum-style tab that hasn't sent anything, your key is
-  hidden; lock some coins and within about 15 seconds it says the key is visible.
+- Open **What's exposed on the chain** at the bottom of the vault panel. On Bitcoin in the
+  separate wallet it says your wallet addresses' keys are hidden (a new address for every
+  use), and once a vault is open, the vault's key is visible (Taproot), plus the revocation
+  hash locks; a hidden-key vault (section P) says "Hash only". In the one-program console the
+  wallet's key is visible (Taproot). On an Ethereum-style tab that hasn't sent anything, your
+  key is hidden; lock some coins and within about 15 seconds it says the key is visible.
 
 ## M. The browser wallet (just a link)
 
@@ -414,6 +416,40 @@ there too, for trying only):
 5. Press Ctrl+C to stop everything, and clear the variable (`set CASTLEKEEP_STARTER_LOCAL=`).
 
 On a public test network the **Start here** box's first step offers the same button.
+
+## P. Hidden-key vaults (Bitcoin and Litecoin, separate programs)
+
+A hidden-key vault follows the same rules as the normal one, written as older SegWit scripts
+(P2WSH), so the chain shows only a hash of each script until coins move, and every output
+gets new keys. The separate wallet also uses a new address for every coin it receives and for
+change. Not audited; test networks only.
+
+Automatic tests, from `console`:
+```
+go test -run "Hidden|WalletAddresses|KeysHidden" -v
+```
+They run every Bitcoin and Litecoin scenario (trade and settle, exit and claim alone, the
+exchange publishing an old state, the user cheating, buying capacity, speeding up the exit,
+bad signatures) with hidden-key vaults, and after each one look through every transaction in
+the blocks since the test began: no output of the wallet or the vault is a Taproot output,
+and no output still holding coins has a key that appeared anywhere on the chain. They also
+check that a deliberate reuse is noticed, that every output's keys differ, that only strict
+low-S signatures are accepted, saving and loading, the watchtower and the order book.
+
+By hand:
+
+1. From `console`: `go run . start`. Pick the **Bitcoin** tab and get a test coin.
+2. In the vault panel, tick **Hidden keys**, type `0.5` and press **Lock BTC**. Mine a block.
+   A line under the vault's name says "Hidden keys", and the scripts listed under the vault
+   are the SegWit ones (IF ... CHECKSEQUENCEVERIFY ...).
+3. Open **What's exposed on the chain**: your wallet addresses say "Key hidden" and the vault
+   says "Hash only".
+4. Sell a little. Open **Buy more than you sell** in the vault panel, ask for `0.5` and mine
+   a block (the vault output moves to new keys), then buy some.
+5. Request an exit (two clicks), mine a block. With the exchange honest it publishes the
+   latest state; your share arrives at a new address of your wallet after a block.
+6. **Get 1 test coin** twice: the coins arrive at two different addresses (the inspector shows
+   each transaction's outputs).
 
 ## What a failure looks like
 

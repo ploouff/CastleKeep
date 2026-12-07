@@ -98,6 +98,8 @@ func (e *bookEnv) open(w *Wallet) {
 	e.t.Helper()
 	if isEVM(e.chain) {
 		e.ok(w.EthOpen(e.chain, oneCoin, e.pq))
+	} else if bookHidden {
+		e.ok(w.OpenHidden(e.chain, oneCoin))
 	} else {
 		e.ok(w.Open(e.chain, oneCoin))
 	}
@@ -145,8 +147,9 @@ func TestBookEthereumQuantum(t *testing.T) {
 	runBook(t, "eth")
 }
 
-// bookPQ makes newBookEnv's EVM vaults quantum-resistant.
-var bookPQ bool
+// bookPQ makes newBookEnv's EVM vaults quantum-resistant; bookHidden makes
+// its Bitcoin/Litecoin vaults hidden-key vaults (hidden.go).
+var bookPQ, bookHidden bool
 
 func TestBookPolygon(t *testing.T) { runBook(t, "pol") }
 

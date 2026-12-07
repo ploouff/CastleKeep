@@ -12,15 +12,19 @@ import (
 )
 
 type splitEnv struct {
-	t     *testing.T
-	chain string
-	eng   *UTXOEngine
-	x     *Exchange
-	w     *Wallet
-	start int64
+	t      *testing.T
+	chain  string
+	eng    *UTXOEngine
+	x      *Exchange
+	w      *Wallet
+	start  int64
+	hidden bool  // open hidden-key vaults (hidden.go)
+	from   int64 // the height the test's own transactions start at
 }
 
-func newSplit(t *testing.T, chain string) *splitEnv {
+func newSplit(t *testing.T, chain string) *splitEnv { return newSplitKind(t, chain, false) }
+
+func newSplitKind(t *testing.T, chain string, hidden bool) *splitEnv {
 	e := engine(t, chain).(*UTXOEngine)
 	cfgs := map[string]UTXOConfig{chain: e.cfg}
 	rpc := map[string]string{chain: e.RPCAddr()}
@@ -34,7 +38,8 @@ func newSplit(t *testing.T, chain string) *splitEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &splitEnv{t: t, chain: chain, eng: e, x: x, w: w}
+	s := &splitEnv{t: t, chain: chain, eng: e, x: x, w: w, hidden: hidden}
+	s.from = w.chains[chain].c.height() + 1
 	op, err := e.Faucet(x.WalletScript(chain), 10*unit)
 	if err != nil {
 		t.Fatal(err)
@@ -89,9 +94,17 @@ func (s *splitEnv) balance(what string, want, tol int64) {
 	s.t.Logf("%s: wallet change %s", what, fmtCoin(got, s.eng.cfg.Info.Ticker))
 }
 
+// lock opens a vault of the test's kind.
+func (s *splitEnv) lock(sats int64) error {
+	if s.hidden {
+		return s.w.OpenHidden(s.chain, sats)
+	}
+	return s.w.Open(s.chain, sats)
+}
+
 func (s *splitEnv) open() {
 	s.t.Helper()
-	s.ok(s.w.Open(s.chain, oneCoin))
+	s.ok(s.lock(oneCoin))
 	s.refused(s.w.Order(s.chain, "sell", 1000), "hasn't confirmed")
 	s.mine(1)
 }
@@ -107,10 +120,14 @@ func (s *splitEnv) cashFor(sats int64) {
 	}
 }
 
-func TestSplitBitcoin(t *testing.T)  { runSplit(t, "btc") }
-func TestSplitLitecoin(t *testing.T) { runSplit(t, "ltc") }
+func TestSplitBitcoin(t *testing.T)  { runSplit(t, "btc", false) }
+func TestSplitLitecoin(t *testing.T) { runSplit(t, "ltc", false) }
 
-func runSplit(t *testing.T, chain string) {
+// runSplit runs every scenario on one chain, with Taproot vaults or with
+// hidden-key vaults (hidden_test.go), which also check after each scenario
+// that no key of the wallet or the vault is on the chain while coins remain.
+func runSplit(t *testing.T, chain string, hidden bool) {
+	newSplit := func(t *testing.T, chain string) *splitEnv { return newSplitKind(t, chain, hidden) }
 	t.Run("SpeedUpExitRequest", func(t *testing.T) {
 		s := newSplit(t, chain)
 		s.open()
@@ -132,6 +149,7 @@ func runSplit(t *testing.T, chain string) {
 		if wc.c.confs(g.exitTx) < 1 {
 			t.Fatal("the exit request didn't confirm")
 		}
+		s.keysHidden()
 	})
 
 	t.Run("WatchtowerSpeedsUpWaitingExit", func(t *testing.T) {
@@ -169,6 +187,7 @@ func runSplit(t *testing.T, chain string) {
 		s.ok(s.w.Settle(chain))
 		s.mine(1)
 		s.balance("after settling", -60_000_000-2*txFee, 1500)
+		s.keysHidden()
 	})
 
 	t.Run("ExchangeOfflineExitAndClaim", func(t *testing.T) {
@@ -185,6 +204,7 @@ func runSplit(t *testing.T, chain string) {
 		s.ok(s.w.Claim(chain))
 		s.mine(1)
 		s.balance("after claiming alone", -3*txFee, 1500)
+		s.keysHidden()
 	})
 
 	t.Run("ReversalAttackExchangePublishes", func(t *testing.T) {
@@ -204,6 +224,7 @@ func runSplit(t *testing.T, chain string) {
 			t.Fatalf("the wallet didn't notice the exchange collecting: %q", k)
 		}
 		s.balance("the sale stands", -60_000_000-3*txFee, 1500)
+		s.keysHidden()
 	})
 
 	t.Run("MaliciousOldStatePenaltySweep", func(t *testing.T) {
@@ -224,6 +245,7 @@ func runSplit(t *testing.T, chain string) {
 			t.Fatalf("sweep %q, want penalty", v.sweepKind)
 		}
 		s.balance("whole vault back", -4*txFee, 1500)
+		s.keysHidden()
 	})
 
 	t.Run("UserPublishesOldStatePenalized", func(t *testing.T) {
@@ -242,6 +264,7 @@ func runSplit(t *testing.T, chain string) {
 			t.Fatalf("the wallet didn't notice the penalty: %q", k)
 		}
 		s.balance("lost the whole vault", -oneCoin-txFee, 1500)
+		s.keysHidden()
 	})
 
 	t.Run("BuyNewCoinsAndKeepThemWhenExchangeVanishes", func(t *testing.T) {
@@ -275,13 +298,14 @@ func runSplit(t *testing.T, chain string) {
 		}
 		s.mine(1)
 		s.balance("kept the bought coins", 79_800_000-4*txFee, 1500)
+		s.keysHidden()
 	})
 
 	t.Run("BadSignaturesRefused", func(t *testing.T) {
 		s := newSplit(t, chain)
 		// A bad exchange signature at opening: the deposit is never sent.
 		s.x.SetTamper()
-		s.refused(s.w.Open(chain, oneCoin), "deposit was not sent")
+		s.refused(s.lock(oneCoin), "deposit was not sent")
 		s.balance("nothing sent", 0, 0)
 		s.open()
 		// A bad exchange signature on an order: nothing is signed.
@@ -298,7 +322,7 @@ func runSplit(t *testing.T, chain string) {
 		err := call(s.w.base, "/v1/order/commit", CommitReq{v.id, off.Index, make([]byte, 64), v.latest().uSecret}, nil)
 		s.refused(err, "doesn't check out")
 		// A wrong secret: refused too.
-		sig := signLeaf(v.latest().etx, 0, v.def.eFetch(v.gen()), v.def.ms, v.key) // a valid signature, wrong state
+		sig := v.def.statePath(v.gen()).sign(v.latest().etx, v.key) // a valid signature, wrong state
 		err = call(s.w.base, "/v1/order/commit", CommitReq{v.id, off.Index, sig, make([]byte, 32)}, nil)
 		s.refused(err, "doesn't check out")
 		// The wallet still trades normally afterwards.
@@ -320,7 +344,7 @@ func runSplit(t *testing.T, chain string) {
 	t.Run("ExchangeOfflineAtOpening", func(t *testing.T) {
 		s := newSplit(t, chain)
 		s.ok(s.w.Admin(chain, "offline", 0))
-		s.refused(s.w.Open(chain, oneCoin), "offline")
+		s.refused(s.lock(oneCoin), "offline")
 		s.balance("nothing sent", 0, 0)
 	})
 }

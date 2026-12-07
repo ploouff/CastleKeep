@@ -131,7 +131,7 @@ func (x *Exchange) swapLeg(l SwapLeg, account, side string, sats, cost int64, la
 		return SwapOfferLeg{}, nil, userErr("%v", err)
 	}
 	st.rSecret = rs
-	st.exchSigU = signLeaf(st.utx, 0, v.def.eFetch(g), v.def.ms, v.key)
+	st.exchSigU = v.def.statePath(g).sign(st.utx, v.key)
 	sig := st.exchSigU
 	if side == "buy" {
 		sig = x.maybeTamper(sig)

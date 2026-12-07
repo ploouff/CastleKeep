@@ -24,7 +24,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/btcsuite/btcd/btcutil"
 	"github.com/btcsuite/btcd/wire"
 )
 
@@ -767,7 +766,7 @@ func walletEngines(w *Wallet, cfgs map[string]UTXOConfig, eps map[string]*EthEnd
 		we.info.Model = "Separate programs: your wallet holds only your keys and checks every signature from the exchange server. " + we.info.Model
 		we.info.DualFund, we.info.TestCash = true, true
 		if cfgs[id].Network == "signet" {
-			say(fmt.Sprintf("Signet: send coins to your wallet at %s (from a public signet faucet).", w.Address(id)))
+			say(fmt.Sprintf("Signet: send coins to your wallet at %s (from a public signet faucet). Once coins arrive the page shows a new address; this one keeps working.", w.Address(id)))
 		} else if loaded {
 			// its coins are in the saved file
 		} else if err := we.Do(ActionReq{Action: "faucet"}); err == nil {
@@ -878,7 +877,11 @@ func (e *walletEngine) Do(r ActionReq) error {
 			ok = fmt.Sprintf("Mined %d block(s)", r.N)
 		}
 	case "lock":
-		if err = w.Open(e.id, r.Sats); err == nil {
+		if r.Hidden {
+			if err = w.OpenHidden(e.id, r.Sats); err == nil {
+				ok = "Locked " + fmtCoin(r.Sats, e.info.Ticker) + " into a hidden-key vault. The exchange signed the exit request and pay-back before the deposit was sent"
+			}
+		} else if err = w.Open(e.id, r.Sats); err == nil {
 			ok = "Locked " + fmtCoin(r.Sats, e.info.Ticker) + ". The exchange signed the exit request and pay-back before the deposit was sent"
 		}
 	case "order":
@@ -959,6 +962,7 @@ func (e *walletEngine) Snapshot() Snapshot {
 	}
 	s.Who, s.Book = e.w.Name, e.w.bookSnapshot(e.id)
 	s.Starter = e.w.starterView(e.id, e.info.Signet)
+	s.HiddenReady = true
 	if e.info.Signet {
 		s.ReceiveAddr = e.w.Address(e.id)
 	}
@@ -972,6 +976,9 @@ func (e *walletEngine) Snapshot() Snapshot {
 		s.Mempool = len(mp)
 	}
 	for _, u := range wc.coins {
+		if wc.spent[u.op] {
+			continue // spent by a transaction still waiting for a block
+		}
 		r, err := wc.c.rpc.GetTxOut(&u.op.Hash, u.op.Index, true)
 		if err != nil || r == nil {
 			continue
@@ -980,6 +987,9 @@ func (e *walletEngine) Snapshot() Snapshot {
 			s.WalletSats += u.amt
 		} else {
 			s.WalletPend += u.amt
+		}
+		if string(wc.scriptOf(u)) == string(wc.pay) {
+			s.TaprootSats += u.amt
 		}
 	}
 	if v := wc.vault; v != nil {
@@ -999,15 +1009,11 @@ func (e *walletEngine) vaultView(wc *wChain, v *wVault, height int64) *VaultView
 		PublishedBy: v.publishedBy, SweepKind: v.sweepKind, CloseKind: v.closed,
 		UserDeposit: g.userDep, ExchDeposit: g.exchDep, ExitSent: v.exitSent,
 		FundPending: v.spliceTx != nil && c.confs(v.spliceTx) == 0,
-		Scripts: append(keyPathNote(v.def.V), []Labelled{{"Both must sign (vault and exit output)", disasm(v.def.ms.Script)},
-			{fmt.Sprintf("Pay-back of deposits, %d blocks after the exit request", v.def.delay), disasm(v.def.dl.Script)}}...)}
+		Scripts:     v.def.scriptsView(g), Hidden: v.def.hidden}
 	if v.published != nil {
 		vv.PublishedState = v.published.Index
 	}
-	p := wc.cfg.Params
-	if a, err := btcutil.NewAddressTaproot(v.def.V.pkScript[2:], &p); err == nil {
-		vv.Address = a.EncodeAddress()
-	}
+	vv.Address = address(v.def.vaultScript(g.num), &wc.cfg.Params)
 	for _, st := range v.states {
 		sv := StateView{Index: st.Index, Label: st.Label, UserSats: st.UserSats, ExchSats: st.ExchSats, RevHash: hex.EncodeToString(st.rHash)}
 		if st.revoked && st.rSecret != nil {

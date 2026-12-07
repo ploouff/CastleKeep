@@ -152,7 +152,7 @@ func (x *Exchange) WalletScript(chain string) []byte { return x.chains[chain].pa
 func (x *Exchange) AddCoins(chain string, op wire.OutPoint, amt int64) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	x.chains[chain].coins = append(x.chains[chain].coins, utxo{op, amt})
+	x.chains[chain].coins = append(x.chains[chain].coins, utxo{op, amt, x.chains[chain].pay})
 }
 
 func (x *Exchange) Handler() http.Handler {
@@ -231,18 +231,37 @@ func (x *Exchange) openKeys(r OpenKeysReq) (OpenKeysResp, error) {
 	if err := x.vaultRoom(r.Account); err != nil {
 		return OpenKeysResp{}, err
 	}
-	k, _ := btcec.NewPrivateKey()
-	def, err := newVaultDef(r.UserPub, xonly(k), r.UserPay, xc.pay, xc.cfg.ExitDelay, xc.cfg.PenaltyDelay)
-	if err != nil {
-		return OpenKeysResp{}, userErr("%v", err)
+	if !payable(r.UserPay) {
+		return OpenKeysResp{}, userErr("Your payout address isn't one the vault can pay (SegWit or Taproot).")
 	}
-	def.anchors = true
-	if err := def.setMuSig2(newVaultsMuSig2); err != nil {
-		return OpenKeysResp{}, err
+	k, _ := btcec.NewPrivateKey()
+	var def *vaultDef
+	var err error
+	resp := OpenKeysResp{ExchPay: xc.pay}
+	if r.Hidden {
+		// Hidden keys (hidden.go): k only seeds this vault's key chain.
+		c, err := privateChain(k)
+		if err != nil {
+			return OpenKeysResp{}, err
+		}
+		if def, err = newHiddenDef(r.UserChain, c.public(), r.UserPay, r.UserAnchor, r.UserSweep, xc.pay, xc.cfg.ExitDelay, xc.cfg.PenaltyDelay); err != nil {
+			return OpenKeysResp{}, userErr("%v", err)
+		}
+		resp.Hidden, resp.ExchChain = true, c.public()
+	} else {
+		if def, err = newVaultDef(r.UserPub, xonly(k), r.UserPay, xc.pay, xc.cfg.ExitDelay, xc.cfg.PenaltyDelay); err != nil {
+			return OpenKeysResp{}, userErr("%v", err)
+		}
+		def.anchors = true
+		if err := def.setMuSig2(newVaultsMuSig2); err != nil {
+			return OpenKeysResp{}, err
+		}
+		resp.ExchPub, resp.MuSig2 = xonly(k), def.musig
 	}
 	v := &xVault{id: newID(), account: r.Account, chain: r.Chain, key: k, def: def}
 	x.vaults[v.id] = v
-	return OpenKeysResp{VaultID: v.id, ExchPub: xonly(k), ExchPay: xc.pay, Delay: def.delay, D2: def.d2, Anchors: def.anchors, MuSig2: def.musig}, nil
+	resp.VaultID, resp.Delay, resp.D2, resp.Anchors = v.id, def.delay, def.d2, def.anchors
+	return resp, nil
 }
 
 func (x *Exchange) openStart(r OpenStartReq) (OpenStartResp, error) {
@@ -261,16 +280,16 @@ func (x *Exchange) openStart(r OpenStartReq) (OpenStartResp, error) {
 	if r.Amt < 100_000 {
 		return OpenStartResp{}, userErr("Lock at least 0.001.")
 	}
-	g := v.def.buildGen(r.FundOut, r.Amt, r.Amt, 0)
+	g := v.def.buildGen(0, r.FundOut, r.Amt, r.Amt, 0)
 	rs, rh := newSecret()
 	st, err := v.def.buildState(g, 0, 0, "Opening balance", r.Amt, 0, rh, r.UHash)
 	if err != nil {
 		return OpenStartResp{}, userErr("%v", err)
 	}
 	st.rSecret = rs
-	g.exitSigX = signLeaf(g.exitTx, 0, v.def.exitFetch(g), v.def.ms, v.key)
-	g.refundSigX = signLeaf(g.refundTx, 0, v.def.eFetch(g), v.def.dl, v.key)
-	st.exchSigU = signLeaf(st.utx, 0, v.def.eFetch(g), v.def.ms, v.key)
+	g.exitSigX = v.def.vaultPath(g).sign(g.exitTx, v.key)
+	g.refundSigX = v.def.refundPath(g).sign(g.refundTx, v.key)
+	st.exchSigU = v.def.statePath(g).sign(st.utx, v.key)
 	v.gens, v.states = []*vgen{g}, []*pstate{st}
 	return OpenStartResp{ExitSig: g.exitSigX, RefundSig: g.refundSigX, RHash: rh, ExchSigU: x.maybeTamper(st.exchSigU)}, nil
 }
@@ -283,14 +302,18 @@ func (x *Exchange) openFinish(r OpenFinishReq) (empty, error) {
 		return empty{}, userErr("Unknown vault.")
 	}
 	g, st := v.gen(), v.latest()
-	if !checkLeafSig(g.exitTx, 0, v.def.exitFetch(g), v.def.ms, v.def.user, r.ExitSig) ||
-		!checkLeafSig(g.refundTx, 0, v.def.eFetch(g), v.def.dl, v.def.user, r.RefundSig) ||
-		!checkLeafSig(st.etx, 0, v.def.eFetch(g), v.def.ms, v.def.user, r.UserSigE) {
+	if !v.def.vaultPath(g).userOK(g.exitTx, r.ExitSig) ||
+		!v.def.refundPath(g).userOK(g.refundTx, r.RefundSig) ||
+		!v.def.statePath(g).userOK(st.etx, r.UserSigE) {
 		return empty{}, userErr("A signature from the wallet doesn't check out.")
 	}
 	g.exitSigU, g.refundSigU, st.userSigE = r.ExitSig, r.RefundSig, r.UserSigE
 	v.opened = true
-	v.log("Vault opened with %s, waiting for the deposit", fmtCoin(g.vaultAmt, xc.cfg.Info.Ticker))
+	kind := "Vault"
+	if v.def.hidden {
+		kind = "Hidden-key vault"
+	}
+	v.log("%s opened with %s, waiting for the deposit", kind, fmtCoin(g.vaultAmt, xc.cfg.Info.Ticker))
 	return empty{}, nil
 }
 
@@ -366,7 +389,7 @@ func (x *Exchange) order(r OrderReq) (StateOffer, error) {
 		return StateOffer{}, userErr("%v", err)
 	}
 	st.rSecret = rs
-	st.exchSigU = signLeaf(st.utx, 0, v.def.eFetch(g), v.def.ms, v.key)
+	st.exchSigU = v.def.statePath(g).sign(st.utx, v.key)
 	v.pend = &xPending{kind: "order", side: r.Side, sats: r.Sats, cost: cost, st: st}
 	return StateOffer{Index: st.Index, Label: label, UserSats: user, ExchSats: exch, RHash: rh, ExchSigU: x.maybeTamper(st.exchSigU)}, nil
 }
@@ -383,7 +406,7 @@ func (x *Exchange) commit(r CommitReq) (CommitResp, error) {
 		return CommitResp{}, userErr("There's no matching order waiting for your signature.")
 	}
 	g, prev := v.gen(), v.latest()
-	if !checkLeafSig(p.st.etx, 0, v.def.eFetch(g), v.def.ms, v.def.user, r.UserSigE) {
+	if !v.def.statePath(g).userOK(p.st.etx, r.UserSigE) {
 		return CommitResp{}, userErr("Your signature on the new state doesn't check out.")
 	}
 	if !secretMatches(r.USecretPrev, prev.uHash) {
@@ -426,8 +449,9 @@ func (x *Exchange) settle(r SettleReq) (SettleResp, error) {
 	}
 	g := v.gen()
 	tx := v.def.settleTx(g, v.latest())
-	fetch := one(v.def.V, g.vaultAmt)
+	vp := v.def.vaultPath(g)
 	if v.def.musig {
+		fetch := vp.fetch()
 		// Key path: a fresh nonce, our partial signature, and the nonce's
 		// secret half is gone once it has signed (musig.go).
 		ks, err := v.def.vaultSpend(tx, 0, fetch)
@@ -446,7 +470,7 @@ func (x *Exchange) settle(r SettleReq) (SettleResp, error) {
 		return SettleResp{ExchNonce: n.pub(), ExchPartial: x.maybeTamper(encodePartial(ps))}, nil
 	}
 	v.settleTx, v.settling = tx, true
-	return SettleResp{ExchSig: signLeaf(tx, 0, fetch, v.def.ms, v.key)}, nil
+	return SettleResp{ExchSig: vp.sign(tx, v.key)}, nil
 }
 
 func (x *Exchange) addCash(r CashReq) (CashResp, error) {
@@ -549,7 +573,7 @@ func (x *Exchange) capacity(r CapacityReq) (CapacityOffer, error) {
 		}
 		tx.TxIn[i].Witness = w
 	}
-	ng := v.def.buildGen(wire.OutPoint{Hash: tx.TxHash(), Index: 0}, g.vaultAmt+r.Sats, g.userDep, g.exchDep+r.Sats)
+	ng := v.def.buildGen(len(v.gens), wire.OutPoint{Hash: tx.TxHash(), Index: 0}, g.vaultAmt+r.Sats, g.userDep, g.exchDep+r.Sats)
 	rs, rh := newSecret()
 	label := fmt.Sprintf("Exchange locked %s (fee %s)", fmtCoin(r.Sats, xc.cfg.Info.Ticker), fmtCoin(fee, xc.cfg.Info.Ticker))
 	st, err := v.def.buildState(ng, len(v.states), len(v.gens), label, l.UserSats-fee, l.ExchSats+r.Sats+fee, rh, r.UHash)
@@ -557,9 +581,9 @@ func (x *Exchange) capacity(r CapacityReq) (CapacityOffer, error) {
 		return CapacityOffer{}, userErr("%v", err)
 	}
 	st.rSecret = rs
-	ng.exitSigX = signLeaf(ng.exitTx, 0, v.def.exitFetch(ng), v.def.ms, v.key)
-	ng.refundSigX = signLeaf(ng.refundTx, 0, v.def.eFetch(ng), v.def.dl, v.key)
-	st.exchSigU = signLeaf(st.utx, 0, v.def.eFetch(ng), v.def.ms, v.key)
+	ng.exitSigX = v.def.vaultPath(ng).sign(ng.exitTx, v.key)
+	ng.refundSigX = v.def.refundPath(ng).sign(ng.refundTx, v.key)
+	st.exchSigU = v.def.statePath(ng).sign(st.utx, v.key)
 	p := &xPending{kind: "splice", sats: r.Sats, st: st, gen: ng, splice: tx, fetch: fetch}
 	off := CapacityOffer{SpliceTx: txHex(tx), ExitSig: ng.exitSigX,
 		RefundSig: ng.refundSigX, RHash: rh, ExchSigU: x.maybeTamper(st.exchSigU),
@@ -582,11 +606,11 @@ func (x *Exchange) capacity(r CapacityReq) (CapacityOffer, error) {
 		p.ks, p.xPartial, p.userNonce, p.exchNonce = ks, ps, r.UserNonce, n.pub()
 		off.SpliceNonce, off.SplicePartial = n.pub(), encodePartial(ps)
 	} else {
-		p.spliceSig = signLeaf(tx, 0, fetch, v.def.ms, v.key)
+		p.spliceSig = v.def.vaultPath(g).signIn(tx, 0, fetch, v.key)
 		off.SpliceSig = p.spliceSig
 	}
 	v.pend = p
-	off.Prevouts = append([]spliceIn{{g.vaultOut, g.vaultAmt, v.def.V.pkScript}}, ins...)
+	off.Prevouts = append([]spliceIn{{g.vaultOut, g.vaultAmt, v.def.vaultScript(g.num)}}, ins...)
 	return off, nil
 }
 
@@ -602,6 +626,7 @@ func (x *Exchange) capacityCommit(r CapacityCommitReq) (empty, error) {
 		return empty{}, userErr("There's no splice waiting for your signature.")
 	}
 	ng, st := p.gen, p.st
+	vp := v.def.vaultPath(v.gen()) // the generation the splice spends
 	var witness wire.TxWitness
 	spliceOK := false
 	if p.ks != nil {
@@ -611,13 +636,13 @@ func (x *Exchange) capacityCommit(r CapacityCommitReq) (empty, error) {
 				witness, spliceOK = wire.TxWitness{sig}, true
 			}
 		}
-	} else if checkLeafSig(p.splice, 0, p.fetch, v.def.ms, v.def.user, r.SpliceSig) {
-		witness, spliceOK = wire.TxWitness{p.spliceSig, r.SpliceSig, v.def.ms.Script, v.def.V.controlBlock(v.def.ms)}, true
+	} else if vp.okIn(p.splice, 0, p.fetch, vp.user, r.SpliceSig) {
+		witness, spliceOK = vp.bothWitness(r.SpliceSig, p.spliceSig), true
 	}
 	if !spliceOK ||
-		!checkLeafSig(ng.exitTx, 0, v.def.exitFetch(ng), v.def.ms, v.def.user, r.ExitSig) ||
-		!checkLeafSig(ng.refundTx, 0, v.def.eFetch(ng), v.def.dl, v.def.user, r.RefundSig) ||
-		!checkLeafSig(st.etx, 0, v.def.eFetch(ng), v.def.ms, v.def.user, r.UserSigE) {
+		!v.def.vaultPath(ng).userOK(ng.exitTx, r.ExitSig) ||
+		!v.def.refundPath(ng).userOK(ng.refundTx, r.RefundSig) ||
+		!v.def.statePath(ng).userOK(st.etx, r.UserSigE) {
 		return empty{}, userErr("A signature from the wallet doesn't check out.")
 	}
 	tx := p.splice.Copy()
@@ -631,7 +656,7 @@ func (x *Exchange) capacityCommit(r CapacityCommitReq) (empty, error) {
 	v.states = append(v.states, st)
 	v.spliceTx, v.spliceFinished, v.pend = tx, false, nil
 	if len(tx.TxOut) > 1 {
-		xc.coins = append(xc.coins, utxo{wire.OutPoint{Hash: tx.TxHash(), Index: 1}, tx.TxOut[1].Value})
+		xc.coins = append(xc.coins, utxo{wire.OutPoint{Hash: tx.TxHash(), Index: 1}, tx.TxOut[1].Value, xc.pay})
 	}
 	v.log("Splice sent: the exchange added %s", fmtCoin(p.sats, xc.cfg.Info.Ticker))
 	return empty{}, nil
@@ -724,7 +749,8 @@ func (x *Exchange) watch(v *xVault, xc *xChain) {
 			if pick == nil {
 				break
 			}
-			tx := withBoth(pick.etx, v.def.E, v.def.ms, pick.userSigE, signLeaf(pick.etx, 0, v.def.eFetch(g), v.def.ms, v.key))
+			sp := v.def.statePath(g)
+			tx := sp.both(pick.etx, pick.userSigE, sp.sign(pick.etx, v.key))
 			if c.send(tx) == nil {
 				v.published, v.publishedBy, v.closed = pick, "exchange", "published"
 				v.log("Published state #%d", pick.Index)
@@ -739,7 +765,7 @@ func (x *Exchange) watch(v *xVault, xc *xChain) {
 	s := v.published
 	if v.publishedBy == "user" && s.revoked && s.uIdx >= 0 && c.confs(s.utx) > 0 {
 		if _, ok := c.unspent(s.uOut()); ok {
-			tx := spendLeaf(s.uOut(), s.uAmt, s.U.out, s.U.rev, 0, v.key, v.def.exchPay, s.uSecret)
+			tx := s.U.revPath(v.def, s.uAmt).sweepTx(s.uOut(), 0, v.key, v.def.exchPay, s.uSecret)
 			if c.send(tx) == nil {
 				v.sweepKind = "exchange-penalty"
 				v.log("Penalty sweep of the user's share of old state #%d", s.Index)
@@ -748,7 +774,7 @@ func (x *Exchange) watch(v *xVault, xc *xChain) {
 	}
 	if v.publishedBy == "exchange" && s.rIdx >= 0 && c.confs(s.etx) >= v.def.d2 {
 		if _, ok := c.unspent(s.rOut()); ok {
-			tx := spendLeaf(s.rOut(), s.rAmt, s.R.out, s.R.own, v.def.d2, v.key, v.def.exchPay)
+			tx := s.R.ownPath(v.def, s.rAmt).sweepTx(s.rOut(), v.def.d2, v.key, v.def.exchPay)
 			if c.send(tx) == nil {
 				v.sweepKind = "exchange"
 				v.log("Collected the exchange's share of state #%d", s.Index)

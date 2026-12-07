@@ -16,7 +16,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/btcsuite/btcd/btcutil"
 	"github.com/btcsuite/btcd/chaincfg"
 	"github.com/btcsuite/btcd/chaincfg/chainhash"
 	"github.com/btcsuite/btcd/wire"
@@ -71,7 +70,7 @@ func (e *UTXOEngine) waitSynced() error {
 // coinsTo finds outputs that pay script, using the signet node's address
 // index (mempool included).
 func (c *chainConn) coinsTo(script []byte, params *chaincfg.Params) []utxo {
-	addr, err := btcutil.NewAddressTaproot(script[2:], params)
+	addr, err := scriptAddr(script, params)
 	if err != nil {
 		return nil
 	}
@@ -83,7 +82,7 @@ func (c *chainConn) coinsTo(script []byte, params *chaincfg.Params) []utxo {
 	for _, tx := range txs {
 		for i, o := range tx.TxOut {
 			if bytes.Equal(o.PkScript, script) {
-				out = append(out, utxo{wire.OutPoint{Hash: tx.TxHash(), Index: uint32(i)}, o.Value})
+				out = append(out, utxo{wire.OutPoint{Hash: tx.TxHash(), Index: uint32(i)}, o.Value, script})
 			}
 		}
 	}
@@ -108,7 +107,7 @@ func addNew(have []utxo, found []utxo) ([]utxo, int64) {
 
 // address is a wallet script as a signet (or regtest) address for display.
 func address(script []byte, params *chaincfg.Params) string {
-	a, err := btcutil.NewAddressTaproot(script[2:], params)
+	a, err := scriptAddr(script, params)
 	if err != nil {
 		return ""
 	}
@@ -133,8 +132,30 @@ func (w *Wallet) scan(wc *wChain, now bool) int64 {
 		return 0
 	}
 	wc.lastScan = time.Now()
+	wc.scans++
+	// The address shown for receiving (and the first key's) every time; the
+	// receive addresses shown before now and then, in case coins are sent to
+	// one again. Change and vault payouts the wallet learns as it sends or
+	// sees them.
+	scripts := [][]byte{wc.pay, wc.hd.receive()}
+	if now || wc.scans%8 == 1 {
+		for _, i := range wc.hd.shown {
+			scripts = append(scripts, wc.hd.script(i))
+		}
+	}
 	var added int64
-	wc.coins, added = addNew(wc.coins, wc.c.coinsTo(wc.pay, &wc.cfg.Params))
+	done := map[string]bool{}
+	for _, s := range scripts {
+		if done[string(s)] {
+			continue
+		}
+		done[string(s)] = true
+		for _, u := range wc.c.coinsTo(s, &wc.cfg.Params) {
+			if wc.addCoin(u.op, u.amt, s) {
+				added += u.amt
+			}
+		}
+	}
 	return added
 }
 
@@ -154,7 +175,7 @@ func (w *Wallet) Address(chain string) string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if wc, ok := w.chains[chain]; ok {
-		return address(wc.pay, &wc.cfg.Params)
+		return address(wc.hd.receive(), &wc.cfg.Params)
 	}
 	return ""
 }

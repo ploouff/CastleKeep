@@ -43,8 +43,9 @@ type UTXOConfig struct {
 }
 
 type utxo struct {
-	op  wire.OutPoint
-	amt int64
+	op     wire.OutPoint
+	amt    int64
+	script []byte // the address it pays (separate programs; nil in the one-program console)
 }
 
 type UTXOEngine struct {
@@ -355,10 +356,10 @@ func (e *UTXOEngine) broadcast(tx *wire.MsgTx, label, path string, script []byte
 		op := wire.OutPoint{Hash: tx.TxHash(), Index: uint32(i)}
 		e.outLabels[op] = IO{Label: e.labelScript(out.PkScript), Sats: out.Value, Ref: op.String()}
 		if string(out.PkScript) == string(e.userPk) {
-			e.userUtxos = append(e.userUtxos, utxo{op, out.Value})
+			e.userUtxos = append(e.userUtxos, utxo{op, out.Value, nil})
 		}
 		if string(out.PkScript) == string(e.exchPk) {
-			e.exchUtxos = append(e.exchUtxos, utxo{op, out.Value})
+			e.exchUtxos = append(e.exchUtxos, utxo{op, out.Value, nil})
 		}
 	}
 	e.log("ok", okTitle, "Accepted into the mempool. Mine a block to confirm it.", txid)

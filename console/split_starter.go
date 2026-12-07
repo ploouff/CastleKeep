@@ -256,7 +256,7 @@ func (x *Exchange) starterUTXO(xc *xChain, script []byte, sats int64) (StarterRe
 	}
 	xc.markSpent(tx)
 	if len(tx.TxOut) > 1 {
-		xc.coins = append(xc.coins, utxo{wire.OutPoint{Hash: tx.TxHash(), Index: 1}, tx.TxOut[1].Value})
+		xc.coins = append(xc.coins, utxo{wire.OutPoint{Hash: tx.TxHash(), Index: 1}, tx.TxOut[1].Value, xc.pay})
 	}
 	fmt.Printf("Starter coins: sent %s to a new wallet (%s).\n", fmtCoin(sats, xc.cfg.Info.Ticker), tx.TxHash())
 	return StarterResp{Sats: sats, Tx: tx.TxHash().String(), Op: wire.OutPoint{Hash: tx.TxHash(), Index: 0}}, nil
@@ -378,7 +378,7 @@ func (w *Wallet) Starter(chain string) (int64, error) {
 		if wc, err = w.chain(chain); err != nil {
 			return 0, err
 		}
-		req.Script = wc.pay
+		req.Script = wc.hd.receive()
 	}
 	var resp StarterResp
 	if err := w.call("/v1/starter", req, &resp); err != nil {
@@ -391,10 +391,10 @@ func (w *Wallet) Starter(chain string) (int64, error) {
 			return 0, userErr("The exchange says it sent the starter coins, but the node doesn't show them yet. Press \"Check for coins\" in a moment.")
 		}
 		script, _ := hex.DecodeString(r.ScriptPubKey.Hex)
-		if string(script) != string(wc.pay) {
+		if string(script) != string(req.Script) {
 			return 0, userErr("The exchange's payment doesn't go to this wallet's address.")
 		}
-		wc.coins, _ = addNew(wc.coins, []utxo{{resp.Op, resp.Sats}})
+		wc.addCoin(resp.Op, resp.Sats, script)
 	}
 	return resp.Sats, nil
 }
