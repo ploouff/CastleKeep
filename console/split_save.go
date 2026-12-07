@@ -377,6 +377,7 @@ type xSave struct {
 	Accounts   map[string]string `json:",omitempty"` // shared mode: each account's key (split_shared.go)
 	AdminToken string            `json:",omitempty"` // shared mode: the operator's token
 	Starter    *starterRec       `json:",omitempty"` // starter coins: the setting and what was given (split_starter.go)
+	Maker      *makerRec         `json:",omitempty"` // the exchange's own quotes and moving prices (split_maker.go)
 }
 
 // SaveTo makes the exchange save itself to path after every change.
@@ -420,6 +421,7 @@ func (x *Exchange) record() xSave {
 	}
 	s.AdminToken = x.adminToken
 	s.Starter = x.starterRecord()
+	s.Maker = x.makerRecord()
 	for id, xc := range x.chains {
 		s.Chains[id] = xChainRec{xc.c.tag(), keyRec(xc.key), utxoRecs(xc.coins), xc.price, xc.mode}
 	}
@@ -472,6 +474,9 @@ func (x *Exchange) record() xSave {
 	for chain, b := range x.books {
 		br := bookRec{Trades: b.trades, Seq: b.seq, Orders: []orderRec{}, Legs: []legRec{}}
 		for _, o := range b.orders {
+			if o.house {
+				continue // the exchange's own quotes are made again from the setting
+			}
 			br.Orders = append(br.Orders, orderRec{o.id, o.account, o.chain, o.vault, o.side, o.price, o.sats, o.left, o.seq, o.status})
 		}
 		for _, l := range b.legs {
@@ -630,6 +635,7 @@ func (x *Exchange) Load(path string) (bool, error) {
 		x.adminToken = s.AdminToken
 	}
 	x.starterLoad(s.Starter)
+	x.makerLoad(s.Maker)
 	return true, nil
 }
 

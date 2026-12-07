@@ -153,6 +153,7 @@ details pre{background:var(--card);border:1px solid var(--rule-soft);border-radi
 .bt tr.pick{cursor:pointer}
 .bt tr.pick:hover td{background:var(--slate-tint)}
 .btn.mini{padding:4px 9px;font-size:13px;align-self:center}
+.bt .house{font-size:11px;font-weight:600;color:var(--steel);border:1px solid var(--rule);border-radius:4px;padding:0 4px;margin-left:6px;vertical-align:1px}
 @media (max-width:1100px){.bookp{grid-template-columns:1fr}}
 
 /* bottom */
@@ -439,6 +440,7 @@ select{font:inherit;color:inherit;border:1px solid var(--rule);border-radius:6px
   <div>
     <h2 id="b-h">Order book</h2>
     <p class="sub">Trade with other wallets on this exchange, at a price you choose. Sells (asks) on top, buys (bids) below.</p>
+    <p class="hint" id="bookMaker" hidden></p>
     <table class="bt" id="bookTable"></table>
   </div>
   <div>
@@ -1349,14 +1351,17 @@ function renderBook() {
   if (S.who) document.title = `Castlekeep: ${S.who}, ${c.name}`;
   if (!b) return;
   if (lpChain !== c.id) { lpChain = c.id; $("lpPrice").value = b.Price || S.price; $("lpUnit").textContent = c.ticker; }
+  $("bookMaker").hidden = !b.Maker;
+  $("bookMaker").textContent = b.Maker || "";
   const asks = (b.Asks || []).slice().reverse(), bids = b.Bids || [];
   const row = (cls, l) => {
     const s = cls === "ask" ? "buy" : "sell";
-    return `<tr class="${cls} pick" data-bookprice="${l.Price}" data-bookside="${s}" title="${s === "buy" ? "Buy from this seller" : "Sell to this buyer"} at ${usd(l.Price)}: fills in a limit order"><td>${usd(l.Price)}</td><td class="r">${esc(coin(l.Sats, 6))}</td><td class="r">${usd(l.Price * l.Sats / 1e8)}</td></tr>`;
+    const who = l.House ? (l.House === l.Sats ? "the exchange" : "the exchange and other wallets") : s === "buy" ? "this seller" : "this buyer";
+    return `<tr class="${cls} pick" data-bookprice="${l.Price}" data-bookside="${s}" title="${s === "buy" ? "Buy from" : "Sell to"} ${who} at ${usd(l.Price)}: fills in a limit order"><td>${usd(l.Price)}${l.House ? `<span class="house">exchange</span>` : ""}</td><td class="r">${esc(coin(l.Sats, 6))}</td><td class="r">${usd(l.Price * l.Sats / 1e8)}</td></tr>`;
   };
   setHTML("bookTable", `<tr><th>Price</th><th class="r">Amount</th><th class="r">Total</th></tr>` +
     (asks.length ? asks.map(l => row("ask", l)).join("") : `<tr><td colspan="3" class="muted small">No sell orders</td></tr>`) +
-    `<tr class="mid"><td colspan="3">Last price ${usd(b.Price)}</td></tr>` +
+    `<tr class="mid"><td colspan="3">Price ${usd(b.Price)}</td></tr>` +
     (bids.length ? bids.map(l => row("bid", l)).join("") : `<tr><td colspan="3" class="muted small">No buy orders</td></tr>`));
   const mine = (b.Mine || []).slice().reverse();
   setHTML("myOrders", mine.length

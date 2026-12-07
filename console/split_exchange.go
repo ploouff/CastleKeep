@@ -127,6 +127,7 @@ type Exchange struct {
 	guard      *guard            // limits (split_limits.go)
 
 	starter starterCfg // starter coins for new wallets (split_starter.go); saved
+	maker   makerCfg   // the exchange's own quotes and moving prices (split_maker.go); saved
 }
 
 // NewExchange connects to each chain's node. rpc maps chain id to the
@@ -187,6 +188,7 @@ func (x *Exchange) Handler() http.Handler {
 	m.Handle("/v1/starter/info", authed(x, x.starterInfo))
 	m.Handle("/v1/starter", x.starterHandler())
 	m.Handle("/v1/admin/starter", adminOnly(x.adminOK, handle(x.starterSet)))
+	m.Handle("/v1/admin/maker", adminOnly(x.adminOK, handle(x.makerSet)))
 	m.Handle("/v1/state", adminOnly(x.adminOK, handle(x.state)))
 	m.Handle("/v1/tick", adminOnly(x.adminOK, handle(func(empty) (empty, error) { x.Tick(); return empty{}, nil })))
 	// Save after every request (only writes when something changed).
@@ -498,6 +500,7 @@ func (x *Exchange) admin(r AdminReq) (empty, error) {
 		if r.USD > 0 {
 			xe.price = r.USD
 		}
+		x.requote(r.Chain) // the exchange's own quotes follow the new price or mode
 		return empty{}, nil
 	}
 	xc, ok := x.chains[r.Chain]
@@ -514,6 +517,7 @@ func (x *Exchange) admin(r AdminReq) (empty, error) {
 	if r.USD > 0 {
 		xc.price = r.USD
 	}
+	x.requote(r.Chain)
 	return empty{}, nil
 }
 
@@ -702,6 +706,7 @@ func (x *Exchange) Tick() {
 		}
 	}
 	x.ethTick()
+	x.makerTick(time.Now())
 	x.save()
 }
 

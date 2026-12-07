@@ -143,6 +143,21 @@ go run . wallet -name bob -port 9301
    buying capacity, or buying with too little cash.
 7. The admin page's **Order books** section lists every open order by account
    (`alice-…`, `bob-…`) and the recent trades.
+8. **The exchange's own orders (market maker).** The exchange program turns this on unless its
+   admin page's **Market maker** panel saved something else. Every book also shows orders
+   marked **exchange**, about 0.5%, 1% and 2% either side of the price, each worth about
+   $1,000.
+   - Sell `0.01` at a price at or below the best **exchange** bid: it fills at once at the
+     exchange's price, one new state in your vault, like Trade now. The price doesn't change.
+   - Place a sell 3% above the price: it waits. On the admin page, set the price 6% higher:
+     the exchange's new bids reach your order, which fills at your own price.
+   - At the same price, another wallet's order fills before the exchange's.
+   - Prices move a little by themselves once a minute (the panel says when next), and the
+     exchange's orders move with them. Prices are whole dollars, so POL at $1 gets none.
+   - Untick a coin, or press **On** to turn it **Off**, and its orders disappear.
+
+   Automatic tests: `go test -run Maker -v` (Bitcoin, Litecoin, Ethereum, hidden-key and
+   quantum-resistant vaults).
 
 Works the same on Litecoin and on every EVM chain (there, Bob asks the exchange to lock that
 chain's coin, for example AVAX).

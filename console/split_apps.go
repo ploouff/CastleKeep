@@ -432,6 +432,7 @@ type XStateResp struct {
 	Vaults  []XVaultView
 	Books   []XBookView
 	Starter *XStarterView `json:",omitempty"` // public test networks: starter coins (split_starter.go)
+	Maker   *XMakerView   `json:",omitempty"` // the exchange's own quotes and moving prices (split_maker.go)
 }
 
 func (x *Exchange) info(r InfoReq) (InfoResp, error) {
@@ -481,6 +482,7 @@ func (x *Exchange) state(empty) (XStateResp, error) {
 	sort.SliceStable(out.Chains, func(i, j int) bool { return chainOrder(out.Chains[i].ID) < chainOrder(out.Chains[j].ID) })
 	x.bookAdminView(&out)
 	x.starterAdminView(&out)
+	out.Maker = x.makerView()
 	sort.Slice(out.Vaults, func(i, j int) bool { return out.Vaults[i].ID < out.Vaults[j].ID })
 	return out, nil
 }
@@ -546,6 +548,7 @@ func runExchange(args []string) {
 			os.Exit(1)
 		}
 	}
+	x.DefaultMaker() // the exchange's own quotes, prices moving by themselves (split_maker.go), unless the operator set them
 	x.SaveTo(file)
 	adminQuery := ""
 	if *shared {
