@@ -81,7 +81,7 @@ func TestSwap(t *testing.T) {
 		btc.t, ltc.t = t, t
 		// Bitcoin's vault only holds your coins, so you can buy back the
 		// 0.04 BTC sold above, but no more.
-		ltc.do(ActionReq{Action: "price", USD: 6500})
+		ltc.do(ActionReq{Action: "price", Price: dollars(6500)})
 		if err := ltc.swapTo(btc, 50_000_000); err == nil || !strings.Contains(err.Error(), "buy back") {
 			t.Fatalf("buying more BTC than was sold: %v", err)
 		}

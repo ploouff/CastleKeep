@@ -231,7 +231,7 @@ func runBook(t *testing.T, chain string) {
 	t.Run("PagePlaceAndCancel", func(t *testing.T) {
 		e.t = t
 		high := e.price * 10 // far above everything, so it rests in the book
-		_, err, handled := e.bob.bookAction(chain, "X", ActionReq{Action: "place", Side: "sell", USD: high, Sats: 1_000_000})
+		_, err, handled := e.bob.bookAction(chain, "X", ActionReq{Action: "place", Side: "sell", Price: high, Sats: 1_000_000})
 		if !handled {
 			t.Fatal("place wasn't handled")
 		}

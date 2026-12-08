@@ -141,7 +141,7 @@ func (e *walletEthEngine) Do(r ActionReq) error {
 			ok = "Exchange is now " + r.Mode
 		}
 	case "price":
-		err = w.Admin(e.id, "", r.USD)
+		err = w.Admin(e.id, "", r.Price)
 	case "watchtower":
 		w.mu.Lock()
 		w.WT = r.On
@@ -170,7 +170,7 @@ func (e *walletEthEngine) Snapshot() Snapshot {
 	s := Snapshot{Chain: e.info, Available: true, Ready: true, Progress: "Ready", Watchtower: e.w.WT, HasUserWT: true, Txs: []*TxInfo{}, Exchange: e.exch}
 	var info InfoResp
 	if err := e.w.look("/v1/info", InfoReq{e.id}, &info); err == nil {
-		s.Price, s.Mode = info.Price, info.Mode
+		s.Price, s.Mode, s.PriceLive, s.PriceNote = info.Price, info.Mode, info.Live, info.Note
 	} else {
 		s.ExchDown = exchDown(err, e.exch)
 	}

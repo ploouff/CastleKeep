@@ -103,12 +103,12 @@ func TestSharedLimits(t *testing.T) {
 		lim := DefaultLimits()
 		lim.Orders = 1
 		s.x.SetLimits(lim)
-		id, err := s.w.PlaceOrder("btc", "sell", 9_000_000, 10_000) // far above the price: stays open
+		id, err := s.w.PlaceOrder("btc", "sell", dollars(9_000_000), 10_000) // far above the price: stays open
 		s.ok(err)
-		_, err = s.w.PlaceOrder("btc", "sell", 9_000_000, 10_000)
+		_, err = s.w.PlaceOrder("btc", "sell", dollars(9_000_000), 10_000)
 		expectRefused(t, err, "at most 1 open orders")
 		s.ok(s.w.CancelOrder(id))
-		id, err = s.w.PlaceOrder("btc", "sell", 9_000_000, 10_000)
+		id, err = s.w.PlaceOrder("btc", "sell", dollars(9_000_000), 10_000)
 		s.ok(err)
 		s.ok(s.w.CancelOrder(id))
 	})

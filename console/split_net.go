@@ -162,6 +162,7 @@ type StateOffer struct {
 	Label              string
 	UserSats, ExchSats int64
 	RHash, ExchSigU    []byte
+	Price              int64 `json:",omitempty"` // "Trade now": the price used (only for the wallet's chart)
 }
 type CommitReq struct {
 	VaultID     string
@@ -221,7 +222,7 @@ type CashResp struct {
 
 type AdminReq struct {
 	Chain, Mode string
-	USD         int64
+	Price       int64 // millionths of a dollar per coin (price.go); 0 = unchanged
 }
 
 // ------------------------------------------------------------------ http helpers

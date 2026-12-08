@@ -29,8 +29,9 @@ import (
 
 type PlaceReq struct {
 	Account, Chain, VaultID, Side string
-	Price                         int64 // whole dollars per coin
+	Price                         int64 // millionths of a dollar per coin (price.go)
 	Sats                          int64
+	PriceUnit                     int64 // perDollar; 0 from a wallet made when prices were whole dollars, which is refused
 }
 type PlaceResp struct {
 	OrderID int
@@ -53,6 +54,7 @@ type BookOrderView struct {
 	ID                int
 	Side, Status      string
 	Price, Sats, Left int64
+	Note              string `json:",omitempty"` // why the exchange cancelled it
 }
 type BookResp struct {
 	Bids, Asks []BookLevel
@@ -83,6 +85,7 @@ type bookOrder struct {
 	seq                   int
 	status                string // open, filled, cancelled
 	house                 bool   // the exchange's own quote (split_maker.go): no account, vault or id, not saved
+	note                  string // why the exchange cancelled it, if it did (split_prices.go)
 }
 
 // fillLeg is one user's side of a match, waiting for that user's signature.
@@ -180,8 +183,14 @@ func (x *Exchange) cashReserved(account string) (cents int64) {
 func (x *Exchange) place(r PlaceReq) (PlaceResp, error) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	if r.Sats < 1000 || r.Price < 1 || r.Price > 10_000_000 {
-		return PlaceResp{}, userErr("Enter an amount of at least 0.00001 and a price between $1 and $10,000,000.")
+	if r.PriceUnit != perDollar {
+		return PlaceResp{}, userErr("This wallet is older than the exchange, which now has prices with up to six decimals. Update the wallet (git pull) and place the order again.")
+	}
+	if r.Sats < 1000 {
+		return PlaceResp{}, userErr("Enter an amount of at least 0.00001.")
+	}
+	if err := priceOK(r.Price); err != nil {
+		return PlaceResp{}, err
 	}
 	if r.Side != "buy" && r.Side != "sell" {
 		return PlaceResp{}, userErr("Unknown order side.")
@@ -276,9 +285,10 @@ func (x *Exchange) match(b *book, o *bookOrder) (matched int64) {
 		if len(b.trades) > 50 {
 			b.trades = b.trades[len(b.trades)-50:]
 		}
-		if !o.house && !best.house {
-			x.setPrice(o.chain, price) // a trade between friends sets the price
+		if !o.house && !best.house && !x.feedLive(o.chain) {
+			x.setPrice(o.chain, price) // a trade between friends sets the price (unless it follows the real market)
 		}
+		x.candleTrade(o.chain, q)
 		matched += q
 	}
 	return
@@ -289,7 +299,10 @@ func (x *Exchange) setPrice(chain string, price int64) {
 		xe.price = price
 	} else if xc, ok := x.chains[chain]; ok {
 		xc.price = price
+	} else {
+		return
 	}
+	x.candlesFor(chain).sample(price, time.Now()) // the price history (split_prices.go)
 }
 
 func (x *Exchange) cancel(r CancelReq) (empty, error) {
@@ -332,7 +345,7 @@ func (x *Exchange) bookView(r BookReq) (BookResp, error) {
 			}
 		}
 		if !o.house && o.account == r.Account && r.Account != "" {
-			out.Mine = append(out.Mine, BookOrderView{o.id, o.side, o.status, o.price, o.sats, o.left})
+			out.Mine = append(out.Mine, BookOrderView{o.id, o.side, o.status, o.price, o.sats, o.left, o.note})
 		}
 	}
 	for _, l := range levels["buy"] {
@@ -359,7 +372,7 @@ func (x *Exchange) nextFill(r FillReq) (FillOffer, error) {
 		_, ticker, _ := x.priceOf(r.Chain)
 		cost := orderCost(l.sats, l.price)
 		verb := map[string]string{"buy": "Bought", "sell": "Sold"}[l.side]
-		label := fmt.Sprintf("%s %s at %s (order book)", verb, fmtCoin(l.sats, ticker), fmtUSD(l.price*100))
+		label := fmt.Sprintf("%s %s at %s (order book)", verb, fmtCoin(l.sats, ticker), fmtPrice(l.price))
 		leg := l
 		off, set, err := x.swapLeg(SwapLeg{Chain: r.Chain, VaultID: l.order.vault, UHash: r.UHash}, r.Account, l.side, l.sats, cost, label,
 			"fill-"+l.side, func() { leg.done = true })
@@ -405,7 +418,7 @@ func (w *Wallet) PlaceOrder(chain, side string, price, sats int64) (int, error) 
 		return 0, err
 	}
 	var r PlaceResp
-	if err := w.call("/v1/book/place", PlaceReq{w.Account, chain, id, side, price, sats}, &r); err != nil {
+	if err := w.call("/v1/book/place", PlaceReq{w.Account, chain, id, side, price, sats, perDollar}, &r); err != nil {
 		return 0, err
 	}
 	if w.orders == nil {
@@ -472,6 +485,7 @@ func (w *Wallet) signFills(chain string) error {
 			return err
 		}
 		o.Left -= f.Sats
+		w.noteTrade(chain, f.Side, f.Price, f.Sats)
 	}
 	return nil
 }
@@ -507,11 +521,11 @@ func (w *Wallet) SetName(name string) {
 func (w *Wallet) bookAction(chain, ticker string, r ActionReq) (ok string, err error, handled bool) {
 	switch r.Action {
 	case "place":
-		id, err := w.PlaceOrder(chain, r.Side, r.USD, r.Sats)
+		id, err := w.PlaceOrder(chain, r.Side, r.Price, r.Sats)
 		if err != nil && id == 0 {
 			return "", err, true
 		}
-		msg := fmt.Sprintf("Order #%d placed: %s %s at %s", id, r.Side, fmtCoin(r.Sats, ticker), fmtUSD(r.USD*100))
+		msg := fmt.Sprintf("Order #%d placed: %s %s at %s", id, r.Side, fmtCoin(r.Sats, ticker), fmtPrice(r.Price))
 		if err != nil {
 			// The order is in the book, but a fill couldn't be signed.
 			return "", userErr("%s, but a fill wasn't signed: %v", msg, err), true

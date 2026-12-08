@@ -218,6 +218,14 @@ from that line). Keep the token to yourself: with it, anyone can switch the exch
 offline or malicious and change prices. The watchtower's page works the same way
 (`journalctl -u castlekeep-watchtower | grep token`, then `/tower/?token=...`).
 
+**Prices.** The exchange starts with real-world prices: every 10 seconds it asks Coinbase
+(Kraken if Coinbase doesn't answer) for each coin's price in US dollars, and its market maker
+quotes around it. Only the exchange program contacts those sites, with no account or key and
+nothing about your friends; their wallets never do. The coins and cash on the server stay
+test-only and worth nothing. To set prices by hand instead, press **Test prices** in the admin
+page's **Prices** panel. The price charts are kept in `candles.json` next to the exchange's
+file.
+
 ## 7. Give the exchange and watchtower test coins
 
 The exchange needs coins on each network: to put the contract on the EVM networks, and to
@@ -312,6 +320,15 @@ Everything is kept between restarts (in `/home/castlekeep/castlekeep-data`; the 
 watchtower's files are in its `testnets` folder, since the server runs the public test
 networks). The web program builds the browser wallet again after an update (a minute or
 two, in `castlekeep-data/web`); friends' wallets stay in their browsers.
+
+**The update that added real-world prices and charts** also changes how prices are stored
+(millionths of a dollar instead of whole dollars). On its first start the exchange converts
+its saved file by itself, switches to real-world prices, cancels any friend's open order more
+than 5% away from the first real price (the order says why on the friend's page), and fills
+in the charts' history from Coinbase (about 100 requests, four a second at most). Friends
+using the browser wallet get the new version when they reload the page. A wallet run with
+`go run . wallet` from an older copy is refused when it places an order or swaps, with a
+message to update (`git pull`).
 
 ### Adding the browser wallet to a server you set up before
 

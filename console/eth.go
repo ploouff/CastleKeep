@@ -698,10 +698,10 @@ func (e *EthEngine) Do(r ActionReq) error {
 	case "mode":
 		return e.setMode(r.Mode)
 	case "price":
-		if r.USD < 1 || r.USD > 10_000_000 {
-			return userErr("Pick a price between $1 and $10,000,000.")
+		if err := priceOK(r.Price); err != nil {
+			return err
 		}
-		e.price = r.USD
+		e.price = r.Price
 		return nil
 	case "watchtower":
 		e.userWT = r.On
@@ -914,13 +914,13 @@ func (e *EthEngine) order(side string, sats int64) error {
 	}
 	cost := orderCost(sats, e.price)
 	var cash int64
-	label := fmt.Sprintf("Sold %s at %s", e.fmt(sats), fmtUSD(e.price*100))
+	label := fmt.Sprintf("Sold %s at %s", e.fmt(sats), fmtPrice(e.price))
 	if side == "buy" {
 		var err error
 		if cash, err = e.acct.spend(cost); err != nil {
 			return err
 		}
-		label = fmt.Sprintf("Bought %s at %s", e.fmt(sats), fmtUSD(e.price*100))
+		label = fmt.Sprintf("Bought %s at %s", e.fmt(sats), fmtPrice(e.price))
 	} else {
 		cash = e.acct.add(cost)
 	}

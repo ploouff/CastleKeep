@@ -152,8 +152,10 @@ go run . wallet -name bob -port 9301
    - Place a sell 3% above the price: it waits. On the admin page, set the price 6% higher:
      the exchange's new bids reach your order, which fills at your own price.
    - At the same price, another wallet's order fills before the exchange's.
-   - Prices move a little by themselves once a minute (the panel says when next), and the
-     exchange's orders move with them. Prices are whole dollars, so POL at $1 gets none.
+   - With **Test prices** (admin page, **Prices**), prices move a little by themselves once a
+     minute (the panel says when next), and the exchange's orders move with them. Prices
+     have up to six decimals, so POL at a few cents moves and gets orders too. With
+     **Real-world prices** (section S) the orders follow the real price instead.
    - Untick a coin, or press **On** to turn it **Off**, and its orders disappear.
 
    Automatic tests: `go test -run Maker -v` (Bitcoin, Litecoin, Ethereum, hidden-key and
@@ -535,6 +537,48 @@ By hand (with `go run . start`):
    tick: your entry, your cash, each vault and its coins, the vault coins overall and the record.
    A line with a dash is checked again later (for example a record still waiting for a block).
 5. Trade, take another snapshot, check again: the vault line shows the new state number.
+
+## S. Price charts and real-world prices (separate programs and browser wallet)
+
+Every price is now a whole number of millionths of a dollar, so a coin worth a few cents (POL)
+has an exact price ($0.06091). The exchange can follow real-world prices: every 10 seconds it
+asks Coinbase for each coin's price in US dollars (Kraken if Coinbase doesn't answer). Only the
+exchange asks; wallets never contact those sites. The coins and cash stay test-only and worth
+nothing. Each coin page has a price chart (candles of 1 minute, 15 minutes, 1 hour or 1 day),
+filled in with the real history when real-world prices are on.
+
+Automatic tests, from `console` (they use a made-up price source, never the real sites):
+```
+go test -run "Price|Candles" -v
+```
+`TestPriceUnits` checks the arithmetic (cost of an order, coins for some cash, rounding,
+writing and reading prices). `TestOldPricesConverted`: an exchange file and a wallet file from
+before (whole dollars) are converted once on loading. `TestCandles`: candles per interval,
+volume, filling in history, the newest kept. Then on Bitcoin and Ethereum: the first real price
+replaces the test price, an order far from it is cancelled with a note, the price follows the
+source and the exchange's orders with it, a trade between two wallets doesn't move a real
+price but shows on the chart, a quiet source stops the exchange's orders after 5 minutes,
+everything is saved and loaded, switching back to test prices works, and an older wallet's
+order is refused with a message to update. `TestSplitSwap` also checks that a swap is retried
+when a price moves while it's being prepared.
+
+By hand (with `go run . start`; the exchange needs the internet for real prices):
+
+1. On the exchange's admin page (`http://127.0.0.1:9200`), **Prices**: **Real-world prices** is
+   pressed (the exchange starts with them). Within a few seconds each coin's row shows a price
+   marked **live** and "Coinbase a second ago" under **Last answer**. Under **Chains** the
+   **Set price** box is replaced by "Follows the real market".
+2. In your wallet, the **Price chart** panel on each coin's tab shows candles. The note above it
+   says "Real-world price from Coinbase". Buttons **1m**, **15m**, **1h**, **1d** change the
+   candle size; drag the chart (or use the arrow keys after clicking it) to look back,
+   **Back to now** returns. Hover a candle to see its open, high, low, close and volume.
+3. Trade (Trade now or a limit order that fills): a triangle marks your trade on the chart,
+   and the bars at the bottom show the volume traded on this exchange.
+4. On the admin page press **Test prices**. The rows lose **live**, the **Set price** boxes
+   come back, and setting a price (for example `0.0612` for POL) moves the chart's newest
+   candle. Press **Real-world prices** again to go back.
+5. Older wallets (from before this change) are refused when they place an order or swap,
+   with a message to update; update them with `git pull`.
 
 ## What a failure looks like
 

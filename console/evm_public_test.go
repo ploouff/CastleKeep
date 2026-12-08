@@ -157,7 +157,7 @@ func newPublicEnv(t *testing.T, exitSecs int64) *publicEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	x.AttachEVM(c.ID, ep, c.Price)
+	x.AttachEVM(c.ID, ep, dollars(c.Price))
 	x.evm[c.ID].announce = announceContract(chains.URL, c.ID)
 	srv := httptest.NewServer(x.Handler())
 	t.Cleanup(srv.Close)
@@ -341,7 +341,7 @@ func TestPublicEVMRestart(t *testing.T) {
 		t.Fatalf("contract after restart: %q, want %s", ep.Contract, s.xe.c.contract)
 	}
 	nx, _ := NewExchange(map[string]UTXOConfig{}, map[string]string{})
-	nx.AttachEVM("eth", ep, 3000)
+	nx.AttachEVM("eth", ep, dollars(3000))
 	if _, err := nx.Load(xf); err != nil {
 		t.Fatal(err)
 	}

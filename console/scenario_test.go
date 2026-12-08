@@ -342,9 +342,9 @@ func utxoReversal(h *harness) {
 	utxoLock(h)
 	h.order("sell", 60_000_000)
 	price := h.snap().Price
-	h.do(ActionReq{Action: "price", USD: price * 2}) // the price doubles
-	h.do(ActionReq{Action: "exit"})                  // the user tries to leave with the coins
-	h.mine(1)                                        // exit confirms; the exchange answers
+	h.do(ActionReq{Action: "price", Price: price * 2}) // the price doubles
+	h.do(ActionReq{Action: "exit"})                    // the user tries to leave with the coins
+	h.mine(1)                                          // exit confirms; the exchange answers
 	h.expectEvent("Exchange watchtower published state #1")
 	h.doUserErr(ActionReq{Action: "claim"}, "already closed")
 	h.mine(1)
@@ -447,7 +447,7 @@ func ethReversal(h *harness) {
 	w0 := h.wallet()
 	ethLock(h)
 	h.order("sell", 60_000_000)
-	h.do(ActionReq{Action: "price", USD: h.snap().Price * 2})
+	h.do(ActionReq{Action: "price", Price: h.snap().Price * 2})
 	h.do(ActionReq{Action: "exit"})
 	h.mine(1) // exit confirms; the honest exchange submits state #1
 	h.expectEvent("Exchange submitted state #1")

@@ -1,0 +1,478 @@
+package main
+
+// Prices with decimals, the price history, and real-world prices from a
+// stand-in price source (the tests never ask the real ones).
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestPriceUnits(t *testing.T) {
+	for p, want := range map[int64]string{
+		dollars(65000): "$65,000.00", 47_589_020_000: "$47,589.02", 60_910: "$0.06091", 35_109_000: "$35.109",
+		1: "$0.000001", 0: "$0.00", dollars(1_234_567): "$1,234,567.00", -1_500_000: "-$1.50",
+	} {
+		if got := fmtPrice(p); got != want {
+			t.Errorf("fmtPrice(%d) = %s, want %s", p, got, want)
+		}
+	}
+	for s, want := range map[string]int64{
+		"47589.02": 47_589_020_000, "0.06091": 60_910, ".5": 500_000, "1.23456789": 1_234_567, "65000": dollars(65000),
+		"abc": 0, "-3": 0, "1e5": 0, "": 0,
+	} {
+		if got := parsePrice(s); got != want {
+			t.Errorf("parsePrice(%q) = %d, want %d", s, got, want)
+		}
+	}
+	for p, want := range map[int64]int64{
+		47_589_024_999: 47_589_020_000, 47_589_025_000: 47_589_030_000, // to the cent
+		35_109_499: 35_109_000, 5_589_049: 5_589_000, 60_910: 60_910, 1: 1, // about five digits
+	} {
+		if got := roundPrice(p); got != want {
+			t.Errorf("roundPrice(%d) = %d, want %d", p, got, want)
+		}
+	}
+	if c := orderCost(unit, dollars(65000)); c != 6_500_000 {
+		t.Errorf("a coin at $65,000 costs %d cents", c)
+	}
+	if c := orderCost(10_000*unit, dollars(10_000_000)); c != 10_000*10_000_000*100 {
+		t.Errorf("10,000 coins at $10,000,000 cost %d cents (overflow?)", c)
+	}
+	if c := orderCost(-unit, dollars(2)); c != -200 {
+		t.Errorf("minus a coin at $2 is %d cents", c)
+	}
+	if s := coinsFor(6_500_000, dollars(65000)); s != unit {
+		t.Errorf("$65,000 buys %d at $65,000", s)
+	}
+	for _, p := range []int64{60_910, 35_109_000, dollars(65000), 3} {
+		for _, cents := range []int64{1, 99, 100_000, 123_456_789} {
+			if s := coinsFor(cents, p); orderCost(s, p) > cents {
+				t.Errorf("coinsFor(%d, %d) = %d, which costs %d", cents, p, s, orderCost(s, p))
+			}
+		}
+	}
+	if priceOK(0) == nil || priceOK(dollars(10_000_000)+1) == nil || priceOK(1) != nil || priceOK(dollars(10_000_000)) != nil {
+		t.Error("priceOK's limits")
+	}
+}
+
+func TestOldPricesConverted(t *testing.T) {
+	s := xSave{
+		Chains: map[string]xChainRec{"btc": {Price: 65000}},
+		EVM:    map[string]*xEthRec{"eth": {Price: 3000}},
+		Books: map[string]bookRec{"btc": {Orders: []orderRec{{ID: 1, Price: 64000}}, Legs: []legRec{{Order: 1, Price: 64000}},
+			Trades: []BookTrade{{Price: 64500}}}},
+	}
+	s.oldPrices()
+	b := s.Books["btc"]
+	if s.Chains["btc"].Price != dollars(65000) || s.EVM["eth"].Price != dollars(3000) || b.Orders[0].Price != dollars(64000) ||
+		b.Legs[0].Price != dollars(64000) || b.Trades[0].Price != dollars(64500) || s.PriceUnit != perDollar {
+		t.Fatalf("converted: %+v", s)
+	}
+}
+
+func TestCandles(t *testing.T) {
+	t0 := time.Date(2026, 12, 8, 12, 0, 30, 0, time.UTC)
+	s := candleSet{}
+	s.sample(100, t0)
+	s.sample(120, t0.Add(20*time.Second))
+	s.sample(90, t0.Add(40*time.Second)) // 12:01:10
+	m := s["1m"]
+	if len(m) != 2 || m[0] != (candle{t0.Unix() - 30, 100, 120, 100, 120, 0}) || m[1] != (candle{t0.Unix() + 30, 90, 90, 90, 90, 0}) {
+		t.Fatalf("1m candles: %+v", m)
+	}
+	if h := s["1h"]; len(h) != 1 || h[0].O != 100 || h[0].H != 120 || h[0].L != 90 || h[0].C != 90 {
+		t.Fatalf("1h candles: %+v", h)
+	}
+	s.traded(95, 5000, t0.Add(41*time.Second))
+	if s["1m"][1].V != 5000 || s["1d"][0].V != 5000 || s["1m"][1].C != 95 {
+		t.Fatalf("after a trade: %+v %+v", s["1m"], s["1d"])
+	}
+	// A source fills in the two minutes before and combines with the one
+	// made from samples part way through 12:00.
+	iv, _ := ivByName("1m")
+	t12 := t0.Unix() - 30
+	added := s.fill(iv, []candle{{t12, 98, 130, 80, 99, 7}, {t12 - 60, 97, 99, 96, 98, 7}, {t12 - 120, 96, 98, 95, 97, 7}, {t12 + 15, 1, 1, 1, 1, 0}})
+	m = s["1m"]
+	if added != 2 || len(m) != 4 || m[0].T != t12-120 || m[0].V != 0 || m[2] != (candle{t12, 98, 130, 80, 120, 0}) {
+		t.Fatalf("filled (%d): %+v", added, m)
+	}
+	data, err := json.Marshal(m[2])
+	if err != nil || string(data) != fmt.Sprintf("[%d,98,130,80,120,0]", t12) {
+		t.Fatalf("JSON: %s %v", data, err)
+	}
+	var back candle
+	if json.Unmarshal(data, &back) != nil || back != m[2] {
+		t.Fatalf("back from JSON: %+v", back)
+	}
+	// What's missing: the rest of the last 1,440 minutes, newest first.
+	gaps := s.missing(iv, t0.Add(41*time.Second), 300)
+	if len(gaps) != 5 || gaps[0][1] != t12+120 || gaps[4][0] != t12+120-1440*60 {
+		t.Fatalf("gaps: %v", gaps)
+	}
+	all := candleSet{}
+	for tt := t12 + 120 - 1440*60; tt < t12+120; tt += 60 {
+		all.fill(iv, []candle{{tt, 1, 1, 1, 1, 0}})
+	}
+	if g := all.missing(iv, t0.Add(41*time.Second), 300); len(g) != 0 || len(all["1m"]) != 1440 {
+		t.Fatalf("still missing %v (%d)", g, len(all["1m"]))
+	}
+	all.sample(2, t0.Add(24*time.Hour)) // a new day: the oldest minute goes
+	if len(all["1m"]) != 1440 {
+		t.Fatalf("kept %d minutes", len(all["1m"]))
+	}
+}
+
+// fakeSource stands in for Coinbase and Kraken.
+type fakeSource struct {
+	mu     sync.Mutex
+	prices map[string]int64
+	fail   bool
+	asked  int // candle requests
+}
+
+func (f *fakeSource) name() string { return "Test source" }
+func (f *fakeSource) most() int    { return 300 }
+
+func (f *fakeSource) price(sym string) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fail || f.prices[sym] == 0 {
+		return 0, errors.New("no answer")
+	}
+	return f.prices[sym], nil
+}
+
+func (f *fakeSource) candles(sym string, iv candleIv, from, to int64) ([]candle, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.asked++
+	if f.fail {
+		return nil, errors.New("no answer")
+	}
+	p := f.prices[sym]
+	var out []candle
+	for t := from; t < to && len(out) < f.most(); t += iv.Secs {
+		out = append(out, candle{T: t, O: p, H: p + p/100, L: p - p/100, C: p})
+	}
+	return out, nil
+}
+
+func (f *fakeSource) set(sym string, p int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.prices[sym] = p
+}
+
+func TestPricesBitcoin(t *testing.T)  { runPrices(t, "btc") }
+func TestPricesEthereum(t *testing.T) { runPrices(t, "eth") }
+
+func runPrices(t *testing.T, chain string) {
+	oldPause := feedPause
+	feedPause = 0
+	defer func() { feedPause = oldPause }()
+	e := newBookEnv(t, chain)
+	e.open(e.alice)
+	e.open(e.bob)
+	e.mine()
+	e.capacity(e.bob) // Bob needs the exchange's coins in his vault to buy
+	e.mine()
+	e.mine()
+	e.ok(e.x.SetMaker(MakerSetReq{On: true, Levels: []int64{50, 100, 200}, USD: 1000, Step: 20}))
+	sym := marketSymbol[chain]
+	real := e.price * 3 / 4 // the real market is 25% below the test price
+	src := &fakeSource{prices: map[string]int64{sym: real}}
+	e.x.UsePriceSources(src)
+	const lot = 1_000_000
+	price := func() int64 { p, _, _ := e.x.priceOf(chain); return p }
+	houseQuotes := func() bool { e.x.mu.Lock(); defer e.x.mu.Unlock(); return e.x.hasHouseQuotes(chain) }
+
+	var far, near int
+	bobAt := real - real/50
+	volume := func(iv string) (v int64) {
+		c, err := e.alice.Candles(chain, iv, 0)
+		e.ok(err)
+		for _, k := range c.Candles {
+			v += k.V
+		}
+		return
+	}
+	t.Run("TestPricesFirst", func(t *testing.T) {
+		e.t = t
+		if price() != e.price {
+			t.Fatalf("price %s before the switch", fmtPrice(price()))
+		}
+		e.x.feedOnce(time.Now()) // off: nothing asked
+		if price() != e.price || src.asked != 0 {
+			t.Fatal("the feed ran while off")
+		}
+		// Alice's sale waits far above where the real price will be, Bob's
+		// purchase a little below it.
+		var err error
+		far, err = e.alice.PlaceOrder(chain, "sell", e.price, lot)
+		e.ok(err)
+		e.cash(e.bob, orderCost(lot, real))
+		near, err = e.bob.PlaceOrder(chain, "buy", bobAt, lot)
+		e.ok(err)
+	})
+
+	t.Run("SwitchToRealPrices", func(t *testing.T) {
+		e.t = t
+		e.x.SetPrices(true)
+		e.x.feedOnce(time.Now())
+		if price() != real {
+			t.Fatalf("price %s, want %s", fmtPrice(price()), fmtPrice(real))
+		}
+		b, err := e.alice.Book(chain)
+		e.ok(err)
+		var cancelled bool
+		for _, o := range b.Mine {
+			if o.ID == far {
+				cancelled = o.Status == "cancelled" && strings.Contains(o.Note, "real-world prices")
+			}
+		}
+		if !cancelled {
+			t.Fatalf("Alice's order far from the new price: %+v", b.Mine)
+		}
+		b, err = e.bob.Book(chain)
+		e.ok(err)
+		if len(b.Mine) != 1 || b.Mine[0].ID != near || b.Mine[0].Status != "open" {
+			t.Fatalf("Bob's order near the new price: %+v", b.Mine)
+		}
+		if len(b.Asks) == 0 || b.Asks[0].Price != quotePrice(real, 50, "sell") || !strings.Contains(b.Maker, "real market") {
+			t.Fatalf("the exchange's quotes don't follow the real price: %+v %q", b.Asks, b.Maker)
+		}
+		// The history is the source's, filled in for every interval.
+		e.x.mu.Lock()
+		s := e.x.candles[chain]
+		for _, iv := range candleIvs {
+			if len(s[iv.Name]) != iv.Keep {
+				t.Errorf("%s: %d candles, want %d", iv.Name, len(s[iv.Name]), iv.Keep)
+			}
+			for _, c := range s[iv.Name] {
+				if c.O != real || c.C != real {
+					t.Fatalf("%s: a candle from before the switch: %+v", iv.Name, c)
+				}
+			}
+		}
+		filled := e.x.feed.filled[chain]
+		e.x.mu.Unlock()
+		if !filled {
+			t.Fatal("not marked filled")
+		}
+		asked := src.asked
+		e.x.feedOnce(time.Now())
+		if src.asked != asked {
+			t.Fatal("filled in again")
+		}
+	})
+
+	t.Run("PriceFollowsTheSource", func(t *testing.T) {
+		e.t = t
+		up := roundPrice(real + real/100)
+		src.set(sym, up)
+		e.x.feedOnce(time.Now())
+		if price() != up {
+			t.Fatalf("price %s, want %s", fmtPrice(price()), fmtPrice(up))
+		}
+		b, err := e.bob.Book(chain)
+		e.ok(err)
+		if b.Asks[0].Price != quotePrice(up, 50, "sell") {
+			t.Fatalf("best ask %s, want %s", fmtPrice(b.Asks[0].Price), fmtPrice(quotePrice(up, 50, "sell")))
+		}
+		// The maker's random step leaves it alone.
+		e.x.mu.Lock()
+		e.x.maker.last = time.Time{}
+		e.x.makerTick(time.Now())
+		e.x.mu.Unlock()
+		if price() != up {
+			t.Fatal("the random step moved a real price")
+		}
+		e.refused(func() error { _, err := e.x.admin(AdminReq{Chain: chain, Price: dollars(1)}); return err }(), "follows the real market")
+		var info InfoResp
+		e.ok(e.alice.call("/v1/info", InfoReq{chain}, &info))
+		if !info.Live || !strings.Contains(info.Note, "Test source") || !strings.Contains(info.Note, "worth nothing") {
+			t.Fatalf("info: %+v", info)
+		}
+		real = up
+	})
+
+	t.Run("FriendsTradeDoesntSetThePrice", func(t *testing.T) {
+		e.t = t
+		e.ok(e.x.SetMaker(MakerSetReq{On: false, Levels: []int64{50}, USD: 1000}))
+		at := bobAt
+		_, err := e.alice.PlaceOrder(chain, "sell", at, lot) // meets Bob's order
+		e.ok(err)
+		e.mine()
+		e.bob.Tick()
+		e.expectShare("Bob", e.bob, oneCoin-capacityFee(oneCoin)+lot)
+		if price() != real {
+			t.Fatalf("a trade between friends moved the real price to %s", fmtPrice(price()))
+		}
+		c, err := e.alice.Candles(chain, "1m", 0)
+		e.ok(err)
+		last := c.Candles[len(c.Candles)-1]
+		if !c.Live || c.Source != "Test source" || c.Price != real || volume("1m") != lot {
+			t.Fatalf("candles: live %v source %q price %d volume %d", c.Live, c.Source, c.Price, volume("1m"))
+		}
+		if len(c.Mine) != 1 || c.Mine[0].Side != "sell" || c.Mine[0].Price != at || c.Mine[0].Sats != lot {
+			t.Fatalf("Alice's trades on the chart: %+v", c.Mine)
+		}
+		// Asking from the newest candle gives just that one.
+		c2, err := e.alice.Candles(chain, "1m", last.T)
+		e.ok(err)
+		if len(c2.Candles) != 1 {
+			t.Fatalf("%d candles from the newest", len(c2.Candles))
+		}
+		e.ok(e.x.SetMaker(MakerSetReq{On: true, Levels: []int64{50, 100, 200}, USD: 1000, Step: 20}))
+	})
+
+	t.Run("TradeNowOnTheChart", func(t *testing.T) {
+		e.t = t
+		if isEVM(chain) {
+			e.ok(e.alice.EthOrder(chain, "sell", lot))
+		} else {
+			e.ok(e.alice.Order(chain, "sell", lot))
+		}
+		c, err := e.alice.Candles(chain, "1h", 0)
+		e.ok(err)
+		if n := len(c.Mine); n != 2 || c.Mine[1].Price != real {
+			t.Fatalf("Alice's trades: %+v", c.Mine)
+		}
+		if v := volume("1h"); v != 2*lot {
+			t.Fatalf("volume %d, want %d", v, 2*lot)
+		}
+	})
+
+	t.Run("SourceQuiet", func(t *testing.T) {
+		e.t = t
+		src.mu.Lock()
+		src.fail = true
+		src.mu.Unlock()
+		e.x.feedOnce(time.Now())
+		if !houseQuotes() {
+			t.Fatal("quotes gone after one missed answer")
+		}
+		e.x.mu.Lock()
+		e.x.feed.coins[chain].at = time.Now().Add(-feedStale - time.Minute)
+		e.x.mu.Unlock()
+		e.x.feedOnce(time.Now())
+		if houseQuotes() {
+			t.Fatal("still quoting with no price for over five minutes")
+		}
+		var info InfoResp
+		e.ok(e.alice.call("/v1/info", InfoReq{chain}, &info))
+		if price() != real || !strings.Contains(info.Note, "haven't answered") {
+			t.Fatalf("price %s, note %q", fmtPrice(price()), info.Note)
+		}
+		src.mu.Lock()
+		src.fail = false
+		src.mu.Unlock()
+		e.x.feedOnce(time.Now())
+		if !houseQuotes() {
+			t.Fatal("no quotes once the source answers again")
+		}
+	})
+
+	t.Run("SavedAndLoaded", func(t *testing.T) {
+		e.t = t
+		dir := t.TempDir()
+		e.x.mu.Lock()
+		rec := e.x.record()
+		e.x.file = filepath.Join(dir, "exchange.json")
+		e.x.saveCandles(time.Now(), true)
+		e.x.file = ""
+		want := len(e.x.candles[chain]["1m"])
+		e.x.mu.Unlock()
+		if p := rec.Prices; p == nil || !p.On || len(p.Live) != 1 || p.Live[0] != chain || rec.PriceUnit != perDollar {
+			t.Fatalf("saved: %+v %d", rec.Prices, rec.PriceUnit)
+		}
+		x2 := &Exchange{chains: e.x.chains, evm: e.x.evm}
+		x2.feedLoad(rec.Prices)
+		x2.loadCandles(filepath.Join(dir, "exchange.json"))
+		if !x2.feedLive(chain) || len(x2.candles[chain]["1m"]) != want || !x2.feedStale(chain, time.Now()) {
+			t.Fatalf("loaded: live %v, %d candles", x2.feedLive(chain), len(x2.candles[chain]["1m"]))
+		}
+		x3 := &Exchange{chains: e.x.chains, evm: e.x.evm}
+		x3.feedLoad(&feedRec{On: false})
+		x3.DefaultPrices() // doesn't replace what the operator chose
+		if x3.feed.On {
+			t.Fatal("DefaultPrices replaced the operator's choice")
+		}
+	})
+
+	t.Run("BackToTestPrices", func(t *testing.T) {
+		e.t = t
+		e.x.SetPrices(false)
+		if price() != real {
+			t.Fatal("the price jumped when switching off")
+		}
+		e.ok(func() error { _, err := e.x.admin(AdminReq{Chain: chain, Price: real * 2}); return err }())
+		if price() != real*2 {
+			t.Fatal("the operator can't set the price by hand")
+		}
+		var info InfoResp
+		e.ok(e.alice.call("/v1/info", InfoReq{chain}, &info))
+		if info.Live || !strings.Contains(info.Note, "Test prices") {
+			t.Fatalf("info: %+v", info)
+		}
+		asked := src.asked
+		e.x.feedOnce(time.Now())
+		if src.asked != asked || price() != real*2 {
+			t.Fatal("the feed ran while off")
+		}
+	})
+
+	t.Run("OldWalletRefused", func(t *testing.T) {
+		e.t = t
+		id, err := e.alice.vaultID(chain)
+		e.ok(err)
+		e.refused(e.alice.call("/v1/book/place", PlaceReq{e.alice.Account, chain, id, "sell", 65000, lot, 0}, &PlaceResp{}), "older than the exchange")
+	})
+}
+
+// slowHistory answers prices at once but holds every candle request until
+// released, like a slow first download of the history.
+type slowHistory struct {
+	fakeSource
+	release chan struct{}
+}
+
+func (s *slowHistory) candles(sym string, iv candleIv, from, to int64) ([]candle, error) {
+	<-s.release
+	return s.fakeSource.candles(sym, iv, from, to)
+}
+
+// TestPricesWhileFilling: the feed loop keeps the price up to date while the
+// history is still downloading.
+func TestPricesWhileFilling(t *testing.T) {
+	x, err := NewExchange(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x.chains["btc"] = &xChain{id: "btc", price: dollars(65000), mode: "honest"}
+	src := &slowHistory{fakeSource: fakeSource{prices: map[string]int64{"BTC": dollars(47000)}}, release: make(chan struct{})}
+	defer x.SetPrices(false) // the loop then does nothing
+	defer close(src.release)
+	x.SetPrices(true)
+	x.StartPrices(src)
+	price := func() int64 { x.mu.Lock(); defer x.mu.Unlock(); p, _, _ := x.priceOf("btc"); return p }
+	waitFor := func(want int64) {
+		for end := time.Now().Add(5 * time.Second); price() != want; time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("price %s, want %s", fmtPrice(price()), fmtPrice(want))
+			}
+		}
+	}
+	waitFor(dollars(47000)) // the first real price
+	src.set("BTC", dollars(47100))
+	x.feed.kick <- struct{}{} // ask again now rather than in feedEvery
+	waitFor(dollars(47100))   // while the history is still waiting
+}

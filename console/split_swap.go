@@ -33,6 +33,11 @@ type SwapReq struct {
 	Account  string
 	From, To SwapLeg
 	Sats     int64
+	// The prices the wallet expects (from /v1/info, millionths of a dollar).
+	// If either has moved since, the exchange refuses before preparing
+	// anything (swapMoved) and the wallet asks again. 0 = a wallet made when
+	// prices were whole dollars, which is refused.
+	PriceFrom, PriceTo int64
 }
 type SwapOfferLeg struct {
 	UTXO       *StateOffer
@@ -89,7 +94,7 @@ func (x *Exchange) swapLeg(l SwapLeg, account, side string, sats, cost int64, la
 			return SwapOfferLeg{}, nil, userErr("You only have %s in the %s vault.", fmtCoin(last.UserSats, xe.ticker), xe.ticker)
 		}
 		st := &ethState{Index: len(v.states), Label: label, UserSats: user, ExchSats: exch}
-		off := SwapOfferLeg{Eth: &EthStateOffer{l.VaultID, st.Index, label, user, exch}}
+		off := SwapOfferLeg{Eth: &EthStateOffer{l.VaultID, st.Index, label, user, exch, 0}}
 		if side == "buy" {
 			sig, err := x.ethSign(xe, v, "castlekeep-state", st.Index, user)
 			if err != nil {
@@ -149,6 +154,9 @@ func (x *Exchange) swap(r SwapReq) (SwapResp, error) {
 	if r.Sats <= 0 {
 		return SwapResp{}, userErr("Enter an amount above zero.")
 	}
+	if x.swapHook != nil {
+		x.swapHook()
+	}
 	pf, tf, err := x.priceOf(r.From.Chain)
 	if err != nil {
 		return SwapResp{}, err
@@ -157,14 +165,20 @@ func (x *Exchange) swap(r SwapReq) (SwapResp, error) {
 	if err != nil {
 		return SwapResp{}, err
 	}
+	if r.PriceFrom == 0 || r.PriceTo == 0 {
+		return SwapResp{}, userErr("This wallet is older than the exchange, which now has prices with up to six decimals. Update the wallet (git pull) and swap again.")
+	}
+	if r.PriceFrom != pf || r.PriceTo != pt {
+		return SwapResp{}, userErr(swapMoved)
+	}
 	proceeds := orderCost(r.Sats, pf)
-	got := proceeds * unit / (pt * 100)
+	got := coinsFor(proceeds, pt)
 	if got <= 0 {
 		return SwapResp{}, userErr("That's too little %s to buy any %s.", tf, tt)
 	}
 	cost := orderCost(got, pt)
-	sellLabel := fmt.Sprintf("Swapped %s for %s (sold at %s)", fmtCoin(r.Sats, tf), fmtCoin(got, tt), fmtUSD(pf*100))
-	buyLabel := fmt.Sprintf("Swapped %s for %s (bought at %s)", fmtCoin(r.Sats, tf), fmtCoin(got, tt), fmtUSD(pt*100))
+	sellLabel := fmt.Sprintf("Swapped %s for %s (sold at %s)", fmtCoin(r.Sats, tf), fmtCoin(got, tt), fmtPrice(pf))
+	buyLabel := fmt.Sprintf("Swapped %s for %s (bought at %s)", fmtCoin(r.Sats, tf), fmtCoin(got, tt), fmtPrice(pt))
 	buy, setBuy, err := x.swapLeg(r.To, r.Account, "buy", got, 0, buyLabel, "swap-buy", nil)
 	if err != nil {
 		return SwapResp{}, userErr("Can't buy %s: %s", fmtCoin(got, tt), strings.TrimSuffix(err.Error(), "."))
@@ -194,14 +208,6 @@ func (w *Wallet) Swap(from, to string, sats int64) error {
 	// be reached before starting: a swap stopped halfway is one side only.
 	if err := w.towerSend(true); err != nil {
 		return userErr("Your watchtower couldn't be reached, so the swap wasn't started. Start it again and retry. (%v)", err)
-	}
-	var prices [2]int64
-	for i, c := range []string{from, to} {
-		var info InfoResp
-		if err := w.call("/v1/info", InfoReq{c}, &info); err != nil {
-			return err
-		}
-		prices[i] = info.Price
 	}
 	// Each side: its vault id, and for Bitcoin/Litecoin a fresh secret.
 	type side struct {
@@ -238,14 +244,30 @@ func (w *Wallet) Swap(from, to string, sats int64) error {
 	if err != nil {
 		return err
 	}
+	// The prices the swap is at: the exchange refuses (before preparing
+	// anything) if one moved between these questions and the swap, and then
+	// we ask again. Prices from a live feed move every few seconds.
 	var r SwapResp
-	if err := w.call("/v1/swap", SwapReq{w.Account, sf.leg, st.leg, sats}, &r); err != nil {
-		return err
+	var prices [2]int64
+	for try := 1; ; try++ {
+		for i, c := range []string{from, to} {
+			var info InfoResp
+			if err := w.call("/v1/info", InfoReq{c}, &info); err != nil {
+				return err
+			}
+			prices[i] = info.Price
+		}
+		err := w.call("/v1/swap", SwapReq{w.Account, sf.leg, st.leg, sats, prices[0], prices[1]}, &r)
+		if err == nil {
+			break
+		}
+		if try >= 3 || !strings.Contains(err.Error(), swapMoved) {
+			return err
+		}
 	}
-	// The prices must be the ones the exchange is showing, and the amounts
-	// must follow from them exactly.
+	// The amounts must follow from those prices exactly.
 	proceeds := orderCost(sats, prices[0])
-	if r.PriceFrom != prices[0] || r.PriceTo != prices[1] || r.Proceeds != proceeds || r.Got != proceeds*unit/(prices[1]*100) {
+	if r.PriceFrom != prices[0] || r.PriceTo != prices[1] || r.Proceeds != proceeds || r.Got != coinsFor(proceeds, prices[1]) {
 		return userErr("The exchange's swap doesn't match its own prices. Refusing.")
 	}
 	// Check the exchange's signature on the buying side before signing anything.
@@ -266,7 +288,12 @@ func (w *Wallet) Swap(from, to string, sats int64) error {
 	if err := w.swapAgree(to, r.Buy, st.before+r.Got, st.us, st.leg.UHash); err != nil {
 		return err
 	}
-	return w.swapAgree(from, r.Sell, sf.before-sats, sf.us, sf.leg.UHash)
+	w.noteTrade(to, "buy", prices[1], r.Got)
+	if err := w.swapAgree(from, r.Sell, sf.before-sats, sf.us, sf.leg.UHash); err != nil {
+		return err
+	}
+	w.noteTrade(from, "sell", prices[0], sats)
+	return nil
 }
 
 func (w *Wallet) swapAgree(chain string, off SwapOfferLeg, want int64, us, uh []byte) error {
@@ -277,3 +304,7 @@ func (w *Wallet) swapAgree(chain string, off SwapOfferLeg, want int64, us, uh []
 	_, v, _ := w.openVault(chain)
 	return w.utxoAgree(v, *off.UTXO, want, us, uh)
 }
+
+// swapMoved is the exchange's answer when a price moved between the wallet's
+// look at it and the swap; the wallet asks for the prices again.
+const swapMoved = "A price moved while the swap was being prepared. Try again."

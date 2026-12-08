@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -129,8 +130,11 @@ type Exchange struct {
 	starter starterCfg // starter coins for new wallets (split_starter.go); saved
 	maker   makerCfg   // the exchange's own quotes and moving prices (split_maker.go); saved
 
-	cashSeq  map[string]int64 // account -> how many times its cash changed (split_reserves.go); saved
-	reserves reservesCfg      // proof of reserves snapshots (split_reserves.go); saved
+	cashSeq  map[string]int64     // account -> how many times its cash changed (split_reserves.go); saved
+	reserves reservesCfg          // proof of reserves snapshots (split_reserves.go); saved
+	feed     feedCfg              // real-world prices (split_prices.go); the setting saved
+	swapHook func()               // tests: runs at the start of each swap (x.mu held)
+	candles  map[string]candleSet // price history per coin (split_prices.go); saved in candles.json
 }
 
 // NewExchange connects to each chain's node. rpc maps chain id to the
@@ -197,6 +201,9 @@ func (x *Exchange) Handler() http.Handler {
 	m.Handle("/v1/admin/starter", adminOnly(x.adminOK, handle(x.starterSet)))
 	m.Handle("/v1/admin/maker", adminOnly(x.adminOK, handle(x.makerSet)))
 	m.Handle("/v1/admin/reserves", adminOnly(x.adminOK, handle(x.reservesSet)))
+	m.Handle("/v1/admin/prices", adminOnly(x.adminOK, handle(x.pricesSet)))
+	// Public and unsigned, like the reserves: the price history is the same for everyone.
+	m.Handle(candlesPath, handle(x.candlesView))
 	m.HandleFunc(reservesPath, func(w http.ResponseWriter, r *http.Request) { writeJSON(w, x.Reserves()) }) // public: anyone may look
 	m.Handle(reservesProof, authed(x, x.reservesProofFor))
 	m.Handle("/v1/state", adminOnly(x.adminOK, handle(x.state)))
@@ -376,7 +383,7 @@ func (x *Exchange) order(r OrderReq) (StateOffer, error) {
 	}
 	cost := orderCost(r.Sats, xc.price)
 	user, exch := l.UserSats-r.Sats, l.ExchSats+r.Sats
-	label := fmt.Sprintf("Sold %s at %s", fmtCoin(r.Sats, xc.cfg.Info.Ticker), fmtUSD(xc.price*100))
+	label := fmt.Sprintf("Sold %s at %s", fmtCoin(r.Sats, xc.cfg.Info.Ticker), fmtPrice(xc.price))
 	switch r.Side {
 	case "sell":
 		if r.Sats > l.UserSats {
@@ -390,7 +397,7 @@ func (x *Exchange) order(r OrderReq) (StateOffer, error) {
 			return StateOffer{}, userErr("That costs %s and you have %s in cash.", fmtUSD(cost), fmtUSD(x.cash[v.account]))
 		}
 		user, exch = l.UserSats+r.Sats, l.ExchSats-r.Sats
-		label = fmt.Sprintf("Bought %s at %s", fmtCoin(r.Sats, xc.cfg.Info.Ticker), fmtUSD(xc.price*100))
+		label = fmt.Sprintf("Bought %s at %s", fmtCoin(r.Sats, xc.cfg.Info.Ticker), fmtPrice(xc.price))
 	default:
 		return StateOffer{}, userErr("Unknown order side.")
 	}
@@ -403,7 +410,7 @@ func (x *Exchange) order(r OrderReq) (StateOffer, error) {
 	st.rSecret = rs
 	st.exchSigU = v.def.statePath(g).sign(st.utx, v.key)
 	v.pend = &xPending{kind: "order", side: r.Side, sats: r.Sats, cost: cost, st: st}
-	return StateOffer{Index: st.Index, Label: label, UserSats: user, ExchSats: exch, RHash: rh, ExchSigU: x.maybeTamper(st.exchSigU)}, nil
+	return StateOffer{Index: st.Index, Label: label, UserSats: user, ExchSats: exch, RHash: rh, ExchSigU: x.maybeTamper(st.exchSigU), Price: xc.price}, nil
 }
 
 func (x *Exchange) commit(r CommitReq) (CommitResp, error) {
@@ -431,6 +438,9 @@ func (x *Exchange) commit(r CommitReq) (CommitResp, error) {
 		x.cashMove(v.account, -p.cost)
 	} else {
 		x.cashMove(v.account, p.cost)
+	}
+	if !strings.HasPrefix(p.side, "fill-") { // (a fill from the book was counted when it matched)
+		x.candleTrade(v.chain, p.st.UserSats-prev.UserSats)
 	}
 	p.st.userSigE = r.UserSigE
 	prev.uSecret, prev.revoked = r.USecretPrev, true
@@ -499,6 +509,11 @@ func (x *Exchange) addCash(r CashReq) (CashResp, error) {
 func (x *Exchange) admin(r AdminReq) (empty, error) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	if r.Price != 0 {
+		if err := x.priceSettable(r.Chain, r.Price); err != nil {
+			return empty{}, err
+		}
+	}
 	if xe := x.evm[r.Chain]; xe != nil {
 		switch r.Mode {
 		case "":
@@ -507,8 +522,8 @@ func (x *Exchange) admin(r AdminReq) (empty, error) {
 		default:
 			return empty{}, userErr("Unknown mode.")
 		}
-		if r.USD > 0 {
-			xe.price = r.USD
+		if r.Price != 0 {
+			x.setPrice(r.Chain, r.Price)
 		}
 		x.requote(r.Chain) // the exchange's own quotes follow the new price or mode
 		return empty{}, nil
@@ -524,8 +539,8 @@ func (x *Exchange) admin(r AdminReq) (empty, error) {
 	default:
 		return empty{}, userErr("Unknown mode.")
 	}
-	if r.USD > 0 {
-		xc.price = r.USD
+	if r.Price != 0 {
+		x.setPrice(r.Chain, r.Price)
 	}
 	x.requote(r.Chain)
 	return empty{}, nil
@@ -718,6 +733,7 @@ func (x *Exchange) Tick() {
 	x.ethTick()
 	x.makerTick(time.Now())
 	x.reservesTick(time.Now())
+	x.pricesTick(time.Now())
 	x.save()
 }
 
