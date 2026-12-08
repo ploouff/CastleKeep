@@ -391,6 +391,8 @@ type InfoReq struct{ Chain string }
 type InfoResp struct {
 	Price int64
 	Mode  string
+	Live  bool   `json:",omitempty"` // the price follows the real market (split_prices.go)
+	Note  string `json:",omitempty"` // what the price is
 }
 
 type XVaultView struct {
@@ -434,19 +436,21 @@ type XStateResp struct {
 	Starter  *XStarterView  `json:",omitempty"` // public test networks: starter coins (split_starter.go)
 	Maker    *XMakerView    `json:",omitempty"` // the exchange's own quotes and moving prices (split_maker.go)
 	Reserves *XReservesView `json:",omitempty"` // proof of reserves (split_reserves.go)
+	Prices   *XPricesView   `json:",omitempty"` // real-world or test prices (split_prices.go)
 }
 
 func (x *Exchange) info(r InfoReq) (InfoResp, error) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	note := x.priceNote(r.Chain, time.Now())
 	if xe := x.evm[r.Chain]; xe != nil {
-		return InfoResp{xe.price, xe.mode}, nil
+		return InfoResp{xe.price, xe.mode, x.feedLive(r.Chain), note}, nil
 	}
 	xc, ok := x.chains[r.Chain]
 	if !ok {
 		return InfoResp{}, userErr("Unknown chain.")
 	}
-	return InfoResp{xc.price, xc.mode}, nil
+	return InfoResp{xc.price, xc.mode, x.feedLive(r.Chain), note}, nil
 }
 
 func (x *Exchange) state(empty) (XStateResp, error) {
@@ -486,6 +490,7 @@ func (x *Exchange) state(empty) (XStateResp, error) {
 	out.Maker = x.makerView()
 	rv := x.reservesAdmin()
 	out.Reserves = &rv
+	out.Prices = x.pricesView(time.Now())
 	sort.Slice(out.Vaults, func(i, j int) bool { return out.Vaults[i].ID < out.Vaults[j].ID })
 	return out, nil
 }
@@ -512,7 +517,7 @@ func runExchange(args []string) {
 	}
 	for _, c := range evmChains {
 		if ep := eps[c.ID]; ep != nil {
-			x.AttachEVM(c.ID, *ep, c.Price)
+			x.AttachEVM(c.ID, *ep, dollars(c.Price))
 			if ep.Public {
 				x.evm[c.ID].announce = announceContract(*chains, c.ID)
 			}
@@ -551,7 +556,9 @@ func runExchange(args []string) {
 			os.Exit(1)
 		}
 	}
-	x.DefaultMaker()    // the exchange's own quotes, prices moving by themselves (split_maker.go), unless the operator set them
+	x.DefaultMaker()  // the exchange's own quotes, prices moving by themselves (split_maker.go), unless the operator set them
+	x.DefaultPrices() // real-world prices (split_prices.go), unless the operator chose test prices
+	x.StartPrices(realSources()...)
 	x.DefaultReserves() // hourly proof of reserves (split_reserves.go), unless the operator set it
 	x.SaveTo(file)
 	adminQuery := ""
@@ -854,6 +861,7 @@ func walletHandler(w *Wallet, engines []Engine) http.Handler {
 	mux := consoleMux(engines, account, swapFn)
 	mux.HandleFunc("/api/backup", backupAPI(w))     // split_backup.go
 	mux.HandleFunc("/api/reserves", reservesAPI(w)) // split_reserves.go
+	mux.HandleFunc("/api/candles", candlesAPI(w))   // split_prices.go
 	return mux
 }
 
@@ -950,7 +958,7 @@ func (e *walletEngine) Do(r ActionReq) error {
 			ok = "Exchange is now " + r.Mode
 		}
 	case "price":
-		err = w.Admin(e.id, "", r.USD)
+		err = w.Admin(e.id, "", r.Price)
 	case "watchtower":
 		w.mu.Lock()
 		w.WT = r.On
@@ -985,7 +993,7 @@ func (e *walletEngine) Snapshot() Snapshot {
 	s := Snapshot{Chain: e.info, Available: true, Ready: true, Progress: "Ready", Watchtower: e.w.WT, HasUserWT: true, Txs: []*TxInfo{}, Exchange: e.exch}
 	var info InfoResp
 	if err := e.w.look("/v1/info", InfoReq{e.id}, &info); err == nil {
-		s.Price, s.Mode = info.Price, info.Mode
+		s.Price, s.Mode, s.PriceLive, s.PriceNote = info.Price, info.Mode, info.Live, info.Note
 	} else {
 		s.ExchDown = exchDown(err, e.exch)
 	}

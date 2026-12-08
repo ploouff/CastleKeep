@@ -56,6 +56,13 @@ th{color:var(--steel);font-weight:600;font-size:13px}
     <div class="scroll"><table><thead><tr><th>Network</th><th>Exchange's wallet</th><th>Its side of open vaults</th><th>Starter coins</th><th>Status</th><th>Address</th></tr></thead><tbody id="funds"></tbody></table></div>
     <p class="muted" id="fundsTotal" style="margin:8px 0 0"></p>
   </section>
+  <section class="panel" id="pricesPanel" hidden><h2>Prices</h2>
+    <p class="muted" id="pricesIntro"></p>
+    <div class="row" role="group" aria-label="Which prices the exchange uses">
+      <button class="btn" data-feed="on" aria-pressed="false">Real-world prices</button>
+      <button class="btn" data-feed="off" aria-pressed="false">Test prices</button></div>
+    <div class="scroll"><table style="margin-top:10px"><thead><tr><th>Coin</th><th>Price</th><th>Last answer</th><th>Note</th></tr></thead><tbody id="priceRows"></tbody></table></div>
+  </section>
   <section class="panel"><h2>Chains</h2><div class="chains" id="chains"></div><p class="err" id="err"></p></section>
   <section class="panel" id="starterPanel" hidden><h2>Starter coins</h2>
     <p class="muted" id="starterIntro"></p>
@@ -64,7 +71,7 @@ th{color:var(--steel);font-weight:600;font-size:13px}
     <table style="margin-top:10px"><thead><tr><th>Network</th><th>Each new wallet gets</th><th>Given today</th><th>In all</th></tr></thead><tbody id="starterRows"></tbody></table>
   </section>
   <section class="panel" id="makerPanel" hidden><h2>Market maker</h2>
-    <p class="muted">The exchange keeps its own buy and sell orders on every order book, a little below and above the price, so friends always have someone to trade with. A friend's order that reaches one fills against the exchange: one state change in that friend's own vault, like "Trade now", so it needs no extra coins (buying is still limited by the exchange's side of their vault). At the same price friends' orders fill first. Once a minute each price moves by a random step, and the orders move with it; prices are whole dollars, so a coin at $1 gets no orders and doesn't move.</p>
+    <p class="muted">The exchange keeps its own buy and sell orders on every order book, a little below and above the price, so friends always have someone to trade with. A friend's order that reaches one fills against the exchange: one state change in that friend's own vault, like "Trade now", so it needs no extra coins (buying is still limited by the exchange's side of their vault). At the same price friends' orders fill first. With real-world prices the orders move with each new price, and a coin whose price source has gone quiet for 5 minutes gets none. With test prices, once a minute each price moves by a random step (prices have up to six decimals, so a coin at a few cents moves too), and the orders move with it.</p>
     <div class="row"><button class="btn" id="mkOn" aria-pressed="false">On</button>
       <label for="mkLevels">Distance from the price (%)</label><input id="mkLevels" style="width:140px" placeholder="0.5, 1, 2">
       <label for="mkUSD">Each order worth ($)</label><input id="mkUSD" type="number" min="1">
@@ -94,7 +101,16 @@ th{color:var(--steel);font-weight:600;font-size:13px}
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const coin = (u, t) => (u / 1e8).toFixed(8).replace(/0+$/, "").replace(/\.$/, "") + " " + t;
-const usd = n => "$" + Math.round(n).toLocaleString("en-US");
+const usd = n => "$" + (Math.abs(n) < 100 ? n.toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2}) : Math.round(n).toLocaleString("en-US"));
+// Prices are millionths of a dollar per coin (price.go). money() writes one
+// with as many decimals as it has, at least two ("$47,589.02", "$0.06091").
+const PD = 1e6;
+const money = p => {
+  const neg = p < 0;
+  p = Math.abs(Math.round(p || 0));
+  const frac = String(p % PD).padStart(6, "0").replace(/0+$/, "").padEnd(2, "0");
+  return (neg ? "-$" : "$") + Math.floor(p / PD).toLocaleString("en-US") + "." + frac;
+};
 const modes = {honest: "Honest", offline: "Offline", malicious: "Malicious"};
 // Coin icons: a plain coloured disc with a letter, drawn here (not the coin projects' own logos).
 function coinIcon(c, size) {
@@ -120,6 +136,7 @@ async function post(path, body) {
 let editing = false;
 let maker = null; // the market maker's setting, as last shown
 let reserves = null; // the proof of reserves setting, as last shown
+let feedOn = null; // real-world prices on, as last shown
 let copied = "", copiedAt = 0; // the address last copied, to say so on its button
 async function refresh() {
   try {
@@ -147,7 +164,7 @@ async function refresh() {
       let walletUSD = 0, vaultUSD = 0;
       $("funds").innerHTML = (s.Chains || []).map(c => {
         const t = c.Ticker, iv = inVaults[c.ID] || 0, n = nVaults[c.ID] || 0;
-        walletUSD += c.Wallet / 1e8 * c.Price; vaultUSD += iv / 1e8 * c.Price;
+        walletUSD += c.Wallet / 1e8 * c.Price / PD; vaultUSD += iv / 1e8 * c.Price / PD;
         let st = `<span class="muted">Not offered here</span>`;
         if (starter && c.ID in starter) {
           const each = starter[c.ID];
@@ -164,7 +181,20 @@ async function refresh() {
           <td>${st}</td><td>${status}</td><td>${addr}</td></tr>`;
       }).join("") || `<tr><td colspan="6" class="muted">No chains yet.</td></tr>`;
       $("fundsTotal").textContent = (s.Chains || []).length
-        ? `At the test prices set below: about ${usd(walletUSD)} in the exchange's wallets and ${usd(vaultUSD)} as its side of open vaults. Test coins have no real value.` : "";
+        ? `At the prices below: about ${usd(walletUSD)} in the exchange's wallets and ${usd(vaultUSD)} as its side of open vaults. These are test coins: they have no real value, whichever prices are used.` : "";
+    }
+    // Prices: real-world (split_prices.go) or test prices set here.
+    const pr = s.Prices, live = {};
+    $("pricesPanel").hidden = !pr;
+    if (pr) {
+      feedOn = pr.On;
+      for (const c of pr.Coins || []) live[c.Chain] = c.Live;
+      $("pricesIntro").textContent = `With real-world prices the exchange asks ${pr.Sources || "a public price source"} for each coin's price in US dollars every 10 seconds, its market maker quotes around it, and the charts on the wallet page fill in the real history. Only the exchange asks: wallets never contact those sites. Friends' trades with each other don't move a real-world price. With test prices you set each price by hand under Chains, and the market maker can move them at random. Either way the coins and cash here are test-only and worth nothing.`;
+      for (const b of document.querySelectorAll("[data-feed]")) b.setAttribute("aria-pressed", String((b.dataset.feed === "on") === pr.On));
+      $("priceRows").innerHTML = (pr.Coins || []).map(c => `<tr><td style="white-space:nowrap">${label(c.Chain)}</td>
+        <td class="amt">${esc(money(c.Price))}${c.Live ? ` <span class="ok">live</span>` : ""}</td>
+        <td>${c.Age ? `${esc(c.Source || "")} ${esc(c.Age)}` : `<span class="muted">${pr.On ? "Not yet" : "Not asked"}</span>`}${c.Err ? `<div class="warn">${esc(c.Err)}</div>` : ""}</td>
+        <td class="muted">${esc(c.Note)}</td></tr>`).join("") || `<tr><td colspan="4" class="muted">No coins yet.</td></tr>`;
     }
     if (!editing) $("chains").innerHTML = (s.Chains || []).map(c => `
       <div>
@@ -172,9 +202,10 @@ async function refresh() {
         <div class="muted">${esc(c.Ticker)} · exchange wallet ${esc(coin(c.Wallet, c.Ticker))}</div>
         ${c.Address ? `<div class="muted">Public test network: send test coins (from a faucet) to the exchange's wallet at <span class="mono" style="user-select:all;word-break:break-all">${esc(c.Address)}</span></div>` : ""}
         ${c.Note ? `<div class="muted" style="margin-top:4px">${esc(c.Note)}</div>` : ""}
-        <div class="big">${usd(c.Price)}</div>
-        <div class="row"><input type="number" min="1" placeholder="New price" data-price="${esc(c.ID)}" aria-label="New ${esc(c.Ticker)} price">
-          <button class="btn" data-setprice="${esc(c.ID)}">Set price</button></div>
+        <div class="big">${esc(money(c.Price))}</div>
+        ${live[c.ID] ? `<div class="muted">Follows the real market. To set it by hand, switch to test prices above.</div>`
+          : `<div class="row"><input type="number" min="0.000001" step="any" placeholder="New price ($)" data-price="${esc(c.ID)}" aria-label="New ${esc(c.Ticker)} price in dollars">
+          <button class="btn" data-setprice="${esc(c.ID)}">Set price</button></div>`}
         <div class="row" role="group" aria-label="${esc(c.Ticker)} exchange behaviour">${Object.keys(modes).map(m =>
           `<button class="btn" data-chain="${esc(c.ID)}" data-mode="${m}" aria-pressed="${c.Mode === m}">${modes[m]}</button>`).join("")}</div>
       </div>`).join("");
@@ -203,7 +234,8 @@ async function refresh() {
       $("mkCoins").innerHTML = `<span class="muted">Coins:</span> ` + (s.Chains || []).map(c =>
         `<label style="white-space:nowrap"><input type="checkbox" style="width:auto" data-mkcoin="${esc(c.ID)}" ${mk.Off && mk.Off[c.ID] ? "" : "checked"}> ${label(c.ID)}</label>`).join(" ");
     }
-    if (mk) $("mkNext").textContent = mk.Step > 0 ? (mk.Next ? `Prices next move at about ${mk.Next}.` : "") : "Prices don't move by themselves (step 0): only when you set them or friends trade with each other.";
+    if (mk) $("mkNext").textContent = pr && pr.On ? "Real-world prices are on, so the price step above isn't used: the orders follow each new real price."
+      : mk.Step > 0 ? (mk.Next ? `Prices next move at about ${mk.Next}.` : "") : "Prices don't move by themselves (step 0): only when you set them or friends trade with each other.";
     // Proof of reserves (split_reserves.go).
     const rv = s.Reserves;
     $("resPanel").hidden = !rv;
@@ -230,9 +262,9 @@ async function refresh() {
     }).join("") || `<tr><td colspan="8" class="muted">No vaults yet. Open one from a wallet.</td></tr>`;
     $("books").innerHTML = (s.Books || []).map(b => {
       const t = tick(b.Chain);
-      const orders = (b.Orders || []).map(o => `<tr><td>${o.House ? "" : o.ID}</td><td class="${o.House ? "muted" : "mono"}">${o.House ? "exchange (market maker)" : esc(o.Account)}</td><td>${esc(o.Side)}</td><td>${usd(o.Price)}</td><td>${esc(coin(o.Left, ""))}of ${esc(coin(o.Sats, t))}</td></tr>`).join("")
+      const orders = (b.Orders || []).map(o => `<tr><td>${o.House ? "" : o.ID}</td><td class="${o.House ? "muted" : "mono"}">${o.House ? "exchange (market maker)" : esc(o.Account)}</td><td>${esc(o.Side)}</td><td>${esc(money(o.Price))}</td><td>${esc(coin(o.Left, ""))}of ${esc(coin(o.Sats, t))}</td></tr>`).join("")
         || `<tr><td colspan="5" class="muted">No open orders.</td></tr>`;
-      const trades = (b.Trades || []).slice(-8).reverse().map(x => `<tr><td>${esc(x.Time)}</td><td>${usd(x.Price)}</td><td>${esc(coin(x.Sats, t))}</td></tr>`).join("")
+      const trades = (b.Trades || []).slice(-8).reverse().map(x => `<tr><td>${esc(x.Time)}</td><td>${esc(money(x.Price))}</td><td>${esc(coin(x.Sats, t))}</td></tr>`).join("")
         || `<tr><td colspan="3" class="muted">No trades yet.</td></tr>`;
       return `<div><div class="big">${label(b.Chain)}</div>
         ${b.Unsigned ? `<p class="muted">${b.Unsigned} fill(s) waiting for a wallet's signature.</p>` : ""}
@@ -254,9 +286,11 @@ document.addEventListener("click", async e => {
     }
     if (b.dataset.mode) await post("/v1/admin", {Chain: b.dataset.chain, Mode: b.dataset.mode});
     if (b.dataset.setprice) {
-      const v = parseInt(document.querySelector(`[data-price="${b.dataset.setprice}"]`).value, 10);
-      if (v > 0) await post("/v1/admin", {Chain: b.dataset.setprice, USD: v});
+      const v = Math.round((parseFloat(document.querySelector(`[data-price="${b.dataset.setprice}"]`).value) || 0) * PD);
+      if (v > 0) await post("/v1/admin", {Chain: b.dataset.setprice, Price: v});
     }
+    if (b.dataset.feed && feedOn !== null && (b.dataset.feed === "on") !== feedOn)
+      await post("/v1/admin/prices", {On: b.dataset.feed === "on"});
     if (b.dataset.starter) {
       const v = parseFloat(document.querySelector(`[data-starteramt="${b.dataset.starter}"]`).value);
       if (v >= 0) await post("/v1/admin/starter", {Chain: b.dataset.starter, Sats: Math.round(v * 1e8)});

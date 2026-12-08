@@ -17,12 +17,14 @@ func TestMakerPrices(t *testing.T) {
 		side         string
 		want         int64
 	}{
-		{65000, 50, "sell", 65325}, {65000, 50, "buy", 64675},
-		{65000, 200, "sell", 66300}, {65000, 200, "buy", 63700},
-		{100, 50, "sell", 101}, {100, 50, "buy", 99}, // at least $1 from the price
-		{100, 200, "sell", 102}, {100, 200, "buy", 98},
+		{dollars(65000), 50, "sell", dollars(65325)}, {dollars(65000), 50, "buy", dollars(64675)},
+		{dollars(65000), 200, "sell", dollars(66300)}, {dollars(65000), 200, "buy", dollars(63700)},
+		{dollars(100), 50, "sell", 100_500_000}, {dollars(100), 50, "buy", 99_500_000},
+		{60_910, 50, "sell", 61_215}, {60_910, 50, "buy", 60_605}, // $0.06091: rounded away from the price
+		{65_000_005_000, 50, "sell", 65_325_010_000}, {65_000_005_000, 50, "buy", 64_675_000_000}, // to the cent
+		{100, 50, "sell", 101}, {100, 50, "buy", 99}, // $0.0001: at least one tick away
 		{30, 50, "sell", 31}, {30, 50, "buy", 29}, // 3.3%: within the level + 5%
-		{1, 50, "sell", 0}, {1, 50, "buy", 0}, // $2 or $0 is too far from $1
+		{1, 50, "sell", 0}, {1, 50, "buy", 0}, // two millionths or none is too far from one
 	} {
 		if got := quotePrice(c.price, c.level, c.side); got != c.want {
 			t.Errorf("quotePrice(%d, %d, %s) = %d, want %d", c.price, c.level, c.side, got, c.want)
@@ -33,9 +35,10 @@ func TestMakerPrices(t *testing.T) {
 		u           float64
 		want        int64
 	}{
-		{65000, 20, 0.5, 65130}, {65000, -20, 0.5, 64870}, {65000, 0, 0.5, 65000},
-		{100, 20, 0.1, 101}, {100, 20, 0.5, 100}, // 100.2: up a dollar one time in five
-		{1, 20, 0, 1}, {1, -20, 0.99, 1}, // a $1 coin doesn't move: a dollar is 100%
+		{dollars(65000), 20, 0.5, dollars(65130)}, {dollars(65000), -20, 0.5, dollars(64870)}, {dollars(65000), 0, 0.5, dollars(65000)},
+		{60_910, 20, 0.5, 61_032}, {60_910, 20, 0.9, 61_031}, // 61,031.82: up one tick four times in five
+		{100, 20, 0.1, 101}, {100, 20, 0.5, 100}, // 100.2: up a tick one time in five
+		{1, 20, 0, 1}, {1, -20, 0.99, 1}, // a coin at one millionth doesn't move: a tick is 100%
 	} {
 		if got := walkPrice(c.price, c.step, c.u); got != c.want {
 			t.Errorf("walkPrice(%d, %d, %v) = %d, want %d", c.price, c.step, c.u, got, c.want)
@@ -103,7 +106,7 @@ func runMaker(t *testing.T, chain string) {
 		b, err := e.alice.Book(chain)
 		e.ok(err)
 		asks, bids := levels(b)
-		want := map[string]map[int64]bool{"sell": {}, "buy": {}} // whole dollars: two levels can round to one price
+		want := map[string]map[int64]bool{"sell": {}, "buy": {}} // rounded to a tick: two levels can land on one price
 		for _, s := range []string{"sell", "buy"} {
 			for _, l := range []int64{50, 100, 200} {
 				want[s][quotePrice(price, l, s)] = true
@@ -115,7 +118,7 @@ func runMaker(t *testing.T, chain string) {
 		if asks[0].Price != quotePrice(price, 50, "sell") || bids[0].Price != quotePrice(price, 50, "buy") {
 			t.Fatalf("best quotes %d / %d around %d", asks[0].Price, bids[0].Price, price)
 		}
-		if want := 1000 * unit / asks[0].Price; asks[0].Sats != want || asks[0].House != want {
+		if want := coinsFor(1000*100, asks[0].Price); asks[0].Sats != want || asks[0].House != want {
 			t.Fatalf("quote size %d, want %d", asks[0].Sats, want)
 		}
 		if len(b.Mine) != 0 {
@@ -178,7 +181,7 @@ func runMaker(t *testing.T, chain string) {
 		if after.Price != ask {
 			t.Fatalf("a trade between friends didn't set the price: %d, want %d", after.Price, ask)
 		}
-		e.ok(func() error { _, err := e.x.admin(AdminReq{Chain: chain, USD: price}); return err }())
+		e.ok(func() error { _, err := e.x.admin(AdminReq{Chain: chain, Price: price}); return err }())
 	})
 
 	t.Run("WaitingOrderFillsWhenThePriceMoves", func(t *testing.T) {
@@ -190,14 +193,14 @@ func runMaker(t *testing.T, chain string) {
 		e.expectShare("Alice", e.alice, share)
 		// The price goes up 6%: the exchange's new bids reach Alice's order,
 		// which fills at her own price.
-		_, err = e.x.admin(AdminReq{Chain: chain, USD: price + price*6/100})
+		_, err = e.x.admin(AdminReq{Chain: chain, Price: price + price*6/100})
 		e.ok(err)
 		e.alice.Tick()
 		e.expectShare("Alice", e.alice, share-lot)
 		if got := e.x.Cash(e.alice.Account) - cash; got != orderCost(lot, high) {
 			t.Fatalf("Alice's cash went up by %s, want %s (her own price)", fmtUSD(got), fmtUSD(orderCost(lot, high)))
 		}
-		_, err = e.x.admin(AdminReq{Chain: chain, USD: price})
+		_, err = e.x.admin(AdminReq{Chain: chain, Price: price})
 		e.ok(err)
 	})
 

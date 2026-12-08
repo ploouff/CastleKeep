@@ -135,6 +135,38 @@ func TestSplitSwap(t *testing.T) {
 		s.expectShare("btc", before+100_000)
 	})
 
+	t.Run("PriceMovesWhileSwapping", func(t *testing.T) {
+		s.t = t
+		moves := 2
+		s.x.mu.Lock()
+		s.x.swapHook = func() { // the price moves between the wallet's look and the swap
+			if moves > 0 {
+				moves--
+				p, _, _ := s.x.priceOf("ltc")
+				s.x.setPrice("ltc", p+dollars(1))
+			}
+		}
+		s.x.mu.Unlock()
+		defer func() {
+			s.x.mu.Lock()
+			s.x.swapHook = nil
+			s.x.setPrice("ltc", dollars(100))
+			s.x.mu.Unlock()
+		}()
+		before := s.share("ltc")
+		s.ok(s.w.Swap("ltc", "btc", 1_000_000)) // asked three times: it moved twice
+		if moves != 0 || s.share("ltc") != before-1_000_000 {
+			t.Fatalf("moves left %d, LTC share %d", moves, s.share("ltc"))
+		}
+		// A price that moves every time: refused after three tries, nothing signed.
+		moves = 100
+		nb, nl, cash := s.states("btc"), s.states("ltc"), s.x.Cash(s.w.Account)
+		s.refused(s.w.Swap("ltc", "btc", 1_000_000), "price moved")
+		if moves != 97 || s.states("btc") != nb || s.states("ltc") != nl || s.x.Cash(s.w.Account) != cash {
+			t.Fatalf("moves left %d; something changed", moves)
+		}
+	})
+
 	t.Run("RefusedSwapChangesNothing", func(t *testing.T) {
 		s.t = t
 		nb, ne, cash := s.states("btc"), s.states("eth"), s.x.Cash(s.w.Account)

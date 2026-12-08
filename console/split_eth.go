@@ -44,6 +44,7 @@ type EthStateOffer struct {
 	Nonce              int
 	Label              string
 	UserSats, ExchSats int64
+	Price              int64 `json:",omitempty"` // "Trade now": the price used (only for the wallet's chart)
 }
 type EthCommitReq struct {
 	VaultID string
@@ -256,7 +257,7 @@ func (x *Exchange) ethOpen(r EthOpenReq) (EthStateOffer, error) {
 	}
 	v.pend = &xEthPend{kind: "open", st: st}
 	xe.vaults[r.VaultID] = v
-	return EthStateOffer{r.VaultID, 0, st.Label, st.UserSats, 0}, nil
+	return EthStateOffer{r.VaultID, 0, st.Label, st.UserSats, 0, 0}, nil
 }
 
 func (x *Exchange) ethTradable(xe *xEth, v *xEthVault) error {
@@ -301,7 +302,7 @@ func (x *Exchange) ethOrder(r EthOrderReq) (EthStateOffer, error) {
 	l := v.latest()
 	cost := orderCost(r.Sats, xe.price)
 	user, exch := l.UserSats-r.Sats, l.ExchSats+r.Sats
-	label := fmt.Sprintf("Sold %s at %s", fmtCoin(r.Sats, xe.ticker), fmtUSD(xe.price*100))
+	label := fmt.Sprintf("Sold %s at %s", fmtCoin(r.Sats, xe.ticker), fmtPrice(xe.price))
 	switch r.Side {
 	case "sell":
 		if r.Sats > l.UserSats {
@@ -315,13 +316,13 @@ func (x *Exchange) ethOrder(r EthOrderReq) (EthStateOffer, error) {
 			return EthStateOffer{}, userErr("That costs %s and you have %s in cash.", fmtUSD(cost), fmtUSD(x.cash[v.account]))
 		}
 		user, exch = l.UserSats+r.Sats, l.ExchSats-r.Sats
-		label = fmt.Sprintf("Bought %s at %s", fmtCoin(r.Sats, xe.ticker), fmtUSD(xe.price*100))
+		label = fmt.Sprintf("Bought %s at %s", fmtCoin(r.Sats, xe.ticker), fmtPrice(xe.price))
 	default:
 		return EthStateOffer{}, userErr("Unknown order side.")
 	}
 	st := &ethState{Index: len(v.states), Label: label, UserSats: user, ExchSats: exch}
 	v.pend = &xEthPend{kind: "order", side: r.Side, cost: cost, st: st}
-	return EthStateOffer{r.VaultID, st.Index, label, user, exch}, nil
+	return EthStateOffer{r.VaultID, st.Index, label, user, exch, xe.price}, nil
 }
 
 // ethCommit: the wallet's signature on the proposed state arrives; the
@@ -356,6 +357,9 @@ func (x *Exchange) ethCommit(r EthCommitReq) (EthCommitResp, error) {
 			x.cashMove(v.account, -p.cost)
 		} else {
 			x.cashMove(v.account, p.cost)
+		}
+		if !strings.HasPrefix(p.side, "fill-") { // (a fill from the book was counted when it matched)
+			x.candleTrade(xe.id, p.st.UserSats-v.latest().UserSats)
 		}
 	}
 	p.st.userSig = r.UserSig
@@ -420,7 +424,7 @@ func (x *Exchange) ethCapacityOffer(r EthOpenReq) (EthStateOffer, error) {
 	label := fmt.Sprintf("Exchange locked %s (fee %s)", fmtCoin(v.fundAmt, xe.ticker), fmtCoin(fee, xe.ticker))
 	st := &ethState{Index: len(v.states), Label: label, UserSats: l.UserSats - fee, ExchSats: l.ExchSats + v.fundAmt + fee}
 	v.pend = &xEthPend{kind: "capacity", st: st}
-	return EthStateOffer{r.VaultID, st.Index, label, st.UserSats, st.ExchSats}, nil
+	return EthStateOffer{r.VaultID, st.Index, label, st.UserSats, st.ExchSats, 0}, nil
 }
 
 func (x *Exchange) ethSettle(r EthSettleReq) (EthSettleResp, error) {
@@ -792,7 +796,11 @@ func (w *Wallet) EthOrder(chain, side string, sats int64) error {
 	if side == "buy" {
 		want = v.latest().UserSats + sats
 	}
-	return w.ethAgree(we, v, off, want, w.ethAmount(we, v))
+	if err := w.ethAgree(we, v, off, want, w.ethAmount(we, v)); err != nil {
+		return err
+	}
+	w.noteTrade(chain, side, off.Price, sats)
+	return nil
 }
 
 func (w *Wallet) EthCapacity(chain string, sats int64) error {

@@ -19,10 +19,13 @@ package main
 // Fills against the exchange don't set the price; a trade between two friends
 // does, as before.
 //
-// Prices are whole dollars, so a quote is at least $1 from the price, and a
+// Quotes and steps are rounded to the price's tick (priceTick: about five
+// significant digits), so a quote is at least one tick from the price, and a
 // quote or a step that rounding would put more than makerFar from the price
-// is left out: a coin at $1 (POL's test price) gets no quotes and doesn't
-// move by itself.
+// is left out (only for coins priced at a few millionths of a dollar).
+//
+// With real-world prices on (split_prices.go) a coin's price follows the
+// feed instead of the random step, and the quotes move with it.
 //
 // Test networks only. Not audited.
 
@@ -47,7 +50,7 @@ type makerCfg struct {
 
 const (
 	makerEvery = time.Minute
-	makerFar   = 500 // 5%: the furthest a quote or a minute's step may land from the price after rounding to whole dollars
+	makerFar   = 500 // 5%: the furthest a quote or a minute's step may land from the price after rounding to the price's tick (priceTick)
 )
 
 // defaultMaker is what the exchange program starts with when the operator
@@ -166,8 +169,8 @@ func (x *Exchange) makerTick(now time.Time) {
 			m.rnd = rand.New(rand.NewSource(now.UnixNano()))
 		}
 		for _, id := range x.makerChains() {
-			if x.modeOf(id) == "offline" {
-				continue
+			if x.modeOf(id) == "offline" || x.feedLive(id) {
+				continue // (a price that follows the real market doesn't take test steps)
 			}
 			price, _, err := x.priceOf(id)
 			if err != nil {
@@ -179,16 +182,18 @@ func (x *Exchange) makerTick(now time.Time) {
 	x.requoteAll()
 }
 
-// walkPrice moves price by step hundredths of a percent, rounded to whole
-// dollars at random in proportion (u in [0,1)), so small prices move on
-// average as much as large ones. A move that rounding would make bigger than
-// makerFar doesn't happen.
+// walkPrice moves price by step hundredths of a percent, rounded to the
+// price's tick at random in proportion (u in [0,1)), so a coin with a coarse
+// tick moves on average as much as any other. A move that rounding would
+// make bigger than makerFar doesn't happen.
 func walkPrice(price, step int64, u float64) int64 {
-	want := float64(price) * (1 + float64(step)/10000)
-	p := int64(want)
-	if u < want-float64(p) {
+	t := priceTick(price)
+	num, den := price*(10000+step), 10000*t
+	p := num / den
+	if u < float64(num%den)/float64(den) {
 		p++
 	}
+	p *= t
 	if p < 1 || abs64(p-price)*10000 > makerFar*price {
 		return price
 	}
@@ -202,20 +207,21 @@ func abs64(n int64) int64 {
 	return n
 }
 
-// quotePrice is where the exchange quotes one level on one side: at least $1
-// from the price, and 0 (none) if rounding puts it further than makerFar
-// beyond the level or below $1.
+// quotePrice is where the exchange quotes one level on one side: rounded to
+// the price's tick away from the price, at least one tick from it, and 0
+// (none) if that puts it further than makerFar beyond the level or at 0.
 func quotePrice(price, level int64, side string) int64 {
+	t := priceTick(price)
 	var p int64
 	if side == "sell" {
-		p = (price*(10000+level) + 9999) / 10000 // rounded up
+		p = (price*(10000+level) + 10000*t - 1) / (10000 * t) * t // rounded up
 		if p <= price {
-			p = price + 1
+			p = (price/t + 1) * t
 		}
 	} else {
-		p = price * (10000 - level) / 10000 // rounded down
+		p = price * (10000 - level) / (10000 * t) * t // rounded down
 		if p >= price {
-			p = price - 1
+			p = (price - 1) / t * t
 		}
 	}
 	if p < 1 || abs64(p-price)*10000 > (level+makerFar)*price {
@@ -246,7 +252,7 @@ func (x *Exchange) requote(chain string) {
 	}
 	b.orders = keep
 	m := x.maker
-	if !m.On || m.Off[chain] || x.modeOf(chain) == "offline" {
+	if !m.On || m.Off[chain] || x.modeOf(chain) == "offline" || x.feedStale(chain, time.Now()) {
 		return
 	}
 	price, _, err := x.priceOf(chain)
@@ -262,7 +268,7 @@ func (x *Exchange) requote(chain string) {
 				continue
 			}
 			seen[p] = true
-			sats := m.USD * unit / p
+			sats := coinsFor(m.USD*100, p)
 			if sats < 1 {
 				continue
 			}
@@ -318,8 +324,14 @@ func (x *Exchange) makerNote(chain string) string {
 	for _, l := range m.Levels {
 		s = append(s, fmtPercent(l))
 	}
+	if x.feedStale(chain, time.Now()) {
+		return "The exchange has taken its own orders out of this book until its price source answers again."
+	}
 	note := "The exchange keeps its own orders in this book, about " + strings.Join(s, ", ") + " either side of the price, each worth about " + fmtUSD(m.USD*100) + "."
-	if m.Step > 0 {
+	switch {
+	case x.feedLive(chain):
+		note += " The price follows the real market, and the exchange's orders move with it."
+	case m.Step > 0:
 		note += " The price moves a little by itself every minute, and the exchange's orders move with it."
 	}
 	return note

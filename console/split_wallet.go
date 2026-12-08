@@ -88,7 +88,8 @@ type Wallet struct {
 
 	backup *wBackup // an encrypted backup kept by the watchtower (split_backup.go); saved
 
-	res *wReserves // its checks of the exchange's proof of reserves (split_reserves.go); not saved
+	res    *wReserves // its checks of the exchange's proof of reserves (split_reserves.go); not saved
+	trades []wTrade   // its last trades, for the chart (split_prices.go); saved
 }
 
 func NewWallet(exchangeURL string, cfgs map[string]UTXOConfig, rpc map[string]string) (*Wallet, error) {
@@ -399,7 +400,11 @@ func (w *Wallet) Order(chain, side string, sats int64) error {
 	if side == "buy" {
 		want = v.latest().UserSats + sats
 	}
-	return w.utxoAgree(v, off, want, us, uh)
+	if err := w.utxoAgree(v, off, want, us, uh); err != nil {
+		return err
+	}
+	w.noteTrade(chain, side, off.Price, sats)
+	return nil
 }
 
 // utxoAgree finishes a Bitcoin/Litecoin state the exchange offered: check
@@ -856,6 +861,6 @@ func (w *Wallet) AddCash() (int64, error) {
 }
 
 // Admin changes the exchange's behaviour or price (test networks only).
-func (w *Wallet) Admin(chain, mode string, usd int64) error {
-	return w.call("/v1/admin", AdminReq{chain, mode, usd}, nil)
+func (w *Wallet) Admin(chain, mode string, price int64) error {
+	return w.call("/v1/admin", AdminReq{chain, mode, price}, nil)
 }

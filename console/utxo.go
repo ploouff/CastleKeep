@@ -441,7 +441,7 @@ func (e *UTXOEngine) Do(r ActionReq) error {
 	case "mode":
 		return e.setMode(r.Mode)
 	case "price":
-		return e.setPrice(r.USD)
+		return e.setPrice(r.Price)
 	case "watchtower":
 		e.userWT = r.On
 		if r.On {
@@ -767,13 +767,13 @@ func (e *UTXOEngine) order(side string, sats int64) error {
 	}
 	cost := orderCost(sats, e.price)
 	var cash int64
-	label := fmt.Sprintf("Sold %s at %s", e.fmt(sats), fmtUSD(e.price*100))
+	label := fmt.Sprintf("Sold %s at %s", e.fmt(sats), fmtPrice(e.price))
 	if side == "buy" {
 		var err error
 		if cash, err = e.acct.spend(cost); err != nil {
 			return err
 		}
-		label = fmt.Sprintf("Bought %s at %s", e.fmt(sats), fmtUSD(e.price*100))
+		label = fmt.Sprintf("Bought %s at %s", e.fmt(sats), fmtPrice(e.price))
 	} else {
 		cash = e.acct.add(cost)
 	}
@@ -895,11 +895,11 @@ func (e *UTXOEngine) setMode(m string) error {
 	return nil
 }
 
-func (e *UTXOEngine) setPrice(usd int64) error {
-	if usd < 1 || usd > 10_000_000 {
-		return userErr("Pick a price between $1 and $10,000,000.")
+func (e *UTXOEngine) setPrice(price int64) error {
+	if err := priceOK(price); err != nil {
+		return err
 	}
-	e.price = usd
+	e.price = price
 	return nil
 }
 

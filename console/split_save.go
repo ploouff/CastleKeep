@@ -348,6 +348,7 @@ type orderRec struct {
 	Price, Sats, Left     int64
 	Seq                   int
 	Status                string
+	Note                  string `json:",omitempty"`
 }
 
 type legRec struct {
@@ -380,6 +381,8 @@ type xSave struct {
 	Maker      *makerRec         `json:",omitempty"` // the exchange's own quotes and moving prices (split_maker.go)
 	CashSeq    map[string]int64  `json:",omitempty"` // how many times each account's cash changed (split_reserves.go)
 	Reserves   *reservesRec      `json:",omitempty"` // proof of reserves setting and snapshots (split_reserves.go)
+	PriceUnit  int64             `json:",omitempty"` // perDollar; 0 = saved when prices were whole dollars (oldPrices)
+	Prices     *feedRec          `json:",omitempty"` // real-world prices or test prices (split_prices.go)
 }
 
 // SaveTo makes the exchange save itself to path after every change.
@@ -417,7 +420,7 @@ func (x *Exchange) save() {
 
 func (x *Exchange) record() xSave {
 	s := xSave{Version: saveVersion, Chains: map[string]xChainRec{}, Cash: x.cash, Books: map[string]bookRec{}, OrderSeq: x.orderSeq,
-		Vaults: []xVaultRec{}, EthVaults: []xEthVaultRec{}}
+		Vaults: []xVaultRec{}, EthVaults: []xEthVaultRec{}, PriceUnit: perDollar, Prices: x.feedRecord()}
 	if len(x.acctKeys) > 0 {
 		s.Accounts = x.acctKeys
 	}
@@ -481,7 +484,7 @@ func (x *Exchange) record() xSave {
 			if o.house {
 				continue // the exchange's own quotes are made again from the setting
 			}
-			br.Orders = append(br.Orders, orderRec{o.id, o.account, o.chain, o.vault, o.side, o.price, o.sats, o.left, o.seq, o.status})
+			br.Orders = append(br.Orders, orderRec{o.id, o.account, o.chain, o.vault, o.side, o.price, o.sats, o.left, o.seq, o.status, o.note})
 		}
 		for _, l := range b.legs {
 			br.Legs = append(br.Legs, legRec{l.order.id, l.side, l.price, l.sats, l.done})
@@ -507,6 +510,9 @@ func (x *Exchange) Load(path string) (bool, error) {
 	}
 	if s.Version != saveVersion {
 		return false, fmt.Errorf("%s was saved by a different version", path)
+	}
+	if s.PriceUnit == 0 {
+		s.oldPrices()
 	}
 	x.mu.Lock()
 	defer x.mu.Unlock()
@@ -620,7 +626,7 @@ func (x *Exchange) Load(path string) (bool, error) {
 		byID := map[int]*bookOrder{}
 		for _, o := range br.Orders {
 			bo := &bookOrder{id: o.ID, account: o.Account, chain: o.Chain, vault: o.Vault, side: o.Side,
-				price: o.Price, sats: o.Sats, left: o.Left, seq: o.Seq, status: o.Status}
+				price: o.Price, sats: o.Sats, left: o.Left, seq: o.Seq, status: o.Status, note: o.Note}
 			byID[o.ID] = bo
 			b.orders = append(b.orders, bo)
 		}
@@ -639,6 +645,8 @@ func (x *Exchange) Load(path string) (bool, error) {
 		x.adminToken = s.AdminToken
 	}
 	x.starterLoad(s.Starter)
+	x.feedLoad(s.Prices) // before the maker, so its quotes know which prices follow the real market
+	x.loadCandles(path)
 	x.makerLoad(s.Maker)
 	if s.CashSeq != nil {
 		x.cashSeq = s.CashSeq
@@ -713,6 +721,8 @@ type wSave struct {
 	AcctKey       keyHex      `json:",omitempty"` // signs requests to the exchange (split_shared.go)
 	Server        string      `json:",omitempty"` // a shared server it uses (-server, split_server.go)
 	Backup        *wBackupRec `json:",omitempty"` // an encrypted backup on the watchtower (split_backup.go)
+	PriceUnit     int64       `json:",omitempty"` // perDollar; 0 = saved when prices were whole dollars
+	Trades        []wTrade    `json:",omitempty"` // this wallet's recent trades, for the chart (split_prices.go)
 }
 
 // SaveTo makes the wallet save itself to path after every change.
@@ -756,7 +766,8 @@ func (w *Wallet) save() {
 }
 
 func (w *Wallet) record() wSave {
-	s := wSave{Version: saveVersion, Account: w.Account, Name: w.Name, WT: w.WT, Chains: map[string]wChainRec{}, Orders: []wOrder{}}
+	s := wSave{Version: saveVersion, Account: w.Account, Name: w.Name, WT: w.WT, Chains: map[string]wChainRec{}, Orders: []wOrder{},
+		PriceUnit: perDollar, Trades: w.trades}
 	if w.tower != "" {
 		s.Tower = &wTowerRec{w.tower, w.towerToken}
 	}
@@ -824,6 +835,11 @@ func (w *Wallet) Load(path string) (bool, error) {
 	}
 	if s.Version != saveVersion {
 		return false, fmt.Errorf("%s was saved by a different version", path)
+	}
+	if s.PriceUnit == 0 { // saved when prices were whole dollars
+		for i := range s.Orders {
+			s.Orders[i].Price *= perDollar
+		}
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -938,6 +954,7 @@ func (w *Wallet) Load(path string) (bool, error) {
 		o := o
 		w.orders[o.ID] = &o
 	}
+	w.trades = s.Trades
 	return true, nil
 }
 
@@ -1257,4 +1274,34 @@ func (e *UTXOEngine) replayBlocks() error {
 func jsonStr(s string) json.RawMessage {
 	b, _ := json.Marshal(s)
 	return b
+}
+
+// oldPrices turns a file saved when prices were whole dollars into prices in
+// millionths of a dollar (price.go).
+func (s *xSave) oldPrices() {
+	for id, cr := range s.Chains {
+		cr.Price *= perDollar
+		s.Chains[id] = cr
+	}
+	for _, er := range s.EVM {
+		if er != nil {
+			er.Price *= perDollar
+		}
+	}
+	if s.Eth != nil && s.EVM == nil {
+		s.Eth.Price *= perDollar
+	}
+	for c, br := range s.Books {
+		for i := range br.Orders {
+			br.Orders[i].Price *= perDollar
+		}
+		for i := range br.Legs {
+			br.Legs[i].Price *= perDollar
+		}
+		for i := range br.Trades {
+			br.Trades[i].Price *= perDollar
+		}
+		s.Books[c] = br
+	}
+	s.PriceUnit = perDollar
 }

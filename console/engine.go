@@ -47,7 +47,7 @@ type ActionReq struct {
 	Sats   int64  `json:"sats"`
 	N      int    `json:"n"`
 	Secs   int64  `json:"secs"`
-	USD    int64  `json:"usd"`
+	Price  int64  `json:"price"` // the "price" action and limit orders: millionths of a dollar per coin (price.go)
 	Mode   string `json:"mode"`
 	Side   string `json:"side"`
 	By     string `json:"by"`
@@ -152,7 +152,9 @@ type Snapshot struct {
 	Height      int64        `json:"height"`
 	Mempool     int          `json:"mempool"`
 	ChainTime   string       `json:"chainTime,omitempty"`
-	Price       int64        `json:"price"`
+	Price       int64        `json:"price"`               // millionths of a dollar per coin (price.go)
+	PriceLive   bool         `json:"priceLive,omitempty"` // the price follows the real market (separate programs, split_prices.go)
+	PriceNote   string       `json:"priceNote,omitempty"` // what the price is
 	Mode        string       `json:"mode"`
 	Watchtower  bool         `json:"watchtower"`
 	HasUserWT   bool         `json:"hasUserWatchtower"`
@@ -260,8 +262,6 @@ func (t *tradeBook) addTestCash(log func(kind, title, detail, txid string)) {
 	log("info", "Added $10,000 of test cash on the exchange",
 		fmt.Sprintf("Your account's cash is now %s, shared by every coin. Like any exchange balance, the exchange holds this cash.", fmtUSD(bal)), "")
 }
-
-func orderCost(sats, price int64) int64 { return sats * price * 100 / unit } // cents
 
 func describeHours(minutes float64) string {
 	if minutes < 60 {

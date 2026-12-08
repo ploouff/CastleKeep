@@ -5,7 +5,7 @@ package main
 // xEth/wEth in the separate programs). Each runs as its own local test node,
 // with the chain ID of that network's public TEST network (Sepolia, Amoy,
 // Base Sepolia, BNB testnet, Fuji), never a main network's. Prices are made-up
-// test prices in whole dollars.
+// test prices in whole dollars (dollars() makes them prices).
 //
 // Test networks only. Not audited.
 
@@ -69,7 +69,7 @@ func evmConfig(c evmChain, anvilPath, hardhatDir, rpcURL string) EthConfig {
 			Model: model, DualFund: true, TestCash: true, EVM: true, Color: c.Color, Badge: c.Badge},
 		AnvilPath: anvilPath, HardhatDir: hardhatDir, RPCURL: rpcURL, ChainID: c.ChainID,
 		InstallHint: "Install Anvil (part of Foundry), or Hardhat in " + defaultHardhatDir() + " (npm.cmd install hardhat), or start with -eth-rpc. See the README.",
-		ExitDelay:   86400, DefaultPrice: c.Price,
+		ExitDelay:   86400, DefaultPrice: dollars(c.Price),
 	}
 }
 

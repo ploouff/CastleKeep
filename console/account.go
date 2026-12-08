@@ -57,7 +57,7 @@ type Holding struct {
 	Name       string `json:"name"`
 	Ticker     string `json:"ticker"`
 	Ready      bool   `json:"ready"`
-	Price      int64  `json:"price"`      // whole dollars per coin
+	Price      int64  `json:"price"`      // millionths of a dollar per coin (price.go)
 	WalletSats int64  `json:"walletSats"` // confirmed plus pending
 	VaultSats  int64  `json:"vaultSats"`  // your share of the latest state, while the vault is open
 	ValueCents int64  `json:"valueCents"`
@@ -141,7 +141,7 @@ func swap(a *Account, from, to Engine, sats int64) error {
 	}
 	proceeds := orderCost(sats, sell.tradePrice()) // cents
 	buyPrice := buy.tradePrice()
-	got := proceeds * unit / (buyPrice * 100)
+	got := coinsFor(proceeds, buyPrice)
 	if got <= 0 {
 		return userErr("That's too little %s to buy any %s.", ft, tt)
 	}
@@ -150,8 +150,8 @@ func swap(a *Account, from, to Engine, sats int64) error {
 	}
 	leftover := proceeds - orderCost(got, buyPrice) // rounding, a cent or less
 
-	sellLabel := fmt.Sprintf("Swapped %s for %s (sold at %s)", fmtCoin(sats, ft), fmtCoin(got, tt), fmtUSD(sell.tradePrice()*100))
-	buyLabel := fmt.Sprintf("Swapped %s for %s (bought at %s)", fmtCoin(sats, ft), fmtCoin(got, tt), fmtUSD(buyPrice*100))
+	sellLabel := fmt.Sprintf("Swapped %s for %s (sold at %s)", fmtCoin(sats, ft), fmtCoin(got, tt), fmtPrice(sell.tradePrice()))
+	buyLabel := fmt.Sprintf("Swapped %s for %s (bought at %s)", fmtCoin(sats, ft), fmtCoin(got, tt), fmtPrice(buyPrice))
 
 	// Buying side first: the exchange commits to the coin you get.
 	buy.recordTrade("buy", got, buyLabel)

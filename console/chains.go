@@ -15,7 +15,7 @@ func btcConfig(btcdPath string) UTXOConfig {
 		NodePath: btcdPath, NodeName: "btcd",
 		InstallHint: "Install btcd:  go install github.com/btcsuite/btcd@v0.24.2",
 		Params:      chaincfg.RegressionNetParams,
-		ExitDelay:   144, PenaltyDelay: 6, BlockMinutes: 10, DefaultPrice: 65000, CheckForks: true,
+		ExitDelay:   144, PenaltyDelay: 6, BlockMinutes: 10, DefaultPrice: dollars(65000), CheckForks: true,
 	}
 }
 
@@ -31,7 +31,7 @@ func ltcConfig(ltcdPath string) UTXOConfig {
 		NodePath: ltcdPath, NodeName: "ltcd",
 		InstallHint: "Install ltcd:  go install github.com/ltcsuite/ltcd@v0.23.6",
 		Params:      ltcParams,
-		ExitDelay:   576, PenaltyDelay: 24, BlockMinutes: 2.5, DefaultPrice: 100,
+		ExitDelay:   576, PenaltyDelay: 24, BlockMinutes: 2.5, DefaultPrice: dollars(100),
 	}
 }
 
