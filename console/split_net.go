@@ -218,6 +218,7 @@ type CashReq struct{ Account string }
 type CashResp struct {
 	CashCents int64
 	Seq       int64 // how many times the cash has changed (split_reserves.go)
+	Added     int64 `json:",omitempty"` // /v1/cash: how much was added
 }
 
 type AdminReq struct {

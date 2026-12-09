@@ -288,11 +288,11 @@ func (w *Wallet) Swap(from, to string, sats int64) error {
 	if err := w.swapAgree(to, r.Buy, st.before+r.Got, st.us, st.leg.UHash); err != nil {
 		return err
 	}
-	w.noteTrade(to, "buy", prices[1], r.Got)
+	w.noteTrade(to, "buy", prices[1], r.Got, "swap", from)
 	if err := w.swapAgree(from, r.Sell, sf.before-sats, sf.us, sf.leg.UHash); err != nil {
 		return err
 	}
-	w.noteTrade(from, "sell", prices[0], sats)
+	w.noteTrade(from, "sell", prices[0], sats, "swap", to)
 	return nil
 }
 

@@ -148,6 +148,7 @@ type Tower struct {
 
 	file, saveErr string
 	lastSaved     []byte
+	daily         dailyCopies // daily copies of its file (split_daily.go)
 
 	// shared mode (split_shared.go): its page lists every wallet, so it needs the admin token
 	shared     bool
@@ -463,6 +464,7 @@ func (t *Tower) Tick() {
 	}
 	t.lastCheck = time.Now()
 	t.save()
+	t.daily.copyDaily(t.file, time.Now())
 }
 
 // sendOnce broadcasts tx and reports a refusal only the first time. (t.mu held.)
@@ -645,7 +647,8 @@ type TowerView struct {
 	Chains    []string
 	LastCheck int64
 	Wallets   []TowerWalletView
-	Backups   int // encrypted wallet backups it keeps (split_backup.go); it can't read them
+	Backups   int    // encrypted wallet backups it keeps (split_backup.go); it can't read them
+	Daily     string `json:",omitempty"` // its daily copies (split_daily.go)
 }
 
 type TowerWalletView struct {
@@ -661,7 +664,7 @@ type TowerVaultView struct {
 func (t *Tower) View() TowerView {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	out := TowerView{Backups: len(t.backups)}
+	out := TowerView{Backups: len(t.backups), Daily: t.daily.view(t.file)}
 	if len(t.evm) > 0 {
 		out.FeeAddr = t.addr
 	}

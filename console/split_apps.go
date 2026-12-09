@@ -437,6 +437,7 @@ type XStateResp struct {
 	Maker    *XMakerView    `json:",omitempty"` // the exchange's own quotes and moving prices (split_maker.go)
 	Reserves *XReservesView `json:",omitempty"` // proof of reserves (split_reserves.go)
 	Prices   *XPricesView   `json:",omitempty"` // real-world or test prices (split_prices.go)
+	Daily    string         `json:",omitempty"` // its daily copies (split_daily.go)
 }
 
 func (x *Exchange) info(r InfoReq) (InfoResp, error) {
@@ -491,6 +492,7 @@ func (x *Exchange) state(empty) (XStateResp, error) {
 	rv := x.reservesAdmin()
 	out.Reserves = &rv
 	out.Prices = x.pricesView(time.Now())
+	out.Daily = x.daily.view(x.file)
 	sort.Slice(out.Vaults, func(i, j int) bool { return out.Vaults[i].ID < out.Vaults[j].ID })
 	return out, nil
 }
@@ -845,12 +847,17 @@ func walletHandler(w *Wallet, engines []Engine) http.Handler {
 	account := func() AccountView {
 		cash := int64(0)
 		var cr CashResp
-		if w.look("/v1/cashbalance", CashReq{w.Account}, &cr) == nil {
+		reached := w.look("/v1/cashbalance", CashReq{w.Account}, &cr) == nil
+		if reached {
 			cash = cr.CashCents
 		}
 		a := NewAccount()
 		a.set(cash)
-		return accountView(a, engines)
+		v := accountView(a, engines)
+		if reached {
+			w.noteValue(v) // the value chart (split_history.go); not while the exchange can't be reached
+		}
+		return v
 	}
 	swapFn := func(from, to Engine, sats int64) error {
 		if to == nil {
@@ -859,9 +866,10 @@ func walletHandler(w *Wallet, engines []Engine) http.Handler {
 		return w.Swap(from.Info().ID, to.Info().ID, sats)
 	}
 	mux := consoleMux(engines, account, swapFn)
-	mux.HandleFunc("/api/backup", backupAPI(w))     // split_backup.go
-	mux.HandleFunc("/api/reserves", reservesAPI(w)) // split_reserves.go
-	mux.HandleFunc("/api/candles", candlesAPI(w))   // split_prices.go
+	mux.HandleFunc("/api/backup", backupAPI(w))            // split_backup.go
+	mux.HandleFunc("/api/reserves", reservesAPI(w))        // split_reserves.go
+	mux.HandleFunc("/api/candles", candlesAPI(w))          // split_prices.go
+	mux.HandleFunc("/api/history", historyAPI(w, account)) // split_history.go
 	return mux
 }
 
@@ -885,11 +893,14 @@ func (e *walletEngine) Do(r ActionReq) error {
 	w := e.w
 	var err error
 	ok := ""
+	var before, got int64 // for the history (split_history.go)
+	if r.Action == "settle" || r.Action == "exit" || r.Action == "claim" {
+		before, _, _, _, _ = w.Vault(e.id)
+	}
 	switch r.Action {
 	case "speedup":
 		ok, err = w.SpeedUp(e.id)
 	case "starter":
-		var got int64
 		if got, err = w.Starter(e.id); err == nil {
 			ok = "Received " + fmtCoin(got, e.info.Ticker) + " of starter coins from the server. They can be locked once they're in a block"
 			if e.info.Signet {
@@ -979,6 +990,14 @@ func (e *walletEngine) Do(r ActionReq) error {
 	}
 	if ok != "" {
 		e.add(h, "ok", ok, "", "")
+	}
+	switch r.Action {
+	case "lock", "capacity":
+		w.NoteEvent(r.Action, e.id, r.Sats, 0)
+	case "settle", "exit", "claim":
+		w.NoteEvent(r.Action, e.id, before, 0)
+	case "starter":
+		w.NoteEvent("starter", e.id, got, 0)
 	}
 	return nil
 }

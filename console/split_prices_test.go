@@ -113,7 +113,7 @@ func TestCandles(t *testing.T) {
 		t.Fatalf("back from JSON: %+v", back)
 	}
 	// What's missing: the rest of the last 1,440 minutes, newest first.
-	gaps := s.missing(iv, t0.Add(41*time.Second), 300)
+	gaps := s.missing(iv, t0.Add(41*time.Second), 300, 0)
 	if len(gaps) != 5 || gaps[0][1] != t12+120 || gaps[4][0] != t12+120-1440*60 {
 		t.Fatalf("gaps: %v", gaps)
 	}
@@ -121,7 +121,7 @@ func TestCandles(t *testing.T) {
 	for tt := t12 + 120 - 1440*60; tt < t12+120; tt += 60 {
 		all.fill(iv, []candle{{tt, 1, 1, 1, 1, 0}})
 	}
-	if g := all.missing(iv, t0.Add(41*time.Second), 300); len(g) != 0 || len(all["1m"]) != 1440 {
+	if g := all.missing(iv, t0.Add(41*time.Second), 300, 0); len(g) != 0 || len(all["1m"]) != 1440 {
 		t.Fatalf("still missing %v (%d)", g, len(all["1m"]))
 	}
 	all.sample(2, t0.Add(24*time.Hour)) // a new day: the oldest minute goes
@@ -140,6 +140,7 @@ type fakeSource struct {
 
 func (f *fakeSource) name() string { return "Test source" }
 func (f *fakeSource) most() int    { return 300 }
+func (f *fakeSource) depth() int   { return 0 }
 
 func (f *fakeSource) price(sym string) (int64, error) {
 	f.mu.Lock()
@@ -194,7 +195,7 @@ func runPrices(t *testing.T, chain string) {
 	price := func() int64 { p, _, _ := e.x.priceOf(chain); return p }
 	houseQuotes := func() bool { e.x.mu.Lock(); defer e.x.mu.Unlock(); return e.x.hasHouseQuotes(chain) }
 
-	var far, near int
+	var far, near, stop int
 	bobAt := real - real/50
 	volume := func(iv string) (v int64) {
 		c, err := e.alice.Candles(chain, iv, 0)
@@ -218,6 +219,9 @@ func runPrices(t *testing.T, chain string) {
 		var err error
 		far, err = e.alice.PlaceOrder(chain, "sell", e.price, lot)
 		e.ok(err)
+		// A stop-loss whose trigger the real price is already under.
+		stop, err = e.alice.PlaceStop(chain, "sell", roundPrice(e.price*85/100), lot, roundPrice(e.price*9/10), false)
+		e.ok(err)
 		e.cash(e.bob, orderCost(lot, real))
 		near, err = e.bob.PlaceOrder(chain, "buy", bobAt, lot)
 		e.ok(err)
@@ -232,14 +236,17 @@ func runPrices(t *testing.T, chain string) {
 		}
 		b, err := e.alice.Book(chain)
 		e.ok(err)
-		var cancelled bool
+		var cancelled, stopCancelled bool
 		for _, o := range b.Mine {
 			if o.ID == far {
 				cancelled = o.Status == "cancelled" && strings.Contains(o.Note, "real-world prices")
 			}
+			if o.ID == stop {
+				stopCancelled = o.Status == "cancelled" && strings.Contains(o.Note, "passed its trigger")
+			}
 		}
-		if !cancelled {
-			t.Fatalf("Alice's order far from the new price: %+v", b.Mine)
+		if !cancelled || !stopCancelled {
+			t.Fatalf("Alice's orders far from the new price: %+v", b.Mine)
 		}
 		b, err = e.bob.Book(chain)
 		e.ok(err)
@@ -349,6 +356,28 @@ func runPrices(t *testing.T, chain string) {
 		if v := volume("1h"); v != 2*lot {
 			t.Fatalf("volume %d, want %d", v, 2*lot)
 		}
+		// Both sales are in Alice's history with what they brought in, and
+		// her result is what they brought in less what the coins are worth now.
+		h := e.alice.History(AccountView{Holdings: []Holding{{Chain: chain, Price: real}}})
+		var sells []hEntry
+		for _, x := range h.Entries {
+			if x.Kind == "sell" {
+				sells = append(sells, x)
+			}
+		}
+		if len(sells) != 2 || !strings.HasPrefix(sells[0].Note, "order #") || sells[1].Note != "Trade now" || sells[1].Cents != orderCost(lot, real) {
+			t.Fatalf("Alice's history: %+v", h.Entries)
+		}
+		want := sells[0].Cents + sells[1].Cents - orderCost(2*lot, real)
+		if len(h.Coins) != 1 || h.Coins[0].Result != want || h.Result != want || h.Coins[0].Sold != 2*lot {
+			t.Fatalf("result %+v, want %d", h.Coins, want)
+		}
+		e.alice.mu.Lock()
+		rec := e.alice.record()
+		e.alice.mu.Unlock()
+		if len(rec.History) != len(h.Entries) || rec.Trades != nil {
+			t.Fatalf("saved %d entries of %d", len(rec.History), len(h.Entries))
+		}
 	})
 
 	t.Run("SourceQuiet", func(t *testing.T) {
@@ -406,6 +435,22 @@ func runPrices(t *testing.T, chain string) {
 		if x3.feed.On {
 			t.Fatal("DefaultPrices replaced the operator's choice")
 		}
+		// Saved while the coin had test prices (the program stopped after the
+		// switch, before the next save) and loaded while it follows the real
+		// market: those candles go, as at the switch.
+		e.x.mu.Lock()
+		live := e.x.feed.live
+		e.x.feed.live = map[string]bool{}
+		e.x.file = filepath.Join(dir, "exchange.json")
+		e.x.saveCandles(time.Now(), true)
+		e.x.file, e.x.feed.live = "", live
+		e.x.mu.Unlock()
+		x4 := &Exchange{chains: e.x.chains, evm: e.x.evm}
+		x4.feedLoad(rec.Prices)
+		x4.loadCandles(filepath.Join(dir, "exchange.json"))
+		if len(x4.candles[chain]) != 0 {
+			t.Fatal("test-price candles kept for a coin that now follows the real market")
+		}
 	})
 
 	t.Run("BackToTestPrices", func(t *testing.T) {
@@ -434,7 +479,7 @@ func runPrices(t *testing.T, chain string) {
 		e.t = t
 		id, err := e.alice.vaultID(chain)
 		e.ok(err)
-		e.refused(e.alice.call("/v1/book/place", PlaceReq{e.alice.Account, chain, id, "sell", 65000, lot, 0}, &PlaceResp{}), "older than the exchange")
+		e.refused(e.alice.call("/v1/book/place", PlaceReq{Account: e.alice.Account, Chain: chain, VaultID: id, Side: "sell", Price: 65000, Sats: lot}, &PlaceResp{}), "older than the exchange")
 	})
 }
 
@@ -475,4 +520,164 @@ func TestPricesWhileFilling(t *testing.T) {
 	src.set("BTC", dollars(47100))
 	x.feed.kick <- struct{}{} // ask again now rather than in feedEvery
 	waitFor(dollars(47100))   // while the history is still waiting
+}
+
+// listedSource has history only from listed on (a coin listed then).
+type listedSource struct {
+	fakeSource
+	listed int64
+}
+
+func (s *listedSource) candles(sym string, iv candleIv, from, to int64) ([]candle, error) {
+	if to <= s.listed {
+		s.mu.Lock()
+		s.asked++
+		s.mu.Unlock()
+		return nil, nil
+	}
+	return s.fakeSource.candles(sym, iv, max(from, (s.listed+iv.Secs-1)/iv.Secs*iv.Secs), to)
+}
+
+// TestCandleWeeksMonths: weeks and months made from days, the "all" view,
+// and where a coin's history starts at the source.
+func TestCandleWeeksMonths(t *testing.T) {
+	day := func(y int, m time.Month, d int) int64 { return time.Date(y, m, d, 0, 0, 0, 0, time.UTC).Unix() }
+	wed := time.Date(2026, 12, 9, 15, 4, 5, 0, time.UTC).Unix()
+	if periodStart("1w", wed) != day(2026, 12, 7) || periodStart("1w", day(2026, 12, 7)) != day(2026, 12, 7) ||
+		periodStart("1w", day(2026, 12, 6)) != day(2026, 11, 30) || periodStart("1mo", wed) != day(2026, 12, 1) {
+		t.Fatal("periodStart")
+	}
+	var days []candle
+	for d := day(2026, 11, 28); d <= day(2026, 12, 9); d += 86400 {
+		p := (d - day(2026, 11, 28)) / 86400 // 0..11
+		days = append(days, candle{d, 100 + p, 110 + p, 90 + p, 101 + p, 5})
+	}
+	w := aggregate(days, "1w")
+	if len(w) != 3 || w[0] != (candle{day(2026, 11, 23), 100, 111, 90, 102, 10}) ||
+		w[1] != (candle{day(2026, 11, 30), 102, 118, 92, 109, 35}) || w[2] != (candle{day(2026, 12, 7), 109, 121, 99, 112, 15}) {
+		t.Fatalf("weeks: %+v", w)
+	}
+	if m := aggregate(days, "1mo"); len(m) != 2 || m[0] != (candle{day(2026, 11, 1), 100, 112, 90, 103, 15}) || m[1].T != day(2026, 12, 1) || m[1].C != 112 {
+		t.Fatalf("months: %+v", m)
+	}
+
+	x, err := NewExchange(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x.chains["btc"] = &xChain{id: "btc", price: dollars(65000), mode: "honest"}
+	for _, c := range []struct {
+		n    int
+		want string
+	}{{150, "1d"}, {1000, "1w"}, {2000, "1mo"}} {
+		var ds []candle
+		for i := 0; i < c.n; i++ {
+			ds = append(ds, candle{day(2020, 1, 1) + int64(i)*86400, 1, 1, 1, 1, 0})
+		}
+		x.candles = map[string]candleSet{"btc": {"1d": ds}}
+		r, err := x.candlesView(CandlesReq{Chain: "btc", Interval: "all"})
+		if err != nil || r.Interval != c.want || len(r.Candles) == 0 || len(r.Candles) > allMost || r.Candles[0].T != periodStart(c.want, day(2020, 1, 1)) {
+			t.Fatalf("all of %d days: %s, %d candles, %v", c.n, r.Interval, len(r.Candles), err)
+		}
+	}
+	if _, err := x.candlesView(CandlesReq{Chain: "btc", Interval: "2w"}); err == nil {
+		t.Fatal("an unknown interval was answered")
+	}
+
+	// A coin listed 400 days ago: the history is filled from then, and the
+	// start is remembered (and saved), so it isn't asked for again.
+	oldPause := feedPause
+	feedPause = 0
+	defer func() { feedPause = oldPause }()
+	now := time.Now()
+	listed := now.Unix()/86400*86400 - 400*86400
+	src := &listedSource{fakeSource: fakeSource{prices: map[string]int64{"BTC": dollars(47000)}}, listed: listed}
+	x.candles = nil
+	x.UsePriceSources(src)
+	x.SetPrices(true)
+	x.feedOnce(now)
+	x.mu.Lock()
+	ds, from := x.candles["btc"]["1d"], x.histFrom["btc"]
+	x.mu.Unlock()
+	if len(ds) != 401 || ds[0].T != listed || from != listed {
+		t.Fatalf("%d days from %d, history from %d (listed %d)", len(ds), ds[0].T, from, listed)
+	}
+	// 5 requests each for minutes, quarters and hours; days: 300, then the
+	// 100 since the listing, then one with nothing, which ends it (without
+	// that, 19 for the days).
+	if src.asked < 15 || src.asked > 19 {
+		t.Fatalf("%d requests", src.asked)
+	}
+	x.mu.Lock()
+	x.feed.filled["btc"] = false
+	x.mu.Unlock()
+	src.asked = 0
+	x.feedOnce(now)
+	if src.asked > 4 { // the current period of each interval, no more
+		t.Fatalf("asked %d more times", src.asked)
+	}
+}
+
+// TestHistoryResult: the trading result per coin, old trades kept as totals,
+// and the value chart thinned.
+func TestHistoryResult(t *testing.T) {
+	k := dollars(1000)
+	buy := func(sats, price int64) hEntry {
+		return hEntry{Kind: "buy", Chain: "btc", Sats: sats, Price: price, Cents: orderCost(sats, price)}
+	}
+	sell := func(sats, price int64) hEntry {
+		return hEntry{Kind: "sell", Chain: "btc", Sats: sats, Price: price, Cents: orderCost(sats, price)}
+	}
+	// Bought 1 at $40,000, sold half at $50,000, now $45,000: +$5,000 on the
+	// half sold and +$2,500 on the half kept.
+	es := []hEntry{buy(unit, 40*k), {Kind: "cash", Cents: 1_000_000}, sell(unit/2, 50*k)}
+	cs, sum, _ := historyCoins(es, nil, map[string]int64{"btc": 45 * k})
+	if len(cs) != 1 || cs[0].Result != 750_000 || sum != 750_000 || cs[0].AvgBuy != 40*k || cs[0].AvgSell != 50*k || cs[0].Trades != 2 {
+		t.Fatalf("%+v %d", cs, sum)
+	}
+	// Selling coins that weren't bought here: compared with keeping them.
+	cs, sum, _ = historyCoins([]hEntry{sell(unit, 50*k)}, nil, map[string]int64{"btc": 45 * k})
+	if sum != 500_000 || cs[0].AvgBuy != 0 {
+		t.Fatalf("%+v %d", cs, sum)
+	}
+	// No price now: no result for that coin.
+	if cs, sum, _ = historyCoins(es, nil, map[string]int64{}); !cs[0].NoPrice || sum != 0 {
+		t.Fatalf("%+v %d", cs, sum)
+	}
+	// Past histKeep the oldest entries go, and their trades stay in the result.
+	w := &Wallet{}
+	w.addHist(buy(unit, 40*k))
+	for i := 0; i < histKeep; i++ {
+		w.addHist(hEntry{Kind: "cash", Cents: 1})
+	}
+	w.addHist(sell(unit/2, 50*k))
+	h := w.History(AccountView{Holdings: []Holding{{Chain: "btc", Price: 45 * k}}})
+	if len(h.Entries) != histKeep || h.Older != 1 || h.Result != 750_000 {
+		t.Fatalf("%d entries, %d older, result %d", len(h.Entries), h.Older, h.Result)
+	}
+	// The value chart: every point of two days, then hours, then days.
+	now := int64(100 * 86400)
+	var vs []hValue
+	for s := now - 90*86400; s <= now; s += 600 {
+		vs = append(vs, hValue{s, s})
+	}
+	th := thinValues(vs, now)
+	recent, hours := 0, map[int64]bool{}
+	for i, v := range th {
+		if i > 0 && v.T <= th[i-1].T {
+			t.Fatal("out of order")
+		}
+		switch age := now - v.T; {
+		case age <= 2*86400:
+			recent++
+		case age <= 60*86400:
+			if hours[v.T/3600] {
+				t.Fatal("two points in one hour")
+			}
+			hours[v.T/3600] = true
+		}
+	}
+	if recent != 2*144+1 || len(hours) < 58*24-1 || len(th) > 2*144+1+58*24+31+2 || th[len(th)-1].T != now {
+		t.Fatalf("%d points: %d recent, %d hours", len(th), recent, len(hours))
+	}
 }

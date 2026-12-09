@@ -799,7 +799,7 @@ func (w *Wallet) EthOrder(chain, side string, sats int64) error {
 	if err := w.ethAgree(we, v, off, want, w.ethAmount(we, v)); err != nil {
 		return err
 	}
-	w.noteTrade(chain, side, off.Price, sats)
+	w.noteTrade(chain, side, off.Price, sats, "Trade now", "")
 	return nil
 }
 

@@ -42,20 +42,22 @@ type ChainInfo struct {
 }
 
 type ActionReq struct {
-	Chain  string `json:"chain"`
-	Action string `json:"action"`
-	Sats   int64  `json:"sats"`
-	N      int    `json:"n"`
-	Secs   int64  `json:"secs"`
-	Price  int64  `json:"price"` // the "price" action and limit orders: millionths of a dollar per coin (price.go)
-	Mode   string `json:"mode"`
-	Side   string `json:"side"`
-	By     string `json:"by"`
-	On     bool   `json:"on"`
-	To     string `json:"to"`     // swap: the chain whose coin you buy
-	ID     int    `json:"id"`     // order book: the order to cancel
-	PQ     bool   `json:"pq"`     // lock: a quantum-resistant vault (EVM chains, separate programs)
-	Hidden bool   `json:"hidden"` // lock: a hidden-key vault (Bitcoin/Litecoin, separate programs; hidden.go)
+	Chain   string `json:"chain"`
+	Action  string `json:"action"`
+	Sats    int64  `json:"sats"`
+	N       int    `json:"n"`
+	Secs    int64  `json:"secs"`
+	Price   int64  `json:"price"` // the "price" action and limit orders: millionths of a dollar per coin (price.go)
+	Mode    string `json:"mode"`
+	Side    string `json:"side"`
+	By      string `json:"by"`
+	On      bool   `json:"on"`
+	To      string `json:"to"`      // swap: the chain whose coin you buy
+	ID      int    `json:"id"`      // order book: the order to cancel
+	PQ      bool   `json:"pq"`      // lock: a quantum-resistant vault (EVM chains, separate programs)
+	Hidden  bool   `json:"hidden"`  // lock: a hidden-key vault (Bitcoin/Litecoin, separate programs; hidden.go)
+	Trigger int64  `json:"trigger"` // place: a stop order's trigger price (split_book.go); 0 = none
+	Above   bool   `json:"above"`   // place: it starts when the price rises to the trigger (else falls to it)
 }
 
 type Event struct {

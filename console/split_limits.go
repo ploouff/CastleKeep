@@ -360,13 +360,13 @@ func (x *Exchange) orderRoom(acct string) error {
 	n := 0
 	for _, b := range x.books {
 		for _, o := range b.orders {
-			if o.account == acct && o.status == "open" {
+			if o.account == acct && o.live() {
 				n++
 			}
 		}
 	}
 	if n >= g.Orders {
-		return userErr("An account can have at most %d open orders on a shared server, and you have that many. Cancel one first.", g.Orders)
+		return userErr("An account can have at most %d open orders on a shared server (stop orders waiting count too), and you have that many. Cancel one first.", g.Orders)
 	}
 	return nil
 }

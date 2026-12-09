@@ -166,7 +166,22 @@ details pre{background:var(--card);border:1px solid var(--rule-soft);border-radi
 .charthead{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
 .charthead h2{margin:0}
 .charthead .seg{margin-left:auto}
-.charthead .seg button{flex:0 0 auto;padding:5px 12px}
+.charthead .seg button{flex:0 0 auto;padding:5px 10px}
+.histp{margin:0 28px 22px}
+.histp h3{font:600 16px var(--display);margin:0 0 6px}
+.hstats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:4px 0 16px}
+.hstats>div{border:1px solid var(--rule-soft);border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:2px}
+.hlabel{font-size:13px;color:var(--steel)}
+.hgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:22px}
+.valwrap{height:220px}
+.hscroll{max-height:420px;overflow:auto}
+.up{color:var(--pine)} .down{color:var(--red)}
+@media (max-width:900px){.hgrid,.hstats{grid-template-columns:1fr}}
+@media (max-width:680px){.histp{margin:0 16px 16px}}
+.alertbox{margin-top:14px;padding-top:12px;border-top:1px solid var(--rule-soft)}
+.alertlist{list-style:none;margin:6px 0 0;padding:0;font-size:13.5px}
+.alertlist li{display:flex;gap:10px;align-items:baseline;padding:3px 0}
+.alertlist li.done{color:var(--steel)}
 .chartwrap{position:relative;height:340px;margin-top:10px;touch-action:pan-y}
 .chartwrap canvas{display:block;width:100%;height:100%;cursor:crosshair;border-radius:6px}
 .chartwrap canvas:focus-visible{outline:2px solid var(--slate);outline-offset:2px}
@@ -485,7 +500,10 @@ select{font:inherit;color:inherit;border:1px solid var(--rule);border-radius:6px
       <button type="button" data-iv="1m" title="One candle per minute (the last day)">1m</button>
       <button type="button" data-iv="15m" title="One candle per 15 minutes (the last two weeks)">15m</button>
       <button type="button" data-iv="1h" title="One candle per hour (the last two months)">1h</button>
-      <button type="button" data-iv="1d" title="One candle per day (the last two years)">1d</button>
+      <button type="button" data-iv="1d" title="One candle per day (UTC)">1d</button>
+      <button type="button" data-iv="1w" title="One candle per week (UTC, from Monday)">1w</button>
+      <button type="button" data-iv="1mo" title="One candle per month">1mo</button>
+      <button type="button" data-iv="all" title="Everything since the coin's first price, on one screen">All</button>
     </div>
   </div>
   <p class="hint" id="chartNote" style="margin:6px 0 0"></p>
@@ -493,7 +511,16 @@ select{font:inherit;color:inherit;border:1px solid var(--rule);border-radius:6px
     <canvas id="chart" tabindex="0" role="img" aria-label="Price chart"></canvas>
     <div class="charttip" id="chartTip" hidden></div>
   </div>
-  <p class="small muted" style="margin:8px 0 0">Each candle is one stretch of time: its body runs from the first price to the last (green if it went up, red if down), the thin line from the highest to the lowest. Bars at the bottom: how much was traded on this exchange. ▲ your buys, ▼ your sells. Drag the chart (or use the arrow keys) to look further back.<button class="link" type="button" id="chartLatest" hidden>Back to now</button></p>
+  <p class="small muted" style="margin:8px 0 0">Each candle is one stretch of time: its body runs from the first price to the last (green if it went up, red if down), the thin line from the highest to the lowest. Bars at the bottom: how much was traded on this exchange. ▲ your buys, ▼ your sells; dashed amber lines: your stop orders' triggers. Drag the chart (or use the arrow keys) to look further back; All fits everything in.<button class="link" type="button" id="chartLatest" hidden>Back to now</button></p>
+  <div class="alertbox">
+    <label for="alertPrice" id="alertLabel">Price alert: tell me when the price reaches</label>
+    <div class="field">
+      <input id="alertPrice" type="number" min="0.000001" step="any" placeholder="Price in dollars" style="max-width:200px">
+      <button class="btn" type="button" id="alertAdd">Add alert</button>
+    </div>
+    <p class="hint" id="alertHint" style="margin:6px 0 0"></p>
+    <ul class="alertlist" id="alertList"></ul>
+  </div>
 </section>
 
 <section class="panel bookp" id="bookPanel" aria-labelledby="b-h" hidden>
@@ -515,7 +542,20 @@ select{font:inherit;color:inherit;border:1px solid var(--rule);border-radius:6px
       <button aria-pressed="true" data-bside="sell">Sell</button>
       <button aria-pressed="false" data-bside="buy">Buy</button>
     </div>
-    <label for="lpPrice" style="margin-top:10px;display:block">Price per coin (USD)</label>
+    <div id="lpWhenBox" hidden>
+      <span class="small muted" style="margin-top:10px;display:block">When it goes in the book</span>
+      <div class="seg" role="group" aria-label="When the order goes in the book" style="margin-top:4px">
+        <button aria-pressed="true" data-when="now">Now</button>
+        <button aria-pressed="false" data-when="falls" title="A stop order: it waits until the price falls to a level you pick">Price falls to…</button>
+        <button aria-pressed="false" data-when="rises" title="A stop order: it waits until the price rises to a level you pick">Price rises to…</button>
+      </div>
+      <div id="lpTrigBox" hidden>
+        <label for="lpTrig" style="margin-top:8px;display:block" id="lpTrigLabel">Trigger price (USD)</label>
+        <div class="field"><input id="lpTrig" type="number" min="0.000001" step="any" inputmode="decimal"></div>
+        <p class="hint" id="lpTrigHint"></p>
+      </div>
+    </div>
+    <label for="lpPrice" style="margin-top:10px;display:block" id="lpPriceLabel">Price per coin (USD)</label>
     <div class="field"><input id="lpPrice" type="number" min="0.000001" step="any" inputmode="decimal"></div>
     <label for="lpAmt" style="margin-top:8px;display:block">Amount</label>
     <div class="field"><input id="lpAmt" type="number" min="0" step="0.01" value="0.1" inputmode="decimal"><span class="muted" style="align-self:center" id="lpUnit"></span><button class="btn mini" type="button" data-max="lpAmt" title="The most you can still promise in orders">Max</button></div>
@@ -523,6 +563,42 @@ select{font:inherit;color:inherit;border:1px solid var(--rule);border-radius:6px
     <button class="btn primary block" id="lpBtn" style="margin-top:8px">Place order</button>
     <p class="hint" id="lpHint">It matches the best opposite order first, at that order's price. Until it fills, the coins (or cash) it needs are set aside. Your wallet signs each fill only after checking it against this order: same coin and side, not more than you asked for, at your price or better.</p>
   </div>
+</section>
+
+<section class="panel histp" id="histPanel" aria-labelledby="h-h" hidden>
+  <div class="charthead">
+    <h2 id="h-h">History</h2>
+    <button class="btn mini" type="button" id="histCsv" style="margin-left:auto">Download as a spreadsheet (CSV)</button>
+  </div>
+  <p class="sub" style="margin-top:6px">Everything this wallet did on this exchange, every coin, kept in the wallet's own file. In test dollars: the coins and cash are test-only and worth nothing.</p>
+  <div class="hstats">
+    <div><span class="hlabel">Account value now</span><span class="figure" id="histValue">–</span><span class="hint">coins in your wallet and vaults at today's prices, plus cash</span></div>
+    <div><span class="hlabel">Trading result</span><span class="figure" id="histResult">–</span><span class="hint">what your trades made compared with keeping the coins you had, at today's prices</span></div>
+    <div><span class="hlabel">Trades</span><span class="figure" id="histTrades">0</span><span class="hint" id="histSince"></span></div>
+  </div>
+  <div class="hgrid">
+    <div>
+      <h3>By coin</h3>
+      <table class="bt"><thead><tr><th>Coin</th><th class="r">Bought</th><th class="r">Sold</th><th class="r">Result</th></tr></thead><tbody id="histCoins"></tbody></table>
+      <p class="hint">Bought and sold: how much, and the average price. Coins from a faucet or starter coins don't count as bought.</p>
+    </div>
+    <div>
+      <div class="charthead">
+        <h3 style="margin:0">Account value</h3>
+        <div class="seg" role="group" aria-label="How far back" id="valIvs">
+          <button type="button" data-vr="1">1 day</button><button type="button" data-vr="7">1 week</button><button type="button" data-vr="30">1 month</button><button type="button" data-vr="0">All</button>
+        </div>
+      </div>
+      <div class="chartwrap valwrap">
+        <canvas id="valChart" tabindex="0" role="img" aria-label="Account value over time"></canvas>
+        <div class="charttip" id="valTip" hidden></div>
+      </div>
+      <p class="small muted" style="margin:6px 0 0">Noted every 5 minutes while a page of this wallet is open, so it has gaps when none is.</p>
+    </div>
+  </div>
+  <h3 style="margin-top:18px">Everything, newest first</h3>
+  <div class="hscroll"><table class="bt"><thead><tr><th>When</th><th>What</th><th>Coin</th><th class="r">Amount</th><th class="r">Price</th><th class="r">Cash</th></tr></thead><tbody id="histRows"></tbody></table></div>
+  <button class="btn mini" type="button" id="histMore" style="margin-top:8px" hidden>Show more</button>
 </section>
 
 <div class="lower">
@@ -582,6 +658,8 @@ const money = p => {
 // A price as dollars for an input box ("47589.02"), and what's typed in one as a price.
 const priceIn = p => (p / PD).toFixed(6).replace(/0+$/, "").replace(/\.$/, "");
 const priceFrom = id => Math.round((parseFloat($(id).value) || 0) * PD);
+// roundPrice as in price.go: about five significant digits, at most a cent.
+const roundPrice = p => { let t = 1; for (let q = p; q >= 100000; q = Math.floor(q / 10)) t *= 10; t = Math.min(t, PD / 100); return Math.max(t, Math.round(p / t) * t); };
 const coinOf = (u, t, dp = 8) => {
   let s = (u / 1e8).toFixed(dp);
   if (s.includes(".")) s = s.replace(/0+$/, "").replace(/\.$/, "");
@@ -764,10 +842,10 @@ function showMe(id) {
   el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash");
 }
 
-function toast(msg, isErr) {
+function toast(msg, isErr, ms) {
   const t = $("toast");
   t.textContent = msg; t.className = "toast" + (isErr ? " err" : ""); t.hidden = false;
-  clearTimeout(toast._t); toast._t = setTimeout(() => t.hidden = true, isErr ? 6000 : 3000);
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.hidden = true, ms || (isErr ? 6000 : 3000));
 }
 
 async function act(body) {
@@ -796,6 +874,7 @@ async function act(body) {
       S = j.state;
     }
     await loadAccount();
+    pollHistory();
   } catch (e) {
     toast(window.castlekeepBrowser ? "The wallet in this page stopped. Reload the page." : "Lost contact with the program. Is it still running?", true);
   } finally {
@@ -806,7 +885,7 @@ async function act(body) {
   }
 }
 // Enter in an amount box presses its button.
-const enterFor = {lockAmt: "lock", orderAmt: "order", swapAmt: "swap", lpAmt: "lpBtn", lpPrice: "lpBtn", capAmt: "capBtn"};
+const enterFor = {lockAmt: "lock", orderAmt: "order", swapAmt: "swap", lpAmt: "lpBtn", lpPrice: "lpBtn", capAmt: "capBtn", alertPrice: "alertAdd"};
 document.addEventListener("keydown", e => {
   const to = e.key === "Enter" && e.target && enterFor[e.target.id];
   const b = to && $(to);
@@ -853,13 +932,14 @@ async function poll() {
 async function loadAccount() {
   try { A = await (await fetch("/api/account")).json(); } catch (e) {}
   renderAccount();
+  checkAlerts();
 }
 async function pollAccount() {
   clearTimeout(acctTimer);
   if (!busy) await loadAccount();
   clearTimeout(acctTimer); acctTimer = setTimeout(pollAccount, every(2500));
 }
-document.addEventListener("visibilitychange", () => { if (!document.hidden) { poll(); pollAccount(); pollChart(); } });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { poll(); pollAccount(); pollChart(); pollHistory(); } });
 
 // The browser wallet's backup on the server's watchtower (split_backup.go).
 let bk = null, bkTimer = null, bkMode = "on"; // bkMode: what the password form does ("on" or "change")
@@ -1505,7 +1585,9 @@ function render() {
 }
 
 // The order book panel: only the separate wallet program sends a book.
-let bside = "sell", lpChain = null;
+let bside = "sell", lpChain = null, lpWhen = "now";
+// A stop order's name, for the button, your orders and the chart.
+const stopName = (side, when) => side === "sell" ? (when === "falls" ? "stop-loss" : "take-profit") : (when === "falls" ? "buy-the-dip order" : "buy stop");
 const lpHintText = $("lpHint").textContent;
 // Only replace a table when it changed, so a button under the mouse stays put.
 const setHTML = (id, h) => { const el = $(id); if (el.dataset.h !== h) { el.innerHTML = h; el.dataset.h = h; } };
@@ -1516,7 +1598,7 @@ function renderBook() {
   $("who").textContent = S.who ? `${S.who}'s wallet` : "";
   if (S.who) document.title = `Castlekeep: ${S.who}, ${c.name}`;
   if (!b) return;
-  if (lpChain !== c.id) { lpChain = c.id; $("lpPrice").value = priceIn(b.Price || S.price); $("lpUnit").textContent = c.ticker; }
+  if (lpChain !== c.id) { lpChain = c.id; lpWhen = "now"; $("lpPrice").value = priceIn(b.Price || S.price); $("lpUnit").textContent = c.ticker; }
   $("bookMaker").hidden = !b.Maker;
   $("bookMaker").textContent = b.Maker || "";
   const asks = (b.Asks || []).slice().reverse(), bids = b.Bids || [];
@@ -1530,10 +1612,12 @@ function renderBook() {
     `<tr class="mid"><td colspan="3">Price ${money(b.Price)}</td></tr>` +
     (bids.length ? bids.map(l => row("bid", l)).join("") : `<tr><td colspan="3" class="muted small">No buy orders</td></tr>`));
   const mine = (b.Mine || []).slice().reverse();
+  const live = o => o.Status === "open" || o.Status === "waiting";
   setHTML("myOrders", mine.length
     ? `<tr><th>#</th><th>Side</th><th class="r">Price</th><th class="r">Filled</th><th></th></tr>` + mine.map(o =>
-      `<tr><td>${o.ID}</td><td>${esc(o.Side)}</td><td class="r">${money(o.Price)}</td><td class="r">${esc(coin(o.Sats - o.Left, 6))} of ${esc(coin(o.Sats, 6))}</td>
-       <td class="r">${o.Status === "open" ? `<button class="btn" data-cancel="${o.ID}">Cancel</button>` : `<span class="muted small">${esc(o.Status)}</span>`}</td></tr>` +
+      `<tr><td>${o.ID}</td><td>${esc(o.Side)}${o.Trigger ? `<span class="house" title="A stop order">${esc(stopName(o.Side, o.Above ? "rises" : "falls"))}</span>` : ""}</td><td class="r">${money(o.Price)}</td><td class="r">${esc(coin(o.Sats - o.Left, 6))} of ${esc(coin(o.Sats, 6))}</td>
+       <td class="r">${live(o) ? `<button class="btn" data-cancel="${o.ID}">Cancel</button>` : `<span class="muted small">${esc(o.Status)}</span>`}</td></tr>` +
+      (o.Status === "waiting" ? `<tr><td colspan="5" class="small muted">Waiting outside the book until the price ${o.Above ? "rises" : "falls"} to ${money(o.Trigger)}; what it needs is set aside.</td></tr>` : "") +
       (o.Note ? `<tr><td colspan="5" class="small muted">${esc(o.Note)}</td></tr>` : "")).join("")
     : `<tr><td class="muted small">No orders yet on ${esc(c.ticker)}.</td></tr>`);
   const tr = (b.Trades || []).slice().reverse().slice(0, 12);
@@ -1541,7 +1625,7 @@ function renderBook() {
     ? `<tr><th>Time</th><th class="r">Price</th><th class="r">Amount</th></tr>` + tr.map(t => `<tr><td>${esc(t.Time)}</td><td class="r">${money(t.Price)}</td><td class="r">${esc(coin(t.Sats, 6))}</td></tr>`).join("")
     : `<tr><td class="muted small">No trades yet.</td></tr>`);
   { // the most you can still promise, after your other open orders
-    const v = S.vault, open = (b.Mine || []).filter(o => o.Status === "open");
+    const v = S.vault, open = (b.Mine || []).filter(live);
     const held = s => open.filter(o => o.Side === s).reduce((t, o) => t + o.Left, 0);
     const heldCash = open.filter(o => o.Side === "buy").reduce((t, o) => t + o.Left / 1e8 * o.Price / PD * 100, 0);
     const lp = parseFloat($("lpPrice").value) || 0;
@@ -1549,8 +1633,29 @@ function renderBook() {
       : Math.min(v.exchSats - held("buy"), lp > 0 ? Math.max(0, S.cashCents - heldCash) / 100 / lp * 1e8 : 0));
   }
   const p = parseFloat($("lpPrice").value) || 0, a = parseFloat($("lpAmt").value) || 0;
-  $("lpEst").textContent = p > 0 && a > 0 ? (bside === "sell" ? `You'd receive ${usd(p * a)} if it all fills.` : `It would cost up to ${usd(p * a)} of cash.`) : "";
-  $("lpBtn").textContent = bside === "sell" ? `Place sell order` : `Place buy order`;
+  // Stop orders, if this exchange takes them.
+  if (!b.Triggers) lpWhen = "now";
+  $("lpWhenBox").hidden = !b.Triggers;
+  document.querySelectorAll("[data-when]").forEach(x => x.setAttribute("aria-pressed", String(x.dataset.when === lpWhen)));
+  const stop = lpWhen !== "now", trig = priceFrom("lpTrig"), now = b.Price || S.price;
+  $("lpTrigBox").hidden = !stop;
+  $("lpPriceLabel").textContent = stop ? "Then a limit order at (USD per coin)" : "Price per coin (USD)";
+  let passed = "";
+  if (stop) {
+    const name = stopName(bside, lpWhen);
+    $("lpTrigLabel").textContent = `Trigger: when the price ${lpWhen === "falls" ? "falls" : "rises"} to (USD)`;
+    $("lpTrigHint").textContent = ({
+      "stop-loss": "Stop-loss: to limit a loss if the price drops. Set the limit price a little under the trigger, so it finds buyers when the price is falling.",
+      "take-profit": "Take-profit: to sell at a gain once the price has risen.",
+      "buy-the-dip order": "Buy the dip: to buy once the price has come down.",
+      "buy stop": "Buy stop: to buy once the price starts rising past a level. Set the limit price a little over the trigger."
+    })[name] + " Until then it waits outside the book, where nobody sees it, and what it needs is set aside. It isn't sure to fill: if the price moves past your limit price, it waits in the book like any order.";
+    if (trig > 0 && now > 0 && (lpWhen === "falls" ? now <= trig : now >= trig))
+      passed = `The price (${money(now)}) is already ${lpWhen === "falls" ? "at or under" : "at or over"} that trigger: pick another, or place an ordinary order (Now).`;
+  }
+  $("lpEst").textContent = passed || (p > 0 && a > 0 ? (bside === "sell" ? `You'd receive ${usd(p * a)} if it all fills.` : `It would cost up to ${usd(p * a)} of cash.`) : "");
+  $("lpEst").classList.toggle("why", !!passed);
+  $("lpBtn").textContent = stop ? `Place ${stopName(bside, lpWhen)}` : bside === "sell" ? `Place sell order` : `Place buy order`;
   if (!busy) $("lpBtn").disabled = !!tradeWhy();
   const why = tradeWhy();
   $("lpHint").textContent = why || lpHintText;
@@ -1561,8 +1666,26 @@ document.querySelectorAll("[data-bside]").forEach(b => b.onclick = () => {
   document.querySelectorAll("[data-bside]").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
   if (S && S.ready) renderBook();
 });
-$("lpPrice").oninput = $("lpAmt").oninput = () => { if (S && S.ready) renderBook(); };
-$("lpBtn").onclick = () => act({action: "place", side: bside, price: priceFrom("lpPrice"), sats: Math.round((parseFloat($("lpAmt").value) || 0) * 1e8)});
+$("lpPrice").oninput = $("lpAmt").oninput = $("lpTrig").oninput = () => { if (S && S.ready) renderBook(); };
+// Picking "falls to" or "rises to" suggests a trigger 5% from the price and a
+// limit price next to it; both can be changed.
+document.querySelectorAll("[data-when]").forEach(b => b.onclick = () => {
+  if (lpWhen === b.dataset.when) return;
+  lpWhen = b.dataset.when;
+  const now = S && S.book ? S.book.Price || S.price : 0;
+  if (lpWhen !== "now" && now > 0) {
+    const t = now * (lpWhen === "falls" ? 0.95 : 1.05);
+    const lim = bside === "sell" && lpWhen === "falls" ? t * 0.99 : bside === "buy" && lpWhen === "rises" ? t * 1.01 : t;
+    $("lpTrig").value = priceIn(roundPrice(t)); $("lpPrice").value = priceIn(roundPrice(lim));
+  } else if (now > 0) $("lpPrice").value = priceIn(now);
+  if (S && S.ready) renderBook();
+});
+$("lpBtn").onclick = () => {
+  // Without a trigger it would be an ordinary order, placed at once.
+  if (lpWhen !== "now" && !(priceFrom("lpTrig") > 0)) { toast("Type the trigger price, or pick Now for an ordinary order.", true); $("lpTrig").focus(); return; }
+  act({action: "place", side: bside, price: priceFrom("lpPrice"), sats: Math.round((parseFloat($("lpAmt").value) || 0) * 1e8),
+    ...(lpWhen === "now" ? {} : {trigger: priceFrom("lpTrig"), above: lpWhen === "rises"})});
+};
 $("myOrders").addEventListener("click", e => { const b = e.target.closest("[data-cancel]"); if (b) act({action: "cancel", id: +b.dataset.cancel}); });
 
 // ------------------------------------------------------------------ price chart
@@ -1570,10 +1693,19 @@ $("myOrders").addEventListener("click", e => { const b = e.target.closest("[data
 // console has none, and the panel stays hidden). Every couple of seconds it
 // asks again from the start of the newest candle it has, which may still be
 // changing. A candle is [start (Unix seconds), open, high, low, close, volume].
+// 1w and 1mo are UTC weeks (from Monday) and months, made from the days; "all"
+// is every day there is, as days, weeks or months (the answer says which:
+// chart.real), drawn to fit.
 const ivSecs = {"1m": 60, "15m": 900, "1h": 3600, "1d": 86400};
+const ivStart = (iv, t) => {
+  if (iv === "1w") { const d = Math.floor(t / 86400); return (d - (d + 3) % 7) * 86400; } // 1 Jan 1970 was a Thursday
+  if (iv === "1mo") { const d = new Date(t * 1000); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) / 1000; }
+  return Math.floor(t / ivSecs[iv]) * ivSecs[iv];
+};
+const ivWords = {"1m": "one-minute", "15m": "15-minute", "1h": "one-hour", "1d": "one-day", "1w": "one-week", "1mo": "one-month"};
 const chart = {
-  iv: (() => { try { return localStorage.getItem("ck-chart-iv") || "15m"; } catch (e) { return "15m"; } })(),
-  chain: null, shown: null, candles: [], mine: [], note: "", ok: false,
+  iv: (() => { try { const v = localStorage.getItem("ck-chart-iv"); return ["1m", "15m", "1h", "1d", "1w", "1mo", "all"].includes(v) ? v : "15m"; } catch (e) { return "15m"; } })(),
+  chain: null, shown: null, real: null, candles: [], mine: [], note: "", ok: false,
   off: 0, hover: -1, drag: null, timer: null, geo: null
 };
 function mergeCandles(list) {
@@ -1589,13 +1721,15 @@ async function pollChart() {
   const want = cur, iv = chart.iv;
   if (want) {
     if (chart.chain !== want || chart.shown !== iv) {
-      chart.chain = want; chart.shown = iv; chart.candles = []; chart.mine = []; chart.off = 0; chart.hover = -1;
+      chart.chain = want; chart.shown = iv; chart.real = null; chart.candles = []; chart.mine = []; chart.off = 0; chart.hover = -1;
     }
     const cs = chart.candles, since = cs.length ? cs[cs.length - 1][0] : 0;
     try {
       const r = await fetch(`/api/candles?chain=${encodeURIComponent(want)}&interval=${iv}&since=${since}`);
       const c = r.ok ? await r.json() : null;
       if (c && want === cur && chart.chain === want && chart.shown === iv) {
+        if (chart.real && c.Interval !== chart.real) { chart.candles = []; if (since) { pollChart(); return; } } // "all" moved to longer candles: start again
+        chart.real = c.Interval || iv;
         mergeCandles(c.Candles || []);
         chart.mine = c.Mine || []; chart.note = c.Note || ""; chart.ok = true;
       }
@@ -1614,7 +1748,8 @@ function niceTicks(lo, hi, count) {
 }
 const candleTime = (t, iv) => {
   const d = new Date(t * 1000);
-  if (iv === "1d") return d.toLocaleDateString([], {month: "short", day: "numeric", timeZone: "UTC"}); // days run in UTC
+  if (iv === "1mo") return d.toLocaleDateString([], {month: "short", year: "numeric", timeZone: "UTC"});
+  if (iv === "1d" || iv === "1w") return d.toLocaleDateString([], {month: "short", day: "numeric", timeZone: "UTC"}); // days run in UTC
   if (iv === "1h") return d.toLocaleString([], {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"});
   return d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
 };
@@ -1622,6 +1757,7 @@ function drawChart() {
   const panel = $("chartPanel");
   panel.hidden = !chart.ok || !S || !S.book || S.chain.id !== chart.chain;
   if (panel.hidden) return;
+  renderAlerts();
   $("chartNote").textContent = chart.note;
   document.querySelectorAll("[data-iv]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.iv === chart.iv)));
   $("chartLatest").hidden = chart.off === 0;
@@ -1642,7 +1778,9 @@ function drawChart() {
     chart.geo = null; return;
   }
   const axisW = 92, axisH = 20, volH = Math.round((H - axisH) * 0.16), plotW = W - axisW, plotH = H - axisH - volH - 10;
-  const cw = W < 600 ? 6 : 8, n = Math.max(1, Math.floor(plotW / cw));
+  const fit = chart.shown === "all", real = chart.real || chart.shown;
+  const cw = fit ? Math.max(2, Math.min(16, plotW / cs.length)) : W < 600 ? 6 : 8, n = Math.max(1, Math.floor(plotW / cw));
+  if (fit) chart.off = 0;
   chart.off = Math.max(0, Math.min(chart.off, cs.length - n));
   const end = cs.length - chart.off, start = Math.max(0, end - n), vis = cs.slice(start, end);
   let hi = -Infinity, lo = Infinity, vmax = 0;
@@ -1662,7 +1800,7 @@ function drawChart() {
   // Times along the bottom, about every 90 pixels.
   const labelEvery = Math.max(1, Math.ceil(90 / cw));
   g.textBaseline = "top"; g.textAlign = "center"; g.fillStyle = steel;
-  vis.forEach((c, i) => { if ((start + i) % labelEvery === 0 && x(i) > 30 && x(i) < plotW - 30) g.fillText(candleTime(c[0], chart.shown), x(i), H - axisH + 4); });
+  vis.forEach((c, i) => { if ((start + i) % labelEvery === 0 && x(i) > 30 && x(i) < plotW - 30) g.fillText(candleTime(c[0], real), x(i), H - axisH + 4); });
   // Volume on this exchange.
   if (vmax > 0) vis.forEach((c, i) => {
     if (!c[5]) return;
@@ -1680,9 +1818,9 @@ function drawChart() {
     g.fillRect(Math.round(xx - cw * 0.35), top, Math.max(1, Math.round(cw * 0.7)), Math.max(1, bot - top));
   });
   // Your own trades.
-  const secs = ivSecs[chart.shown], at = new Map(vis.map((c, i) => [c[0], i]));
+  const at = new Map(vis.map((c, i) => [c[0], i]));
   chart.mine.forEach(t => {
-    const i = at.get(Math.floor(t.T / secs) * secs);
+    const i = at.get(ivStart(real, t.T));
     if (i === undefined) return;
     const xx = x(i), yy = y(t.Price), buy = t.Side === "buy", s = 6;
     g.beginPath();
@@ -1698,15 +1836,24 @@ function drawChart() {
     g.fillStyle = slate; g.fillRect(plotW + 1, yy - 9, axisW - 2, 18);
     g.fillStyle = card; g.textAlign = "left"; g.textBaseline = "middle"; g.fillText(money(last), plotW + 6, yy);
   }
+  // Your stop orders' triggers (when they're in the range shown).
+  ((S.book && S.book.Mine) || []).filter(o => o.Status === "waiting" && o.Trigger >= lo && o.Trigger <= hi).forEach(o => {
+    const yy = Math.round(y(o.Trigger)) + 0.5, amber = col("--amber");
+    g.setLineDash([6, 4]); g.strokeStyle = amber; g.beginPath(); g.moveTo(0, yy); g.lineTo(plotW, yy); g.stroke(); g.setLineDash([]);
+    g.fillStyle = amber; g.textAlign = "right"; g.textBaseline = "bottom";
+    g.fillText(`#${o.ID} ${stopName(o.Side, o.Above ? "rises" : "falls")} at ${money(o.Trigger)}`, plotW - 4, yy - 2);
+  });
   // The candle under the pointer.
   const tip = $("chartTip"), hc = vis[chart.hover];
   if (hc) {
     const xx = Math.round(x(chart.hover)) + 0.5;
     g.strokeStyle = steel; g.setLineDash([2, 3]); g.beginPath(); g.moveTo(xx, 0); g.lineTo(xx, plotH + 10 + volH); g.stroke(); g.setLineDash([]);
-    const mineHere = chart.mine.filter(t => Math.floor(t.T / secs) * secs === hc[0]);
-    const when = chart.shown === "1d" // a day's candle runs midnight to midnight UTC
-      ? new Date(hc[0] * 1000).toLocaleDateString([], {timeZone: "UTC", year: "numeric", month: "short", day: "numeric"}) + " (UTC day)"
-      : new Date(hc[0] * 1000).toLocaleString();
+    const mineHere = chart.mine.filter(t => ivStart(real, t.T) === hc[0]);
+    const utcDay = {timeZone: "UTC", year: "numeric", month: "short", day: "numeric"}, d0 = new Date(hc[0] * 1000);
+    const when = real === "1d" ? d0.toLocaleDateString([], utcDay) + " (UTC day)" // a day's candle runs midnight to midnight UTC
+      : real === "1w" ? "Week of " + d0.toLocaleDateString([], utcDay) + " (UTC)"
+      : real === "1mo" ? d0.toLocaleDateString([], {timeZone: "UTC", year: "numeric", month: "long"})
+      : d0.toLocaleString();
     tip.innerHTML = `<b>${esc(when)}</b><br>Open ${money(hc[1])} · Close ${money(hc[4])}<br>High ${money(hc[2])} · Low ${money(hc[3])}` +
       `<br>Traded here: ${esc(coinOf(hc[5], tk, 8))}` +
       mineHere.map(t => `<br>You ${t.Side === "buy" ? "bought" : "sold"} ${esc(coinOf(t.Sats, tk, 8))} at ${money(t.Price)}`).join("");
@@ -1716,7 +1863,7 @@ function drawChart() {
     tip.style.top = Math.max(0, Math.min(y(hc[2]) - th / 2, H - th - 4)) + "px";
   } else tip.hidden = true;
   const lastC = cs[cs.length - 1];
-  cv.setAttribute("aria-label", `${tk} price chart, ${{"1m": "one-minute", "15m": "15-minute", "1h": "one-hour", "1d": "one-day"}[chart.shown]} candles. Last price ${money(lastC[4])}; ` +
+  cv.setAttribute("aria-label", `${tk} price chart, ${ivWords[real] || ""} candles${fit ? ", all of the history" : ""}. Last price ${money(lastC[4])}; ` +
     `highest shown ${money(Math.max(...vis.map(c => c[2])))}, lowest ${money(Math.min(...vis.map(c => c[3])))}.`);
 }
 // Which shown candle is at pointer x (or -1).
@@ -1747,6 +1894,232 @@ $("chartIvs").addEventListener("click", e => {
   pollChart();
 });
 window.addEventListener("resize", () => drawChart());
+
+// ------------------------------------------------------------------ history
+// The wallet's history, trading result and value over time from /api/history
+// (split_history.go; separate programs only: the one-program console has
+// none, and the panel stays hidden). Asked for every 10 seconds and after
+// each action.
+const hist = {
+  data: null, shown: 50, hover: -1, timer: null, geo: null,
+  range: (() => { try { const v = localStorage.getItem("ck-val-range"); return v === null ? 7 : +v; } catch (e) { return 7; } })()
+};
+const histKinds = {buy: "Bought", sell: "Sold", cash: "Test cash added", lock: "Locked in a vault", settle: "Vault settled",
+  exit: "Exit requested", claim: "Claimed alone", capacity: "Bought capacity", starter: "Starter coins"};
+const chainOf = id => chains.find(c => c.id === id) || {id, name: id, ticker: String(id || "").toUpperCase()};
+const dollarsOf = c => "$" + (Math.abs(c) / 100).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const signedDollars = c => (c > 0 ? "+" : c < 0 ? "−" : "") + dollarsOf(c);
+async function pollHistory() {
+  clearTimeout(hist.timer);
+  try {
+    const r = await fetch("/api/history");
+    hist.data = r.ok ? await r.json() : null;
+  } catch (e) { /* the one-program console has no history; a stopped wallet keeps what it showed */ }
+  renderHistory();
+  hist.timer = setTimeout(pollHistory, every(10000));
+}
+// What an entry did, for the table and the spreadsheet.
+function histWhat(e) {
+  const with_ = e.With ? chainOf(e.With).ticker : "";
+  const note = e.Note === "swap" ? (e.Kind === "buy" ? `swap, paid with ${with_}` : `swap, for ${with_}`) : e.Note || "";
+  return {what: histKinds[e.Kind] || e.Kind, note,
+    cash: e.Kind === "buy" ? -e.Cents : e.Kind === "sell" || e.Kind === "cash" ? e.Cents : 0};
+}
+function renderHistory() {
+  const d = hist.data, panel = $("histPanel");
+  panel.hidden = !d;
+  if (!d) return;
+  const es = d.Entries || [], coins = d.Coins || [];
+  $("histValue").textContent = dollarsOf(d.Value);
+  const res = $("histResult");
+  res.textContent = coins.length ? signedDollars(d.Result) : "–";
+  res.className = "figure" + (d.Result > 0 ? " up" : d.Result < 0 ? " down" : "");
+  const trades = coins.reduce((n, c) => n + c.Trades, 0);
+  $("histTrades").textContent = trades.toLocaleString("en-US");
+  $("histSince").textContent = es.length ? "since " + new Date(es[0].T * 1000).toLocaleDateString([], {year: "numeric", month: "short", day: "numeric"})
+    + (d.Older ? ` (${d.Older} older trades kept as totals)` : "") : "none yet";
+  const put = (id, html) => { const el = $(id); if (el._html !== html) el.innerHTML = el._html = html; };
+  put("histCoins", coins.map(c => {
+    const k = chainOf(c.Chain), side = (sats, avg) => sats ? `${esc(coinOf(sats, k.ticker, 8))}<div class="small muted">at ${money(avg)} on average</div>` : `<span class="muted">–</span>`;
+    return `<tr><td>${coinIcon(c.Chain, 16)} ${esc(k.name)}</td><td class="r">${side(c.Bought, c.AvgBuy)}</td><td class="r">${side(c.Sold, c.AvgSell)}</td>
+      <td class="r ${c.Result > 0 ? "up" : c.Result < 0 ? "down" : ""}">${c.NoPrice ? `<span class="muted">no price now</span>` : signedDollars(c.Result)}</td></tr>`;
+  }).join("") || `<tr><td colspan="4" class="muted">No trades yet. Trade now, a filled order or a swap shows up here.</td></tr>`);
+  const rows = es.slice().reverse().slice(0, hist.shown);
+  put("histRows", rows.map(e => {
+    const k = e.Chain ? chainOf(e.Chain) : null, w = histWhat(e);
+    return `<tr><td style="white-space:nowrap">${esc(new Date(e.T * 1000).toLocaleString([], {year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"}))}</td>
+      <td>${esc(w.what)}${w.note ? `<div class="small muted">${esc(w.note)}</div>` : ""}</td>
+      <td>${k ? `${coinIcon(e.Chain, 16)} ${esc(k.ticker)}` : ""}</td>
+      <td class="r">${e.Sats ? esc(coinOf(e.Sats, k ? k.ticker : "", 8)) : ""}</td>
+      <td class="r">${e.Price ? money(e.Price) : ""}</td>
+      <td class="r ${w.cash > 0 ? "up" : w.cash < 0 ? "down" : ""}">${w.cash ? signedDollars(w.cash) : ""}</td></tr>`;
+  }).join("") || `<tr><td colspan="6" class="muted">Nothing yet.</td></tr>`);
+  $("histMore").hidden = es.length <= hist.shown;
+  document.querySelectorAll("[data-vr]").forEach(b => b.setAttribute("aria-pressed", String(+b.dataset.vr === hist.range)));
+  drawValues();
+}
+// The account's value over time: one line, time along the bottom, with a gap
+// where no page was open.
+function drawValues() {
+  const d = hist.data, cv = $("valChart"), box = cv.parentElement, dpr = window.devicePixelRatio || 1;
+  if (!d || $("histPanel").hidden) return;
+  const W = box.clientWidth, H = box.clientHeight;
+  if (!W || !H) return;
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  const g = cv.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const css = getComputedStyle(document.documentElement), col = n => css.getPropertyValue(n).trim();
+  const steel = col("--steel"), grid = col("--rule-soft"), line = col("--slate"), card = col("--card");
+  g.font = `12px ${css.getPropertyValue("--body") || "sans-serif"}`;
+  const now = Date.now() / 1000, from = hist.range ? now - hist.range * 86400 : 0;
+  const pts = (d.Values || []).map(v => [v.T, v.Cents]).concat([[Math.floor(now), d.Value]]).filter(p => p[0] >= from);
+  const tip = $("valTip");
+  if (pts.length < 2) {
+    g.fillStyle = steel; g.textBaseline = "top";
+    g.fillText("Not enough points yet: the chart fills in while a page of this wallet is open.", 10, 12);
+    hist.geo = null; tip.hidden = true; return;
+  }
+  const axisW = 92, axisH = 20, plotW = W - axisW, plotH = H - axisH - 6;
+  // From the first point if that's newer than the range (a young wallet), at least an hour.
+  const t0 = Math.min(Math.max(from, pts[0][0]), now - 3600), t1 = now;
+  let hi = -Infinity, lo = Infinity;
+  pts.forEach(p => { hi = Math.max(hi, p[1]); lo = Math.min(lo, p[1]); });
+  const pad = (hi - lo) * 0.1 || Math.abs(hi) * 0.01 || 100;
+  hi += pad; lo -= pad;
+  const x = t => (t - t0) / Math.max(1, t1 - t0) * plotW, y = c => 6 + (hi - c) / (hi - lo) * (plotH - 6);
+  hist.geo = {pts, x, plotW};
+  g.lineWidth = 1; g.textBaseline = "middle"; g.textAlign = "left";
+  niceTicks(lo, hi, 4).forEach(c => {
+    const yy = Math.round(y(c)) + 0.5;
+    g.strokeStyle = grid; g.beginPath(); g.moveTo(0, yy); g.lineTo(plotW, yy); g.stroke();
+    g.fillStyle = steel; g.fillText(dollarsOf(c).replace(/\.\d\d$/, ""), plotW + 6, yy);
+  });
+  const span = t1 - t0, fmt = span <= 2 * 86400 ? {hour: "2-digit", minute: "2-digit"} : span <= 90 * 86400 ? {month: "short", day: "numeric"} : {month: "short", year: "numeric"};
+  g.textBaseline = "top"; g.textAlign = "center";
+  for (let i = 0; i <= 4; i++) {
+    const t = t0 + span * (0.1 + 0.2 * i);
+    g.fillText(new Date(t * 1000).toLocaleString([], fmt), x(t), H - axisH + 4);
+  }
+  // The line, broken where points are far apart for their age (no page open).
+  const spacing = t => now - t <= 2 * 86400 ? 300 : now - t <= 60 * 86400 ? 3600 : 86400;
+  g.strokeStyle = line; g.lineWidth = 2; g.lineJoin = "round"; g.beginPath();
+  pts.forEach((p, i) => {
+    const gap = i > 0 && p[0] - pts[i - 1][0] > Math.max(1200, 3 * spacing(pts[i - 1][0]));
+    if (i === 0 || gap) g.moveTo(x(p[0]), y(p[1])); else g.lineTo(x(p[0]), y(p[1]));
+  });
+  g.stroke(); g.lineWidth = 1;
+  const hp = pts[hist.hover];
+  if (hp) {
+    const xx = Math.round(x(hp[0])) + 0.5;
+    g.strokeStyle = steel; g.setLineDash([2, 3]); g.beginPath(); g.moveTo(xx, 0); g.lineTo(xx, plotH); g.stroke(); g.setLineDash([]);
+    g.fillStyle = line; g.strokeStyle = card; g.lineWidth = 2; g.beginPath(); g.arc(xx, y(hp[1]), 4, 0, 2 * Math.PI); g.fill(); g.stroke(); g.lineWidth = 1;
+    tip.innerHTML = `<b>${esc(new Date(hp[0] * 1000).toLocaleString([], {year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"}))}</b><br>Account value ${dollarsOf(hp[1])}`;
+    tip.hidden = false;
+    const tw = tip.offsetWidth;
+    tip.style.left = Math.max(0, xx + 12 + tw > plotW ? xx - 12 - tw : xx + 12) + "px";
+    tip.style.top = Math.max(0, Math.min(y(hp[1]) - 20, H - tip.offsetHeight - 4)) + "px";
+  } else tip.hidden = true;
+  cv.setAttribute("aria-label", `Account value over ${hist.range ? hist.range + " day" + (hist.range === 1 ? "" : "s") : "all the time recorded"}: now ${dollarsOf(d.Value)}, highest ${dollarsOf(Math.max(...pts.map(p => p[1])))}, lowest ${dollarsOf(Math.min(...pts.map(p => p[1])))}.`);
+}
+$("valChart").addEventListener("pointermove", e => {
+  const gm = hist.geo;
+  if (!gm) return;
+  const mx = e.clientX - e.currentTarget.getBoundingClientRect().left;
+  let best = -1, bd = Infinity;
+  gm.pts.forEach((p, i) => { const dd = Math.abs(gm.x(p[0]) - mx); if (dd < bd) { bd = dd; best = i; } });
+  hist.hover = mx < gm.plotW ? best : -1; drawValues();
+});
+$("valChart").addEventListener("pointerleave", () => { hist.hover = -1; drawValues(); });
+$("valIvs").addEventListener("click", e => {
+  const b = e.target.closest("[data-vr]");
+  if (!b) return;
+  hist.range = +b.dataset.vr; hist.hover = -1;
+  try { localStorage.setItem("ck-val-range", String(hist.range)); } catch (err) {}
+  renderHistory();
+});
+$("histMore").onclick = () => { hist.shown += 100; renderHistory(); };
+// The spreadsheet: every entry, oldest first, amounts as plain numbers.
+$("histCsv").onclick = () => {
+  const d = hist.data;
+  if (!d) return;
+  const q = v => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v);
+  const lines = [["Date (UTC)", "What", "Coin", "Amount", "Price (USD)", "Cash (USD)", "Note"].join(",")];
+  for (const e of d.Entries || []) {
+    const w = histWhat(e), k = e.Chain ? chainOf(e.Chain) : null;
+    lines.push([new Date(e.T * 1000).toISOString().replace("T", " ").replace(/\.\d+Z$/, ""), w.what, k ? k.ticker + (k.id === "base" ? " (Base)" : "") : "",
+      e.Sats ? (e.Sats / 1e8).toFixed(8) : "", e.Price ? priceIn(e.Price) : "", w.cash ? (w.cash / 100).toFixed(2) : "", w.note].map(q).join(","));
+  }
+  const url = URL.createObjectURL(new Blob([lines.join("\r\n") + "\r\n"], {type: "text/csv"}));
+  const a = document.createElement("a");
+  a.href = url; a.download = `castlekeep-history-${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast("Downloaded your history as a spreadsheet file (CSV).");
+};
+window.addEventListener("resize", () => drawValues());
+
+// ------------------------------------------------------------------ price alerts
+// Kept in this browser only (localStorage "ck-alerts"; the last few that went
+// off in "ck-alerts-done"), checked against the account's prices each time the
+// page reads them, so only while a page of this wallet is open. Each goes off
+// once: a notification from the browser if it allows them, and a message here.
+const alertStore = {
+  get(k) { try { return JSON.parse(localStorage.getItem(k) || "[]"); } catch (e) { return []; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+};
+const canNotify = () => "Notification" in window;
+function renderAlerts() {
+  const tk = S && S.chain ? S.chain.ticker : "";
+  const put = (id, html) => { const el = $(id); if (el._html !== html) el.innerHTML = el._html = html; }; // only when it changed, so a click isn't lost
+  put("alertLabel", esc(`Price alert: tell me when ${tk ? tk + "'s" : "the"} price reaches`));
+  const perm = canNotify() ? Notification.permission : "none";
+  put("alertHint", esc((perm === "granted" ? "This browser shows a notification when it happens"
+    : perm === "denied" || perm === "none" ? "Notifications aren't allowed for this page, so it shows a message here"
+    : "This browser will ask whether this page may show notifications")
+    + ", while a page of this wallet is open. Alerts are kept in this browser only."));
+  const list = alertStore.get("ck-alerts"), done = alertStore.get("ck-alerts-done");
+  put("alertList", list.map(a => `<li><span>${esc(a.ticker)} ${a.up ? "rises" : "falls"} to <b>${money(a.price)}</b></span><button class="link" type="button" data-unalert="${esc(a.id)}">Remove</button></li>`).join("")
+    + done.slice().reverse().map(d => `<li class="done"><span>Went off ${esc(new Date(d.at).toLocaleString([], {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"}))}: ${esc(d.msg)}</span></li>`).join(""));
+}
+function checkAlerts() {
+  const list = alertStore.get("ck-alerts");
+  if (!list.length || !A || !A.holdings) return;
+  const left = [], done = alertStore.get("ck-alerts-done");
+  for (const a of list) {
+    const h = A.holdings.find(h => h.chain === a.chain), p = h ? h.price : 0;
+    if (!(p > 0) || (a.up ? p < a.price : p > a.price)) { left.push(a); continue; }
+    const msg = `${a.ticker} ${a.up ? "rose" : "fell"} to ${money(p)} (your alert at ${money(a.price)}).`;
+    done.push({msg, at: Date.now()});
+    if (canNotify() && Notification.permission === "granted") {
+      try { new Notification("Castlekeep price alert", {body: msg + " Test coins only.", tag: "ck-alert-" + a.id}); } catch (e) {}
+    }
+    toast("🔔 " + msg, false, 15000);
+  }
+  if (left.length === list.length) return;
+  alertStore.set("ck-alerts", left); alertStore.set("ck-alerts-done", done.slice(-5));
+  renderAlerts();
+}
+$("alertAdd").onclick = async () => {
+  const p = priceFrom("alertPrice");
+  if (!S || !S.chain || !(S.price > 0)) { toast("There's no price for this coin yet.", true); return; }
+  if (!(p > 0)) { toast("Type the price to be told about, in dollars.", true); return; }
+  if (p === S.price) { toast("That's the price now: pick one above or below it.", true); return; }
+  const list = alertStore.get("ck-alerts");
+  if (list.length >= 20) { toast("That's 20 alerts already: remove one first.", true); return; }
+  const a = {id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), chain: S.chain.id, ticker: S.chain.ticker, price: p, up: p > S.price};
+  list.push(a); alertStore.set("ck-alerts", list);
+  $("alertPrice").value = "";
+  toast(`Alert added: you'll be told when ${a.ticker} ${a.up ? "rises" : "falls"} to ${money(p)}.`);
+  if (canNotify() && Notification.permission === "default") { try { await Notification.requestPermission(); } catch (e) {} }
+  renderAlerts();
+};
+$("alertList").addEventListener("click", e => {
+  const b = e.target.closest("[data-unalert]");
+  if (!b) return;
+  alertStore.set("ck-alerts", alertStore.get("ck-alerts").filter(a => a.id !== b.dataset.unalert));
+  renderAlerts();
+});
+window.addEventListener("storage", e => { if (e.key === "ck-alerts" || e.key === "ck-alerts-done") renderAlerts(); });
 
 // goChain switches to another chain's tab.
 function goChain(id) {
@@ -1839,7 +2212,7 @@ $("startShowBtn").onclick = () => { startHidden = false; remember("ck-start-hidd
 $("toolsOn").onchange = e => { setTools(e.target.checked); if (S && S.ready) render(); };
 setTools(tools);
 
-pollChains().then(() => { poll(); pollChart(); }); pollAccount();
+pollChains().then(() => { poll(); pollChart(); pollHistory(); }); pollAccount();
 
 </script>
 </body>
