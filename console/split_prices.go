@@ -71,7 +71,41 @@ type candleIv struct {
 	Keep int
 }
 
-var candleIvs = []candleIv{{"1m", 60, 1440}, {"15m", 900, 1344}, {"1h", 3600, 1440}, {"1d", 86400, 730}}
+// candleIvs are the intervals kept. Days go back as far as the source has
+// them (Coinbase's bitcoin from 2015), for the week, month and "all" views.
+var candleIvs = []candleIv{{"1m", 60, 1440}, {"15m", 900, 1344}, {"1h", 3600, 1440}, {"1d", 86400, 5500}}
+
+// allMost is the most candles the "all" view shows: days, else weeks, else
+// months, whichever is finest with no more than this many.
+const allMost = 200
+
+// periodStart is when the UTC week (from Monday) or month that t is in starts.
+func periodStart(name string, t int64) int64 {
+	switch name {
+	case "1w":
+		day := t / 86400
+		return (day - (day+3)%7) * 86400 // 1 January 1970 was a Thursday
+	case "1mo":
+		d := time.Unix(t, 0).UTC()
+		return time.Date(d.Year(), d.Month(), 1, 0, 0, 0, 0, time.UTC).Unix()
+	}
+	return t
+}
+
+// aggregate joins days (oldest first) into weeks ("1w") or months ("1mo").
+func aggregate(days []candle, name string) []candle {
+	var out []candle
+	for _, c := range days {
+		t := periodStart(name, c.T)
+		if n := len(out); n > 0 && out[n-1].T == t {
+			o := &out[n-1]
+			o.H, o.L, o.C, o.V = max(o.H, c.H), min(o.L, c.L), c.C, o.V+c.V
+			continue
+		}
+		out = append(out, candle{t, c.O, c.H, c.L, c.C, c.V})
+	}
+	return out
+}
 
 func ivByName(name string) (candleIv, bool) {
 	for _, iv := range candleIvs {
@@ -173,15 +207,16 @@ func keepLast(cs []candle, n int) []candle {
 	return cs[len(cs)-n:]
 }
 
-// missing is where iv's candles of the last Keep periods are missing, as
-// [from, to) ranges of Unix seconds at most most periods long, newest first.
-func (s candleSet) missing(iv candleIv, now time.Time, most int) [][2]int64 {
+// missing is where iv's candles of the last Keep periods, and none before
+// from (Unix seconds), are missing, as [from, to) ranges of Unix seconds at
+// most most periods long, newest first.
+func (s candleSet) missing(iv candleIv, now time.Time, most int, from int64) [][2]int64 {
 	have := map[int64]bool{}
 	for _, c := range s[iv.Name] {
 		have[c.T] = true
 	}
 	end := now.Unix()/iv.Secs*iv.Secs + iv.Secs // after the current period
-	start := end - int64(iv.Keep)*iv.Secs
+	start := max(end-int64(iv.Keep)*iv.Secs, (from+iv.Secs-1)/iv.Secs*iv.Secs)
 	var out [][2]int64
 	for to := end; to > start; to -= int64(most) * iv.Secs {
 		from := max(start, to-int64(most)*iv.Secs)
@@ -221,6 +256,8 @@ type candlesSave struct {
 	Version   int
 	PriceUnit int64
 	Coins     map[string]candleSet
+	From      map[string]int64 `json:",omitempty"` // per coin: the source has no history before this
+	Live      []string         `json:",omitempty"` // version 2: the coins whose prices followed the real market then
 }
 
 // saveCandles writes candles.json beside the exchange's file, at most every
@@ -230,7 +267,14 @@ func (x *Exchange) saveCandles(at time.Time, now bool) {
 		return
 	}
 	x.feed.saved = at
-	data, err := json.Marshal(candlesSave{1, perDollar, x.candles})
+	var live []string
+	for c, on := range x.feed.live {
+		if on {
+			live = append(live, c)
+		}
+	}
+	sort.Strings(live)
+	data, err := json.Marshal(candlesSave{2, perDollar, x.candles, x.histFrom, live})
 	if err == nil {
 		err = writeFile(filepath.Join(filepath.Dir(x.file), candlesFile), data)
 	}
@@ -250,24 +294,42 @@ func (x *Exchange) loadCandles(path string) {
 		fmt.Println("The price history in", candlesFile, "couldn't be read; it starts again.")
 		return
 	}
-	x.candles = s.Coins
+	x.candles, x.histFrom = s.Coins, s.From
+	// A coin that follows the real market now but didn't when this was saved
+	// (the program stopped after switching, before the next save): its
+	// candles are test prices, which the switch drops (feedSwitched).
+	if s.Version >= 2 {
+		was := map[string]bool{}
+		for _, c := range s.Live {
+			was[c] = true
+		}
+		for c := range x.feed.live {
+			if x.feed.live[c] && !was[c] {
+				delete(x.candles, c)
+			}
+		}
+	}
 }
 
 // CandlesReq asks for a coin's candles at one interval, from Since (Unix
 // seconds; 0 = the newest candleMax). The last one may still be changing, so
-// a page asks again from the start of its newest candle.
+// a page asks again from the start of its newest candle. Besides the kept
+// intervals there are "1w" and "1mo" (UTC weeks from Monday and months, made
+// from the days) and "all": every day there is, as days, weeks or months,
+// whichever is finest with at most allMost candles.
 type CandlesReq struct {
 	Chain, Interval string
 	Since           int64
 }
 type CandlesResp struct {
-	Chain, Interval string
-	Candles         []candle
-	Price           int64    // the coin's price now
-	Live            bool     `json:",omitempty"` // the price follows the real market
-	Source          string   `json:",omitempty"` // where the last real price came from
-	Note            string   // what the price is, for the page
-	Mine            []wTrade `json:",omitempty"` // the asking wallet's own trades on this coin (added by the wallet)
+	Chain    string
+	Interval string // for "all": which one it is
+	Candles  []candle
+	Price    int64    // the coin's price now
+	Live     bool     `json:",omitempty"` // the price follows the real market
+	Source   string   `json:",omitempty"` // where the last real price came from
+	Note     string   // what the price is, for the page
+	Mine     []wTrade `json:",omitempty"` // the asking wallet's own trades on this coin (added by the wallet)
 }
 
 func (x *Exchange) candlesView(r CandlesReq) (CandlesResp, error) {
@@ -276,18 +338,33 @@ func (x *Exchange) candlesView(r CandlesReq) (CandlesResp, error) {
 	if !x.knownChain(r.Chain) {
 		return CandlesResp{}, userErr("Unknown chain.")
 	}
-	iv, ok := ivByName(r.Interval)
-	if !ok {
-		return CandlesResp{}, userErr("Unknown interval.")
+	name, days := r.Interval, x.candles[r.Chain]["1d"]
+	var cs []candle
+	switch name {
+	case "1w", "1mo":
+		cs = aggregate(days, name)
+	case "all":
+		name, cs = "1d", days
+		for _, n := range []string{"1w", "1mo"} {
+			if len(cs) <= allMost {
+				break
+			}
+			name, cs = n, aggregate(days, n)
+		}
+	default:
+		iv, ok := ivByName(name)
+		if !ok {
+			return CandlesResp{}, userErr("Unknown interval.")
+		}
+		cs = x.candles[r.Chain][iv.Name]
 	}
 	price, _, _ := x.priceOf(r.Chain)
-	cs := x.candles[r.Chain][iv.Name]
 	i := sort.Search(len(cs), func(i int) bool { return cs[i].T >= r.Since })
 	cs = cs[i:]
 	if len(cs) > candleMax {
 		cs = cs[len(cs)-candleMax:]
 	}
-	out := CandlesResp{Chain: r.Chain, Interval: iv.Name, Candles: append([]candle{}, cs...), Price: price, Note: x.priceNote(r.Chain, time.Now())}
+	out := CandlesResp{Chain: r.Chain, Interval: name, Candles: append([]candle{}, cs...), Price: price, Note: x.priceNote(r.Chain, time.Now())}
 	if x.feed.live[r.Chain] {
 		out.Live = true
 		if c := x.feed.coins[r.Chain]; c != nil {
@@ -307,6 +384,8 @@ type priceSource interface {
 	// give fewer, and at most most() at a time.
 	candles(sym string, iv candleIv, from, to int64) ([]candle, error)
 	most() int
+	// depth is how many periods back the source keeps (0 = all of them).
+	depth() int
 }
 
 var feedHTTP = &http.Client{Timeout: 8 * time.Second}
@@ -359,6 +438,7 @@ type coinbase struct{ base string }
 
 func (coinbase) name() string { return "Coinbase" }
 func (coinbase) most() int    { return 300 }
+func (coinbase) depth() int   { return 0 }
 
 func (s coinbase) price(sym string) (int64, error) {
 	var r struct {
@@ -405,6 +485,7 @@ type kraken struct{ base string }
 
 func (kraken) name() string { return "Kraken" }
 func (kraken) most() int    { return 720 }
+func (kraken) depth() int   { return 720 } // its OHLC answers only the newest 720
 
 func krakenPair(sym string) string {
 	if sym == "BTC" {
@@ -770,6 +851,13 @@ func (x *Exchange) feedSwitched(chain string, price int64, now time.Time) {
 	x.feed.filled[chain] = false
 	x.setPrice(chain, price)
 	for _, o := range x.bookFor(chain).orders {
+		if !o.house && o.status == "waiting" && o.reached(price) {
+			// It would start at once, because of the jump from test prices.
+			o.status = "cancelled"
+			o.note = fmt.Sprintf("Cancelled when the exchange switched to real-world prices: the new price of %s had already passed its trigger of %s.",
+				fmtPrice(price), fmtPrice(o.trigger))
+			continue
+		}
 		if o.house || o.status != "open" || abs64(o.price-price)*10000 <= feedCancel*price {
 			continue
 		}
@@ -792,7 +880,11 @@ func (x *Exchange) backfill(srcs []priceSource, chain string, now time.Time) {
 				x.mu.Unlock()
 				return
 			}
-			gaps := x.candlesFor(chain).missing(iv, now, s.most())
+			from := x.histFrom[chain]
+			if d := s.depth(); d > 0 {
+				from = max(from, now.Unix()-int64(d)*iv.Secs)
+			}
+			gaps := x.candlesFor(chain).missing(iv, now, s.most(), from)
 			x.mu.Unlock()
 			failed := false
 			for _, g := range gaps {
@@ -802,10 +894,24 @@ func (x *Exchange) backfill(srcs []priceSource, chain string, now time.Time) {
 					break
 				}
 				x.mu.Lock()
+				start := false
 				if x.feedLive(chain) {
-					x.candlesFor(chain).fill(iv, cs)
+					set := x.candlesFor(chain)
+					set.fill(iv, cs)
+					// Nothing at all in a range older than every day we have:
+					// the coin's history at this source starts there.
+					if days := set["1d"]; iv.Name == "1d" && len(cs) == 0 && s.depth() == 0 && len(days) > 0 && g[1] <= days[0].T {
+						if x.histFrom == nil {
+							x.histFrom = map[string]int64{}
+						}
+						x.histFrom[chain] = days[0].T
+						start = true
+					}
 				}
 				x.mu.Unlock()
+				if start {
+					break
+				}
 				time.Sleep(feedPause)
 			}
 			if !failed {
@@ -930,17 +1036,6 @@ type wTrade struct {
 	Price, Sats int64
 }
 
-// noteTrade remembers a trade for the chart (w.mu held).
-func (w *Wallet) noteTrade(chain, side string, price, sats int64) {
-	if price <= 0 || sats <= 0 {
-		return
-	}
-	w.trades = append(w.trades, wTrade{chain, time.Now().Unix(), side, price, sats})
-	if len(w.trades) > wTradesKeep {
-		w.trades = append([]wTrade(nil), w.trades[len(w.trades)-wTradesKeep:]...)
-	}
-}
-
 // Candles asks the exchange for a coin's candles and adds this wallet's own
 // trades on that coin.
 func (w *Wallet) Candles(chain, interval string, since int64) (CandlesResp, error) {
@@ -950,11 +1045,7 @@ func (w *Wallet) Candles(chain, interval string, since int64) (CandlesResp, erro
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	for _, t := range w.trades {
-		if t.Chain == chain {
-			r.Mine = append(r.Mine, t)
-		}
-	}
+	r.Mine = w.myTrades(chain) // split_history.go
 	return r, nil
 }
 

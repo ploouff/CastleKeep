@@ -349,6 +349,8 @@ type orderRec struct {
 	Seq                   int
 	Status                string
 	Note                  string `json:",omitempty"`
+	Trigger               int64  `json:",omitempty"` // a stop order (split_book.go)
+	Above                 bool   `json:",omitempty"`
 }
 
 type legRec struct {
@@ -484,7 +486,7 @@ func (x *Exchange) record() xSave {
 			if o.house {
 				continue // the exchange's own quotes are made again from the setting
 			}
-			br.Orders = append(br.Orders, orderRec{o.id, o.account, o.chain, o.vault, o.side, o.price, o.sats, o.left, o.seq, o.status, o.note})
+			br.Orders = append(br.Orders, orderRec{o.id, o.account, o.chain, o.vault, o.side, o.price, o.sats, o.left, o.seq, o.status, o.note, o.trigger, o.above})
 		}
 		for _, l := range b.legs {
 			br.Legs = append(br.Legs, legRec{l.order.id, l.side, l.price, l.sats, l.done})
@@ -626,7 +628,7 @@ func (x *Exchange) Load(path string) (bool, error) {
 		byID := map[int]*bookOrder{}
 		for _, o := range br.Orders {
 			bo := &bookOrder{id: o.ID, account: o.Account, chain: o.Chain, vault: o.Vault, side: o.Side,
-				price: o.Price, sats: o.Sats, left: o.Left, seq: o.Seq, status: o.Status, note: o.Note}
+				price: o.Price, sats: o.Sats, left: o.Left, seq: o.Seq, status: o.Status, note: o.Note, trigger: o.Trigger, above: o.Above}
 			byID[o.ID] = bo
 			b.orders = append(b.orders, bo)
 		}
@@ -717,12 +719,15 @@ type wSave struct {
 	EVM           map[string]*wEthRec // eth, pol, base, bnb, avax
 	Eth           *wEthRec            // files saved before the other EVM chains: Ethereum only
 	Orders        []wOrder
-	Tower         *wTowerRec  `json:",omitempty"` // a separate watchtower in use (split_tower.go)
-	AcctKey       keyHex      `json:",omitempty"` // signs requests to the exchange (split_shared.go)
-	Server        string      `json:",omitempty"` // a shared server it uses (-server, split_server.go)
-	Backup        *wBackupRec `json:",omitempty"` // an encrypted backup on the watchtower (split_backup.go)
-	PriceUnit     int64       `json:",omitempty"` // perDollar; 0 = saved when prices were whole dollars
-	Trades        []wTrade    `json:",omitempty"` // this wallet's recent trades, for the chart (split_prices.go)
+	Tower         *wTowerRec        `json:",omitempty"` // a separate watchtower in use (split_tower.go)
+	AcctKey       keyHex            `json:",omitempty"` // signs requests to the exchange (split_shared.go)
+	Server        string            `json:",omitempty"` // a shared server it uses (-server, split_server.go)
+	Backup        *wBackupRec       `json:",omitempty"` // an encrypted backup on the watchtower (split_backup.go)
+	PriceUnit     int64             `json:",omitempty"` // perDollar; 0 = saved when prices were whole dollars
+	Trades        []wTrade          `json:",omitempty"` // read only: older files kept the last trades for the chart here; now in History
+	History       []hEntry          `json:",omitempty"` // split_history.go
+	HistoryOld    map[string]hTotal `json:",omitempty"`
+	Values        []hValue          `json:",omitempty"`
 }
 
 // SaveTo makes the wallet save itself to path after every change.
@@ -767,7 +772,7 @@ func (w *Wallet) save() {
 
 func (w *Wallet) record() wSave {
 	s := wSave{Version: saveVersion, Account: w.Account, Name: w.Name, WT: w.WT, Chains: map[string]wChainRec{}, Orders: []wOrder{},
-		PriceUnit: perDollar, Trades: w.trades}
+		PriceUnit: perDollar, History: w.hist, HistoryOld: w.histOld, Values: w.values}
 	if w.tower != "" {
 		s.Tower = &wTowerRec{w.tower, w.towerToken}
 	}
@@ -954,7 +959,10 @@ func (w *Wallet) Load(path string) (bool, error) {
 		o := o
 		w.orders[o.ID] = &o
 	}
-	w.trades = s.Trades
+	w.hist, w.histOld, w.values = s.History, s.HistoryOld, s.Values
+	if len(w.hist) == 0 {
+		w.hist = oldTrades(s.Trades)
+	}
 	return true, nil
 }
 

@@ -88,8 +88,10 @@ type Wallet struct {
 
 	backup *wBackup // an encrypted backup kept by the watchtower (split_backup.go); saved
 
-	res    *wReserves // its checks of the exchange's proof of reserves (split_reserves.go); not saved
-	trades []wTrade   // its last trades, for the chart (split_prices.go); saved
+	res     *wReserves        // its checks of the exchange's proof of reserves (split_reserves.go); not saved
+	hist    []hEntry          // its history (split_history.go); saved
+	histOld map[string]hTotal // trades too old for hist, in short; saved
+	values  []hValue          // the account's value over time; saved
 }
 
 func NewWallet(exchangeURL string, cfgs map[string]UTXOConfig, rpc map[string]string) (*Wallet, error) {
@@ -403,7 +405,7 @@ func (w *Wallet) Order(chain, side string, sats int64) error {
 	if err := w.utxoAgree(v, off, want, us, uh); err != nil {
 		return err
 	}
-	w.noteTrade(chain, side, off.Price, sats)
+	w.noteTrade(chain, side, off.Price, sats, "Trade now", "")
 	return nil
 }
 
@@ -857,6 +859,12 @@ func (w *Wallet) Vault(chain string) (userSats, exchSats int64, states int, clos
 func (w *Wallet) AddCash() (int64, error) {
 	var r CashResp
 	err := w.call("/v1/cash", CashReq{w.Account}, &r)
+	if err == nil {
+		if r.Added == 0 {
+			r.Added = 1_000_000 // an older exchange always added $10,000
+		}
+		w.NoteEvent("cash", "", 0, r.Added) // split_history.go
+	}
 	return r.CashCents, err
 }
 

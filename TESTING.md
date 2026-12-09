@@ -544,8 +544,9 @@ Every price is now a whole number of millionths of a dollar, so a coin worth a f
 has an exact price ($0.06091). The exchange can follow real-world prices: every 10 seconds it
 asks Coinbase for each coin's price in US dollars (Kraken if Coinbase doesn't answer). Only the
 exchange asks; wallets never contact those sites. The coins and cash stay test-only and worth
-nothing. Each coin page has a price chart (candles of 1 minute, 15 minutes, 1 hour or 1 day),
-filled in with the real history when real-world prices are on.
+nothing. Each coin page has a price chart (candles of 1 minute, 15 minutes, 1 hour, 1 day,
+1 week or 1 month, or everything at once), filled in with the real history when real-world
+prices are on.
 
 Automatic tests, from `console` (they use a made-up price source, never the real sites):
 ```
@@ -554,7 +555,10 @@ go test -run "Price|Candles" -v
 `TestPriceUnits` checks the arithmetic (cost of an order, coins for some cash, rounding,
 writing and reading prices). `TestOldPricesConverted`: an exchange file and a wallet file from
 before (whole dollars) are converted once on loading. `TestCandles`: candles per interval,
-volume, filling in history, the newest kept. Then on Bitcoin and Ethereum: the first real price
+volume, filling in history, the newest kept. `TestCandleWeeksMonths`: weeks start on Monday
+(UTC), months on the 1st, "all" picks days, weeks or months so it fits, and days before the
+source's history starts aren't asked for again. `TestPricesWhileFilling`: prices keep coming
+while a slow history download runs. Then on Bitcoin and Ethereum: the first real price
 replaces the test price, an order far from it is cancelled with a note, the price follows the
 source and the exchange's orders with it, a trade between two wallets doesn't move a real
 price but shows on the chart, a quiet source stops the exchange's orders after 5 minutes,
@@ -569,9 +573,11 @@ By hand (with `go run . start`; the exchange needs the internet for real prices)
    marked **live** and "Coinbase a second ago" under **Last answer**. Under **Chains** the
    **Set price** box is replaced by "Follows the real market".
 2. In your wallet, the **Price chart** panel on each coin's tab shows candles. The note above it
-   says "Real-world price from Coinbase". Buttons **1m**, **15m**, **1h**, **1d** change the
-   candle size; drag the chart (or use the arrow keys after clicking it) to look back,
-   **Back to now** returns. Hover a candle to see its open, high, low, close and volume.
+   says "Real-world price from Coinbase". Buttons **1m**, **15m**, **1h**, **1d**, **1w**,
+   **1mo** change the candle size; drag the chart (or use the arrow keys after clicking it) to
+   look back, **Back to now** returns. **All** fits the coin's whole history on one screen
+   (in days, weeks or months, whichever fits; the note says which). Hover a candle to see its
+   open, high, low, close and volume; day, week and month candles are UTC.
 3. Trade (Trade now or a limit order that fills): a triangle marks your trade on the chart,
    and the bars at the bottom show the volume traded on this exchange.
 4. On the admin page press **Test prices**. The rows lose **live**, the **Set price** boxes
@@ -579,6 +585,90 @@ By hand (with `go run . start`; the exchange needs the internet for real prices)
    candle. Press **Real-world prices** again to go back.
 5. Older wallets (from before this change) are refused when they place an order or swap,
    with a message to update; update them with `git pull`.
+
+## T. Price alerts (wallet page)
+
+Under each coin's price chart: **Price alert: tell me when the price reaches**. Alerts are
+kept in this browser only (not in the wallet's file, not at the exchange).
+
+1. Type a price above the current one (for example 1% higher) and press **Add alert**. The
+   first time, the browser may ask whether the page can show notifications; either answer
+   works. The alert is listed with **Remove**.
+2. Make the price reach it: with test prices, set the price on the admin page; with
+   real-world prices, wait or pick a price very close to the current one.
+3. Within a few seconds a message appears in the corner for 15 seconds ("BTC rose to …"),
+   and a system notification too if you allowed them. The alert moves to "Went off" (the last
+   five are kept). Each alert goes off once.
+4. An alert below the price goes off when the price falls to it. An alert at exactly the
+   current price is refused.
+
+## U. Stop orders: stop-loss and take-profit (separate programs and browser wallet)
+
+A stop order waits outside the book, where nobody sees it, until the coin's price reaches a
+level you pick. Then it becomes an ordinary limit order at your price. The coins (or cash) it
+needs are set aside while it waits. Your wallet signs the fills as usual, so it must be
+running when the order fills (or opened later: the fills wait for it).
+
+Automatic tests, from `console`:
+```
+go test -run "TestBookStopOrders|TestPricesBitcoin" -v
+```
+`TestBookStopOrders`: a trigger the price has already passed is refused; a stop-loss waits
+with its coins set aside, doesn't start at a price above its trigger, starts at one below it
+and fills against another wallet's bid; a take-profit waits for a rise and can be cancelled;
+the page's action works; an older exchange (without stop orders) is refused by the wallet.
+`TestPricesBitcoin` also checks that a stop order is cancelled, with a note, when switching to
+real-world prices jumps past its trigger.
+
+By hand, with two wallets as in D (Alice has coins in her vault; Bob has buying capacity and
+test cash) and **Test prices** on the admin page (so you can move the price yourself):
+
+1. On Alice's page, Order book panel: **Sell**, then **Price falls to…** under "When it goes in
+   the book". The trigger and limit price are filled in (5% under the price, and 1% under
+   that); amount `0.2`. The button says **Place stop-loss**. Press it.
+2. Your orders shows it with a **stop-loss** tag and "Waiting outside the book until the price
+   falls to …", with **Cancel**. The book itself doesn't show it. On the price chart a dashed
+   amber line marks the trigger. The admin page's **Order books** lists it as a stop order.
+3. On Bob's page, place a buy a little under Alice's trigger (and over her limit price).
+4. On the admin page, set the price just under Alice's trigger. Alice's order starts ("Started
+   at … when the price fell to …"), meets Bob's bid at Bob's price, and both wallets sign.
+5. **Take-profit**: **Sell** and **Price rises to…**; it waits until the price rises to the
+   trigger. **Buy** with **Price falls to…** (buy the dip) and **Price rises to…** (buy stop)
+   work the same way for buying.
+6. A trigger the price has already passed is refused ("The price is …, so it has already …").
+
+## V. History (wallet page)
+
+The **History** panel (below the order book) lists everything the wallet did on this
+exchange, every coin: trades (with what each cost or brought in), test cash added, vaults
+locked, settled, exited and claimed, buying capacity and starter coins. It's kept in the
+wallet's own file, never at the exchange.
+
+Automatic test: `go test -run "TestHistoryResult|TestPricesBitcoin" -v` (the result per coin,
+thinning of the value chart, and the history written by real trades, saved and loaded).
+
+1. Trade a little (Trade now, a limit order, a swap). Each trade appears at the top of the
+   list, and **Trades** goes up.
+2. **Trading result**: what your trades made compared with keeping the coins you had, at
+   today's prices (green if up, red if down). **By coin** shows, for each coin, how much was
+   bought and sold, the average prices and its result. Coins from a faucet or starter coins
+   don't count as bought.
+3. **Account value**: a line chart of the account's value (coins at the prices then, plus
+   cash), a point every 5 minutes while a page of the wallet is open. Buttons **Day**,
+   **Week**, **Month**, **All** change the range (remembered).
+4. **Download as a spreadsheet (CSV)** saves every line; it opens in Excel.
+5. Restart the wallet: the history and the value chart are still there.
+
+## W. Daily copies of the exchange's and watchtower's files
+
+Automatic test: `go test -run TestDailyCopies -v` (a copy a day, named after the day, the
+newest 14 kept, the time of the newest read back after a restart).
+
+By hand: start the exchange (or `go run . start`). The admin page says under the status
+"Newest daily copy: exchange-YYYY-MM-DD.json …, in …\backups". The folder is beside the
+exchange's file (`%USERPROFILE%\castlekeep-data\backups`, or `...\testnets\backups` on the
+public test networks). The watchtower's page has the same line. SERVER.md says how to go back
+to a copy.
 
 ## What a failure looks like
 

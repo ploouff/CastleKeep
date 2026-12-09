@@ -179,7 +179,10 @@ This is a proof of concept, not a product.
 - [x] Encrypted backup on the server for browser wallets: locked with a password the server never sees, restored on any device with the wallet's name and password
 - [x] A market maker: the exchange keeps its own buy and sell orders on every book, so there is always someone to trade with, and prices move a little by themselves
 - [x] Proof of reserves: an hourly snapshot of what the exchange owes everyone, a public page, a digest recorded on Sepolia, and a check in every wallet that it is counted correctly
-- [x] Price charts for every coin (1-minute to 1-day candles, with your own trades marked) and real-world prices from Coinbase or Kraken as a reference (the coins stay test-only), with prices down to a millionth of a dollar
+- [x] Price charts for every coin (1-minute to 1-month candles and an all-time view, with your own trades marked) and real-world prices from Coinbase or Kraken as a reference (the coins stay test-only), with prices down to a millionth of a dollar
+- [x] Price alerts (kept in your browser) and stop orders: stop-loss, take-profit, buy-the-dip and buy-stop orders that wait outside the book until the price reaches your level
+- [x] A History panel: every trade and deposit, a trading result per coin, a chart of the account's value, and a CSV download (kept in the wallet's own file)
+- [x] Daily copies of the exchange's and watchtower's files (the newest 14 kept)
 - [x] Save the exchange, wallets and test chains between runs
 - [ ] Compile and test the Solana program
 - [x] Polygon, Base, BNB Chain and Avalanche (the Ethereum contract on local test chains)

@@ -330,6 +330,48 @@ using the browser wallet get the new version when they reload the page. A wallet
 `go run . wallet` from an older copy is refused when it places an order or swaps, with a
 message to update (`git pull`).
 
+**The update that added the History panel, stop orders and daily copies** needs nothing done
+by hand. Each wallet keeps its own history from now on (earlier trades it had marked on the
+chart are carried over). Stop orders only work once the exchange is updated: a newer wallet
+won't send one to an older exchange (it says so and places nothing).
+
+## Daily copies of the exchange's and watchtower's files
+
+Once a day the exchange and the watchtower each copy their saved file into a `backups` folder
+beside it, named after the day, and keep the newest 14:
+
+```
+/home/castlekeep/castlekeep-data/testnets/backups/exchange-2026-12-08.json
+/home/castlekeep/castlekeep-data/testnets/backups/watchtower-2026-12-08.json
+```
+
+The admin page (and the watchtower's page) shows the newest copy under the status. A file
+with a password stays protected in its copy. The copies are on the same disk as the files, so
+they help when a file is damaged or changed by mistake, not when the server itself is lost.
+To keep copies somewhere else, run this now and then **on your PC** in Command Prompt (it
+copies the whole folder into the folder you're in):
+
+```
+scp -r root@YOUR.SERVER.IP:/home/castlekeep/castlekeep-data/testnets/backups castlekeep-backups
+```
+
+To go back to a copy (here the exchange's from 8 December), on the server:
+
+```
+systemctl stop castlekeep-exchange
+cd /home/castlekeep/castlekeep-data/testnets
+cp exchange.json exchange-before-restore.json
+cp backups/exchange-2026-12-08.json exchange.json
+chown castlekeep:castlekeep exchange.json
+systemctl start castlekeep-exchange
+```
+
+The same with `watchtower` instead of `exchange` for the watchtower. Anything that happened
+after the copy was made is not in it: wallets that traded since then hold newer states than
+the exchange remembers (if the exchange ever published one of its older states, the wallet's
+watchtower would treat it as cheating and take the exchange's share), so go back only if the
+file can't be used at all.
+
 ### Adding the browser wallet to a server you set up before
 
 If your server has only the three programs (chains, exchange, watchtower):

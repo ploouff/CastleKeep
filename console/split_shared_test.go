@@ -69,7 +69,7 @@ func TestSharedExchange(t *testing.T) {
 		expectRefused(t, mallory.call("/v1/cashbalance", CashReq{s.w.Account}, &CashResp{}), "isn't yours")
 		expectRefused(t, mallory.call("/v1/cash", CashReq{s.w.Account}, &CashResp{}), "isn't yours")
 		expectRefused(t, mallory.call("/v1/fills/next", FillReq{Account: s.w.Account, Chain: "btc"}, &FillOffer{}), "isn't yours")
-		expectRefused(t, mallory.call("/v1/book/place", PlaceReq{mallory.Account, "btc", v.id, "sell", dollars(1), 1000, perDollar}, &PlaceResp{}), "isn't yours")
+		expectRefused(t, mallory.call("/v1/book/place", PlaceReq{Account: mallory.Account, Chain: "btc", VaultID: v.id, Side: "sell", Price: dollars(1), Sats: 1000, PriceUnit: perDollar}, &PlaceResp{}), "isn't yours")
 	})
 
 	t.Run("BorrowedAccountRefused", func(t *testing.T) {

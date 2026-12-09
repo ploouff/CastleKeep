@@ -237,9 +237,18 @@ func (x *Exchange) requoteAll() {
 	}
 }
 
-// requote replaces the exchange's quotes on one coin's book, then lets each
-// new quote fill orders waiting in the book that it reaches.
+// requote replaces the exchange's quotes on one coin's book, then starts any
+// stop order whose trigger the price has reached (split_book.go). Everything
+// that changes a price other than a trade calls it, so stop orders meet the
+// new quotes, not the old ones.
 func (x *Exchange) requote(chain string) {
+	x.quote(chain)
+	x.fireTriggers(chain)
+}
+
+// quote makes the exchange's quotes on one coin's book again, then lets each
+// new quote fill orders waiting in the book that it reaches.
+func (x *Exchange) quote(chain string) {
 	b := x.bookFor(chain)
 	keep := b.orders[:0]
 	for _, o := range b.orders {

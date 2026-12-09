@@ -76,9 +76,12 @@ func (e *walletEthEngine) Do(r ActionReq) error {
 	w := e.w
 	var err error
 	ok := ""
+	var before, got int64 // for the history (split_history.go)
+	if r.Action == "settle" || r.Action == "exit" || r.Action == "claim" {
+		before, _, _, _ = w.EthVault(e.id)
+	}
 	switch r.Action {
 	case "starter":
-		var got int64
 		if got, err = w.Starter(e.id); err == nil {
 			ok = "Received " + fmtCoin(got, e.info.Ticker) + " of starter coins from the server. " + e.nextBlock()
 		}
@@ -162,6 +165,14 @@ func (e *walletEthEngine) Do(r ActionReq) error {
 	}
 	if ok != "" {
 		e.add(h, "ok", ok, "", "")
+	}
+	switch r.Action {
+	case "lock", "capacity":
+		w.NoteEvent(r.Action, e.id, r.Sats, 0)
+	case "settle", "exit", "claim":
+		w.NoteEvent(r.Action, e.id, before, 0)
+	case "starter":
+		w.NoteEvent("starter", e.id, got, 0)
 	}
 	return nil
 }

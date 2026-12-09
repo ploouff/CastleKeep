@@ -113,6 +113,7 @@ type Exchange struct {
 	evm      map[string]*xEth // EVM chains by ID (eth, pol, base, bnb, avax)
 	books    map[string]*book
 	orderSeq int
+	firing   bool // fireTriggers is running (split_book.go)
 
 	// saving (split_save.go)
 	file, saveErr string
@@ -132,9 +133,11 @@ type Exchange struct {
 
 	cashSeq  map[string]int64     // account -> how many times its cash changed (split_reserves.go); saved
 	reserves reservesCfg          // proof of reserves snapshots (split_reserves.go); saved
+	daily    dailyCopies          // daily copies of its file (split_daily.go)
 	feed     feedCfg              // real-world prices (split_prices.go); the setting saved
 	swapHook func()               // tests: runs at the start of each swap (x.mu held)
 	candles  map[string]candleSet // price history per coin (split_prices.go); saved in candles.json
+	histFrom map[string]int64     // per coin: the price source has no history before this (saved with the candles)
 }
 
 // NewExchange connects to each chain's node. rpc maps chain id to the
@@ -178,7 +181,7 @@ func (x *Exchange) Handler() http.Handler {
 	m.Handle("/v1/cashbalance", authed(x, func(r CashReq) (CashResp, error) {
 		x.mu.Lock()
 		defer x.mu.Unlock()
-		return CashResp{x.cash[r.Account], x.cashSeq[r.Account]}, nil
+		return CashResp{CashCents: x.cash[r.Account], Seq: x.cashSeq[r.Account]}, nil
 	}))
 	m.Handle("/v1/admin", adminOnly(x.adminOK, handle(x.admin)))
 	m.Handle("/v1/eth/info", authed(x, x.ethInfo))
@@ -503,7 +506,7 @@ func (x *Exchange) addCash(r CashReq) (CashResp, error) {
 		return CashResp{}, err
 	}
 	x.cashMove(r.Account, add)
-	return CashResp{x.cash[r.Account], x.cashSeq[r.Account]}, nil
+	return CashResp{CashCents: x.cash[r.Account], Seq: x.cashSeq[r.Account], Added: add}, nil
 }
 
 func (x *Exchange) admin(r AdminReq) (empty, error) {
@@ -732,9 +735,13 @@ func (x *Exchange) Tick() {
 	}
 	x.ethTick()
 	x.makerTick(time.Now())
+	for chain := range x.books {
+		x.fireTriggers(chain) // stop orders (split_book.go); usually already started by the price change itself
+	}
 	x.reservesTick(time.Now())
 	x.pricesTick(time.Now())
 	x.save()
+	x.daily.copyDaily(x.file, time.Now())
 }
 
 func (x *Exchange) watch(v *xVault, xc *xChain) {

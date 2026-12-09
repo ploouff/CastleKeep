@@ -49,6 +49,7 @@ th{color:var(--steel);font-weight:600;font-size:13px}
   <h1>Castlekeep exchange</h1>
   <p>Admin page of the exchange server. It holds only the exchange's keys; users' wallets hold theirs. Test networks only.</p>
   <p class="summary" id="summary"></p>
+  <p id="daily" style="margin:4px 0 0;font-size:13px"></p>
 </header>
 <main>
   <section class="panel"><h2>Funds</h2>
@@ -142,7 +143,8 @@ async function refresh() {
   try {
     const s = await post("/v1/state");
     $("err").textContent = "";
-    byChain = Object.fromEntries((s.Chains || []).map(c => [c.ID, c]));
+    $("daily").textContent = s.Daily || "";
+    byChain =Object.fromEntries((s.Chains || []).map(c => [c.ID, c]));
     // Everything in the same coin order as the chains above.
     const order = (s.Chains || []).map(c => c.ID), rank = id => { const i = order.indexOf(id); return i < 0 ? 99 : i; };
     s.Books = (s.Books || []).slice().sort((a, b) => rank(a.Chain) - rank(b.Chain));
@@ -151,10 +153,12 @@ async function refresh() {
     { // at a glance
       const vs = s.Vaults, open = vs.filter(isOpen).length;
       const accts = new Set(vs.map(v => v.Account)).size;
-      const orders = s.Books.reduce((n, b) => n + (b.Orders || []).filter(o => !o.House).length, 0);
+      const orders = s.Books.reduce((n, b) => n + (b.Orders || []).filter(o => !o.House && o.Status === "open").length, 0);
+      const waiting = s.Books.reduce((n, b) => n + (b.Orders || []).filter(o => o.Status === "waiting").length, 0);
       const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
       const odd = (s.Chains || []).filter(c => c.Mode !== "honest").map(c => `${c.Name || c.Ticker} is ${c.Mode}`);
       $("summary").textContent = `${plural(accts, "account")} with vaults · ${plural(open, "vault")} open, ${vs.length - open} closed · ${plural(orders, "open order")}`
+        + (waiting ? `, ${plural(waiting, "stop order")} waiting` : "")
         + (odd.length ? ` · Test setting: ${odd.join(", ")}` : "");
     }
     { // funds on each network, in one table
@@ -262,7 +266,7 @@ async function refresh() {
     }).join("") || `<tr><td colspan="8" class="muted">No vaults yet. Open one from a wallet.</td></tr>`;
     $("books").innerHTML = (s.Books || []).map(b => {
       const t = tick(b.Chain);
-      const orders = (b.Orders || []).map(o => `<tr><td>${o.House ? "" : o.ID}</td><td class="${o.House ? "muted" : "mono"}">${o.House ? "exchange (market maker)" : esc(o.Account)}</td><td>${esc(o.Side)}</td><td>${esc(money(o.Price))}</td><td>${esc(coin(o.Left, ""))}of ${esc(coin(o.Sats, t))}</td></tr>`).join("")
+      const orders = (b.Orders || []).map(o => `<tr><td>${o.House ? "" : o.ID}</td><td class="${o.House ? "muted" : "mono"}">${o.House ? "exchange (market maker)" : esc(o.Account)}</td><td>${esc(o.Side)}${o.Status === "waiting" ? `<br><span class="muted">stop: waits until the price ${o.Above ? "rises" : "falls"} to ${esc(money(o.Trigger))}</span>` : ""}</td><td>${esc(money(o.Price))}</td><td>${esc(coin(o.Left, ""))}of ${esc(coin(o.Sats, t))}</td></tr>`).join("")
         || `<tr><td colspan="5" class="muted">No open orders.</td></tr>`;
       const trades = (b.Trades || []).slice(-8).reverse().map(x => `<tr><td>${esc(x.Time)}</td><td>${esc(money(x.Price))}</td><td>${esc(coin(x.Sats, t))}</td></tr>`).join("")
         || `<tr><td colspan="3" class="muted">No trades yet.</td></tr>`;

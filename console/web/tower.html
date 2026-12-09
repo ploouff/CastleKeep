@@ -60,6 +60,7 @@ async function load() {
     $("status").innerHTML = `<b>${plural(ws.length, "wallet")}, ${plural(watched, "vault")} being watched.</b><br>`
       + `Chains: ${esc((v.Chains || []).map(c => names[c] || c).join(", ") || "none")}. Last look at the chains: ${ago}.`
       + (v.Backups ? `<br>${plural(v.Backups, "encrypted wallet backup")} kept here. It can't read them: each is locked with its wallet's password.` : "")
+      + (v.Daily ? `<br>${esc(v.Daily)}` : "")
       + (v.FeeAddr ? `<br>Its fee address on the EVM chains (its own test coins, only for gas): <span class="mono">${esc(v.FeeAddr)}</span>` : "");
     $("wallets").innerHTML = ws.length ? ws.map(w => `<section class="panel"><h2>Wallet ${esc(w.Name || "(no name)")}</h2>
       <p class="muted">Account <span class="mono">${esc(w.Account)}</span></p>
