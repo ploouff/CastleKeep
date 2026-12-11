@@ -237,7 +237,7 @@ func serveHTTP(ln net.Listener, h http.Handler) error {
 // seconds, so the page's reads (Wallet.look) reuse an answer for
 // readCacheFor. The wallet's own checks (a swap's prices, say) always ask
 // afresh (Wallet.call).
-var pageReads = map[string]bool{"/v1/info": true, "/v1/cashbalance": true, "/v1/book": true, "/v1/eth/info": true, "/v1/starter/info": true, candlesPath: true}
+var pageReads = map[string]bool{"/v1/info": true, "/v1/cashbalance": true, "/v1/book": true, "/v1/eth/info": true, "/v1/starter/info": true, candlesPath: true, marketsPath: true}
 
 // Any other call (an order, a settlement, test cash...) forgets the reused
 // answers, so the page shows the wallet's own changes at once. Except this

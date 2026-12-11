@@ -869,6 +869,8 @@ func walletHandler(w *Wallet, engines []Engine) http.Handler {
 	mux.HandleFunc("/api/backup", backupAPI(w))            // split_backup.go
 	mux.HandleFunc("/api/reserves", reservesAPI(w))        // split_reserves.go
 	mux.HandleFunc("/api/candles", candlesAPI(w))          // split_prices.go
+	mux.HandleFunc("/api/markets", marketsAPI(w))          // split_markets.go
+	mux.HandleFunc("/api/alerts", alertsAPI(w))            // split_alerts.go
 	mux.HandleFunc("/api/history", historyAPI(w, account)) // split_history.go
 	mux.HandleFunc("/api/notices", noticesAPI(w))          // split_notices.go
 	mux.HandleFunc("/api/user", userAPI(w))                // split_accounts.go

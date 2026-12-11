@@ -134,6 +134,8 @@ type Exchange struct {
 	cashSeq  map[string]int64     // account -> how many times its cash changed (split_reserves.go); saved
 	reserves reservesCfg          // proof of reserves snapshots (split_reserves.go); saved
 	daily    dailyCopies          // daily copies of its file (split_daily.go)
+	stats    map[string]*dayStats // trades and active wallets per UTC day (split_health.go); saved
+	health   healthState          // the admin page's health panel (split_health.go)
 	feed     feedCfg              // real-world prices (split_prices.go); the setting saved
 	swapHook func()               // tests: runs at the start of each swap (x.mu held)
 	candles  map[string]candleSet // price history per coin (split_prices.go); saved in candles.json
@@ -205,8 +207,10 @@ func (x *Exchange) Handler() http.Handler {
 	m.Handle("/v1/admin/maker", adminOnly(x.adminOK, handle(x.makerSet)))
 	m.Handle("/v1/admin/reserves", adminOnly(x.adminOK, handle(x.reservesSet)))
 	m.Handle("/v1/admin/prices", adminOnly(x.adminOK, handle(x.pricesSet)))
+	m.Handle("/v1/admin/health", adminOnly(x.adminOK, handle(x.healthView))) // split_health.go
 	// Public and unsigned, like the reserves: the price history is the same for everyone.
 	m.Handle(candlesPath, handle(x.candlesView))
+	m.Handle(marketsPath, handle(x.markets))
 	m.HandleFunc(reservesPath, func(w http.ResponseWriter, r *http.Request) { writeJSON(w, x.Reserves()) }) // public: anyone may look
 	m.Handle(reservesProof, authed(x, x.reservesProofFor))
 	m.Handle("/v1/state", adminOnly(x.adminOK, handle(x.state)))
@@ -735,6 +739,7 @@ func (x *Exchange) Tick() {
 	}
 	x.ethTick()
 	x.makerTick(time.Now())
+	x.expireOrders(time.Now()) // orders whose time is up (split_book.go)
 	for chain := range x.books {
 		x.fireTriggers(chain) // stop orders (split_book.go); usually already started by the price change itself
 	}

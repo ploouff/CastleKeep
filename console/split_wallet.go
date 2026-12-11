@@ -98,6 +98,9 @@ type Wallet struct {
 	hist    []hEntry          // its history (split_history.go); saved
 	histOld map[string]hTotal // trades too old for hist, in short; saved
 	values  []hValue          // the account's value over time; saved
+
+	alerts     []wAlert     // price alerts (split_alerts.go); saved
+	alertsDone []wAlertDone // the last few that went off; saved
 }
 
 func NewWallet(exchangeURL string, cfgs map[string]UTXOConfig, rpc map[string]string) (*Wallet, error) {

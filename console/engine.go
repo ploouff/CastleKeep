@@ -60,6 +60,8 @@ type ActionReq struct {
 	Trail   int64  `json:"trail"`   // place: a trailing stop, hundredths of a percent (split_book.go); 0 = none
 	Link    int    `json:"link"`    // place: link the new order with this one (split_book.go); 0 = none
 	Above   bool   `json:"above"`   // place: it starts when the price rises to the trigger (else falls to it)
+	Until   int64  `json:"until"`   // place: good until this time, Unix seconds (split_book.go); 0 = until cancelled
+	FillNow bool   `json:"fillNow"` // place: match what it can now and cancel the rest
 }
 
 type Event struct {

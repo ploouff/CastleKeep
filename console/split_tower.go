@@ -213,6 +213,7 @@ func (t *Tower) Handler() http.Handler {
 	m.Handle("/v1/tower/status", handle(t.status))
 	m.Handle("/v1/tower/forget", handle(t.forget))
 	m.Handle("/v1/tower/view", adminOnly(t.adminOK, handle(func(empty) (TowerView, error) { return t.View(), nil })))
+	m.Handle("/v1/tower/account", adminOnly(t.adminOK, handle(t.accountAdmin))) // split_accounts.go
 	t.backupHandlers(m)
 	t.accountHandlers(m) // split_accounts.go
 	return perAddress(t.limits, m)
@@ -652,6 +653,8 @@ type TowerView struct {
 	Backups   int    // encrypted wallet backups it keeps (split_backup.go); it can't read them
 	Accounts  int    // accounts (split_accounts.go); their wallets are among the backups
 	Daily     string `json:",omitempty"` // its daily copies (split_daily.go)
+	// AccountList: each account, for the operator (split_accounts.go).
+	AccountList []TowerAccountView
 }
 
 type TowerWalletView struct {
@@ -667,7 +670,7 @@ type TowerVaultView struct {
 func (t *Tower) View() TowerView {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	out := TowerView{Backups: len(t.backups), Accounts: len(t.accounts), Daily: t.daily.view(t.file)}
+	out := TowerView{Backups: len(t.backups), Accounts: len(t.accounts), Daily: t.daily.view(t.file), AccountList: t.accountsView()}
 	if len(t.evm) > 0 {
 		out.FeeAddr = t.addr
 	}
