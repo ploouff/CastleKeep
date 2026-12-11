@@ -1,0 +1,220 @@
+package main
+
+// Accounts (split_accounts.go): sign-up, sign-in on another device (which
+// stops the first), wrong passwords, changing the password, the recovery
+// code, signing out, and the watchtower keeping it all in its file. The
+// browser's side is in TestBrowserWallet.
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestAccounts(t *testing.T) {
+	defer func(a, b, c time.Duration) { backupWait, backupEvery, backupRetry = a, b, c }(backupWait, backupEvery, backupRetry)
+	backupWait, backupEvery, backupRetry = 10*time.Millisecond, 10*time.Millisecond, 50*time.Millisecond
+	tw, url := testTower(t)
+	const pass = testBackupPass
+	newWallet := func(name string) *Wallet {
+		t.Helper()
+		w, err := NewWallet("http://127.0.0.1:1", map[string]UTXOConfig{}, map[string]string{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.SetName(name)
+		w.SaveTo(filepath.Join(t.TempDir(), "wallet-"+name+".json"))
+		return w
+	}
+	expect := func(err error, contains string) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), contains) {
+			t.Fatalf("expected an error containing %q, got %v", contains, err)
+		}
+	}
+	waitFor := func(what string, ok func() bool) {
+		t.Helper()
+		for i := 0; i < 200 && !ok(); i++ {
+			time.Sleep(20 * time.Millisecond)
+		}
+		if !ok() {
+			t.Fatal(what)
+		}
+	}
+
+	// Names.
+	for _, bad := range []string{"ab", "has space", "x!y", strings.Repeat("a", 25)} {
+		_, err := AccountNameFree(url, bad)
+		expect(err, "A username has")
+	}
+	if free, err := AccountNameFree(url, "Sam"); err != nil || !free {
+		t.Fatal(free, err)
+	}
+
+	// Sign up.
+	w := newWallet("Sam")
+	_, err := w.AccountSignUp(url, "Sam", "too short", "Desk")
+	expect(err, "at least 12")
+	code, err := w.AccountSignUp(url, "Sam", pass, "Desk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(code) != 23 || strings.Count(code, "-") != 3 {
+		t.Fatalf("recovery code %q", code)
+	}
+	if free, _ := AccountNameFree(url, "SAM"); free {
+		t.Fatal("the name is still free after sign-up")
+	}
+	_, err = newWallet("sam").AccountSignUp(url, "sAm", pass, "Desk")
+	expect(err, "is taken")
+	_, err = w.AccountSignUp(url, "Other", pass, "Desk")
+	expect(err, "already has")
+	if v := w.Backup(); w.AccountUser() != "Sam" || !v.On {
+		t.Fatalf("after sign-up: %q %+v", w.AccountUser(), v)
+	}
+	expect(w.BackupOff(), "Sign out instead")
+	// The watchtower keeps no password, code or wallet key.
+	tw.mu.Lock()
+	saved, _ := json.Marshal(tw.accounts)
+	tw.mu.Unlock()
+	if s := string(saved); strings.Contains(s, pass) || strings.Contains(s, strings.ReplaceAll(code, "-", "")) {
+		t.Fatal("the watchtower keeps the password or the code")
+	}
+
+	// A change reaches the watchtower by itself.
+	w.mu.Lock()
+	w.WT = false
+	w.save()
+	w.mu.Unlock()
+	waitFor("the change is sent", func() bool { v := w.Backup(); return !v.Waiting && v.Err == "" && v.Last != "" })
+	time.Sleep(50 * time.Millisecond)
+
+	// Sign in on another device: it gets the wallet, and the first stops.
+	c, err := AccountSignIn(url, "sam", pass, "Phone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.User != "Sam" || c.Elsewhere != "Desk" {
+		t.Fatalf("signed in: %+v", c)
+	}
+	file2 := filepath.Join(t.TempDir(), "wallet-Sam.json")
+	os.WriteFile(file2, c.File, 0o600)
+	w2, _ := NewWallet("http://127.0.0.1:1", map[string]UTXOConfig{}, map[string]string{})
+	if ok, err := w2.Load(file2); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	if w2.Account != w.Account || w2.AccountUser() != "Sam" || w2.WT {
+		t.Fatalf("the second device has %q %q WT=%v", w2.Account, w2.AccountUser(), w2.WT)
+	}
+	if err := w2.AccountStillHere(); err != nil {
+		t.Fatal(err)
+	}
+	expect(w.AccountStillHere(), "on another device (Phone")
+	w.mu.Lock()
+	w.WT = true
+	w.save()
+	w.mu.Unlock()
+	waitFor("the first device notices", func() bool { return strings.Contains(w.Backup().Err, "another device") })
+	// The second device's changes still go.
+	w2.SaveTo(file2)
+	w2.mu.Lock()
+	w2.Name = "Sam"
+	w2.save()
+	w2.mu.Unlock()
+
+	// Wrong passwords, then a wait.
+	for i := 1; i <= acctFailsFree; i++ {
+		_, err := AccountSignIn(url, "Sam", pass+"?", "Thief")
+		expect(err, "Wrong password")
+		if i == acctFailsFree {
+			expect(err, "has to wait a minute")
+		}
+	}
+	_, err = AccountSignIn(url, "Sam", pass, "Phone")
+	expect(err, "wait a minute")
+	tw.mu.Lock()
+	tw.accounts["sam"].Wait = 0
+	tw.mu.Unlock()
+	_, err = AccountSignIn(url, "nobody", pass, "Phone")
+	expect(err, "no account called nobody")
+
+	// Change the password (on the second device, signed in again).
+	c, err = AccountSignIn(url, "Sam", pass, "Phone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(file2, c.File, 0o600)
+	w2, _ = NewWallet("http://127.0.0.1:1", map[string]UTXOConfig{}, map[string]string{})
+	w2.Load(file2)
+	_, err = w2.AccountChange(pass+"!", "a brand new password")
+	expect(err, "Wrong password")
+	if _, err := w2.AccountChange(pass, "a brand new password"); err != nil {
+		t.Fatal(err)
+	}
+	_, err = AccountSignIn(url, "Sam", pass, "Phone")
+	expect(err, "Wrong password")
+
+	// The recovery code sets a new password.
+	_, err = AccountRecover(url, "Sam", "AAAAA-BBBBB-CCCCC-DDDDD", "yet another password", "Laptop")
+	expect(err, "Wrong recovery code")
+	c, err = AccountRecover(url, "Sam", strings.ToLower(code), "yet another password", "Laptop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Elsewhere != "Phone" {
+		t.Fatalf("recovered: %+v", c)
+	}
+	_, err = AccountSignIn(url, "Sam", "a brand new password", "Laptop")
+	expect(err, "Wrong password")
+	c, err = AccountSignIn(url, "Sam", "yet another password", "Laptop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file3 := filepath.Join(t.TempDir(), "wallet-Sam.json")
+	os.WriteFile(file3, c.File, 0o600)
+	w3, _ := NewWallet("http://127.0.0.1:1", map[string]UTXOConfig{}, map[string]string{})
+	w3.Load(file3)
+	if w3.Account != w.Account {
+		t.Fatal("the recovered wallet is a different one")
+	}
+
+	// A new recovery code: the old one stops working.
+	code2, err := w3.AccountChange("yet another password", "")
+	if err != nil || code2 == code {
+		t.Fatal(code2, err)
+	}
+	_, err = AccountRecover(url, "Sam", code, "one more new password", "Laptop")
+	expect(err, "Wrong recovery code")
+
+	// Sign out: the newest copy goes first, then nobody is signed in.
+	w3.mu.Lock()
+	w3.WT = false
+	w3.mu.Unlock()
+	if err := w3.AccountSignOut(); err != nil {
+		t.Fatal(err)
+	}
+	expect(w3.AccountStillHere(), "You signed out")
+	c, err = AccountSignIn(url, "Sam", "yet another password", "Desk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s wSave
+	json.Unmarshal(c.File, &s)
+	if s.WT || c.Elsewhere != "" {
+		t.Fatalf("after signing out: WT=%v elsewhere %q", s.WT, c.Elsewhere)
+	}
+
+	// The watchtower keeps accounts in its file.
+	tfile := filepath.Join(t.TempDir(), "watchtower.json")
+	tw.SaveTo(tfile)
+	tw2, _ := NewTower(map[string]UTXOConfig{}, map[string]string{})
+	if ok, err := tw2.Load(tfile); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	if a := tw2.accounts["sam"]; a == nil || a.User != "Sam" || tw2.backups[a.Backup] == nil || tw2.View().Accounts != 1 {
+		t.Fatalf("loaded: %+v", a)
+	}
+}

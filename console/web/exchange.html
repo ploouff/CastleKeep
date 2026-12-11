@@ -20,7 +20,7 @@ header p{margin:0;color:var(--steel);font-size:14px}
 main{padding:22px 28px;display:grid;gap:22px}
 .panel{background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:18px 20px}
 h2{font:600 19px var(--display);margin:0 0 10px;letter-spacing:.02em}
-.chains{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px}
+.chains{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:16px}
 .btn{border:1px solid var(--rule);background:var(--card);color:inherit;border-radius:6px;padding:6px 12px;cursor:pointer;font:inherit}
 .btn[aria-pressed="true"]{background:var(--sel-bg);color:var(--sel-ink);border-color:var(--sel-bg)}
 input{font:inherit;border:1px solid var(--rule);background:var(--card);color:inherit;border-radius:6px;padding:6px 10px;width:120px}
@@ -42,6 +42,8 @@ th{color:var(--steel);font-weight:600;font-size:13px}
 .ok{color:var(--pine)}
 .scroll{overflow-x:auto}
 .amt{font:600 16px var(--display);white-space:nowrap}
+/* phones: narrower edges; a wide table scrolls inside its panel */
+@media (max-width:680px){header{padding:14px 14px;overflow-wrap:anywhere}main{padding:14px;gap:14px}.panel{padding:14px 12px;overflow-x:auto}input,select{font-size:16px}}
 </style>
 </head>
 <body>
@@ -266,7 +268,7 @@ async function refresh() {
     }).join("") || `<tr><td colspan="8" class="muted">No vaults yet. Open one from a wallet.</td></tr>`;
     $("books").innerHTML = (s.Books || []).map(b => {
       const t = tick(b.Chain);
-      const orders = (b.Orders || []).map(o => `<tr><td>${o.House ? "" : o.ID}</td><td class="${o.House ? "muted" : "mono"}">${o.House ? "exchange (market maker)" : esc(o.Account)}</td><td>${esc(o.Side)}${o.Status === "waiting" ? `<br><span class="muted">stop: waits until the price ${o.Above ? "rises" : "falls"} to ${esc(money(o.Trigger))}</span>` : ""}</td><td>${esc(money(o.Price))}</td><td>${esc(coin(o.Left, ""))}of ${esc(coin(o.Sats, t))}</td></tr>`).join("")
+      const orders = (b.Orders || []).map(o => `<tr><td>${o.House ? "" : o.ID}</td><td class="${o.House ? "muted" : "mono"}">${o.House ? "exchange (market maker)" : esc(o.Account)}</td><td>${esc(o.Side)}${o.Status === "waiting" ? `<br><span class="muted">${o.Trail ? `trailing stop (${+(o.Trail / 100).toFixed(2)}%)` : "stop"}: waits until the price ${o.Above ? "rises" : "falls"} to ${esc(money(o.Trigger))}</span>` : ""}${o.Link ? `<br><span class="muted">linked with #${o.Link}</span>` : ""}</td><td>${esc(money(o.Price))}</td><td>${esc(coin(o.Left, ""))}of ${esc(coin(o.Sats, t))}</td></tr>`).join("")
         || `<tr><td colspan="5" class="muted">No open orders.</td></tr>`;
       const trades = (b.Trades || []).slice(-8).reverse().map(x => `<tr><td>${esc(x.Time)}</td><td>${esc(money(x.Price))}</td><td>${esc(coin(x.Sats, t))}</td></tr>`).join("")
         || `<tr><td colspan="3" class="muted">No trades yet.</td></tr>`;

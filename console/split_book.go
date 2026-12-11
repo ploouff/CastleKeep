@@ -27,11 +27,27 @@ package main
 // the one the page shows: the last trade between friends, the exchange's
 // test price or the real-world price (split_prices.go).
 //
+// A trailing stop is a stop order whose trigger follows the price at a set
+// distance (Trail, in hundredths of a percent), only ever in the order's
+// favour: a sell's trigger rises as the price rises and never falls, so it
+// starts once the price has fallen that far from its highest; a buy's falls
+// with the price and starts once the price has risen that far from its
+// lowest. Its limit moves with the trigger in proportion. Since both only
+// move in the user's favour, the wallet keeps checking fills against the
+// limit it asked for.
+//
+// Linked orders (one cancels the other): an order can be linked with one
+// other waiting or open order of the same account, coin and side, such as a
+// take-profit and a stop-loss on the same coins. Once one of them starts or
+// fills, the exchange cancels the other; cancelling one cancels both. Only
+// the bigger of the two is set aside, since only one of them can go ahead.
+//
 // Test networks only. Not audited.
 
 import (
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -44,6 +60,8 @@ type PlaceReq struct {
 	PriceUnit                     int64 // perDollar; 0 from a wallet made when prices were whole dollars, which is refused
 	Trigger                       int64 `json:",omitempty"` // a stop order: waits until the coin's price reaches this (same unit); 0 = an ordinary order
 	Above                         bool  `json:",omitempty"` // with Trigger: when the price rises to it; else when it falls to it
+	Trail                         int64 `json:",omitempty"` // a trailing stop: the trigger follows the price at this distance, in hundredths of a percent; Trigger and Price are where it starts
+	Link                          int   `json:",omitempty"` // link with this order of yours: once one starts or fills, the other is cancelled
 }
 type PlaceResp struct {
 	OrderID int
@@ -67,8 +85,10 @@ type BookOrderView struct {
 	Side, Status      string // status: open, waiting (a stop order whose trigger hasn't been reached), filled, cancelled
 	Price, Sats, Left int64
 	Note              string `json:",omitempty"` // why the exchange cancelled it, or when a stop order started
-	Trigger           int64  `json:",omitempty"` // a stop order's trigger price
+	Trigger           int64  `json:",omitempty"` // a stop order's trigger price (a trailing stop's, now)
 	Above             bool   `json:",omitempty"` // it starts when the price rises to Trigger (else falls to it)
+	Trail             int64  `json:",omitempty"` // a trailing stop: how far the trigger follows the price, hundredths of a percent
+	Link              int    `json:",omitempty"` // the order it's linked with
 }
 type BookResp struct {
 	Bids, Asks []BookLevel
@@ -77,6 +97,7 @@ type BookResp struct {
 	Price      int64
 	Maker      string `json:",omitempty"` // what the exchange's own quotes are, if it has any here
 	Triggers   bool   `json:",omitempty"` // the exchange takes stop orders (an older one doesn't)
+	Trailing   bool   `json:",omitempty"` // the exchange takes trailing stops and linked orders
 }
 type FillReq struct {
 	Account, Chain string
@@ -103,6 +124,73 @@ type bookOrder struct {
 	note                  string // why the exchange cancelled it, if it did (split_prices.go), or when a stop order started
 	trigger               int64  // a stop order's trigger price; 0 = none
 	above                 bool   // the trigger is reached when the price rises to it (else when it falls to it)
+	trail                 int64  // a trailing stop: hundredths of a percent; 0 = none
+	t0, p0                int64  // a trailing stop's starting trigger and limit (its limit moves in proportion)
+	link                  int    // the order it's linked with; 0 = none
+}
+
+// Trailing stops: the distance allowed, in hundredths of a percent.
+const (
+	trailMin = 10   // 0.1%
+	trailMax = 5000 // 50%
+)
+
+// trailTrigger is where a trailing stop's trigger would be with the price at
+// price: trail below it for a sell (above false), trail above it for a buy.
+func trailTrigger(price, trail int64, above bool) int64 {
+	if above {
+		return roundPrice(mulDiv64(price, 10000+trail, 10000))
+	}
+	return roundPrice(mulDiv64(price, 10000-trail, 10000))
+}
+
+// follow moves a waiting trailing stop's trigger after the price, only ever
+// in the order's favour, and its limit with it in proportion.
+func (o *bookOrder) follow(price int64) {
+	if o.trail == 0 || o.status != "waiting" || o.t0 < 1 {
+		return
+	}
+	t := trailTrigger(price, o.trail, o.above)
+	if o.above && t < o.trigger { // a buy: lower is better
+		o.trigger = t
+		o.price = min(o.p0, max(1, roundPrice(mulDiv64(o.p0, t, o.t0))))
+	} else if !o.above && t > o.trigger { // a sell: higher is better
+		o.trigger = t
+		o.price = max(o.p0, roundPrice(mulDiv64(o.p0, t, o.t0)))
+	}
+}
+
+// partner is o's linked order, if it's still live.
+func (b *book) partner(o *bookOrder) *bookOrder {
+	if o.link == 0 {
+		return nil
+	}
+	for _, p := range b.orders {
+		if p.id == o.link && p.link == o.id && p.live() {
+			return p
+		}
+	}
+	return nil
+}
+
+// dropLinked cancels o's linked order, if it's still live (x.mu held).
+func (b *book) dropLinked(o *bookOrder, why string) {
+	if p := b.partner(o); p != nil {
+		p.status = "cancelled"
+		p.note = fmt.Sprintf("Cancelled because its linked order #%d %s.", o.id, why)
+	}
+}
+
+// counted says whether a live order's coins or cash count as set aside: of
+// two linked orders only the one that needs more counts (the older one if
+// they need the same), since only one of them can go ahead.
+func (b *book) counted(o *bookOrder, need func(*bookOrder) int64) bool {
+	p := b.partner(o)
+	if p == nil {
+		return true
+	}
+	a, c := need(o), need(p)
+	return a > c || a == c && o.seq < p.seq
 }
 
 // live: the order still needs its coins or cash (open, or a stop order waiting).
@@ -187,8 +275,9 @@ func (x *Exchange) vaultShares(chain, vault, account string) (user, exch int64, 
 // reserved: what open and waiting orders and unsigned fills already need
 // from a vault (coins on a side) and from an account (cash for buys).
 func (b *book) reserved(vault, side string) (sats int64) {
+	left := func(o *bookOrder) int64 { return o.left }
 	for _, o := range b.orders {
-		if o.vault == vault && o.side == side && o.live() {
+		if o.vault == vault && o.side == side && o.live() && b.counted(o, left) {
 			sats += o.left
 		}
 	}
@@ -201,9 +290,10 @@ func (b *book) reserved(vault, side string) (sats int64) {
 }
 
 func (x *Exchange) cashReserved(account string) (cents int64) {
+	cost := func(o *bookOrder) int64 { return orderCost(o.left, o.price) }
 	for _, b := range x.books {
 		for _, o := range b.orders {
-			if o.account == account && o.side == "buy" && o.live() {
+			if o.account == account && o.side == "buy" && o.live() && b.counted(o, cost) {
 				cents += orderCost(o.left, o.price)
 			}
 		}
@@ -231,6 +321,18 @@ func (x *Exchange) place(r PlaceReq) (PlaceResp, error) {
 	if r.Side != "buy" && r.Side != "sell" {
 		return PlaceResp{}, userErr("Unknown order side.")
 	}
+	if r.Trail != 0 {
+		switch {
+		case r.Trail < trailMin || r.Trail > trailMax:
+			return PlaceResp{}, userErr("A trailing stop follows the price at between 0.1%% and 50%%.")
+		case r.Trigger == 0:
+			return PlaceResp{}, userErr("A trailing stop needs the trigger it starts at.")
+		case r.Above != (r.Side == "buy"):
+			return PlaceResp{}, userErr("A trailing stop sells when the price falls, or buys when it rises.")
+		case r.Side == "sell" && r.Price > r.Trigger, r.Side == "buy" && r.Price < r.Trigger:
+			return PlaceResp{}, userErr("A trailing stop's limit price must be at or beyond its trigger (at or below it for a sell, at or above it for a buy).")
+		}
+	}
 	if r.Trigger != 0 {
 		if err := priceOK(r.Trigger); err != nil {
 			return PlaceResp{}, userErr("The trigger price: %v", err)
@@ -238,6 +340,16 @@ func (x *Exchange) place(r PlaceReq) (PlaceResp, error) {
 		now, _, err := x.priceOf(r.Chain)
 		if err != nil {
 			return PlaceResp{}, err
+		}
+		if r.Trail != 0 {
+			// It starts where the page asked, or nearer the price if the
+			// price has moved the order's way since; never further.
+			t := trailTrigger(now, r.Trail, r.Above)
+			if r.Above && t < r.Trigger { // a buy: lower is better
+				r.Price, r.Trigger = min(r.Price, roundPrice(mulDiv64(r.Price, t, r.Trigger))), t
+			} else if !r.Above && t > r.Trigger { // a sell: higher is better
+				r.Price, r.Trigger = max(r.Price, roundPrice(mulDiv64(r.Price, t, r.Trigger))), t
+			}
 		}
 		if (&bookOrder{trigger: r.Trigger, above: r.Above}).reached(now) {
 			return PlaceResp{}, userErr("The price is %s, so it has already %s. Place an ordinary order instead, or pick a trigger it hasn't reached yet.",
@@ -256,21 +368,49 @@ func (x *Exchange) place(r PlaceReq) (PlaceResp, error) {
 	}
 	b := x.bookFor(r.Chain)
 	_, ticker, _ := x.priceOf(r.Chain)
+	// A linked order shares what's set aside with its partner: only the
+	// bigger of the two counts (book.counted).
+	var partner *bookOrder
+	var pSats, pCost int64
+	if r.Link != 0 {
+		for _, p := range b.orders {
+			if p.id == r.Link && !p.house && p.account == r.Account {
+				partner = p
+			}
+		}
+		switch {
+		case partner == nil:
+			return PlaceResp{}, userErr("There's no order #%d of yours on this coin to link with.", r.Link)
+		case !partner.live():
+			return PlaceResp{}, userErr("Order #%d is already %s, so there's nothing to link with.", r.Link, partner.status)
+		case partner.side != r.Side:
+			return PlaceResp{}, userErr("Only orders on the same side can be linked: order #%d is a %s.", r.Link, partner.side)
+		case b.partner(partner) != nil:
+			return PlaceResp{}, userErr("Order #%d is already linked with order #%d.", r.Link, partner.link)
+		}
+		pSats, pCost = partner.left, orderCost(partner.left, partner.price)
+	}
 	if r.Side == "sell" {
-		if free := user - b.reserved(r.VaultID, "sell"); r.Sats > free {
+		if free := user - b.reserved(r.VaultID, "sell") + pSats; r.Sats > free {
 			return PlaceResp{}, userErr("Your vault has %s free to sell (the rest is in other orders).", fmtCoin(free, ticker))
 		}
 	} else {
-		if free := exch - b.reserved(r.VaultID, "buy"); r.Sats > free {
+		if free := exch - b.reserved(r.VaultID, "buy") + pSats; r.Sats > free {
 			return PlaceResp{}, userErr("The exchange's side of your vault has %s free, so you can buy at most that. Ask the exchange to lock more buying capacity.", fmtCoin(free, ticker))
 		}
-		if cost, free := orderCost(r.Sats, r.Price), x.cash[r.Account]-x.cashReserved(r.Account); cost > free {
+		if cost, free := orderCost(r.Sats, r.Price), x.cash[r.Account]-x.cashReserved(r.Account)+pCost; cost > free {
 			return PlaceResp{}, userErr("That order needs %s and you have %s of cash free.", fmtUSD(cost), fmtUSD(free))
 		}
 	}
 	b.seq++
 	o := &bookOrder{id: x.nextOrderID(), account: r.Account, chain: r.Chain, vault: r.VaultID, side: r.Side,
 		price: r.Price, sats: r.Sats, left: r.Sats, seq: b.seq, status: "open", trigger: r.Trigger, above: r.Above}
+	if r.Trail != 0 {
+		o.trail, o.t0, o.p0 = r.Trail, r.Trigger, r.Price
+	}
+	if partner != nil {
+		o.link, partner.link = partner.id, o.id
+	}
 	b.orders = append(b.orders, o)
 	if o.trigger != 0 {
 		o.status = "waiting"
@@ -302,6 +442,7 @@ func (x *Exchange) fireTriggers(chain string) {
 		}
 		var next *bookOrder
 		for _, o := range b.orders {
+			o.follow(price) // trailing stops
 			if o.status == "waiting" && o.reached(price) && (next == nil || o.seq < next.seq) {
 				next = o
 			}
@@ -310,12 +451,16 @@ func (x *Exchange) fireTriggers(chain string) {
 			return
 		}
 		next.status = "open"
-		moved := "fell"
+		moved, kind := "fell", ""
 		if next.above {
 			moved = "rose"
 		}
-		next.note = fmt.Sprintf("Started at %s, when the price %s to %s (trigger %s).",
-			time.Now().UTC().Format("2006-01-02 15:04 UTC"), moved, fmtPrice(price), fmtPrice(next.trigger))
+		if next.trail != 0 {
+			kind = fmt.Sprintf("trailing %s, ", fmtTrail(next.trail))
+		}
+		next.note = fmt.Sprintf("Started at %s, when the price %s to %s (%strigger %s).",
+			time.Now().UTC().Format("2006-01-02 15:04 UTC"), moved, fmtPrice(price), kind, fmtPrice(next.trigger))
+		b.dropLinked(next, "started")
 		x.match(b, next)
 	}
 }
@@ -372,6 +517,7 @@ func (x *Exchange) match(b *book, o *bookOrder) (matched int64) {
 			}
 			if !oo.house {
 				b.legs = append(b.legs, &fillLeg{order: oo, side: oo.side, price: price, sats: q})
+				b.dropLinked(oo, map[bool]string{true: "filled", false: "was partly filled"}[oo.left == 0])
 			}
 		}
 		b.trades = append(b.trades, BookTrade{price, q, time.Now().Format("15:04:05")})
@@ -407,6 +553,7 @@ func (x *Exchange) cancel(r CancelReq) (empty, error) {
 				if !o.live() {
 					return empty{}, userErr("That order is already %s.", o.status)
 				}
+				b.dropLinked(o, "was cancelled") // linked orders go together
 				o.status = "cancelled"
 				return empty{}, nil
 			}
@@ -423,7 +570,7 @@ func (x *Exchange) bookView(r BookReq) (BookResp, error) {
 	if err != nil {
 		return BookResp{}, err
 	}
-	out := BookResp{Price: price, Trades: append([]BookTrade(nil), b.trades...), Maker: x.makerNote(r.Chain), Triggers: true}
+	out := BookResp{Price: price, Trades: append([]BookTrade(nil), b.trades...), Maker: x.makerNote(r.Chain), Triggers: true, Trailing: true}
 	levels := map[string]map[int64]*BookLevel{"buy": {}, "sell": {}}
 	for _, o := range b.orders {
 		if o.status == "open" && o.left > 0 {
@@ -438,7 +585,7 @@ func (x *Exchange) bookView(r BookReq) (BookResp, error) {
 			}
 		}
 		if !o.house && o.account == r.Account && r.Account != "" {
-			out.Mine = append(out.Mine, BookOrderView{o.id, o.side, o.status, o.price, o.sats, o.left, o.note, o.trigger, o.above})
+			out.Mine = append(out.Mine, BookOrderView{o.id, o.side, o.status, o.price, o.sats, o.left, o.note, o.trigger, o.above, o.trail, o.link})
 		}
 	}
 	for _, l := range levels["buy"] {
@@ -484,8 +631,11 @@ type wOrder struct {
 	ID                int
 	Chain, Side       string
 	Price, Sats, Left int64
-	Trigger           int64 `json:",omitempty"` // a stop order (see the top of this file)
-	Above             bool  `json:",omitempty"`
+	Trigger           int64  `json:",omitempty"` // a stop order (see the top of this file)
+	Above             bool   `json:",omitempty"`
+	Trail             int64  `json:",omitempty"` // a trailing stop: hundredths of a percent
+	Link              int    `json:",omitempty"` // the order it's linked with: once one fills, the other is off
+	Seen              string `json:",omitempty"` // its status at the exchange when last looked (split_notices.go)
 }
 
 func (w *Wallet) vaultID(chain string) (string, error) {
@@ -513,14 +663,30 @@ func (w *Wallet) PlaceOrder(chain, side string, price, sats int64) (int, error) 
 // coin's price rises to trigger (above) or falls to it. A trigger of 0 makes
 // it an ordinary limit order.
 func (w *Wallet) PlaceStop(chain, side string, price, sats, trigger int64, above bool) (int, error) {
+	return w.Place(chain, OrderSpec{Side: side, Price: price, Sats: sats, Trigger: trigger, Above: above})
+}
+
+// OrderSpec is an order as the user asks for it (see the top of this file).
+type OrderSpec struct {
+	Side                 string
+	Price, Sats, Trigger int64
+	Above                bool
+	Trail                int64 // a trailing stop: hundredths of a percent; Trigger and Price are where it starts
+	Link                 int   // link with this order: once one starts or fills, the other is cancelled
+}
+
+// Place places any kind of order. Price is the worst price the wallet will
+// sign a fill at, whatever the exchange does with a trailing stop's limit.
+func (w *Wallet) Place(chain string, s OrderSpec) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	id, err := w.vaultID(chain)
 	if err != nil {
 		return 0, err
 	}
-	if trigger != 0 {
-		// An older exchange would ignore the trigger and place the order straight away.
+	if s.Trigger != 0 || s.Trail != 0 || s.Link != 0 {
+		// An older exchange would ignore what it doesn't know and place the
+		// order straight away, or unlinked.
 		var b BookResp
 		if err := w.call("/v1/book", BookReq{chain, w.Account}, &b); err != nil {
 			return 0, err
@@ -528,21 +694,46 @@ func (w *Wallet) PlaceStop(chain, side string, price, sats, trigger int64, above
 		if !b.Triggers {
 			return 0, userErr("This exchange is older and doesn't take stop orders. Nothing was placed.")
 		}
+		if (s.Trail != 0 || s.Link != 0) && !b.Trailing {
+			return 0, userErr("This exchange is older and doesn't take trailing stops or linked orders. Nothing was placed.")
+		}
 	}
 	var r PlaceResp
-	req := PlaceReq{Account: w.Account, Chain: chain, VaultID: id, Side: side, Price: price, Sats: sats, PriceUnit: perDollar, Trigger: trigger, Above: above}
+	req := PlaceReq{Account: w.Account, Chain: chain, VaultID: id, Side: s.Side, Price: s.Price, Sats: s.Sats, PriceUnit: perDollar,
+		Trigger: s.Trigger, Above: s.Above, Trail: s.Trail, Link: s.Link}
 	if err := w.call("/v1/book/place", req, &r); err != nil {
 		return 0, err
 	}
 	if w.orders == nil {
 		w.orders = map[int]*wOrder{}
 	}
-	w.orders[r.OrderID] = &wOrder{ID: r.OrderID, Chain: chain, Side: side, Price: price, Sats: sats, Left: sats, Trigger: trigger, Above: above}
+	seen := "open"
+	if s.Trigger != 0 {
+		seen = "waiting"
+	}
+	w.orders[r.OrderID] = &wOrder{ID: r.OrderID, Chain: chain, Side: s.Side, Price: s.Price, Sats: s.Sats, Left: s.Sats,
+		Trigger: s.Trigger, Above: s.Above, Trail: s.Trail, Link: s.Link, Seen: seen}
+	if p := w.orders[s.Link]; p != nil && s.Link != 0 {
+		p.Link = r.OrderID
+	}
+	w.placing = true
+	defer func() { w.placing = false }()
 	return r.OrderID, w.signFills(chain)
 }
 
 func (w *Wallet) CancelOrder(id int) error {
-	return w.call("/v1/book/cancel", CancelReq{w.Account, id}, nil)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if err := w.call("/v1/book/cancel", CancelReq{w.Account, id}, nil); err != nil {
+		return err
+	}
+	if o := w.orders[id]; o != nil {
+		o.Seen = "cancelled" // no message about it (split_notices.go)
+		if l := w.orders[o.Link]; l != nil && o.Link != 0 {
+			l.Seen = "cancelled"
+		}
+	}
+	return nil
 }
 
 func (w *Wallet) Book(chain string) (BookResp, error) {
@@ -599,6 +790,7 @@ func (w *Wallet) signFills(chain string) error {
 		}
 		o.Left -= f.Sats
 		w.noteTrade(chain, f.Side, f.Price, f.Sats, fmt.Sprintf("order #%d", o.ID), "")
+		w.noteFill(o, f) // split_notices.go
 	}
 	return nil
 }
@@ -634,15 +826,27 @@ func (w *Wallet) SetName(name string) {
 func (w *Wallet) bookAction(chain, ticker string, r ActionReq) (ok string, err error, handled bool) {
 	switch r.Action {
 	case "place":
-		id, err := w.PlaceStop(chain, r.Side, r.Price, r.Sats, r.Trigger, r.Above)
+		id, err := w.Place(chain, OrderSpec{Side: r.Side, Price: r.Price, Sats: r.Sats, Trigger: r.Trigger, Above: r.Above, Trail: r.Trail, Link: r.Link})
 		if err != nil && id == 0 {
 			return "", err, true
 		}
+		linked := ""
+		if r.Link != 0 {
+			linked = fmt.Sprintf(" It's linked with order #%d: once one of them starts or fills, the other is cancelled.", r.Link)
+		}
+		if r.Trail != 0 && err == nil {
+			way := map[bool]string{false: "rises", true: "falls"}[r.Above]
+			return fmt.Sprintf("Trailing stop #%d placed: %s %s once the price %s %s from its best since now. The trigger starts at about %s and follows the price as it %s, never back.%s Keep this wallet running (or open it again later) so it can sign the fills",
+				id, r.Side, fmtCoin(r.Sats, ticker), map[bool]string{false: "falls", true: "rises"}[r.Above], fmtTrail(r.Trail), fmtPrice(r.Trigger), way, linked), nil, true
+		}
 		if r.Trigger != 0 && err == nil {
-			return fmt.Sprintf("Stop order #%d placed: %s %s at %s once the price %s. Until then it waits outside the book, with what it needs set aside. Keep this wallet running (or open it again later) so it can sign the fills",
-				id, r.Side, fmtCoin(r.Sats, ticker), fmtPrice(r.Price), triggerText(r.Trigger, r.Above)), nil, true
+			return fmt.Sprintf("Stop order #%d placed: %s %s at %s once the price %s. Until then it waits outside the book, with what it needs set aside.%s Keep this wallet running (or open it again later) so it can sign the fills",
+				id, r.Side, fmtCoin(r.Sats, ticker), fmtPrice(r.Price), triggerText(r.Trigger, r.Above), linked), nil, true
 		}
 		msg := fmt.Sprintf("Order #%d placed: %s %s at %s", id, r.Side, fmtCoin(r.Sats, ticker), fmtPrice(r.Price))
+		if linked != "" && err == nil {
+			return msg + "." + linked[:len(linked)-1] + ". Anything that matched is signed", nil, true
+		}
 		if err != nil {
 			// The order is in the book, but a fill couldn't be signed.
 			return "", userErr("%s, but a fill wasn't signed: %v", msg, err), true
@@ -651,6 +855,9 @@ func (w *Wallet) bookAction(chain, ticker string, r ActionReq) (ok string, err e
 	case "cancel":
 		if err := w.CancelOrder(r.ID); err != nil {
 			return "", err, true
+		}
+		if l := w.linkOf(r.ID); l != 0 {
+			return fmt.Sprintf("Cancelled what was left of order #%d, and order #%d linked with it", r.ID, l), nil, true
 		}
 		return fmt.Sprintf("Cancelled what was left of order #%d", r.ID), nil, true
 	}
@@ -677,6 +884,8 @@ type XOrderView struct {
 	House             bool  `json:",omitempty"` // the exchange's own quote
 	Trigger           int64 `json:",omitempty"` // a waiting stop order's trigger price
 	Above             bool  `json:",omitempty"`
+	Trail             int64 `json:",omitempty"` // a trailing stop's distance, hundredths of a percent
+	Link              int   `json:",omitempty"` // the order it's linked with
 }
 type XBookView struct {
 	Chain    string
@@ -691,7 +900,7 @@ func (x *Exchange) bookAdminView(out *XStateResp) {
 		bv := XBookView{Chain: chain, Trades: append([]BookTrade(nil), b.trades...)}
 		for _, o := range b.orders {
 			if o.live() {
-				bv.Orders = append(bv.Orders, XOrderView{o.id, o.account, o.side, o.status, o.price, o.sats, o.left, o.house, o.trigger, o.above})
+				bv.Orders = append(bv.Orders, XOrderView{o.id, o.account, o.side, o.status, o.price, o.sats, o.left, o.house, o.trigger, o.above, o.trail, o.link})
 			}
 		}
 		for _, l := range b.legs {
@@ -712,4 +921,23 @@ func (x *Exchange) bookAdminView(out *XStateResp) {
 		out.Books = append(out.Books, bv)
 	}
 	sort.Slice(out.Books, func(i, j int) bool { return out.Books[i].Chain < out.Books[j].Chain })
+}
+
+// fmtTrail writes a trailing distance (hundredths of a percent): "5%", "2.5%".
+func fmtTrail(t int64) string {
+	s := fmt.Sprintf("%d.%02d", t/100, t%100)
+	for s[len(s)-1] == '0' {
+		s = s[:len(s)-1]
+	}
+	return strings.TrimSuffix(s, ".") + "%"
+}
+
+// linkOf is the order linked with order id, as the wallet knows it.
+func (w *Wallet) linkOf(id int) int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if o := w.orders[id]; o != nil {
+		return o.Link
+	}
+	return 0
 }

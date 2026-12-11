@@ -4,6 +4,7 @@ package main
 // and vaults, trade with each other through one exchange server over HTTP.
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -353,6 +354,24 @@ func TestBookStopOrders(t *testing.T) {
 		e.bob.Tick()
 		e.expectShare("Alice", e.alice, oneCoin-20_000_000)
 		e.expectShare("Bob", e.bob, bobShare+20_000_000)
+		// Messages for the pages (split_notices.go).
+		texts := func(w *Wallet) (out []string) {
+			for _, n := range w.Notices(0).Notices {
+				out = append(out, n.Text)
+			}
+			return
+		}
+		a, bt := strings.Join(texts(e.alice), " | "), strings.Join(texts(e.bob), " | ")
+		if !strings.Contains(a, fmt.Sprintf("Stop-loss #%d: sold 0.2 BTC", stop)) || !strings.Contains(a, "still to go") ||
+			!strings.Contains(a, fmt.Sprintf("Stop-loss #%d: Started at", stop)) {
+			t.Fatalf("Alice's messages: %s", a)
+		}
+		if !strings.Contains(bt, "filled: bought 0.2 BTC at "+fmtPrice(pct(92))) {
+			t.Fatalf("Bob's messages: %s", bt)
+		}
+		if n := e.alice.Notices(len(texts(e.alice))); len(n.Notices) != 0 || n.Run == "" {
+			t.Fatalf("messages after the last one: %+v", n)
+		}
 		if got, want := e.x.Cash(e.alice.Account)-aCash, orderCost(20_000_000, pct(92)); got != want {
 			t.Fatalf("Alice's cash went up by %s, want %s", fmtUSD(got), fmtUSD(want))
 		}
@@ -406,5 +425,158 @@ func TestBookStopOrders(t *testing.T) {
 			_, err := e.bob.PlaceStop(chain, "sell", pct(100), 1_000_000, pct(130), true)
 			return err
 		}(), "older")
+	})
+}
+
+// TestBookTrailingLinked: a trailing stop follows the price up and never
+// back, starts when the price falls its distance from the top, and fills at
+// a limit that moved with it; linked orders set aside only the bigger of the
+// two, and once one starts (or fills, or is cancelled) the other is cancelled.
+func TestBookTrailingLinked(t *testing.T) {
+	chain := "btc"
+	e := newBookEnv(t, chain)
+	e.open(e.alice)
+	e.open(e.bob)
+	e.mine()
+	e.capacity(e.bob)
+	e.mine()
+	e.mine()
+	pct := func(n int64) int64 { return roundPrice(e.price * n / 100) }
+	setPrice := func(p int64) {
+		e.t.Helper()
+		_, err := e.x.admin(AdminReq{Chain: chain, Price: p})
+		e.ok(err)
+	}
+	mine := func(w *Wallet, id int) BookOrderView {
+		e.t.Helper()
+		b, err := w.Book(chain)
+		e.ok(err)
+		for _, o := range b.Mine {
+			if o.ID == id {
+				return o
+			}
+		}
+		e.t.Fatalf("order #%d isn't in the wallet's orders: %+v", id, b.Mine)
+		return BookOrderView{}
+	}
+	const lot = 60_000_000
+
+	t.Run("Refused", func(t *testing.T) {
+		e.t = t
+		place := func(s OrderSpec) error { _, err := e.alice.Place(chain, s); return err }
+		e.refused(place(OrderSpec{Side: "sell", Price: pct(94), Sats: lot, Trigger: pct(95), Trail: 5}), "between 0.1%")
+		e.refused(place(OrderSpec{Side: "sell", Price: pct(94), Sats: lot, Trigger: pct(95), Trail: 500, Above: true}), "sells when the price falls")
+		e.refused(place(OrderSpec{Side: "sell", Price: pct(96), Sats: lot, Trigger: pct(95), Trail: 500}), "at or below it for a sell")
+		e.refused(place(OrderSpec{Side: "sell", Price: pct(94), Sats: lot, Trigger: pct(95), Link: 999}), "no order #999")
+	})
+
+	var trail int
+	t.Run("TrailingFollows", func(t *testing.T) {
+		e.t = t
+		var err error
+		trail, err = e.alice.Place(chain, OrderSpec{Side: "sell", Price: pct(94), Sats: lot, Trigger: pct(95), Trail: 500})
+		e.ok(err)
+		if o := mine(e.alice, trail); o.Status != "waiting" || o.Trigger != pct(95) || o.Trail != 500 {
+			t.Fatalf("the trailing stop: %+v", o)
+		}
+		setPrice(pct(110)) // up: the trigger follows
+		want := trailTrigger(pct(110), 500, false)
+		o := mine(e.alice, trail)
+		if o.Status != "waiting" || o.Trigger != want || o.Price <= pct(94) {
+			t.Fatalf("after the price rose to %s: %+v (trigger should be %s)", fmtPrice(pct(110)), o, fmtPrice(want))
+		}
+		limit := o.Price
+		setPrice(pct(106)) // down a little: the trigger stays
+		if o := mine(e.alice, trail); o.Status != "waiting" || o.Trigger != want || o.Price != limit {
+			t.Fatalf("the trigger moved back: %+v", o)
+		}
+		// Saved with where it started.
+		e.x.mu.Lock()
+		rec := e.x.record()
+		e.x.mu.Unlock()
+		for _, r := range rec.Books[chain].Orders {
+			if r.ID == trail && (r.Trail != 500 || r.T0 != pct(95) || r.P0 != pct(94) || r.Trigger != want) {
+				t.Fatalf("saved as %+v", r)
+			}
+		}
+		// Bob bids at the trigger; the price falls to it and the stop starts.
+		e.cash(e.bob, orderCost(10_000_000, want))
+		_, err = e.bob.PlaceOrder(chain, "buy", want, 10_000_000)
+		e.ok(err)
+		setPrice(want)
+		o = mine(e.alice, trail)
+		if o.Status != "open" || o.Left != lot-10_000_000 || !strings.Contains(o.Note, "trailing 5%") {
+			t.Fatalf("after the price fell to the trigger: %+v", o)
+		}
+		e.alice.Tick()
+		e.bob.Tick()
+		e.expectShare("Alice", e.alice, oneCoin-10_000_000)
+		e.ok(e.alice.CancelOrder(trail))
+		if a := e.alice.Notices(0).Notices; len(a) == 0 || !strings.Contains(a[len(a)-1].Text, fmt.Sprintf("Trailing stop #%d", trail)) {
+			t.Fatalf("Alice's messages: %+v", a)
+		}
+	})
+
+	t.Run("LinkedStopAndTakeProfit", func(t *testing.T) {
+		e.t = t
+		setPrice(pct(100))
+		tp, err := e.alice.PlaceStop(chain, "sell", pct(120), lot, pct(118), true)
+		e.ok(err)
+		// Two unlinked orders of 0.6 don't fit in 0.9; linked, only one counts.
+		e.refused(func() error { _, err := e.alice.PlaceStop(chain, "sell", pct(90), lot, pct(95), false); return err }(), "free to sell")
+		sl, err := e.alice.Place(chain, OrderSpec{Side: "sell", Price: pct(90), Sats: lot, Trigger: pct(95), Link: tp})
+		e.ok(err)
+		if a, b := mine(e.alice, tp), mine(e.alice, sl); a.Link != sl || b.Link != tp {
+			t.Fatalf("not linked both ways: %+v %+v", a, b)
+		}
+		e.refused(func() error {
+			_, err := e.alice.Place(chain, OrderSpec{Side: "sell", Price: pct(130), Sats: 1_000_000, Trigger: pct(125), Above: true, Link: tp})
+			return err
+		}(), "already linked")
+		setPrice(pct(94)) // the stop-loss starts; the take-profit goes
+		if o := mine(e.alice, sl); o.Status != "open" {
+			t.Fatalf("the stop-loss: %+v", o)
+		}
+		o := mine(e.alice, tp)
+		if o.Status != "cancelled" || !strings.Contains(o.Note, fmt.Sprintf("linked order #%d started", sl)) {
+			t.Fatalf("the take-profit: %+v", o)
+		}
+		e.alice.Tick()
+		var all []string
+		for _, n := range e.alice.Notices(0).Notices {
+			all = append(all, n.Text)
+		}
+		if a := strings.Join(all, " | "); !strings.Contains(a, fmt.Sprintf("Take-profit #%d: Cancelled because its linked order #%d started", tp, sl)) ||
+			!strings.Contains(a, fmt.Sprintf("Stop-loss #%d: Started at", sl)) {
+			t.Fatalf("Alice's messages: %s", a)
+		}
+		e.ok(e.alice.CancelOrder(sl))
+	})
+
+	t.Run("CancelOneCancelsBoth", func(t *testing.T) {
+		e.t = t
+		e.cash(e.bob, orderCost(10_000_000, pct(105)))
+		low, err := e.bob.PlaceOrder(chain, "buy", pct(80), 10_000_000)
+		e.ok(err)
+		// The linked buy-stop needs no more cash than the bigger of the two.
+		high, err := e.bob.Place(chain, OrderSpec{Side: "buy", Price: pct(105), Sats: 10_000_000, Trigger: pct(104), Above: true, Link: low})
+		e.ok(err)
+		ok, err, _ := e.bob.bookAction(chain, "BTC", ActionReq{Action: "cancel", ID: high})
+		e.ok(err)
+		if !strings.Contains(ok, fmt.Sprintf("order #%d linked with it", low)) {
+			t.Fatalf("page message %q", ok)
+		}
+		if o := mine(e.bob, low); o.Status != "cancelled" {
+			t.Fatalf("the linked order: %+v", o)
+		}
+	})
+
+	t.Run("PageAction", func(t *testing.T) {
+		e.t = t
+		ok, err, _ := e.alice.bookAction(chain, "BTC", ActionReq{Action: "place", Side: "sell", Price: pct(89), Sats: 1_000_000, Trigger: pct(90), Trail: 1000})
+		e.ok(err)
+		if !strings.Contains(ok, "Trailing stop") || !strings.Contains(ok, "falls 10%") {
+			t.Fatalf("page message %q", ok)
+		}
 	})
 }

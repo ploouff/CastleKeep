@@ -21,11 +21,11 @@ import (
 	"time"
 )
 
-// nodeRunner drives the browser wallet: node run.js <dir> <origin> <storage file> <phase>.
+// nodeRunner drives the browser wallet: node run.js <dir> <origin> <storage file> <phase> [extra].
 const nodeRunner = `
 "use strict";
 const fs = require("fs"), path = require("path");
-const [dir, origin, storeFile, phase] = process.argv.slice(2);
+const [dir, origin, storeFile, phase, extra] = process.argv.slice(2);
 // Go's HTTP client uses the browser's fetch, except when it thinks it runs in
 // Node (process.argv0 starts with "node"): give the wallet a process that doesn't.
 const realProcess = process;
@@ -55,9 +55,65 @@ async function act(body) {
   return r;
 }
 const state = () => api("GET", "/api/state?chain=btc");
+const PASS = "a long sign-up password", PASS2 = "a different long password", PASS3 = "a third long password";
+const synced = async () => { // the newest copy is on the server
+  for (let i = 0; i < 100; i++) {
+    const u = (await api("GET", "/api/user")).user;
+    if (u.Last && !u.Waiting && !u.Err) return u;
+    await new Promise(r => setTimeout(r, 200));
+  }
+  throw new Error("the wallet's copy didn't reach the server");
+};
+// Accounts (split_accounts.go): browser A signs up and trades, browser B
+// signs in (A is signed out), A finds out, browser C uses the recovery code.
+async function accounts(out) {
+  const p = t => console.error("progress: " + t);
+  if (phase === "acct-up") {
+    out.free = await W().accountFree("Sara", origin);
+    try { await W().signUp("Sara", "short", origin, "Test A", p); } catch (e) { out.short = e.message; }
+    const r = await W().signUp("Sara", PASS, origin, "Test A", p);
+    out.up = r.name; out.code = r.code;
+    out.freeAfter = await W().accountFree("sara", origin);
+    for (let i = 0; i < 50 && !(await state()).walletSats; i++) await new Promise(r => setTimeout(r, 200));
+    await act({action: "lock", sats: 30000000});
+    await act({action: "mine", n: 1});
+    await act({action: "order", side: "sell", sats: 5000000});
+    const s = await state();
+    out.states = s.vault ? s.vault.states.length : 0;
+    out.walletAfter = s.walletSats;
+    out.user = (await synced()).User;
+    out.accounts = await W().accounts();
+    out.wallets = await W().wallets();
+  } else if (phase === "acct-in") {
+    try { await W().signIn("sara", PASS + "?", origin, "Test B", p); } catch (e) { out.wrong = e.message; }
+    const r = await W().signIn("sara", PASS, origin, "Test B", p);
+    out.in = r.name; out.elsewhere = r.elsewhere;
+    const s = await state();
+    out.states = s.vault ? s.vault.states.length : 0;
+    out.walletAfter = s.walletSats;
+    const c = await api("POST", "/api/user", {op: "password", password: PASS, new: PASS2});
+    out.changeError = c.error || "";
+  } else if (phase === "acct-a") {
+    try { await W().resume("Sara", origin, p); out.resumed = true; } catch (e) { out.resumeErr = e.message; }
+  } else if (phase === "acct-out") {
+    try { await W().signIn("Sara", PASS, origin, "Test C", p); } catch (e) { out.oldPassword = e.message; }
+    const r = await W().recover("SARA", extra.toLowerCase(), PASS3, origin, "Test C", p);
+    out.recovered = r.name; out.elsewhere = r.elsewhere;
+    const s = await state();
+    out.states = s.vault ? s.vault.states.length : 0;
+    await synced();
+    await W().signOut();
+    out.accountsAfter = await W().accounts();
+  }
+}
 (async () => {
   await loaded;
   const out = {};
+  if (phase.startsWith("acct")) {
+    await accounts(out);
+    console.log("RESULT " + JSON.stringify(out));
+    realProcess.exit(0);
+  }
   if (phase === "server") {
     // A new browser: the wallet comes back from the server's watchtower.
     out.walletsBefore = await W().wallets();
@@ -207,13 +263,19 @@ func TestBrowserWallet(t *testing.T) {
 	})
 
 	store := filepath.Join(dir, "storage.json")
-	run := func(phase string) map[string]any {
+	// run runs one phase; browser names another browser's storage, extra is passed on.
+	run := func(phase string, browserExtra ...string) map[string]any {
 		t.Helper()
 		st := store
 		if phase == "server" {
 			st = filepath.Join(dir, "other-browser.json") // nothing kept yet
 		}
-		cmd := exec.Command(node, filepath.Join(dir, "run.js"), dir, site.URL, st, phase)
+		args := []string{filepath.Join(dir, "run.js"), dir, site.URL, st, phase}
+		if len(browserExtra) > 0 {
+			args[3] = filepath.Join(dir, browserExtra[0]+".json")
+			args = append(args, browserExtra[1:]...)
+		}
+		cmd := exec.Command(node, args...)
 		cmd.Stderr = testLog{t}
 		outPipe, err := cmd.StdoutPipe()
 		if err != nil {
@@ -302,6 +364,40 @@ func TestBrowserWallet(t *testing.T) {
 	}
 	if other["vault"] != "closed" || other["walletAfter"] != first["walletAfter"] || other["backupOn"] != true {
 		t.Fatalf("the restored wallet isn't the same one: %v, first %v", other, first)
+	}
+
+	// Accounts: sign up in browser A and trade; sign in from browser B, which
+	// signs A out; A can't open it again; browser C uses the recovery code.
+	up := run("acct-up", "browser-a")
+	if up["free"] != true || up["freeAfter"] != false || up["up"] != "Sara" || up["user"] != "Sara" || !strings.Contains(asString(up["short"]), "at least 12") {
+		t.Fatalf("signing up: %v", up)
+	}
+	if fmtList(up["accounts"]) != "Sara" || fmtList(up["wallets"]) != "" || up["states"].(float64) < 2 {
+		t.Fatalf("after signing up and trading: %v", up)
+	}
+	in := run("acct-in", "browser-b")
+	if !strings.Contains(asString(in["wrong"]), "Wrong password") || in["in"] != "Sara" || in["elsewhere"] != "Test A" {
+		t.Fatalf("signing in on another browser: %v", in)
+	}
+	if in["states"] != up["states"] || in["walletAfter"] != up["walletAfter"] || in["changeError"] != "" {
+		t.Fatalf("the other browser doesn't have the same wallet: %v, first %v", in, up)
+	}
+	a := run("acct-a", "browser-a")
+	if a["resumed"] != nil || !strings.Contains(asString(a["resumeErr"]), "elsewhere:") || !strings.Contains(asString(a["resumeErr"]), "Test B") {
+		t.Fatalf("the first browser after another signed in: %v", a)
+	}
+	rec := run("acct-out", "browser-c", asString(up["code"]))
+	if !strings.Contains(asString(rec["oldPassword"]), "Wrong password") || rec["recovered"] != "Sara" || rec["elsewhere"] != "Test B" {
+		t.Fatalf("the recovery code: %v", rec)
+	}
+	if rec["states"] != up["states"] || fmtList(rec["accountsAfter"]) != "" {
+		t.Fatalf("after recovering and signing out: %v", rec)
+	}
+	tw.mu.Lock()
+	acct := tw.accounts["sara"]
+	tw.mu.Unlock()
+	if acct == nil || acct.Session != "" {
+		t.Fatalf("the watchtower after signing out: %+v", acct)
 	}
 }
 

@@ -57,6 +57,8 @@ type ActionReq struct {
 	PQ      bool   `json:"pq"`      // lock: a quantum-resistant vault (EVM chains, separate programs)
 	Hidden  bool   `json:"hidden"`  // lock: a hidden-key vault (Bitcoin/Litecoin, separate programs; hidden.go)
 	Trigger int64  `json:"trigger"` // place: a stop order's trigger price (split_book.go); 0 = none
+	Trail   int64  `json:"trail"`   // place: a trailing stop, hundredths of a percent (split_book.go); 0 = none
+	Link    int    `json:"link"`    // place: link the new order with this one (split_book.go); 0 = none
 	Above   bool   `json:"above"`   // place: it starts when the price rises to the trigger (else falls to it)
 }
 
@@ -170,7 +172,8 @@ type Snapshot struct {
 	ReceiveAddr string       `json:"receiveAddr,omitempty"`  // signet: where to send coins to this wallet
 	Who         string       `json:"who,omitempty"`          // separate programs: the wallet's name
 	Bumpable    int          `json:"bumpable,omitempty"`     // separate programs: your transactions waiting for a block that can be sped up
-	FeeNote     string       `json:"feeNote,omitempty"`      // separate programs: the node's fee estimate
+	FeeNote     string       `json:"feeNote,omitempty"`      // separate programs: the fee rate and where it came from (fees.go)
+	MaxLock     int64        `json:"maxLock,omitempty"`      // separate programs, BTC/LTC: the most one deposit can lock after its fee
 	Book        *BookResp    `json:"book,omitempty"`         // separate programs: this coin's order book
 	Tower       string       `json:"tower,omitempty"`        // separate programs: the separate watchtower, in a line
 	ExchDown    string       `json:"exchangeDown,omitempty"` // separate programs: why the exchange can't be reached right now

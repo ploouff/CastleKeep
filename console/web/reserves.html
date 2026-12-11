@@ -34,6 +34,8 @@ td.num,th.num{text-align:right}
 details{margin-top:12px}
 summary{cursor:pointer;font-weight:600}
 p{max-width:85ch}
+/* phones: narrower edges; a wide table scrolls inside its panel */
+@media (max-width:680px){header{padding:14px 14px;overflow-wrap:anywhere}main{padding:14px;gap:14px}.panel{padding:14px 12px;overflow-x:auto}input,select{font-size:16px}}
 </style>
 </head>
 <body>

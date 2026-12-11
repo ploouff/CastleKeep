@@ -262,11 +262,22 @@ snapshot now.
 ## 8. What your friends do
 
 **In their browser (nothing to install):** send them your server's address,
-`https://castlekeep.example.com`. They open it, type a name for their wallet and press
-**Start**. The wallet loads into the page (a few MB the first time), and the **Start here**
-box walks them through it: get coins (starter coins if you turned them on, or from a
-faucet), lock, trade, settle.
+`https://castlekeep.example.com`. The start screen offers **Sign in**, **New account** and
+**No account**. With **New account** they pick a username and a password (no email); with
+**No account** they type a name for a wallet kept only in that browser and press **Start**.
+The wallet loads into the page (a few MB the first time), and the **Start here** box walks
+them through it: get coins (starter coins if you turned them on, or from a faucet), lock,
+trade, settle. The page works on a phone too.
 
+- **Accounts**: the watchtower keeps the friend's wallet locked with a key made from their
+  password, gets a new copy after every change, and lets them **Sign in** on any device with
+  the username and password (one device at a time: signing in elsewhere stops the other
+  page). At sign-up the page shows a **recovery code** once; with it, **Forgot your
+  password?** sets a new password. Nobody can reset a password without that code, you
+  included. Five wrong passwords in a row make the account wait (1 minute, then 2, 4…).
+  Accounts live in `watchtower.json` with the backups: whoever copies that file can try
+  passwords offline, so the same advice applies (a long password, and keep the server's
+  files to yourself). New accounts count against the watchtower's limits like new backups.
 - The name is only a label: two friends can both be "sam". Each wallet has its own keys.
 - The keys are kept in that browser on that computer. Next time the page opens the same
   wallet by itself. Clearing the browser's data, or another browser or computer, gives a

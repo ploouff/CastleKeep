@@ -870,6 +870,8 @@ func walletHandler(w *Wallet, engines []Engine) http.Handler {
 	mux.HandleFunc("/api/reserves", reservesAPI(w))        // split_reserves.go
 	mux.HandleFunc("/api/candles", candlesAPI(w))          // split_prices.go
 	mux.HandleFunc("/api/history", historyAPI(w, account)) // split_history.go
+	mux.HandleFunc("/api/notices", noticesAPI(w))          // split_notices.go
+	mux.HandleFunc("/api/user", userAPI(w))                // split_accounts.go
 	return mux
 }
 
@@ -1032,6 +1034,7 @@ func (e *walletEngine) Snapshot() Snapshot {
 	wc := e.w.chains[e.id]
 	s.Height = wc.c.height()
 	s.Bumpable, s.FeeNote = len(wc.bumpable()), wc.c.feeNote()
+	lockVB := int64(childOverheadB + childOutputVB)
 	if mp, err := wc.c.rpc.GetRawMempool(); err == nil {
 		s.Mempool = len(mp)
 	}
@@ -1045,12 +1048,18 @@ func (e *walletEngine) Snapshot() Snapshot {
 		}
 		if r.Confirmations > 0 {
 			s.WalletSats += u.amt
+			lockVB += inputVB(wc.scriptOf(u))
 		} else {
 			s.WalletPend += u.amt
 		}
 		if string(wc.scriptOf(u)) == string(wc.pay) {
 			s.TaprootSats += u.amt
 		}
+	}
+	// The most one deposit can lock: every confirmed coin, less the fee for
+	// spending them all (fees.go). The page's Max button uses it.
+	if s.WalletSats > 0 {
+		s.MaxLock = max(0, s.WalletSats-wc.c.feeFor(lockVB))
 	}
 	if v := wc.vault; v != nil {
 		for ; e.copied < len(v.Events); e.copied++ {

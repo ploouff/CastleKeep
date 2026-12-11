@@ -351,6 +351,10 @@ type orderRec struct {
 	Note                  string `json:",omitempty"`
 	Trigger               int64  `json:",omitempty"` // a stop order (split_book.go)
 	Above                 bool   `json:",omitempty"`
+	Trail                 int64  `json:",omitempty"` // a trailing stop, with where it started
+	T0                    int64  `json:",omitempty"`
+	P0                    int64  `json:",omitempty"`
+	Link                  int    `json:",omitempty"` // a linked order
 }
 
 type legRec struct {
@@ -486,7 +490,7 @@ func (x *Exchange) record() xSave {
 			if o.house {
 				continue // the exchange's own quotes are made again from the setting
 			}
-			br.Orders = append(br.Orders, orderRec{o.id, o.account, o.chain, o.vault, o.side, o.price, o.sats, o.left, o.seq, o.status, o.note, o.trigger, o.above})
+			br.Orders = append(br.Orders, orderRec{o.id, o.account, o.chain, o.vault, o.side, o.price, o.sats, o.left, o.seq, o.status, o.note, o.trigger, o.above, o.trail, o.t0, o.p0, o.link})
 		}
 		for _, l := range b.legs {
 			br.Legs = append(br.Legs, legRec{l.order.id, l.side, l.price, l.sats, l.done})
@@ -628,7 +632,8 @@ func (x *Exchange) Load(path string) (bool, error) {
 		byID := map[int]*bookOrder{}
 		for _, o := range br.Orders {
 			bo := &bookOrder{id: o.ID, account: o.Account, chain: o.Chain, vault: o.Vault, side: o.Side,
-				price: o.Price, sats: o.Sats, left: o.Left, seq: o.Seq, status: o.Status, note: o.Note, trigger: o.Trigger, above: o.Above}
+				price: o.Price, sats: o.Sats, left: o.Left, seq: o.Seq, status: o.Status, note: o.Note, trigger: o.Trigger, above: o.Above,
+				trail: o.Trail, t0: o.T0, p0: o.P0, link: o.Link}
 			byID[o.ID] = bo
 			b.orders = append(b.orders, bo)
 		}
