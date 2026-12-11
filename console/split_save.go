@@ -739,6 +739,9 @@ type wSave struct {
 func (w *Wallet) SaveTo(path string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.file != path {
+		w.lastSaved = nil // a new place gets the whole file, even if nothing changed
+	}
 	w.file = path
 	w.save()
 }

@@ -71,7 +71,7 @@ func TestAccounts(t *testing.T) {
 	_, err = newWallet("sam").AccountSignUp(url, "sAm", pass, "Desk")
 	expect(err, "is taken")
 	_, err = w.AccountSignUp(url, "Other", pass, "Desk")
-	expect(err, "already has")
+	expect(err, "already belongs to the account Sam")
 	if v := w.Backup(); w.AccountUser() != "Sam" || !v.On {
 		t.Fatalf("after sign-up: %q %+v", w.AccountUser(), v)
 	}
@@ -207,6 +207,38 @@ func TestAccounts(t *testing.T) {
 		t.Fatalf("after signing out: WT=%v elsewhere %q", s.WT, c.Elsewhere)
 	}
 
+	// A wallet with a backup on the server but no account becomes an account:
+	// the account's copies take over and the old backup is deleted.
+	wk := newWallet("kim")
+	wk.mu.Lock()
+	wk.tower = url
+	wk.mu.Unlock()
+	if err := wk.BackupOn(pass); err != nil {
+		t.Fatal(err)
+	}
+	wk.mu.Lock()
+	oldID := wk.backup.key.ID
+	wk.mu.Unlock()
+	waitFor("the plain backup didn't arrive", func() bool { tw.mu.Lock(); defer tw.mu.Unlock(); return tw.backups[oldID] != nil })
+	if _, err := wk.AccountSignUp(url, "Kim-Two", pass, "Desk"); err != nil {
+		t.Fatal(err)
+	}
+	tw.mu.Lock()
+	_, kept := tw.backups[oldID]
+	tw.mu.Unlock()
+	if kept || wk.AccountUser() != "Kim-Two" {
+		t.Fatalf("after making an account of a backed-up wallet: old backup kept %v, account %q", kept, wk.AccountUser())
+	}
+	ck, err := AccountSignIn(url, "kim-two", pass, "Phone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sk wSave
+	json.Unmarshal(ck.File, &sk)
+	if sk.Name != "kim" || ck.Elsewhere != "Desk" {
+		t.Fatalf("the account's wallet: name %q, elsewhere %q", sk.Name, ck.Elsewhere)
+	}
+
 	// The watchtower keeps accounts in its file.
 	tfile := filepath.Join(t.TempDir(), "watchtower.json")
 	tw.SaveTo(tfile)
@@ -214,7 +246,7 @@ func TestAccounts(t *testing.T) {
 	if ok, err := tw2.Load(tfile); !ok || err != nil {
 		t.Fatal(ok, err)
 	}
-	if a := tw2.accounts["sam"]; a == nil || a.User != "Sam" || tw2.backups[a.Backup] == nil || tw2.View().Accounts != 1 {
+	if a := tw2.accounts["sam"]; a == nil || a.User != "Sam" || tw2.backups[a.Backup] == nil || tw2.View().Accounts != 2 {
 		t.Fatalf("loaded: %+v", a)
 	}
 }

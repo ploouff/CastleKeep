@@ -428,6 +428,13 @@
       } catch (e) { alert("Couldn't make the backup: " + (e && e.message ? e.message : e)); }
     };
     $("bwSwitch").onclick = () => { remember(""); location.reload(); };
+    // The page's "Make this wallet an account" (index.html): from now on this
+    // browser opens the account's wallet, which the same wallet has become.
+    window.castlekeepMakeAccount = async (user, pass) => {
+      const r = await window.castlekeepWallet.makeAccount(user, pass, location.origin, device());
+      rememberAcct(r.name); remember("");
+      return r;
+    };
     // An account's wallet: Sign out instead of Switch wallet (the page's
     // account box, index.html, shows the rest).
     const out = $("acctOut");

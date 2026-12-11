@@ -278,6 +278,9 @@ trade, settle. The page works on a phone too.
   Accounts live in `watchtower.json` with the backups: whoever copies that file can try
   passwords offline, so the same advice applies (a long password, and keep the server's
   files to yourself). New accounts count against the watchtower's limits like new backups.
+  A wallet made before accounts existed keeps opening by itself as a "No account" wallet;
+  **Make this wallet an account** in **Your wallet** turns that same wallet into an account
+  (then it has **Sign out** too).
 - The name is only a label: two friends can both be "sam". Each wallet has its own keys.
 - The keys are kept in that browser on that computer. Next time the page opens the same
   wallet by itself. Clearing the browser's data, or another browser or computer, gives a

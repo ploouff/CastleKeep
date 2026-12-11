@@ -444,6 +444,20 @@ select{font:inherit;color:inherit;border:1px solid var(--rule);border-radius:6px
       <hr class="divider">
       <h2 style="font-size:16px" id="bwKeptTitle">Kept in this browser</h2>
       <p class="hint" id="bwKeptHint">This wallet's keys are only in this browser. If you clear its data, or use another browser or computer, you get a different, empty wallet: keep a backup. Anyone with the backup file can use this wallet.</p>
+      <div id="acctMakeBox" hidden>
+        <p class="hint">Or make it an account: with a username and password the server keeps this wallet locked with your password, so you can sign in to it on any device (one at a time) and sign out here. The coins and vaults stay as they are.</p>
+        <div class="field" style="margin-top:8px"><button class="btn mini" type="button" id="acctMake">Make this wallet an account</button></div>
+        <form id="acctMakeForm" novalidate hidden>
+          <label for="amUser" style="display:block;margin-top:8px">Username <span class="muted small">(3 to 24 letters, digits, - and _)</span></label>
+          <div class="field"><input id="amUser" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="24"></div>
+          <label for="amPass" style="display:block;margin-top:6px">Password <span class="muted small">(at least 12 characters)</span></label>
+          <div class="field"><input id="amPass" type="password" autocomplete="new-password" spellcheck="false"></div>
+          <label for="amPass2" style="display:block;margin-top:6px">The same password again</label>
+          <div class="field"><input id="amPass2" type="password" autocomplete="new-password" spellcheck="false"></div>
+          <div class="field" style="margin-top:8px"><button class="btn mini primary" type="submit" id="amGo">Make account</button><button class="btn mini" type="button" id="amCancel">Cancel</button></div>
+          <p class="hint">Use a long password, for example four random words: anyone who copies the server's data can try passwords on their own computer. If this wallet's backup on the server is on, the account's copies replace it.</p>
+        </form>
+      </div>
       <div id="acctBox" hidden>
         <p class="hint" id="acctStatus" role="status" aria-live="polite"></p>
         <form id="acctForm" novalidate hidden>
@@ -458,7 +472,7 @@ select{font:inherit;color:inherit;border:1px solid var(--rule);border-radius:6px
           <div class="field" style="margin-top:8px"><button class="btn mini primary" type="submit" id="acctGo">Change password</button><button class="btn mini" type="button" id="acctCancel">Cancel</button></div>
         </form>
         <div id="acctCodeBox" hidden>
-          <p class="hint">Your new recovery code. The old one no longer works. Keep this one somewhere safe: it's shown only now.</p>
+          <p class="hint" id="acctCodeIntro">Your new recovery code. The old one no longer works. Keep this one somewhere safe: it's shown only now.</p>
           <p id="acctCode" style="font:600 18px ui-monospace,Consolas,monospace;letter-spacing:.04em;user-select:all;margin:6px 0"></p>
           <div class="field"><button class="btn mini" type="button" id="acctCodeCopy">Copy</button><button class="btn mini" type="button" id="acctCodeDone">Done</button></div>
         </div>
@@ -1080,6 +1094,7 @@ function renderUser() {
   const on = !!me.User;
   $("acctBox").hidden = !on;
   $("bwSwitch").hidden = on;
+  $("acctMakeBox").hidden = on || typeof window.castlekeepMakeAccount !== "function"; // boot.js, browser wallet only
   renderBackup();
   if (!on) return;
   $("bwKeptTitle").textContent = `Your account: ${me.User}`;
@@ -1122,11 +1137,35 @@ $("acctForm").onsubmit = async e => {
       acctSet("");
     } else {
       const j = await userCall({op: "recovery", password: cur});
+      $("acctCodeIntro").textContent = "Your new recovery code. The old one no longer works. Keep this one somewhere safe: it's shown only now.";
       $("acctCode").textContent = j.code;
       acctSet("code");
     }
   } catch (err) { toast(err.message, true); renderUser(); }
   finally { $("acctGo").disabled = false; $("acctGo").classList.remove("working"); }
+};
+// Making the wallet open now (kept only in this browser) an account.
+const amOpen = open => { $("acctMakeForm").hidden = !open; $("acctMake").hidden = open; if (open) $("amUser").focus(); };
+$("acctMake").onclick = () => amOpen(true);
+$("amCancel").onclick = () => { $("amPass").value = $("amPass2").value = ""; amOpen(false); };
+$("acctMakeForm").onsubmit = async e => {
+  e.preventDefault();
+  const u = $("amUser").value.trim(), p1 = $("amPass").value, p2 = $("amPass2").value;
+  if (!/^[A-Za-z0-9_-]{3,24}$/.test(u)) { toast("Use 3 to 24 letters, digits, - and _ for the username.", true); $("amUser").focus(); return; }
+  if ([...p1].length < 12) { toast("Use a password of at least 12 characters, for example four random words.", true); $("amPass").focus(); return; }
+  if (p1 !== p2) { toast("The two passwords aren't the same.", true); $("amPass2").focus(); return; }
+  $("amGo").disabled = true; $("amGo").classList.add("working");
+  try {
+    const r = await window.castlekeepMakeAccount(u, p1);
+    $("amPass").value = $("amPass2").value = "";
+    amOpen(false);
+    $("acctCodeIntro").textContent = "Your recovery code. If you forget your password, it's the only way back into your account: the server can't reset it. Write it down or keep it somewhere safe; it's shown only now (you can make a new one later).";
+    $("acctCode").textContent = r.code;
+    acctMode = "code";
+    await userCall();
+    toast(`This wallet is now the account ${r.name}. Sign in with it on any device.`);
+  } catch (err) { toast(String(err && err.message || err).replace(/^The watchtower said: /, ""), true); }
+  finally { $("amGo").disabled = false; $("amGo").classList.remove("working"); }
 };
 if (window.castlekeepBrowser) pollUser();
 

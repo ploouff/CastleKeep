@@ -514,7 +514,9 @@ func AccountNameFree(towerURL, user string) (bool, error) {
 
 // AccountSignUp makes an account for this wallet (one that has none yet) on
 // the watchtower at towerURL and sends the first copy. It answers the
-// recovery code, to show once.
+// recovery code, to show once. A backup on the server without an account
+// (split_backup.go) is replaced: once the account is made, the account's
+// copies take over and the old backup is deleted.
 func (w *Wallet) AccountSignUp(towerURL, user, password, device string) (string, error) {
 	pk, err := passwordKeys(user, password)
 	if err != nil {
@@ -538,9 +540,10 @@ func (w *Wallet) AccountSignUp(towerURL, user, password, device string) (string,
 		return "", err
 	}
 	w.mu.Lock()
-	if w.backup != nil {
+	old := w.backup
+	if old != nil && old.user != "" {
 		w.mu.Unlock()
-		return "", userErr("This wallet already has a backup or an account.")
+		return "", userErr("This wallet already belongs to the account %s.", old.user)
 	}
 	name := strings.TrimSpace(user)
 	// The first copy holds the account setting, with the session filled in
@@ -568,6 +571,10 @@ func (w *Wallet) AccountSignUp(towerURL, user, password, device string) (string,
 	w.backup = b
 	w.save() // a copy with the real id and session follows by itself
 	w.mu.Unlock()
+	if old != nil && old.key != nil {
+		// Best effort: if the watchtower can't be reached, the old copy just stays there, unused.
+		backupCall(old.url, "/v1/backup/delete", BackupDelReq{old.key.ID, old.key.Token}, nil)
+	}
 	return code, nil
 }
 

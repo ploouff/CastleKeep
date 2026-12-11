@@ -96,6 +96,13 @@ func browserMain() bool {
 		user, password, server, device, progress := argStr(a, 0), argStr(a, 1), argStr(a, 2), argStr(a, 3), argAt(a, 4)
 		return promise(func() (any, error) { return bw.signUp(user, password, server, device, progressOf(progress)) })
 	}))
+	// makeAccount(user, password, server, device): makes an account for the
+	// wallet running now (one kept only in this browser), so the same wallet,
+	// coins and vaults included, can be signed in to elsewhere. Answers {name, code}.
+	api.Set("makeAccount", js.FuncOf(func(_ js.Value, a []js.Value) any {
+		user, password, server, device := argStr(a, 0), argStr(a, 1), argStr(a, 2), argStr(a, 3)
+		return promise(func() (any, error) { return bw.makeAccount(user, password, server, device) })
+	}))
 	api.Set("signIn", js.FuncOf(func(_ js.Value, a []js.Value) any {
 		user, password, server, device, progress := argStr(a, 0), argStr(a, 1), argStr(a, 2), argStr(a, 3), argAt(a, 4)
 		return promise(func() (any, error) { return bw.signIn(user, password, "", server, device, progressOf(progress)) })
@@ -540,6 +547,62 @@ func (b *browserWallet) signUp(user, password, server, device string, progress f
 	b.watch()
 	out := js.Global().Get("Object").New()
 	out.Set("name", name)
+	out.Set("code", code)
+	return out, nil
+}
+
+// makeAccount turns the running wallet, kept only in this browser, into an
+// account's wallet: the account is made with this wallet's first copy, then
+// the wallet's file moves to the accounts folder here (the old file goes, so
+// "No account" doesn't open a second copy of it).
+func (b *browserWallet) makeAccount(user, password, server, device string) (any, error) {
+	if _, err := acctUser(user); err != nil {
+		return nil, err
+	}
+	if _, err := passwordKeys(user, password); err != nil {
+		return nil, err
+	}
+	b.mu.Lock()
+	w, file := b.w, b.file
+	b.mu.Unlock()
+	if w == nil || file == "" {
+		return nil, errors.New("the wallet hasn't started yet")
+	}
+	if u := w.AccountUser(); u != "" {
+		return nil, userErr("This wallet already belongs to the account %s.", u)
+	}
+	_, _, tower := serverURLs(strings.TrimRight(server, "/"))
+	if free, err := AccountNameFree(tower, user); err != nil {
+		return nil, err
+	} else if !free {
+		return nil, userErr("The username %s is taken. Pick another.", strings.TrimSpace(user))
+	}
+	moved := accountFile(user)
+	if strings.HasPrefix(file, publicFolder+"/") {
+		moved = publicFolder + "/" + moved
+	}
+	if old, err := readStored(moved); err == nil {
+		// A wallet left here from an account this server no longer has is kept aside.
+		if err := writeStored(strings.TrimSuffix(moved, ".json")+fmt.Sprintf("-old-%d.json", time.Now().UnixMilli()), old); err != nil {
+			return nil, err
+		}
+		removeStored(moved)
+	}
+	code, err := w.AccountSignUp(tower, user, password, device)
+	if err != nil {
+		return nil, err
+	}
+	w.SaveTo(moved)
+	if _, err := readStored(moved); err != nil {
+		return nil, userErr("The account is made, but this browser wouldn't keep the wallet under it: %v. Sign in to it.", err)
+	}
+	removeStored(file)
+	b.mu.Lock()
+	b.file = moved
+	b.mu.Unlock()
+	b.watch()
+	out := js.Global().Get("Object").New()
+	out.Set("name", strings.TrimSpace(user))
 	out.Set("code", code)
 	return out, nil
 }

@@ -739,6 +739,12 @@ By hand, with the browser wallet (`go run . web`, see M):
    wallet is removed from this browser. **Sign in** brings it back.
 7. Five wrong passwords in a row make the account wait 1 minute, then 2, 4… before the next
    try. The watchtower's page shows how many accounts it keeps.
+8. **A wallet you already have** ("No account", for example one made before accounts
+   existed): in **Your wallet**, under **Kept in this browser**, press **Make this wallet an
+   account**, pick a username and password, and keep the recovery code it shows. The same
+   wallet (coins, vaults, history) is now the account: the box turns into **Your account: …**
+   with **Sign out**, and **Switch wallet** no longer lists it. If its backup on the server
+   was on, the account's copies replace it.
 
 ## AA. Network fees (Bitcoin and Litecoin, separate programs)
 
