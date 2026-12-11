@@ -142,8 +142,11 @@ This is a proof of concept, not a product.
   watching, the old state stands. The Ethereum version uses state numbers instead.
 - **Spot trading only.** There's no leverage, because losses must never exceed what's locked.
 - **Only the coins are self-custodied.** The shared cash balance sits with the exchange as normal.
-- **Flat fees**, no fee bumping. The order book between users exists only in the separate
-  programs and has no trading fee.
+- **Network fees are simple.** The one-program console uses a flat fee. The separate programs
+  ask the node for an estimate, else work one out from what's waiting in the node's mempool,
+  else use 2 sat/vB, and charge a lock by its real size; a waiting transaction can be sped up
+  (child pays for parent). The order book between users exists only in the separate programs
+  and has no trading fee.
 - **Saved data is plain text unless you ask for a password.** The separate programs save keys
   and revocation secrets in `castlekeep-data`. With `-password` the exchange's and each
   wallet's file is encrypted (scrypt and AES-256-GCM). That keeps test keys out of plain sight
@@ -164,7 +167,14 @@ This is a proof of concept, not a product.
   receives or gets back as change; coins at its first (Taproot) address still spend.
 - **The browser wallet keeps its keys in the browser's storage, in plain text**, and trusts
   the server to send the real wallet program every time the page opens. Clearing the
-  browser's data loses the wallet unless you downloaded a backup.
+  browser's data loses the wallet unless you downloaded a backup or use an account.
+- **An account is only as strong as its password.** With an account (a username and a
+  password, no email) the server keeps a copy of the wallet locked with a key made from the
+  password, and a check value to sign in with. Anyone who copies the server's data can try
+  passwords on their own computer with no limit on tries, so a short or common password gives
+  away the wallet's keys. A forgotten password can be replaced only with the recovery code
+  shown at sign-up; the server can't reset it. One device at a time: signing in somewhere
+  else stops the other page.
 
 ## Roadmap
 
@@ -183,6 +193,10 @@ This is a proof of concept, not a product.
 - [x] Price alerts (kept in your browser) and stop orders: stop-loss, take-profit, buy-the-dip and buy-stop orders that wait outside the book until the price reaches your level
 - [x] A History panel: every trade and deposit, a trading result per coin, a chart of the account's value, and a CSV download (kept in the wallet's own file)
 - [x] Daily copies of the exchange's and watchtower's files (the newest 14 kept)
+- [x] Accounts for the browser wallet: a username and password (no email) to open the same wallet on any device, a recovery code for a forgotten password, one device at a time
+- [x] Trailing stops (the trigger follows the price at a distance you pick) and linked orders (one cancels the other, e.g. a stop-loss with a take-profit)
+- [x] Messages when an order fills, partly fills, starts or is cancelled, on the page and as a browser notification
+- [x] A phone layout: one column, trading near the top, a bar at the bottom to jump between parts, bigger buttons
 - [x] Save the exchange, wallets and test chains between runs
 - [ ] Compile and test the Solana program
 - [x] Polygon, Base, BNB Chain and Avalanche (the Ethereum contract on local test chains)
@@ -198,7 +212,7 @@ This is a proof of concept, not a product.
 - [x] Starter coins: the server can give each new wallet a little test coin, so friends don't need a faucet (off until the operator turns it on)
 - [x] Quantum-resistant vaults on the EVM chains: hash-based one-time keys checked by a second contract (separate programs and browser wallet; our own build)
 - [x] Hidden-key vaults on Bitcoin and Litecoin: older SegWit scripts with new keys for every step, and a new wallet address for every use, so keys stay off the chain until coins move (separate programs and browser wallet)
-- [ ] Real fee estimation (btcd usually has no estimate; a minimum rate is used)
+- [x] Fee estimation (the node's estimate, else from what's waiting in its mempool; locks pay for their real size)
 - [ ] Lightning-channel version for near-instant deposits and withdrawals
 
 ## Feedback

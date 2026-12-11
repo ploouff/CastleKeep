@@ -223,8 +223,11 @@ func (x *Exchange) starterUTXO(xc *xChain, script []byte, sats int64) (StarterRe
 	tx := wire.NewMsgTx(2)
 	prevs := map[wire.OutPoint]*wire.TxOut{}
 	var in int64
+	// The fee is the current rate for its size (fees.go): Taproot key-path
+	// inputs, the payment and change.
+	fee := func() int64 { return xc.c.feeFor(int64(childOverheadB + 2*childOutputVB + 58*len(tx.TxIn))) }
 	for _, u := range xc.coins {
-		if in >= sats+txFee {
+		if in >= sats+fee() {
 			break
 		}
 		if !xc.spendable(u.op) {
@@ -235,11 +238,11 @@ func (x *Exchange) starterUTXO(xc *xChain, script []byte, sats int64) (StarterRe
 		prevs[op] = wire.NewTxOut(u.amt, xc.pay)
 		in += u.amt
 	}
-	if in < sats+txFee {
+	if in < sats+fee() {
 		return StarterResp{}, userErr("The exchange's wallet doesn't hold enough %s for starter coins right now. Tell the server's operator, or use a faucet.", xc.cfg.Info.Ticker)
 	}
 	tx.AddTxOut(wire.NewTxOut(sats, script))
-	if ch := in - sats - txFee; ch > 546 {
+	if ch := in - sats - fee(); ch > 546 {
 		tx.AddTxOut(wire.NewTxOut(ch, xc.pay))
 	}
 	hashes := txscript.NewTxSigHashes(tx, txscript.NewMultiPrevOutFetcher(prevs))

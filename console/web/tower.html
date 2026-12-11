@@ -27,6 +27,8 @@ th{color:var(--steel);font-weight:600;font-size:13px}
 .mono{font-family:var(--mono);font-size:12.5px}
 .ev{color:var(--steel);font-size:13px;margin:8px 0 0;padding-left:18px}
 .err{color:var(--red)}
+/* phones: narrower edges; a wide table scrolls inside its panel */
+@media (max-width:680px){header{padding:14px 14px;overflow-wrap:anywhere}main{padding:14px;gap:14px}.panel{padding:14px 12px;overflow-x:auto}input,select{font-size:16px}}
 </style>
 </head>
 <body>
@@ -60,6 +62,7 @@ async function load() {
     $("status").innerHTML = `<b>${plural(ws.length, "wallet")}, ${plural(watched, "vault")} being watched.</b><br>`
       + `Chains: ${esc((v.Chains || []).map(c => names[c] || c).join(", ") || "none")}. Last look at the chains: ${ago}.`
       + (v.Backups ? `<br>${plural(v.Backups, "encrypted wallet backup")} kept here. It can't read them: each is locked with its wallet's password.` : "")
+      + (v.Accounts ? `<br>Accounts (a name and password): ${v.Accounts}. Their wallets are among those backups. Passwords aren't kept here, only a check value made from each.` : "")
       + (v.Daily ? `<br>${esc(v.Daily)}` : "")
       + (v.FeeAddr ? `<br>Its fee address on the EVM chains (its own test coins, only for gas): <span class="mono">${esc(v.FeeAddr)}</span>` : "");
     $("wallets").innerHTML = ws.length ? ws.map(w => `<section class="panel"><h2>Wallet ${esc(w.Name || "(no name)")}</h2>

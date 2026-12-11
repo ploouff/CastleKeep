@@ -27,6 +27,7 @@ import (
 type chainConn struct {
 	rpc    *rpcclient.Client
 	tagged string // cached tag()
+	fee    feeEst // the last fee estimate (fees.go)
 }
 
 // dialChain connects to a node's RPC: host:port for a node on this computer,

@@ -184,6 +184,9 @@ func (t *Tower) backup(id, token string) (*backupRec, error) {
 		return nil, nil
 	}
 	if subtle.ConstantTimeCompare([]byte(b.TokenHash), []byte(tokenHash(token))) != 1 {
+		if a := t.accountFor(id); a != nil {
+			return nil, a.elsewhere() // split_accounts.go
+		}
 		return nil, userErr("Wrong token for this backup.")
 	}
 	return b, nil
@@ -266,6 +269,7 @@ func (t *Tower) backupHandlers(m *http.ServeMux) {
 // wBackup is the wallet's backup setting and how sending is going.
 type wBackup struct {
 	url, name string
+	user      string // the account it belongs to (split_accounts.go); "" a backup turned on in the wallet
 	key       *backupKey
 	data      []byte // the newest file not sent yet (nil: nothing waiting)
 	sent      []byte // the file last sent
@@ -278,6 +282,7 @@ type wBackup struct {
 type wBackupRec struct {
 	URL, Name, ID, Token string
 	Key                  []byte
+	User                 string `json:",omitempty"` // an account's wallet (split_accounts.go)
 }
 
 // BackupView is the page's view of the backup.
@@ -318,6 +323,9 @@ func (w *Wallet) BackupOn(password string) error {
 	w.mu.Unlock()
 	if on {
 		return userErr("Backups are already on. Use Change password to change it.")
+	}
+	if w.AccountUser() != "" {
+		return userErr("This wallet belongs to an account, which the server keeps already.")
 	}
 	if url == "" {
 		return userErr("There's no watchtower to keep a backup: this wallet doesn't use one.")
@@ -381,6 +389,9 @@ func (w *Wallet) BackupChange(password string) error {
 	if old == nil {
 		return userErr("Backups are off.")
 	}
+	if old.user != "" {
+		return userErr("This wallet belongs to an account: change the account's password instead.")
+	}
 	k, err := newBackupKey(old.name, password)
 	if err != nil {
 		return err
@@ -409,6 +420,9 @@ func (w *Wallet) BackupOff() error {
 	w.mu.Unlock()
 	if b == nil {
 		return nil
+	}
+	if b.user != "" {
+		return userErr("This wallet belongs to an account, which the server always keeps. Sign out instead.")
 	}
 	if err := backupCall(b.url, "/v1/backup/delete", BackupDelReq{b.key.ID, b.key.Token}, nil); err != nil {
 		return userErr("Couldn't reach the watchtower to delete the backup (%v). Backups stay on; try again.", err)
@@ -505,7 +519,8 @@ func (w *Wallet) backupSend(b *wBackup) {
 				b.data = data // send it again
 			}
 			wait = backupRetry
-			if strings.Contains(b.err, "newer copy") || strings.Contains(b.err, "no backup under") {
+			if strings.Contains(b.err, "newer copy") || strings.Contains(b.err, "no backup under") ||
+				strings.Contains(b.err, "on another device") || strings.Contains(b.err, "You signed out") {
 				b.paused = true
 			}
 		} else {
@@ -517,14 +532,14 @@ func (w *Wallet) backupSend(b *wBackup) {
 }
 
 func (b *wBackup) record() *wBackupRec {
-	return &wBackupRec{URL: b.url, Name: b.name, ID: b.key.ID, Token: b.key.Token, Key: b.key.enc}
+	return &wBackupRec{URL: b.url, Name: b.name, ID: b.key.ID, Token: b.key.Token, Key: b.key.enc, User: b.user}
 }
 
 func (r *wBackupRec) load() *wBackup {
 	if r == nil || len(r.Key) != 32 || !backupIDOK(r.ID, r.Token) {
 		return nil
 	}
-	return &wBackup{url: r.URL, name: r.Name, key: &backupKey{enc: r.Key, ID: r.ID, Token: r.Token}}
+	return &wBackup{url: r.URL, name: r.Name, user: r.User, key: &backupKey{enc: r.Key, ID: r.ID, Token: r.Token}}
 }
 
 // FetchBackup reads the backup kept under a wallet's name and password on a

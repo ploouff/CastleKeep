@@ -155,7 +155,8 @@ type Tower struct {
 	adminToken string // saved
 	guard      *guard // limits (split_limits.go)
 
-	backups map[string]*backupRec // encrypted wallet backups by id (split_backup.go); saved
+	backups  map[string]*backupRec  // encrypted wallet backups by id (split_backup.go); saved
+	accounts map[string]*accountRec // browser wallets' accounts by lower-case username (split_accounts.go); saved
 }
 
 // towerFeeMin is what the watchtower wants on an EVM chain to pay for a
@@ -213,6 +214,7 @@ func (t *Tower) Handler() http.Handler {
 	m.Handle("/v1/tower/forget", handle(t.forget))
 	m.Handle("/v1/tower/view", adminOnly(t.adminOK, handle(func(empty) (TowerView, error) { return t.View(), nil })))
 	t.backupHandlers(m)
+	t.accountHandlers(m) // split_accounts.go
 	return perAddress(t.limits, m)
 }
 
@@ -648,6 +650,7 @@ type TowerView struct {
 	LastCheck int64
 	Wallets   []TowerWalletView
 	Backups   int    // encrypted wallet backups it keeps (split_backup.go); it can't read them
+	Accounts  int    // accounts (split_accounts.go); their wallets are among the backups
 	Daily     string `json:",omitempty"` // its daily copies (split_daily.go)
 }
 
@@ -664,7 +667,7 @@ type TowerVaultView struct {
 func (t *Tower) View() TowerView {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	out := TowerView{Backups: len(t.backups), Daily: t.daily.view(t.file)}
+	out := TowerView{Backups: len(t.backups), Accounts: len(t.accounts), Daily: t.daily.view(t.file)}
 	if len(t.evm) > 0 {
 		out.FeeAddr = t.addr
 	}
@@ -746,8 +749,9 @@ type towerSave struct {
 	Version    int
 	Key        keyHex // the fee key on the EVM chains
 	Wallets    map[string]*towerWallet
-	AdminToken string                `json:",omitempty"` // shared mode: for its page
-	Backups    map[string]*backupRec `json:",omitempty"` // encrypted wallet backups (split_backup.go)
+	AdminToken string                 `json:",omitempty"` // shared mode: for its page
+	Backups    map[string]*backupRec  `json:",omitempty"` // encrypted wallet backups (split_backup.go)
+	Accounts   map[string]*accountRec `json:",omitempty"` // accounts (split_accounts.go)
 }
 
 func (t *Tower) SaveTo(path string) {
@@ -761,7 +765,7 @@ func (t *Tower) save() {
 	if t.file == "" {
 		return
 	}
-	data, err := json.MarshalIndent(towerSave{saveVersion, keyRec(t.key), t.wallets, t.adminToken, t.backups}, "", " ")
+	data, err := json.MarshalIndent(towerSave{saveVersion, keyRec(t.key), t.wallets, t.adminToken, t.backups, t.accounts}, "", " ")
 	if err == nil && string(data) == string(t.lastSaved) {
 		return
 	}
@@ -802,7 +806,7 @@ func (t *Tower) Load(path string) (bool, error) {
 	defer t.mu.Unlock()
 	t.key, t.addr = k, ethAddress(k)
 	t.adminToken = s.AdminToken
-	t.backups = s.Backups
+	t.backups, t.accounts = s.Backups, s.Accounts
 	t.wallets = map[string]*towerWallet{}
 	for id, tw := range s.Wallets {
 		if tw.UTXO == nil {

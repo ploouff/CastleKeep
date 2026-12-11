@@ -670,6 +670,99 @@ exchange's file (`%USERPROFILE%\castlekeep-data\backups`, or `...\testnets\backu
 public test networks). The watchtower's page has the same line. SERVER.md says how to go back
 to a copy.
 
+## X. Trailing stops and linked orders (separate programs and browser wallet)
+
+A **trailing stop** is a stop order whose trigger follows the price: a trailing sell's
+trigger stays a set percentage under the highest price since you placed it (it only moves
+up), a trailing buy's stays that far over the lowest (it only moves down). Its limit price
+moves with it. **Linked orders** are two orders of the same side where one cancels the other:
+for example a stop-loss under the price and a take-profit over it. When one starts, fills or
+is cancelled, the other is cancelled, and only the bigger of the two is set aside.
+
+Automatic test: `go test -run "TestBookTrailingLinked|TestBookStopOrders" -v` (refusals,
+the trigger following the price and never going back, a linked stop-loss and take-profit,
+cancelling one cancels both, the page's action).
+
+By hand, with two wallets as in D and **Test prices** on the admin page:
+
+1. On Alice's page: **Sell**, then **Trailing**, distance `5` %. The trigger and limit fill in
+   (5% under the price, and 1% under that). Place it. Your orders shows a **trailing stop**
+   tag and "Waiting outside the book until the price falls to … (5% under its highest since
+   you placed it …)".
+2. On the admin page, raise the price by a few percent. Alice's trigger rises with it (Your
+   orders and the dashed line on the chart). Lower the price a little: the trigger stays.
+3. Lower the price under the trigger: the order starts and meets Bob's bid, as in U.
+4. **Linked**: place a stop-loss (Price falls to…), then a take-profit (Price rises to…) and
+   pick the stop-loss under **Linked with**. The button says "… linked with #N". Your orders
+   shows "Linked with order #N" under each. Cancel one: both go. Place the pair again and move
+   the price to one trigger: that one starts, the other is cancelled with a note.
+
+## Y. Messages when orders fill (separate programs and browser wallet)
+
+The wallet tells you when one of your orders fills (all or part), when a stop order starts,
+and when the exchange or a linked order cancels one. Each shows as a message in the corner of
+the page and, if you allow notifications (the page asks the first time you place a limit
+order), as a browser notification.
+
+Automatic test: `go test -run TestBookStopOrders -v` (it checks Alice's and Bob's messages).
+
+By hand: with two wallets as in D, place a sell on Alice's page and a matching buy on Bob's.
+Both pages show "Order #N filled: …". A partly filled order says how much is still to go. A
+page opened later shows at most the last 3 messages from the last 10 minutes.
+
+## Z. Accounts (browser wallet)
+
+An account is a username and a password (no email) for a browser wallet: the server's
+watchtower keeps the wallet locked with a key made from your password and gets a new copy after
+every change, so you can sign in on another computer or phone. One device at a time: signing
+in somewhere else stops the other page. The password itself never leaves the page.
+
+Automatic tests: `go test -run "TestAccounts|TestBrowserWallet" -v` (names, sign-up, wrong
+passwords and the wait after 5 of them, signing in elsewhere, changing the password, the
+recovery code, signing out, the tower's saved file; and the same in the real browser wallet
+running in Node).
+
+By hand, with the browser wallet (`go run . web`, see M):
+
+1. Open the page. The start screen has **Sign in**, **New account** and **No account**.
+2. **New account**: a username (3 to 24 letters, digits, `-` and `_`) and a password of at
+   least 12 characters, twice. **Create account** shows your **recovery code** once: copy it
+   or download it, tick "I've kept my recovery code somewhere safe", then **Open my wallet**.
+3. In **Your wallet**, the box at the bottom says "Your account: …" with **Change password**,
+   **New recovery code** and **Sign out**.
+4. Open the page in another browser (or a private window) and **Sign in**: the same wallet.
+   Within about 20 seconds the first page goes back to the start screen and says the wallet
+   was signed in on another device.
+5. **Forgot your password?** on the start screen: the username, the recovery code and a new
+   password. The old password stops working.
+6. **Sign out** (press it twice within 4 seconds): the newest copy goes to the server, then the
+   wallet is removed from this browser. **Sign in** brings it back.
+7. Five wrong passwords in a row make the account wait 1 minute, then 2, 4… before the next
+   try. The watchtower's page shows how many accounts it keeps.
+
+## AA. Network fees (Bitcoin and Litecoin, separate programs)
+
+The wallet asks its node for a fee estimate; btcd often has none, so it then works one out
+from the transactions waiting in the node's mempool, and else uses 2 sat/vB. A lock pays the
+rate for its real size (a wallet with many small coins pays more). The lock box says the rate
+and where it came from, and **Max** leaves room for the fee.
+
+Automatic test: `go test -run "TestFeeRateFromWaiting|TestDepositFeeBySize" -v`.
+
+By hand: on the Bitcoin tab, the hint under the lock box says "Network fee: N sat/vB (…)".
+Press **Max**, then lock: it goes through, with the fee left over (the box won't take more
+than Max; if the wallet's coins change meanwhile, the wallet refuses with "also needs a
+network fee of about …" and nothing is sent).
+
+## AB. On a phone
+
+Open the wallet page on a phone (or in a desktop browser's phone view, about 375 pixels
+wide). The page is one column with the vault first, then trading, then your wallet. A bar at
+the bottom jumps to **Vault**, **Trade**, **Chart**, **Orders**, **History** and **Wallet** and
+marks the part you're looking at. Nothing should be wider than the screen (wide tables scroll
+sideways inside their panel). Tapping a candle on the price chart shows its prices; dragging
+sideways moves the chart. The start screen, the admin page and the watchtower's page fit too.
+
 ## What a failure looks like
 
 - Automatic tests: a `--- FAIL` line with the expected and actual values.

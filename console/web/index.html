@@ -332,6 +332,39 @@ select{font:inherit;color:inherit;border:1px solid var(--rule);border-radius:6px
   .acct .sums .cell{flex:1 1 0}
   .acct .sums .k,.acct .sums .d{white-space:normal}
 }
+/* phones: one column, trading before the wallet's details, a bar at the bottom
+   to jump between the parts of a long page, nothing wider than the screen */
+.jump{display:none}
+@media (max-width:680px){
+  body{padding-bottom:calc(58px + env(safe-area-inset-bottom))}
+  input,select,textarea{font-size:16px} /* smaller makes phones zoom in on the box */
+  main>section:first-child{order:1}
+  .panel{padding:16px 14px}
+  .vault{padding:18px 14px}
+  .chartp,.bookp{margin:0 16px 16px}
+  .bookp{gap:16px}
+  .mine{flex-wrap:nowrap}
+  .mine .btn{padding:7px 6px;font-size:14px;flex:1 1 auto}
+  .charthead .seg{margin-left:0;width:100%}
+  .charthead .seg button{flex:1 1 0;padding:6px 2px}
+  .bt{font-size:13.5px}
+  .bt td,.bt th{padding:5px 4px}
+  .bt td.r{white-space:nowrap}
+  .bt .house{display:block;width:max-content;margin:2px 0 0}
+  .seg.wrap2{flex-wrap:wrap;gap:1px;background:var(--rule)}
+  .seg.wrap2 button{flex:1 1 40%;background:var(--card);border-left:0}
+  .seg.wrap2 button[aria-pressed="true"]{background:var(--sel-bg)}
+  .toast{left:12px;right:12px;bottom:calc(66px + env(safe-area-inset-bottom));max-width:none}
+  .jump{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:15;background:var(--panel);border-top:1px solid var(--rule);padding:4px 4px calc(4px + env(safe-area-inset-bottom));box-shadow:0 -2px 10px rgba(23,33,43,.08)}
+  .jump button{flex:1 1 0;min-width:0;border:0;background:none;padding:8px 2px;border-radius:6px;font:600 13px var(--display);letter-spacing:.01em;color:var(--steel);cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .jump button[aria-current="true"]{color:var(--ink);background:var(--rule-soft)}
+}
+@media (pointer:coarse){
+  .btn{min-height:40px}
+  .btn.mini{min-height:34px}
+  .seg button{min-height:40px}
+  .link{padding:6px 0}
+}
 </style>
 </head>
 <body>
@@ -409,8 +442,28 @@ select{font:inherit;color:inherit;border:1px solid var(--rule);border-radius:6px
     </div>
     <div id="browserBox" hidden>
       <hr class="divider">
-      <h2 style="font-size:16px">Kept in this browser</h2>
-      <p class="hint">This wallet's keys are only in this browser. If you clear its data, or use another browser or computer, you get a different, empty wallet: keep a backup. Anyone with the backup file can use this wallet.</p>
+      <h2 style="font-size:16px" id="bwKeptTitle">Kept in this browser</h2>
+      <p class="hint" id="bwKeptHint">This wallet's keys are only in this browser. If you clear its data, or use another browser or computer, you get a different, empty wallet: keep a backup. Anyone with the backup file can use this wallet.</p>
+      <div id="acctBox" hidden>
+        <p class="hint" id="acctStatus" role="status" aria-live="polite"></p>
+        <form id="acctForm" novalidate hidden>
+          <label for="acctCur" style="display:block;margin-top:6px">Your password now</label>
+          <div class="field"><input id="acctCur" type="password" autocomplete="current-password" spellcheck="false"></div>
+          <div id="acctNewBox">
+            <label for="acctNew" style="display:block;margin-top:6px">New password <span class="muted small">(at least 12 characters)</span></label>
+            <div class="field"><input id="acctNew" type="password" autocomplete="new-password" spellcheck="false"></div>
+            <label for="acctNew2" style="display:block;margin-top:6px">The new password again</label>
+            <div class="field"><input id="acctNew2" type="password" autocomplete="new-password" spellcheck="false"></div>
+          </div>
+          <div class="field" style="margin-top:8px"><button class="btn mini primary" type="submit" id="acctGo">Change password</button><button class="btn mini" type="button" id="acctCancel">Cancel</button></div>
+        </form>
+        <div id="acctCodeBox" hidden>
+          <p class="hint">Your new recovery code. The old one no longer works. Keep this one somewhere safe: it's shown only now.</p>
+          <p id="acctCode" style="font:600 18px ui-monospace,Consolas,monospace;letter-spacing:.04em;user-select:all;margin:6px 0"></p>
+          <div class="field"><button class="btn mini" type="button" id="acctCodeCopy">Copy</button><button class="btn mini" type="button" id="acctCodeDone">Done</button></div>
+        </div>
+        <div class="field" id="acctBtns" style="margin-top:8px;flex-wrap:wrap"><button class="btn mini" type="button" id="acctPw">Change password</button><button class="btn mini" type="button" id="acctRec">New recovery code</button><button class="btn mini" type="button" id="acctOut">Sign out</button></div>
+      </div>
       <div class="field" style="margin-top:8px;flex-wrap:wrap"><button class="btn mini" type="button" id="bwBackup">Download a backup</button><button class="btn mini" type="button" id="bwSwitch">Switch wallet</button></div>
       <div id="bkBox" hidden>
         <h3 style="font:600 15px var(--display);margin:16px 0 4px">Backup on the server</h3>
@@ -544,15 +597,26 @@ select{font:inherit;color:inherit;border:1px solid var(--rule);border-radius:6px
     </div>
     <div id="lpWhenBox" hidden>
       <span class="small muted" style="margin-top:10px;display:block">When it goes in the book</span>
-      <div class="seg" role="group" aria-label="When the order goes in the book" style="margin-top:4px">
+      <div class="seg wrap2" role="group" aria-label="When the order goes in the book" style="margin-top:4px">
         <button aria-pressed="true" data-when="now">Now</button>
         <button aria-pressed="false" data-when="falls" title="A stop order: it waits until the price falls to a level you pick">Price falls to…</button>
         <button aria-pressed="false" data-when="rises" title="A stop order: it waits until the price rises to a level you pick">Price rises to…</button>
+        <button aria-pressed="false" data-when="trails" id="lpTrails" hidden title="A trailing stop: its trigger follows the price at a distance you pick">Trailing</button>
       </div>
       <div id="lpTrigBox" hidden>
         <label for="lpTrig" style="margin-top:8px;display:block" id="lpTrigLabel">Trigger price (USD)</label>
         <div class="field"><input id="lpTrig" type="number" min="0.000001" step="any" inputmode="decimal"></div>
         <p class="hint" id="lpTrigHint"></p>
+      </div>
+      <div id="lpTrailBox" hidden>
+        <label for="lpTrail" style="margin-top:8px;display:block" id="lpTrailLabel">Trail the price by (%)</label>
+        <div class="field"><input id="lpTrail" type="number" min="0.1" max="50" step="0.1" value="5" inputmode="decimal"></div>
+        <p class="hint" id="lpTrailHint"></p>
+      </div>
+      <div id="lpLinkBox" hidden>
+        <label for="lpLink" style="margin-top:8px;display:block">Link with one of your orders</label>
+        <select id="lpLink"></select>
+        <p class="hint" id="lpLinkHint">Linked orders: once one of them starts or fills, the exchange cancels the other, and cancelling one cancels both. For example a take-profit and a stop-loss on the same coins. Only the bigger of the two is set aside.</p>
       </div>
     </div>
     <label for="lpPrice" style="margin-top:10px;display:block" id="lpPriceLabel">Price per coin (USD)</label>
@@ -615,6 +679,15 @@ select{font:inherit;color:inherit;border:1px solid var(--rule);border-radius:6px
   </section>
 </div>
 </div>
+
+<nav class="jump" id="jump" aria-label="Go to a part of the page">
+  <button type="button" data-jump="vaultPanel">Vault</button>
+  <button type="button" data-jump="x-h">Trade</button>
+  <button type="button" data-jump="chartPanel">Chart</button>
+  <button type="button" data-jump="bookPanel">Orders</button>
+  <button type="button" data-jump="histPanel">History</button>
+  <button type="button" data-jump="w-h">Wallet</button>
+</nav>
 
 <div class="toast" id="toast" role="status" hidden></div>
 
@@ -760,10 +833,10 @@ function startSteps() {
   const closedV = !!v && (v.status === "closed" || v.status === "closing");
   const mine1 = !pub && c.mineButtons.length ? c.mineButtons[0] : null;
   // The usual amount, or a round amount that leaves room for the fee.
-  const def = parseFloat(c.defaultLock) || 0, spare = (S.walletSats - (c.evm ? 1e6 : 3000)) / 1e8;
-  let lockable = spare >= def ? def : Math.floor(spare * 100) / 100;
-  if (lockable <= 0 && spare > 0) lockable = Math.floor(spare * 1e4) / 1e4;
-  const lockBtn = lockable > 0 ? ["lock:" + lockable, `Lock ${lockable} ${t}`]
+  const def = parseFloat(c.defaultLock) || 0, spare = lockable() / 1e8;
+  let amt = spare >= def ? def : Math.floor(spare * 100) / 100;
+  if (amt <= 0 && spare > 0) amt = Math.floor(spare * 1e4) / 1e4;
+  const lockBtn = amt > 0 ? ["lock:" + amt, `Lock ${amt} ${t}`]
     : S.walletPending > 0 && mine1 ? ["mine", mine1.label] : ["show:lockBox", "Show me"];
   const sv = S.starter, starter = pub && !!sv && !sv.got && !sv.note;
   return [
@@ -885,7 +958,7 @@ async function act(body) {
   }
 }
 // Enter in an amount box presses its button.
-const enterFor = {lockAmt: "lock", orderAmt: "order", swapAmt: "swap", lpAmt: "lpBtn", lpPrice: "lpBtn", capAmt: "capBtn", alertPrice: "alertAdd"};
+const enterFor = {lockAmt: "lock", orderAmt: "order", swapAmt: "swap", lpAmt: "lpBtn", lpPrice: "lpBtn", lpTrig: "lpBtn", lpTrail: "lpBtn", capAmt: "capBtn", alertPrice: "alertAdd"};
 document.addEventListener("keydown", e => {
   const to = e.key === "Enter" && e.target && enterFor[e.target.id];
   const b = to && $(to);
@@ -951,7 +1024,7 @@ async function backupCall(body) {
 }
 function renderBackup() {
   if (!bk) return;
-  $("bkBox").hidden = !bk.Available && !bk.On;
+  $("bkBox").hidden = (!bk.Available && !bk.On) || !!(me && me.User); // an account's wallet is always kept on the server
   const form = !bk.On || bkMode === "change";
   $("bkForm").hidden = !form;
   $("bkOnBtns").hidden = !bk.On || bkMode === "change";
@@ -990,6 +1063,72 @@ $("bkOff").onclick = async () => {
 };
 document.addEventListener("keydown", e => { if (e.key === "Escape" && bkMode === "change") { bkMode = "on"; renderBackup(); } });
 if (window.castlekeepBrowser) pollBackup();
+
+// The account a browser wallet belongs to (split_accounts.go): its state from
+// /api/user, changing the password, a new recovery code. Signing out is
+// boot.js's (it removes the wallet from this browser).
+let me = null, meTimer = null, acctMode = ""; // acctMode: "", "password" or "recovery"
+async function userCall(body) {
+  const r = await fetch("/api/user", body ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : undefined);
+  const j = await r.json();
+  if (j.user) { me = j.user; renderUser(); }
+  if (j.error) throw new Error(j.error.replace(/^The watchtower said: /, ""));
+  return j;
+}
+function renderUser() {
+  if (!me) return;
+  const on = !!me.User;
+  $("acctBox").hidden = !on;
+  $("bwSwitch").hidden = on;
+  renderBackup();
+  if (!on) return;
+  $("bwKeptTitle").textContent = `Your account: ${me.User}`;
+  $("bwKeptHint").textContent = "The server keeps this wallet locked with your password and gets a new copy after every change, so you can sign in on any device. One device at a time: signing in somewhere else stops this page. The password and the wallet's keys never reach the server unlocked.";
+  $("acctForm").hidden = !acctMode || acctMode === "code";
+  $("acctNewBox").hidden = acctMode !== "password";
+  $("acctGo").textContent = acctMode === "recovery" ? "Make a new code" : "Change password";
+  $("acctCodeBox").hidden = acctMode !== "code";
+  $("acctBtns").hidden = !!acctMode;
+  $("acctStatus").style.color = me.Err ? "var(--red)" : "";
+  $("acctStatus").textContent = me.Err ? `Not saved on the server since ${me.Last || "you signed in"}: ${me.Err}`
+    : acctMode === "password" ? "Type your password now, then the new one twice."
+    : acctMode === "recovery" ? "Type your password to make a new recovery code. The old code stops working."
+    : `Signed in. Last copy on the server: ${me.Last || "being sent"}${me.Waiting ? " (a newer one is on its way)" : ""}.`;
+}
+async function pollUser() {
+  clearTimeout(meTimer);
+  try { await userCall(); } catch (e) {}
+  meTimer = setTimeout(pollUser, every(5000));
+}
+const acctSet = m => { acctMode = m; $("acctCur").value = $("acctNew").value = $("acctNew2").value = ""; renderUser(); if (m === "password" || m === "recovery") $("acctCur").focus(); };
+$("acctPw").onclick = () => acctSet("password");
+$("acctRec").onclick = () => acctSet("recovery");
+$("acctCancel").onclick = $("acctCodeDone").onclick = () => { $("acctCode").textContent = ""; acctSet(""); };
+$("acctCodeCopy").onclick = async () => { try { await navigator.clipboard.writeText($("acctCode").textContent); toast("Copied. Keep it somewhere safe."); } catch (e) { toast("Couldn't copy: select the code and copy it.", true); } };
+$("acctForm").onsubmit = async e => {
+  e.preventDefault();
+  const cur = $("acctCur").value, n1 = $("acctNew").value, n2 = $("acctNew2").value;
+  if (!cur) { toast("Type your password now.", true); $("acctCur").focus(); return; }
+  if (acctMode === "password") {
+    if ([...n1].length < 12) { toast("Use a new password of at least 12 characters, for example four random words.", true); $("acctNew").focus(); return; }
+    if (n1 !== n2) { toast("The two new passwords aren't the same.", true); $("acctNew2").focus(); return; }
+  }
+  $("acctGo").disabled = true; $("acctGo").classList.add("working");
+  $("acctStatus").textContent = "Checking your password (a few seconds)…";
+  try {
+    if (acctMode === "password") {
+      await userCall({op: "password", password: cur, new: n1});
+      toast("Your password is changed. Use the new one to sign in from now on.");
+      acctSet("");
+    } else {
+      const j = await userCall({op: "recovery", password: cur});
+      $("acctCode").textContent = j.code;
+      acctSet("code");
+    }
+  } catch (err) { toast(err.message, true); renderUser(); }
+  finally { $("acctGo").disabled = false; $("acctGo").classList.remove("working"); }
+};
+if (window.castlekeepBrowser) pollUser();
 
 // Proof of reserves: the wallet's own check of the exchange's latest snapshot
 // (split_reserves.go). Only the separate wallet programs answer /api/reserves.
@@ -1196,6 +1335,7 @@ function lockForm(c, title) {
   const confirm = isPublic(c) ? blockWait(c) : "mine a block";
   const hint = S.walletSats > 0
     ? `Opens a vault that needs your key and the exchange's to move. Then ${confirm} to confirm the deposit.`
+      + (!c.evm && S.feeNote ? ` ${esc(S.feeNote)}; the deposit pays that for its size, at least 0.00001 ${esc(c.ticker)}.` : "")
     : S.walletPending > 0 ? `Your coins are on their way: they need a block first.`
     : `Get some test ${esc(c.ticker)} first (under Your wallet).`;
   const pq = c.evm && S.pqReady ? `<label class="switch"><input type="checkbox" id="lockPQ" ${lockPQ ? "checked" : ""} aria-describedby="pqHint"> Quantum-resistant vault</label>
@@ -1228,7 +1368,9 @@ function confirmFirst(fn) {
   };
 }
 // What's left to lock once the network fee is paid (gas on the EVM chains).
-const lockable = () => Math.max(0, S.walletSats - (S.chain.evm ? 1e6 : 3000));
+// The most one lock can take: the wallet's own figure after the network fee
+// (S.maxLock, separate programs), else the balance less room for the fee.
+const lockable = () => S.maxLock > 0 ? S.maxLock : Math.max(0, S.walletSats - (S.chain.evm ? 1e6 : 3000));
 function bindLock() {
   if ($("lock")) $("lock").onclick = () => act({action: "lock", sats: Math.round((parseFloat($("lockAmt").value) || 0) * 1e8), pq: !!($("lockPQ") && $("lockPQ").checked), hidden: !!($("lockHidden") && $("lockHidden").checked)});
   capInput("lockAmt", lockable());
@@ -1582,12 +1724,43 @@ function render() {
   if ($("chartPanel").hidden !== (!chart.ok || !S.book || S.chain.id !== chart.chain)) drawChart();
   renderVault(); renderLog(); renderTxs();
   renderStart();
+  renderJump();
 }
+
+// The bar at the bottom on phones: a button for each part of the page that's
+// shown, the one on screen marked.
+const jumpTarget = b => { const el = $(b.dataset.jump); return el && el.closest("section"); };
+function renderJump() {
+  document.querySelectorAll("#jump [data-jump]").forEach(b => { const s = jumpTarget(b); b.hidden = !s || s.hidden; });
+  markJump();
+}
+// The part that fills most of the screen is marked.
+function markJump() {
+  if (getComputedStyle($("jump")).display === "none") return;
+  const h = innerHeight, bs = [...document.querySelectorAll("#jump [data-jump]")];
+  let best = null, most = 0;
+  bs.forEach(b => {
+    const s = jumpTarget(b); if (!s || s.hidden) return;
+    const r = s.getBoundingClientRect(), seen = Math.min(r.bottom, h) - Math.max(r.top, 0);
+    if (seen > most) { most = seen; best = b; }
+  });
+  bs.forEach(b => b.setAttribute("aria-current", String(b === best)));
+}
+let jumpWait = 0;
+addEventListener("scroll", () => { clearTimeout(jumpWait); jumpWait = setTimeout(markJump, 80); }, {passive: true});
+$("jump").addEventListener("click", e => {
+  const b = e.target.closest("[data-jump]");
+  if (b) jumpTarget(b).scrollIntoView({behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start"});
+});
 
 // The order book panel: only the separate wallet program sends a book.
 let bside = "sell", lpChain = null, lpWhen = "now";
 // A stop order's name, for the button, your orders and the chart.
-const stopName = (side, when) => side === "sell" ? (when === "falls" ? "stop-loss" : "take-profit") : (when === "falls" ? "buy-the-dip order" : "buy stop");
+const stopName = (side, when) => when === "trails" ? "trailing stop" : side === "sell" ? (when === "falls" ? "stop-loss" : "take-profit") : (when === "falls" ? "buy-the-dip order" : "buy stop");
+const orderKind = o => o.Trail ? "trails" : o.Above ? "rises" : "falls";
+const trailPct = t => `${+(t / 100).toFixed(2)}%`;
+// A trailing stop's starting trigger: trail% under the price for a sell, over it for a buy.
+const trailStart = (now, pct, side) => roundPrice(now * (side === "sell" ? 1 - pct / 100 : 1 + pct / 100));
 const lpHintText = $("lpHint").textContent;
 // Only replace a table when it changed, so a button under the mouse stays put.
 const setHTML = (id, h) => { const el = $(id); if (el.dataset.h !== h) { el.innerHTML = h; el.dataset.h = h; } };
@@ -1615,9 +1788,11 @@ function renderBook() {
   const live = o => o.Status === "open" || o.Status === "waiting";
   setHTML("myOrders", mine.length
     ? `<tr><th>#</th><th>Side</th><th class="r">Price</th><th class="r">Filled</th><th></th></tr>` + mine.map(o =>
-      `<tr><td>${o.ID}</td><td>${esc(o.Side)}${o.Trigger ? `<span class="house" title="A stop order">${esc(stopName(o.Side, o.Above ? "rises" : "falls"))}</span>` : ""}</td><td class="r">${money(o.Price)}</td><td class="r">${esc(coin(o.Sats - o.Left, 6))} of ${esc(coin(o.Sats, 6))}</td>
+      `<tr><td>${o.ID}</td><td>${esc(o.Side)}${o.Trigger ? `<span class="house" title="A stop order">${esc(stopName(o.Side, orderKind(o)))}${o.Trail ? " " + trailPct(o.Trail) : ""}</span>` : ""}</td><td class="r">${money(o.Price)}</td><td class="r">${esc(coin(o.Sats - o.Left, 6))} of ${esc(coin(o.Sats, 6))}</td>
        <td class="r">${live(o) ? `<button class="btn" data-cancel="${o.ID}">Cancel</button>` : `<span class="muted small">${esc(o.Status)}</span>`}</td></tr>` +
-      (o.Status === "waiting" ? `<tr><td colspan="5" class="small muted">Waiting outside the book until the price ${o.Above ? "rises" : "falls"} to ${money(o.Trigger)}; what it needs is set aside.</td></tr>` : "") +
+      (o.Status === "waiting" ? `<tr><td colspan="5" class="small muted">Waiting outside the book until the price ${o.Above ? "rises" : "falls"} to ${money(o.Trigger)}${o.Trail
+        ? ` (${trailPct(o.Trail)} ${o.Above ? "over its lowest" : "under its highest"} since you placed it; the trigger and the limit price move ${o.Above ? "down" : "up"} with the price, never back)` : ""}; what it needs is set aside.</td></tr>` : "") +
+      (o.Link && live(o) ? `<tr><td colspan="5" class="small muted">Linked with order #${o.Link}: once one of them starts or fills, the other is cancelled.</td></tr>` : "") +
       (o.Note ? `<tr><td colspan="5" class="small muted">${esc(o.Note)}</td></tr>` : "")).join("")
     : `<tr><td class="muted small">No orders yet on ${esc(c.ticker)}.</td></tr>`);
   const tr = (b.Trades || []).slice().reverse().slice(0, 12);
@@ -1625,7 +1800,14 @@ function renderBook() {
     ? `<tr><th>Time</th><th class="r">Price</th><th class="r">Amount</th></tr>` + tr.map(t => `<tr><td>${esc(t.Time)}</td><td class="r">${money(t.Price)}</td><td class="r">${esc(coin(t.Sats, 6))}</td></tr>`).join("")
     : `<tr><td class="muted small">No trades yet.</td></tr>`);
   { // the most you can still promise, after your other open orders
-    const v = S.vault, open = (b.Mine || []).filter(live);
+    // Of two linked orders only the bigger is set aside; one linked with the
+    // new order gives its room to it.
+    const v = S.vault, link = +$("lpLink").value || 0, all = (b.Mine || []).filter(live);
+    const cost = o => o.Side === "buy" ? o.Left / 1e8 * o.Price / PD * 100 : o.Left;
+    const open = all.filter(o => {
+      const p = all.find(q => q.ID === o.Link && q.Link === o.ID);
+      return o.ID !== link && (!p || cost(o) > cost(p) || (cost(o) === cost(p) && o.ID < p.ID));
+    });
     const held = s => open.filter(o => o.Side === s).reduce((t, o) => t + o.Left, 0);
     const heldCash = open.filter(o => o.Side === "buy").reduce((t, o) => t + o.Left / 1e8 * o.Price / PD * 100, 0);
     const lp = parseFloat($("lpPrice").value) || 0;
@@ -1634,14 +1816,32 @@ function renderBook() {
   }
   const p = parseFloat($("lpPrice").value) || 0, a = parseFloat($("lpAmt").value) || 0;
   // Stop orders, if this exchange takes them.
-  if (!b.Triggers) lpWhen = "now";
+  if (!b.Triggers || (!b.Trailing && lpWhen === "trails")) lpWhen = "now";
   $("lpWhenBox").hidden = !b.Triggers;
+  $("lpTrails").hidden = !b.Trailing;
   document.querySelectorAll("[data-when]").forEach(x => x.setAttribute("aria-pressed", String(x.dataset.when === lpWhen)));
-  const stop = lpWhen !== "now", trig = priceFrom("lpTrig"), now = b.Price || S.price;
-  $("lpTrigBox").hidden = !stop;
-  $("lpPriceLabel").textContent = stop ? "Then a limit order at (USD per coin)" : "Price per coin (USD)";
+  const trails = lpWhen === "trails", stop = lpWhen !== "now", now = b.Price || S.price;
+  const tp = parseFloat($("lpTrail").value) || 0;
+  const trig = trails ? (now > 0 && tp > 0 ? trailStart(now, tp, bside) : 0) : priceFrom("lpTrig");
+  $("lpTrigBox").hidden = !stop || trails;
+  $("lpTrailBox").hidden = !trails;
+  $("lpPriceLabel").textContent = trails ? "Then a limit order, starting at (USD per coin)" : stop ? "Then a limit order at (USD per coin)" : "Price per coin (USD)";
+  { // link with one of your waiting or open orders on the same side
+    const can = b.Trailing ? (b.Mine || []).filter(o => live(o) && !o.Link && o.Side === bside) : [];
+    const was = $("lpLink").value;
+    setHTML("lpLink", `<option value="">Not linked</option>` + can.map(o => `<option value="${o.ID}">#${o.ID}: ${esc(o.Trigger ? stopName(o.Side, orderKind(o)) : o.Side + " order")} at ${money(o.Price)}${o.Trigger ? `, trigger ${money(o.Trigger)}` : ""}</option>`).join(""));
+    $("lpLink").value = can.some(o => String(o.ID) === was) ? was : "";
+    $("lpLinkBox").hidden = !can.length;
+  }
   let passed = "";
-  if (stop) {
+  if (trails) {
+    $("lpTrailHint").textContent = !(tp >= 0.1 && tp <= 50) ? "Pick between 0.1% and 50%."
+      : bside === "sell"
+      ? `Trailing stop: the trigger starts at ${money(trig)}, ${trailPct(tp * 100)} under the price, and moves up as the price rises, never down. Once the price falls to it, a sell goes in the book at your limit price, which moves up with the trigger. For keeping most of a gain.`
+      : `Trailing buy stop: the trigger starts at ${money(trig)}, ${trailPct(tp * 100)} over the price, and moves down as the price falls, never up. Once the price rises to it, a buy goes in the book at your limit price, which moves down with the trigger.`;
+    if (p > 0 && trig > 0 && (bside === "sell" ? priceFrom("lpPrice") > trig : priceFrom("lpPrice") < trig))
+      passed = `The limit price must be ${bside === "sell" ? "at or under" : "at or over"} where the trigger starts (${money(trig)}).`;
+  } else if (stop) {
     const name = stopName(bside, lpWhen);
     $("lpTrigLabel").textContent = `Trigger: when the price ${lpWhen === "falls" ? "falls" : "rises"} to (USD)`;
     $("lpTrigHint").textContent = ({
@@ -1655,7 +1855,7 @@ function renderBook() {
   }
   $("lpEst").textContent = passed || (p > 0 && a > 0 ? (bside === "sell" ? `You'd receive ${usd(p * a)} if it all fills.` : `It would cost up to ${usd(p * a)} of cash.`) : "");
   $("lpEst").classList.toggle("why", !!passed);
-  $("lpBtn").textContent = stop ? `Place ${stopName(bside, lpWhen)}` : bside === "sell" ? `Place sell order` : `Place buy order`;
+  $("lpBtn").textContent = (stop ? `Place ${stopName(bside, lpWhen)}` : bside === "sell" ? `Place sell order` : `Place buy order`) + ($("lpLink").value ? ` linked with #${$("lpLink").value}` : "");
   if (!busy) $("lpBtn").disabled = !!tradeWhy();
   const why = tradeWhy();
   $("lpHint").textContent = why || lpHintText;
@@ -1664,16 +1864,26 @@ function renderBook() {
 document.querySelectorAll("[data-bside]").forEach(b => b.onclick = () => {
   bside = b.dataset.bside;
   document.querySelectorAll("[data-bside]").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
-  if (S && S.ready) renderBook();
+  if (lpWhen === "trails") $("lpTrail").oninput(); // the suggested limit is on the other side of the trigger now
+  else if (S && S.ready) renderBook();
 });
-$("lpPrice").oninput = $("lpAmt").oninput = $("lpTrig").oninput = () => { if (S && S.ready) renderBook(); };
+$("lpPrice").oninput = $("lpAmt").oninput = $("lpTrig").oninput = $("lpLink").onchange = () => { if (S && S.ready) renderBook(); };
+// A new trailing distance moves the suggested limit with the trigger.
+$("lpTrail").oninput = () => {
+  const now = S && S.book ? S.book.Price || S.price : 0, tp = parseFloat($("lpTrail").value) || 0;
+  if (now > 0 && tp >= 0.1 && tp <= 50) $("lpPrice").value = priceIn(roundPrice(trailStart(now, tp, bside) * (bside === "sell" ? 0.99 : 1.01)));
+  if (S && S.ready) renderBook();
+};
 // Picking "falls to" or "rises to" suggests a trigger 5% from the price and a
 // limit price next to it; both can be changed.
 document.querySelectorAll("[data-when]").forEach(b => b.onclick = () => {
   if (lpWhen === b.dataset.when) return;
   lpWhen = b.dataset.when;
   const now = S && S.book ? S.book.Price || S.price : 0;
-  if (lpWhen !== "now" && now > 0) {
+  if (lpWhen === "trails" && now > 0) {
+    const tp = parseFloat($("lpTrail").value) || 5;
+    $("lpPrice").value = priceIn(roundPrice(trailStart(now, tp, bside) * (bside === "sell" ? 0.99 : 1.01)));
+  } else if (lpWhen !== "now" && now > 0) {
     const t = now * (lpWhen === "falls" ? 0.95 : 1.05);
     const lim = bside === "sell" && lpWhen === "falls" ? t * 0.99 : bside === "buy" && lpWhen === "rises" ? t * 1.01 : t;
     $("lpTrig").value = priceIn(roundPrice(t)); $("lpPrice").value = priceIn(roundPrice(lim));
@@ -1681,9 +1891,19 @@ document.querySelectorAll("[data-when]").forEach(b => b.onclick = () => {
   if (S && S.ready) renderBook();
 });
 $("lpBtn").onclick = () => {
+  // So the browser can say when it fills, even while you're on another tab.
+  if (canNotify() && Notification.permission === "default") Notification.requestPermission().catch(() => {});
+  const link = +$("lpLink").value || 0, sats = Math.round((parseFloat($("lpAmt").value) || 0) * 1e8);
+  if (lpWhen === "trails") {
+    const now = S.book.Price || S.price, tp = parseFloat($("lpTrail").value) || 0;
+    if (!(tp >= 0.1 && tp <= 50)) { toast("Pick a trailing distance between 0.1% and 50%.", true); $("lpTrail").focus(); return; }
+    if (!(now > 0)) { toast("There's no price for this coin yet.", true); return; }
+    act({action: "place", side: bside, price: priceFrom("lpPrice"), sats, trigger: trailStart(now, tp, bside), above: bside === "buy", trail: Math.round(tp * 100), link});
+    return;
+  }
   // Without a trigger it would be an ordinary order, placed at once.
   if (lpWhen !== "now" && !(priceFrom("lpTrig") > 0)) { toast("Type the trigger price, or pick Now for an ordinary order.", true); $("lpTrig").focus(); return; }
-  act({action: "place", side: bside, price: priceFrom("lpPrice"), sats: Math.round((parseFloat($("lpAmt").value) || 0) * 1e8),
+  act({action: "place", side: bside, price: priceFrom("lpPrice"), sats, link,
     ...(lpWhen === "now" ? {} : {trigger: priceFrom("lpTrig"), above: lpWhen === "rises"})});
 };
 $("myOrders").addEventListener("click", e => { const b = e.target.closest("[data-cancel]"); if (b) act({action: "cancel", id: +b.dataset.cancel}); });
@@ -1841,7 +2061,7 @@ function drawChart() {
     const yy = Math.round(y(o.Trigger)) + 0.5, amber = col("--amber");
     g.setLineDash([6, 4]); g.strokeStyle = amber; g.beginPath(); g.moveTo(0, yy); g.lineTo(plotW, yy); g.stroke(); g.setLineDash([]);
     g.fillStyle = amber; g.textAlign = "right"; g.textBaseline = "bottom";
-    g.fillText(`#${o.ID} ${stopName(o.Side, o.Above ? "rises" : "falls")} at ${money(o.Trigger)}`, plotW - 4, yy - 2);
+    g.fillText(`#${o.ID} ${stopName(o.Side, orderKind(o))} at ${money(o.Trigger)}`, plotW - 4, yy - 2);
   });
   // The candle under the pointer.
   const tip = $("chartTip"), hc = vis[chart.hover];
@@ -1874,9 +2094,14 @@ $("chart").addEventListener("pointermove", e => {
   else chart.hover = chartIndex(mx);
   drawChart();
 });
-$("chart").addEventListener("pointerdown", e => { const r = e.currentTarget.getBoundingClientRect(); chart.drag = {x: e.clientX - r.left, off: chart.off}; e.currentTarget.setPointerCapture(e.pointerId); });
+$("chart").addEventListener("pointerdown", e => {
+  const r = e.currentTarget.getBoundingClientRect(), mx = e.clientX - r.left;
+  chart.drag = {x: mx, off: chart.off};
+  e.currentTarget.setPointerCapture(e.pointerId);
+  if (e.pointerType !== "mouse") { chart.hover = chartIndex(mx); drawChart(); } // a tap shows that candle
+});
 $("chart").addEventListener("pointerup", () => { chart.drag = null; });
-$("chart").addEventListener("pointerleave", () => { if (!chart.drag) { chart.hover = -1; drawChart(); } });
+$("chart").addEventListener("pointerleave", e => { if (!chart.drag && e.pointerType === "mouse") { chart.hover = -1; drawChart(); } });
 $("chart").addEventListener("keydown", e => {
   const step = e.shiftKey ? 20 : 5;
   if (e.key === "ArrowLeft") chart.off += step;
@@ -1947,7 +2172,8 @@ function renderHistory() {
   const rows = es.slice().reverse().slice(0, hist.shown);
   put("histRows", rows.map(e => {
     const k = e.Chain ? chainOf(e.Chain) : null, w = histWhat(e);
-    return `<tr><td style="white-space:nowrap">${esc(new Date(e.T * 1000).toLocaleString([], {year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"}))}</td>
+    const d = new Date(e.T * 1000), yr = d.getFullYear() === new Date().getFullYear() ? {} : {year: "numeric"};
+    return `<tr><td style="white-space:nowrap">${esc(d.toLocaleString([], {...yr, month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"}))}</td>
       <td>${esc(w.what)}${w.note ? `<div class="small muted">${esc(w.note)}</div>` : ""}</td>
       <td>${k ? `${coinIcon(e.Chain, 16)} ${esc(k.ticker)}` : ""}</td>
       <td class="r">${e.Sats ? esc(coinOf(e.Sats, k ? k.ticker : "", 8)) : ""}</td>
@@ -1996,9 +2222,10 @@ function drawValues() {
   });
   const span = t1 - t0, fmt = span <= 2 * 86400 ? {hour: "2-digit", minute: "2-digit"} : span <= 90 * 86400 ? {month: "short", day: "numeric"} : {month: "short", year: "numeric"};
   g.textBaseline = "top"; g.textAlign = "center";
-  for (let i = 0; i <= 4; i++) {
-    const t = t0 + span * (0.1 + 0.2 * i);
-    g.fillText(new Date(t * 1000).toLocaleString([], fmt), x(t), H - axisH + 4);
+  for (let i = 0, last = ""; i <= 4; i++) {
+    const t = t0 + span * (0.1 + 0.2 * i), s = new Date(t * 1000).toLocaleString([], fmt);
+    if (s !== last) g.fillText(s, x(t), H - axisH + 4); // the same day twice says nothing
+    last = s;
   }
   // The line, broken where points are far apart for their age (no page open).
   const spacing = t => now - t <= 2 * 86400 ? 300 : now - t <= 60 * 86400 ? 3600 : 86400;
@@ -2120,6 +2347,41 @@ $("alertList").addEventListener("click", e => {
   renderAlerts();
 });
 window.addEventListener("storage", e => { if (e.key === "ck-alerts" || e.key === "ck-alerts-done") renderAlerts(); });
+
+// ------------------------------------------------------------------ fill messages
+// Fills, stop orders that started and orders the exchange cancelled, from
+// /api/notices (separate programs + browser wallet; the one-program console
+// has none). Each is shown once, whichever coin's tab is open, as a message
+// and as a system notification if the browser allows them. The last one seen
+// is kept in this browser (ck-notice), so a page opened again shows what came
+// in the last ten minutes while it was closed.
+const notes = {run: null, seen: 0, off: false};
+async function pollNotices() {
+  if (notes.off) return;
+  let v;
+  try {
+    const r = await fetch("/api/notices?since=" + (notes.run ? notes.seen : 0));
+    if (r.status === 404) { notes.off = true; return; }
+    if (!r.ok) return;
+    v = await r.json();
+  } catch (e) { return; }
+  let list = v.Notices || [];
+  if (notes.run !== v.Run) { // first look, or the wallet started again
+    let kept = {};
+    try { kept = JSON.parse(localStorage.getItem("ck-notice") || "{}"); } catch (e) {}
+    const seen = kept.run === v.Run ? kept.seen : 0, since = Date.now() / 1000 - 600;
+    list = list.filter(n => n.ID > seen && n.T > since).slice(-3);
+    notes.run = v.Run; notes.seen = Math.max(0, ...(v.Notices || []).map(n => n.ID));
+  } else if (list.length) notes.seen = Math.max(notes.seen, ...list.map(n => n.ID));
+  try { localStorage.setItem("ck-notice", JSON.stringify({run: notes.run, seen: notes.seen})); } catch (e) {}
+  if (!list.length) return;
+  const name = id => (chains.find(c => c.id === id) || {}).ticker || id;
+  const text = n => `${name(n.Chain)}: ${n.Text}`;
+  toast("🔔 " + text(list[list.length - 1]) + (list.length > 1 ? ` (and ${list.length - 1} more)` : ""), false, 12000);
+  if (canNotify() && Notification.permission === "granted")
+    list.slice(-3).forEach(n => { try { new Notification("Castlekeep", {body: text(n) + " Test coins only.", tag: "ck-note-" + notes.run + "-" + n.ID}); } catch (e) {} });
+}
+setInterval(pollNotices, 3000);
 
 // goChain switches to another chain's tab.
 function goChain(id) {

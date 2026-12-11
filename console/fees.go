@@ -18,11 +18,22 @@ package main
 //     user's share straight to the user's wallet;
 //   - the deposit pays change back to the wallet.
 //
+// The fee rate (feeEstimate) is the node's estimate when it has one. btcd
+// often has none (it needs to have watched blocks fill up), so the wallet
+// then looks at the transactions waiting for a block: if they all fit in the
+// next block, the minimum is enough; if not, it pays a little more than the
+// last one that would still fit. Transactions a side builds alone (the
+// deposit, starter coins) pay that rate for their size, and at least the flat
+// txFee the vault's own transactions pay.
+//
 // Test networks only. Not audited.
 
 import (
 	"fmt"
 	"math"
+	"sort"
+	"sync"
+	"time"
 
 	"github.com/btcsuite/btcd/btcutil"
 	"github.com/btcsuite/btcd/chaincfg/chainhash"
@@ -37,28 +48,149 @@ const (
 	childInputVB   = 68  // a SegWit v0 (P2WPKH) input, in virtual bytes; a Taproot one is 58
 	childOutputVB  = 43  // a Taproot output
 	childOverheadB = 11  // version, counts, locktime, segwit marker
+	maxFeeRate     = 500 // sat/vB: an estimate above this is treated as a mistake
+	blockVB        = 1_000_000
 )
 
-// feeRate is the node's fee estimate in sat/vB, or minFeeRate when the node
-// has none (new private chains have no fee history). estimated says which.
+// feeCacheFor is how long an estimate is reused: the page asks on every
+// refresh, and reading the waiting transactions each time would be a lot of
+// calls on a busy network. Tests set it to 0.
+var feeCacheFor = 30 * time.Second
+
+// feeEst is the last fee estimate of a chain connection.
+type feeEst struct {
+	mu   sync.Mutex
+	at   time.Time
+	rate int64
+	from string // "node", "mempool", or "" when there was no estimate
+	note string // for the page
+}
+
+// feeRate is the fee rate to pay, in sat/vB (feeEstimate). estimated is
+// false when neither the node nor the waiting transactions gave one and
+// minFeeRate is used.
 func (c *chainConn) feeRate() (rate int64, estimated bool) {
-	if r, err := c.rpc.EstimateFee(feeRateTarget); err == nil && r > 0 {
-		rate = int64(math.Ceil(r * 1e8 / 1000)) // coins per kB -> sat per vB
-		if rate < 1 {
-			rate = 1
-		}
-		return rate, true
+	r, from, _ := c.feeEstimate()
+	return r, from != ""
+}
+
+// feeEstimate is the node's estimate (for a block within about an hour);
+// else what the waiting transactions say (mempoolRate); else minFeeRate.
+func (c *chainConn) feeEstimate() (rate int64, from, note string) {
+	c.fee.mu.Lock()
+	defer c.fee.mu.Unlock()
+	if !c.fee.at.IsZero() && time.Since(c.fee.at) < feeCacheFor {
+		return c.fee.rate, c.fee.from, c.fee.note
 	}
-	return minFeeRate, false
+	rate = minFeeRate
+	why := "the node has no fee estimate and the waiting transactions couldn't be read"
+	if r, err := c.rpc.EstimateFee(feeRateTarget); err == nil && r > 0 {
+		rate, from = int64(math.Ceil(r*1e8/1000)), "node" // coins per kB -> sat per vB
+		why = "the node's estimate for a block within about an hour"
+	} else if r, n, busy, ok := c.mempoolRate(); ok {
+		rate, from = r, "mempool"
+		switch {
+		case n == 0:
+			why = "nothing is waiting for a block, so the minimum is enough"
+		case !busy:
+			why = fmt.Sprintf("the %d transaction(s) waiting all fit in the next block, so the minimum is enough", n)
+		default:
+			why = fmt.Sprintf("%d transactions are waiting, more than fit in a block; this rate gets into the next one", n)
+		}
+	}
+	if rate < 1 {
+		rate = 1
+	}
+	if rate > maxFeeRate {
+		rate = maxFeeRate
+	}
+	note = fmt.Sprintf("Network fee: %d sat/vB (%s)", rate, why)
+	c.fee.at, c.fee.rate, c.fee.from, c.fee.note = time.Now(), rate, from, note
+	return rate, from, note
+}
+
+// mempoolRate reads the transactions waiting for a block. If they all fit in
+// one block, minFeeRate is enough (busy false). If not, it's 1 sat/vB more
+// than the transaction where a block's worth runs out, taking the highest
+// rates first, as miners do. n is how many are waiting.
+func (c *chainConn) mempoolRate() (rate int64, n int, busy, ok bool) {
+	m, err := c.rpc.GetRawMempoolVerbose()
+	if err != nil {
+		return 0, 0, false, false
+	}
+	var all []waiting
+	for _, e := range m {
+		vb := int64(e.Vsize)
+		if vb == 0 {
+			vb = (int64(e.Weight) + 3) / 4
+		}
+		if vb == 0 {
+			vb = int64(e.Size)
+		}
+		if vb <= 0 {
+			continue
+		}
+		a, _ := btcutil.NewAmount(e.Fee)
+		all = append(all, waiting{int64(a), vb})
+	}
+	rate, busy = nextBlockRate(all)
+	return rate, len(all), busy, true
+}
+
+// waiting is a transaction waiting for a block: its fee and size.
+type waiting struct{ fee, vb int64 }
+
+// nextBlockRate is the rate that gets into the next block, given what's
+// waiting (see mempoolRate).
+func nextBlockRate(all []waiting) (rate int64, busy bool) {
+	var total int64
+	for _, t := range all {
+		total += t.vb
+	}
+	if total <= blockVB {
+		return minFeeRate, false
+	}
+	all = append([]waiting(nil), all...)
+	// highest rate first: a.fee/a.vb > b.fee/b.vb
+	sort.Slice(all, func(i, j int) bool { return all[i].fee*all[j].vb > all[j].fee*all[i].vb })
+	var used int64
+	for _, t := range all {
+		if used += t.vb; used > blockVB {
+			rate = t.fee/t.vb + 1
+			break
+		}
+	}
+	return max(rate, minFeeRate), true
 }
 
 // feeNote describes the current fee estimate for the page.
 func (c *chainConn) feeNote() string {
-	r, ok := c.feeRate()
-	if ok {
-		return fmt.Sprintf("Network fee estimate: %d sat/vB", r)
+	_, _, note := c.feeEstimate()
+	return note
+}
+
+// feeFor is the fee for a transaction of vb virtual bytes at the current
+// rate, and at least txFee (what the vault's own transactions pay).
+func (c *chainConn) feeFor(vb int64) int64 {
+	r, _ := c.feeRate()
+	if f := r * vb; f > txFee {
+		return f
 	}
-	return fmt.Sprintf("The node has no fee estimate yet; speeding up uses %d sat/vB", r)
+	return txFee
+}
+
+// vsize is a signed transaction's size in virtual bytes.
+func vsize(tx *wire.MsgTx) int64 {
+	base, total := tx.SerializeSizeStripped(), tx.SerializeSize()
+	return int64((3*base + total + 3) / 4)
+}
+
+// inputVB is about how many virtual bytes spending a coin with script adds.
+func inputVB(script []byte) int64 {
+	if len(script) == 22 { // P2WPKH: 0 <20 bytes>
+		return childInputVB
+	}
+	return 58 // Taproot key path
 }
 
 // waiting reports whether tx is in the mempool (sent, not yet in a block),

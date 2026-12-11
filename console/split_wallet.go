@@ -68,6 +68,12 @@ type Wallet struct {
 	evm     map[string]*wEth // EVM chains by ID
 	orders  map[int]*wOrder
 
+	// messages for the page (split_notices.go); not saved
+	notices   []wNotice
+	noticeSeq int
+	noticeRun string
+	placing   bool // PlaceStop is signing what matched straight away
+
 	// saving (split_save.go)
 	file, saveErr string
 	lastSaved     []byte
@@ -354,27 +360,43 @@ func (w *Wallet) open(chain string, sats int64, hidden bool) error {
 }
 
 // buildDeposit signs (but doesn't send) a payment of sats to script. Change
-// goes to a new address.
+// goes to a new address. The fee is the current rate for its size, at least
+// txFee (fees.go): it's signed, measured and built again if it needs more.
 func (wc *wChain) buildDeposit(script []byte, sats int64) (*wire.MsgTx, error) {
-	tx := wire.NewMsgTx(2)
-	prevs := map[wire.OutPoint]*wire.TxOut{}
-	coins, in := wc.pick(sats+txFee, false, nil)
-	if in < sats+txFee {
-		return nil, userErr("Your wallet holds %s.", fmtCoin(in, wc.cfg.Info.Ticker))
+	var change []byte
+	fee := int64(txFee)
+	for try := 0; ; try++ {
+		tx := wire.NewMsgTx(2)
+		prevs := map[wire.OutPoint]*wire.TxOut{}
+		coins, in := wc.pick(sats+fee, false, nil)
+		if in < sats+fee {
+			t := wc.cfg.Info.Ticker
+			if in >= sats {
+				return nil, userErr("Your wallet holds %s, and locking %s also needs a network fee of about %s. Lock a little less.", fmtCoin(in, t), fmtCoin(sats, t), fmtCoin(fee, t))
+			}
+			return nil, userErr("Your wallet holds %s.", fmtCoin(in, t))
+		}
+		for _, u := range coins {
+			op := u.op
+			tx.AddTxIn(wire.NewTxIn(&op, nil, nil))
+			prevs[op] = wire.NewTxOut(u.amt, wc.scriptOf(u))
+		}
+		tx.AddTxOut(wire.NewTxOut(sats, script))
+		if ch := in - sats - fee; ch > 546 {
+			if change == nil {
+				change = wc.hd.fresh()
+			}
+			tx.AddTxOut(wire.NewTxOut(ch, change))
+		}
+		if err := wc.signInputs(tx, prevs); err != nil {
+			return nil, err
+		}
+		if want := wc.c.feeFor(vsize(tx)); want > fee && try < 3 {
+			fee = want
+			continue
+		}
+		return tx, nil
 	}
-	for _, u := range coins {
-		op := u.op
-		tx.AddTxIn(wire.NewTxIn(&op, nil, nil))
-		prevs[op] = wire.NewTxOut(u.amt, wc.scriptOf(u))
-	}
-	tx.AddTxOut(wire.NewTxOut(sats, script))
-	if ch := in - sats - txFee; ch > 546 {
-		tx.AddTxOut(wire.NewTxOut(ch, wc.hd.fresh()))
-	}
-	if err := wc.signInputs(tx, prevs); err != nil {
-		return nil, err
-	}
-	return tx, nil
 }
 
 // ------------------------------------------------------------------ trading
@@ -732,6 +754,7 @@ func (w *Wallet) Tick() {
 			w.signFills(c)
 		}
 	}
+	w.orderNews() // split_notices.go
 	w.towerSend(false)
 	w.reservesTick(time.Now())
 	w.save()
