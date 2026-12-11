@@ -249,6 +249,7 @@ func (x *Exchange) candleTrade(chain string, sats int64) {
 	}
 	if price, _, err := x.priceOf(chain); err == nil && sats > 0 {
 		x.candlesFor(chain).traded(price, sats, time.Now())
+		x.statTrade(chain, sats, price) // the admin page's stats (split_health.go)
 	}
 }
 
@@ -986,8 +987,10 @@ func ago(d time.Duration) string {
 		return fmt.Sprintf("%d seconds", int(d.Seconds()))
 	case d < 2*time.Hour:
 		return fmt.Sprintf("%d minutes", int(d.Minutes()))
-	default:
+	case d < 48*time.Hour:
 		return fmt.Sprintf("%d hours", int(d.Hours()))
+	default:
+		return fmt.Sprintf("%d days", int(d.Hours()/24))
 	}
 }
 

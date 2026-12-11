@@ -589,7 +589,12 @@ By hand (with `go run . start`; the exchange needs the internet for real prices)
 ## T. Price alerts (wallet page)
 
 Under each coin's price chart: **Price alert: tell me when the price reaches**. Alerts are
-kept in this browser only (not in the wallet's file, not at the exchange).
+kept in the wallet's own file (not at the exchange), so an account wallet has them on every
+device it signs in on. Alerts made before this was the case (kept in the browser) move into
+the wallet the first time the page opens.
+
+Automatic test: `go test -run TestAlerts -v` (add, remove, at most 20, each goes off once,
+the old browser alerts moved in, saved and loaded).
 
 1. Type a price above the current one (for example 1% higher) and press **Add alert**. The
    first time, the browser may ask whether the page can show notifications; either answer
@@ -601,6 +606,8 @@ kept in this browser only (not in the wallet's file, not at the exchange).
    five are kept). Each alert goes off once.
 4. An alert below the price goes off when the price falls to it. An alert at exactly the
    current price is refused.
+5. With two pages open on the same wallet, an alert goes off on one of them only, and it is
+   gone from both lists afterwards.
 
 ## U. Stop orders: stop-loss and take-profit (separate programs and browser wallet)
 
@@ -768,6 +775,107 @@ the bottom jumps to **Vault**, **Trade**, **Chart**, **Orders**, **History** and
 marks the part you're looking at. Nothing should be wider than the screen (wide tables scroll
 sideways inside their panel). Tapping a candle on the price chart shows its prices; dragging
 sideways moves the chart. The start screen, the admin page and the watchtower's page fit too.
+
+## AC. Markets and the 24-hour change (separate programs and browser wallet)
+
+Automatic test: `go test -run TestMarkets -v` (the open 24 hours ago from the 15-minute
+candles, high and low, volume here, the small chart, a coin with no history).
+
+By hand: the **Markets** panel above the price chart lists every coin with its price, the
+change over 24 hours (▲ green / ▼ red, with the percent), a small chart of the last day
+(dashed line = the price 24 hours ago), the day's high and low, and how much was traded on
+this exchange. Click a row to go to that coin. The account bar at the top shows the same
+change beside each coin's price. A coin whose price history is shorter than a day shows the
+change since its first price; one with no history shows "–". It updates every minute.
+
+## AD. Orders that expire, and "fill now or cancel" (separate programs and browser wallet)
+
+Automatic test: `go test -run TestBookTrailingLinked/Expiring -v`.
+
+By hand, in the **Limit order** form, **Keep it**:
+
+1. **Until I cancel it** (as before), **1 hour**, **1 day**, **7 days** or **Until a date…**
+   (pick a date and time at least a minute and at most a year ahead). **Your orders** shows
+   "Good until …". When the time comes, the exchange cancels what's left (also a stop order
+   still waiting, and its linked order) and you get a message "Expired at …".
+2. **Fill now or cancel the rest**: the order takes what's in the book at your price or
+   better straight away and the rest is cancelled at once; it never waits. The message says
+   how much matched. Not offered for stop orders or linked orders.
+3. With an exchange older than the wallet, the wallet sends neither and says the exchange
+   "is older and doesn't take orders that expire".
+
+## AE. Editing an open order (separate programs and browser wallet)
+
+Automatic test: `go test -run TestBookTrailingLinked/Edit -v`.
+
+By hand: in **Your orders**, press **Edit** on an open or waiting order. Change the price,
+the amount (and for a stop order, the trigger), then **Save** (Enter works too; Escape or
+**Back** closes it). The exchange has no "change order": the wallet cancels the order and
+places the new one, which gets a new number and keeps the same "good until" time. If the new
+one is refused (for example more than your vault has free), what was left of the old one is
+put back as it was, under a new number, and the message says so. Linked orders and trailing
+stops have no Edit button: cancel and place them again.
+
+## AF. Depth chart (wallet page)
+
+Under the price chart: **Depth**. The green steps on the left are the buyers waiting (from
+the best bid down, added up), the red ones on the right the sellers (from the best ask up),
+the dashed line the middle between them; the exchange's own quotes are included. Hover over
+it (or tap on a phone): how much waits at that price or better, about what it's worth, and
+how far the price would move if someone traded that much at once. The line under it says the
+same in words. With an empty book it says nobody is waiting yet.
+
+## AG. Light or dark colours
+
+The button at the top of the wallet page (beside **Test tools**) cycles **◐ Auto** (follows the computer's
+setting, as before) → **☀ Light** → **☾ Dark**. The admin page and the watchtower's page
+have the same button. It is kept in this browser; on a server, where all the pages share one
+address, one choice covers them all (and the proof of reserves page). The charts redraw in
+the new colours straight away.
+
+## AH. What's new (wallet page)
+
+After an update, a box above the account bar lists what changed, with **Got it** to close
+it. Someone opening the page for the first time doesn't see it (there's nothing "new" for
+them); it shows again only when a later update adds to the list.
+
+## AI. Server health and activity (admin page)
+
+Automatic test: `go test -run TestHealth -v` (the counts per day, wallets this week, saving
+them, warnings for an unreachable node, a public network with no new blocks, an old daily
+copy).
+
+By hand, at the top of the exchange's admin page:
+
+- **Server health**: a list of warnings in red, or "Nothing looks wrong". How long the
+  exchange has been running and which version (on a server built with `update.sh`), disk and
+  memory free on that computer, the newest daily copy, and each network's newest block (on
+  public networks, how long ago the last one came; private test chains only get blocks when
+  someone mines). It is checked again every 15 seconds while the page is open.
+- **Activity**: the last 7 days (different wallets that used the exchange, trades, dollars
+  traded), the number of accounts, open vaults and orders now, and one row per day for two
+  weeks with the trades per coin.
+
+To see a warning: stop the chains program while the exchange runs; within 15 seconds the
+panel says it can't reach the nodes.
+
+## AJ. Accounts on the watchtower's page
+
+Automatic test: `go test -run TestAccounts -v` (the list, unlock, delete).
+
+The watchtower's page (`/tower/?token=…` on a server) has an **Accounts** panel: each
+username, when it was made, its newest copy and size, whether it's signed in and on which
+device, and wrong passwords in a row. **Unlock** clears the wait after too many wrong
+passwords. **Delete** (press twice within 4 seconds) removes the account and its copy for
+good, and the name becomes free. The person can't sign in any more; a page they still have
+open keeps working until it's reloaded, but nothing more is copied to the server.
+
+## AK. Updating a server with one command
+
+On the server, as root: `sh /home/castlekeep/CastleKeep/update.sh` (see SERVER.md,
+"Updating"). It gets the newest version, says what's new since the version running now,
+builds it, restarts the four programs only if the build worked, and waits until the page
+answers. Run again with nothing new it says so and stops; `-again` rebuilds anyway.
 
 ## What a failure looks like
 

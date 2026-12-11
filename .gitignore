@@ -1,2 +1,7 @@
 # Built programs
 *.exe
+
+# The server build (update.sh)
+console/castlekeep
+console/castlekeep.new
+console/castlekeep.built

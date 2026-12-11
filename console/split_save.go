@@ -355,6 +355,7 @@ type orderRec struct {
 	T0                    int64  `json:",omitempty"`
 	P0                    int64  `json:",omitempty"`
 	Link                  int    `json:",omitempty"` // a linked order
+	Until                 int64  `json:",omitempty"` // good until this time
 }
 
 type legRec struct {
@@ -381,14 +382,15 @@ type xSave struct {
 	EthVaults  []xEthVaultRec
 	Books      map[string]bookRec
 	OrderSeq   int
-	Accounts   map[string]string `json:",omitempty"` // shared mode: each account's key (split_shared.go)
-	AdminToken string            `json:",omitempty"` // shared mode: the operator's token
-	Starter    *starterRec       `json:",omitempty"` // starter coins: the setting and what was given (split_starter.go)
-	Maker      *makerRec         `json:",omitempty"` // the exchange's own quotes and moving prices (split_maker.go)
-	CashSeq    map[string]int64  `json:",omitempty"` // how many times each account's cash changed (split_reserves.go)
-	Reserves   *reservesRec      `json:",omitempty"` // proof of reserves setting and snapshots (split_reserves.go)
-	PriceUnit  int64             `json:",omitempty"` // perDollar; 0 = saved when prices were whole dollars (oldPrices)
-	Prices     *feedRec          `json:",omitempty"` // real-world prices or test prices (split_prices.go)
+	Accounts   map[string]string    `json:",omitempty"` // shared mode: each account's key (split_shared.go)
+	AdminToken string               `json:",omitempty"` // shared mode: the operator's token
+	Starter    *starterRec          `json:",omitempty"` // starter coins: the setting and what was given (split_starter.go)
+	Maker      *makerRec            `json:",omitempty"` // the exchange's own quotes and moving prices (split_maker.go)
+	CashSeq    map[string]int64     `json:",omitempty"` // how many times each account's cash changed (split_reserves.go)
+	Reserves   *reservesRec         `json:",omitempty"` // proof of reserves setting and snapshots (split_reserves.go)
+	PriceUnit  int64                `json:",omitempty"` // perDollar; 0 = saved when prices were whole dollars (oldPrices)
+	Prices     *feedRec             `json:",omitempty"` // real-world prices or test prices (split_prices.go)
+	Stats      map[string]*dayStats `json:",omitempty"` // trades and active wallets per UTC day (split_health.go)
 }
 
 // SaveTo makes the exchange save itself to path after every change.
@@ -426,7 +428,7 @@ func (x *Exchange) save() {
 
 func (x *Exchange) record() xSave {
 	s := xSave{Version: saveVersion, Chains: map[string]xChainRec{}, Cash: x.cash, Books: map[string]bookRec{}, OrderSeq: x.orderSeq,
-		Vaults: []xVaultRec{}, EthVaults: []xEthVaultRec{}, PriceUnit: perDollar, Prices: x.feedRecord()}
+		Vaults: []xVaultRec{}, EthVaults: []xEthVaultRec{}, PriceUnit: perDollar, Prices: x.feedRecord(), Stats: x.stats}
 	if len(x.acctKeys) > 0 {
 		s.Accounts = x.acctKeys
 	}
@@ -490,7 +492,7 @@ func (x *Exchange) record() xSave {
 			if o.house {
 				continue // the exchange's own quotes are made again from the setting
 			}
-			br.Orders = append(br.Orders, orderRec{o.id, o.account, o.chain, o.vault, o.side, o.price, o.sats, o.left, o.seq, o.status, o.note, o.trigger, o.above, o.trail, o.t0, o.p0, o.link})
+			br.Orders = append(br.Orders, orderRec{o.id, o.account, o.chain, o.vault, o.side, o.price, o.sats, o.left, o.seq, o.status, o.note, o.trigger, o.above, o.trail, o.t0, o.p0, o.link, o.until})
 		}
 		for _, l := range b.legs {
 			br.Legs = append(br.Legs, legRec{l.order.id, l.side, l.price, l.sats, l.done})
@@ -633,7 +635,7 @@ func (x *Exchange) Load(path string) (bool, error) {
 		for _, o := range br.Orders {
 			bo := &bookOrder{id: o.ID, account: o.Account, chain: o.Chain, vault: o.Vault, side: o.Side,
 				price: o.Price, sats: o.Sats, left: o.Left, seq: o.Seq, status: o.Status, note: o.Note, trigger: o.Trigger, above: o.Above,
-				trail: o.Trail, t0: o.T0, p0: o.P0, link: o.Link}
+				trail: o.Trail, t0: o.T0, p0: o.P0, link: o.Link, until: o.Until}
 			byID[o.ID] = bo
 			b.orders = append(b.orders, bo)
 		}
@@ -658,6 +660,7 @@ func (x *Exchange) Load(path string) (bool, error) {
 	if s.CashSeq != nil {
 		x.cashSeq = s.CashSeq
 	}
+	x.stats = s.Stats
 	x.reservesLoad(s.Reserves)
 	return true, nil
 }
@@ -733,6 +736,8 @@ type wSave struct {
 	History       []hEntry          `json:",omitempty"` // split_history.go
 	HistoryOld    map[string]hTotal `json:",omitempty"`
 	Values        []hValue          `json:",omitempty"`
+	Alerts        []wAlert          `json:",omitempty"` // price alerts (split_alerts.go)
+	AlertsDone    []wAlertDone      `json:",omitempty"`
 }
 
 // SaveTo makes the wallet save itself to path after every change.
@@ -780,7 +785,7 @@ func (w *Wallet) save() {
 
 func (w *Wallet) record() wSave {
 	s := wSave{Version: saveVersion, Account: w.Account, Name: w.Name, WT: w.WT, Chains: map[string]wChainRec{}, Orders: []wOrder{},
-		PriceUnit: perDollar, History: w.hist, HistoryOld: w.histOld, Values: w.values}
+		PriceUnit: perDollar, History: w.hist, HistoryOld: w.histOld, Values: w.values, Alerts: w.alerts, AlertsDone: w.alertsDone}
 	if w.tower != "" {
 		s.Tower = &wTowerRec{w.tower, w.towerToken}
 	}
@@ -968,6 +973,7 @@ func (w *Wallet) Load(path string) (bool, error) {
 		w.orders[o.ID] = &o
 	}
 	w.hist, w.histOld, w.values = s.History, s.HistoryOld, s.Values
+	w.alerts, w.alertsDone = s.Alerts, s.AlertsDone
 	if len(w.hist) == 0 {
 		w.hist = oldTrades(s.Trades)
 	}

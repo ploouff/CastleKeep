@@ -190,13 +190,17 @@ This is a proof of concept, not a product.
 - [x] A market maker: the exchange keeps its own buy and sell orders on every book, so there is always someone to trade with, and prices move a little by themselves
 - [x] Proof of reserves: an hourly snapshot of what the exchange owes everyone, a public page, a digest recorded on Sepolia, and a check in every wallet that it is counted correctly
 - [x] Price charts for every coin (1-minute to 1-month candles and an all-time view, with your own trades marked) and real-world prices from Coinbase or Kraken as a reference (the coins stay test-only), with prices down to a millionth of a dollar
-- [x] Price alerts (kept in your browser) and stop orders: stop-loss, take-profit, buy-the-dip and buy-stop orders that wait outside the book until the price reaches your level
+- [x] Price alerts (kept in the wallet, so they follow an account) and stop orders: stop-loss, take-profit, buy-the-dip and buy-stop orders that wait outside the book until the price reaches your level
 - [x] A History panel: every trade and deposit, a trading result per coin, a chart of the account's value, and a CSV download (kept in the wallet's own file)
 - [x] Daily copies of the exchange's and watchtower's files (the newest 14 kept)
 - [x] Accounts for the browser wallet: a username and password (no email) to open the same wallet on any device, a recovery code for a forgotten password, one device at a time
 - [x] Trailing stops (the trigger follows the price at a distance you pick) and linked orders (one cancels the other, e.g. a stop-loss with a take-profit)
 - [x] Messages when an order fills, partly fills, starts or is cancelled, on the page and as a browser notification
 - [x] A phone layout: one column, trading near the top, a bar at the bottom to jump between parts, bigger buttons
+- [x] A markets list with each coin's 24-hour change, high, low and a small chart; a depth chart under the price chart
+- [x] Orders that expire (after an hour, a day, a week or at a time you pick), "fill now or cancel the rest", and editing an open order
+- [x] A light/dark button, and a "What's new" box after an update
+- [x] For the server's operator: one command to update (`update.sh`), server health and activity on the admin page, and the accounts on the watchtower's page (unlock, delete)
 - [x] Save the exchange, wallets and test chains between runs
 - [ ] Compile and test the Solana program
 - [x] Polygon, Base, BNB Chain and Avalanche (the Ethereum contract on local test chains)

@@ -49,6 +49,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -472,6 +473,69 @@ func (t *Tower) acctSignOut(r AcctSignOutReq) (empty, error) {
 	a.Session, a.Device, a.Since = "", "", ""
 	if b := t.backups[a.Backup]; b != nil {
 		b.TokenHash = tokenHash(newToken()) // nobody may send copies until the next sign-in
+	}
+	t.save()
+	return empty{}, nil
+}
+
+// ------------------------------------------------------------------ the operator's page
+
+// TowerAccountView is one account on the watchtower's page (tower.html).
+type TowerAccountView struct {
+	User      string
+	Created   string // UTC
+	LastCopy  string `json:",omitempty"` // when the newest copy of its wallet arrived (UTC)
+	Size      int    // bytes of the newest copy, locked
+	SignedIn  bool
+	Device    string `json:",omitempty"`
+	Since     string `json:",omitempty"`
+	Fails     int    `json:",omitempty"` // wrong tries in a row
+	WaitUntil int64  `json:",omitempty"` // no tries before this (Unix seconds)
+}
+
+// accountsView lists the accounts, newest copy first (t.mu held).
+func (t *Tower) accountsView() []TowerAccountView {
+	out := []TowerAccountView{}
+	for _, a := range t.accounts {
+		v := TowerAccountView{User: a.User, Created: a.Created, SignedIn: a.Session != "", Device: a.Device, Since: a.Since, Fails: a.Fails}
+		if a.Wait > time.Now().Unix() {
+			v.WaitUntil = a.Wait
+		}
+		if b := t.backups[a.Backup]; b != nil {
+			v.LastCopy, v.Size = b.At, len(b.Data)
+		}
+		out = append(out, v)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].LastCopy != out[j].LastCopy {
+			return out[i].LastCopy > out[j].LastCopy
+		}
+		return strings.ToLower(out[i].User) < strings.ToLower(out[j].User)
+	})
+	return out
+}
+
+// TowerAccountReq is the operator's: "unlock" lets an account that's waiting
+// after wrong tries be tried again at once; "delete" removes the account and
+// the server's copy of its wallet (the username is free again). The wallet
+// stays in the browser it's signed in on, but nobody can sign in to it any more.
+type TowerAccountReq struct{ User, Op string }
+
+func (t *Tower) accountAdmin(r TowerAccountReq) (empty, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	a, key, err := t.accountOf(r.User)
+	if err != nil {
+		return empty{}, err
+	}
+	switch r.Op {
+	case "unlock":
+		a.Fails, a.Wait = 0, 0
+	case "delete":
+		delete(t.backups, a.Backup)
+		delete(t.accounts, key)
+	default:
+		return empty{}, userErr("Unknown action.")
 	}
 	t.save()
 	return empty{}, nil

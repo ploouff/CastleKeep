@@ -1,2 +1,4 @@
 # Windows batch files need Windows line endings.
 *.bat text eol=crlf
+# Shell scripts run on Linux servers.
+*.sh text eol=lf

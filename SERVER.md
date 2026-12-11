@@ -218,6 +218,15 @@ from that line). Keep the token to yourself: with it, anyone can switch the exch
 offline or malicious and change prices. The watchtower's page works the same way
 (`journalctl -u castlekeep-watchtower | grep token`, then `/tower/?token=...`).
 
+**Server health** at the top of the admin page lists anything that looks wrong in red: the
+disk nearly full, memory low, a node not answering, a public network with no new block for a
+while (an hour on signet, 15 minutes on the EVM test networks), no daily copy for two days,
+or real-world prices not coming. Below that: how long the exchange has run, its version, disk
+and memory free, and each network's newest block. **Activity** shows how many wallets used
+the exchange in the last 7 days, the trades per day and how much was traded. The
+watchtower's page lists the **Accounts** (username, last copy, which device is signed in):
+**Unlock** one that's waiting after too many wrong passwords, or **Delete** one for good.
+
 **Prices.** The exchange starts with real-world prices: every 10 seconds it asks Coinbase
 (Kraken if Coinbase doesn't answer) for each coin's price in US dollars, and its market maker
 quotes around it. Only the exchange program contacts those sites, with no account or key and
@@ -323,6 +332,20 @@ that address by itself (at `/chains`, `/exchange` and `/tower`).
 
 ## Updating
 
+Log in to the server (step 1) and type:
+
+```
+sh /home/castlekeep/CastleKeep/update.sh
+```
+
+It gets the newest version from GitHub, lists what's new, builds it, restarts the four
+programs and waits until the wallet page is back (a few minutes in all), then says `Done`.
+If the download or the build fails, it says why and the programs keep running the version
+they had. `-again` at the end builds and restarts even when there's nothing new.
+
+The first time, the script isn't on the server yet: do the update by hand once (below), and
+the script comes with it. By hand, the same steps are:
+
 ```
 su - castlekeep
 cd CastleKeep && git pull && cd console && go build -o castlekeep .
@@ -348,6 +371,13 @@ message to update (`git pull`).
 by hand. Each wallet keeps its own history from now on (earlier trades it had marked on the
 chart are carried over). Stop orders only work once the exchange is updated: a newer wallet
 won't send one to an older exchange (it says so and places nothing).
+
+**The update that added markets, orders that expire, editing orders and `update.sh`** is the
+first one done by hand (above); after it, `update.sh` is there. Nothing else needs doing:
+friends' price alerts move from their browser into their wallet the first time the page
+opens, and friends who had the page open before see a "What's new" box once. The admin page
+gets **Server health** and **Activity** at the top (counted from the update on), and the
+watchtower's page an **Accounts** list.
 
 ## Daily copies of the exchange's and watchtower's files
 

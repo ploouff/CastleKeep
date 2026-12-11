@@ -3,6 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<script>
+// Light or dark colours: "ck-theme" in this browser (light, dark, or none =
+// follow the computer's own setting). Set before the page draws.
+(() => {
+  const root = document.documentElement, dark = matchMedia("(prefers-color-scheme: dark)");
+  const pick = () => { let t = ""; try { t = localStorage.getItem("ck-theme") || ""; } catch (e) {} return t === "light" || t === "dark" ? t : "auto"; };
+  const apply = () => { const t = pick(); root.dataset.theme = t === "auto" ? (dark.matches ? "dark" : "light") : t; dispatchEvent(new Event("ck-theme")); };
+  apply();
+  dark.addEventListener("change", apply);
+  addEventListener("storage", e => { if (e.key === "ck-theme") apply(); });
+  window.ckTheme = {pick, set(t) { try { if (t === "auto") localStorage.removeItem("ck-theme"); else localStorage.setItem("ck-theme", t); } catch (e) {} apply(); }};
+})();
+</script>
 <title>Castlekeep</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='2' y='4' width='28' height='24' rx='5' fill='%232D5D4C'/%3E%3Ccircle cx='16' cy='16' r='5.5' fill='none' stroke='white' stroke-width='2.5'/%3E%3Cpath d='M16 7.5v3M16 21.5v3M7.5 16h3M21.5 16h3' stroke='white' stroke-width='2.5'/%3E%3C/svg%3E">
 <style>
@@ -15,19 +28,20 @@
   --mono:"Cascadia Mono",Consolas,"SF Mono",ui-monospace,monospace;
   --card:#fff; --vault-bg:#FBFCFC; --bad-bg:#FCF6F5; --idle:#E3E8EC; --amber-ink:#7a4f08; --over:#b4442c;
   --pine-btn:#2D5D4C; --pine-hover:#244c3e; --sel-bg:#17212B; --sel-ink:#fff; --toast-bg:#17212B; --toast-ink:#fff; --red-strong:#A3322A;
-  color-scheme:light dark;
+  color-scheme:light;
 }
-/* Dark mode follows the computer's own setting. */
-@media (prefers-color-scheme:dark){
-  :root{
-    --paper:#11171D; --panel:#182028; --ink:#E3E8ED; --steel:#9BA8B4; --rule:#34414D; --rule-soft:#29343E;
-    --pine:#5BAA8C; --pine-tint:#1E372E; --slate:#93AFD0; --slate-tint:#223140;
-    --amber:#D69D3E; --amber-tint:#3A2D16; --red:#E26F64; --red-tint:#3C2220;
-    --card:#1F2830; --vault-bg:#1B242C; --bad-bg:#2D1E1D; --idle:#26313B; --amber-ink:#E3BC6E; --over:#E26F64;
-    --pine-btn:#2F6E57; --pine-hover:#38806A; --sel-bg:#E3E8ED; --sel-ink:#11171D; --toast-bg:#E3E8ED; --toast-ink:#11171D;
-  }
+/* Dark colours: the computer's own setting, or the page's light/dark button (ck-theme). */
+:root[data-theme=dark]{
+  color-scheme:dark;
+  --paper:#11171D; --panel:#182028; --ink:#E3E8ED; --steel:#9BA8B4; --rule:#34414D; --rule-soft:#29343E;
+  --pine:#5BAA8C; --pine-tint:#1E372E; --slate:#93AFD0; --slate-tint:#223140;
+  --amber:#D69D3E; --amber-tint:#3A2D16; --red:#E26F64; --red-tint:#3C2220;
+  --card:#1F2830; --vault-bg:#1B242C; --bad-bg:#2D1E1D; --idle:#26313B; --amber-ink:#E3BC6E; --over:#E26F64;
+  --pine-btn:#2F6E57; --pine-hover:#38806A; --sel-bg:#E3E8ED; --sel-ink:#11171D; --toast-bg:#E3E8ED; --toast-ink:#11171D;
 }
 a{color:var(--slate)}
+.themebtn{border:1px solid var(--rule);background:var(--card);color:inherit;border-radius:6px;padding:4px 10px;font-size:13px;white-space:nowrap;cursor:pointer}
+.themebtn:hover{border-color:var(--steel)}
 *{box-sizing:border-box}
 html{background:var(--paper)}
 body{margin:0;font:15px/1.5 var(--body);color:var(--ink);font-variant-numeric:tabular-nums}
@@ -36,6 +50,7 @@ button,input{font:inherit;color:inherit}
 .num{font-family:var(--display);font-weight:600;letter-spacing:.01em}
 .mono{font-family:var(--mono);font-size:12.5px;word-break:normal;overflow-wrap:anywhere}
 .muted{color:var(--steel)}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap} /* read aloud, not shown */
 .small{font-size:13px}
 
 /* header */
@@ -159,8 +174,29 @@ details pre{background:var(--card);border:1px solid var(--rule-soft);border-radi
 .bt tr.pick:hover td{background:var(--slate-tint)}
 .btn.mini{padding:4px 9px;font-size:13px;align-self:center}
 .bt .house{font-size:11px;font-weight:600;color:var(--steel);border:1px solid var(--rule);border-radius:4px;padding:0 4px;margin-left:6px;vertical-align:1px}
+.bt td.acts{white-space:nowrap}
+.bt td.acts .btn+.btn{margin-left:4px}
+.edrow td{background:var(--card)}
+.edrow .edf{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:flex-end}
+.edrow label{display:flex;flex-direction:column;font-size:12.5px;color:var(--steel)}
+.edrow input{width:120px;border:1px solid var(--rule);border-radius:6px;padding:6px 8px;background:var(--card)}
 @media (max-width:1100px){.bookp{grid-template-columns:1fr}}
 
+/* markets list (separate programs only) */
+.mktp{margin:0 28px 22px}
+.mt{width:100%;border-collapse:collapse;font-size:14px}
+.mt th{font-weight:500;color:var(--steel);text-align:left;font-size:12.5px;padding:4px 8px;border-bottom:1px solid var(--rule)}
+.mt td{padding:6px 8px;border-bottom:1px solid var(--rule-soft);vertical-align:middle}
+.mt td.r,.mt th.r{text-align:right;white-space:nowrap}
+.mt tr{cursor:pointer}
+.mt tbody tr:hover td{background:var(--slate-tint)}
+.mt tr[aria-current] td{background:var(--pine-tint)}
+.mt .go{background:none;border:0;padding:0;cursor:pointer;display:inline-flex;align-items:center;gap:6px;font-weight:600;text-align:left}
+.mt svg.spark{display:block}
+.chg{font-size:12.5px;white-space:nowrap}
+.chg.up{color:var(--pine)} .chg.down{color:var(--red)} .chg.flat{color:var(--steel)}
+.acct .d .chg{margin-left:4px;font-size:11.5px;white-space:nowrap}
+@media (max-width:680px){.mktp{margin:0 16px 16px}.mt .wide{display:none}.mt td,.mt th{padding:6px 4px}.mt svg.spark{width:64px;height:24px}}
 /* price chart (separate programs only) */
 .chartp{margin:0 28px 22px}
 .charthead{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
@@ -185,6 +221,12 @@ details pre{background:var(--card);border:1px solid var(--rule-soft);border-radi
 .chartwrap{position:relative;height:340px;margin-top:10px;touch-action:pan-y}
 .chartwrap canvas{display:block;width:100%;height:100%;cursor:crosshair;border-radius:6px}
 .chartwrap canvas:focus-visible{outline:2px solid var(--slate);outline-offset:2px}
+.depthhead{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 14px;margin-top:16px;padding-top:12px;border-top:1px solid var(--rule-soft)}
+.depthhead h3{font:600 16px var(--display);margin:0}
+.depthhead .legend{display:flex;gap:4px 14px;flex-wrap:wrap;font-size:12.5px;color:var(--steel)}
+.depthhead .sw{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+.sw.bid{background:var(--pine)}.sw.ask{background:var(--red)}
+.chartwrap.depthwrap{height:170px;touch-action:auto}
 .charttip{position:absolute;pointer-events:none;background:var(--card);border:1px solid var(--rule);border-radius:6px;padding:6px 9px;font-size:12.5px;line-height:1.45;box-shadow:0 2px 8px rgba(0,0,0,.12);white-space:nowrap}
 #chartLatest{margin-left:8px}
 @media (max-width:700px){.chartwrap{height:260px}}
@@ -247,6 +289,12 @@ details pre{background:var(--card);border:1px solid var(--rule-soft);border-radi
 .banner{margin:22px 28px 0;padding:12px 16px;border:1px solid var(--amber);background:var(--amber-tint);border-radius:10px;font-size:14px}
 .banner b{display:block;font:600 16px var(--display);margin-bottom:2px}
 .banner.lost{margin:12px 28px;border-color:var(--red);background:var(--red-tint)}
+.news{margin:16px 28px 0;padding:12px 16px;border:1px solid var(--slate);background:var(--slate-tint);border-radius:10px;font-size:14px}
+.news h2{font:600 16px var(--display);margin:0;letter-spacing:.02em}
+.news ul{margin:6px 0 8px;padding-left:20px}
+.news li{margin:2px 0}
+.news .when{color:var(--steel);font-size:13px;font-weight:400;margin-left:6px}
+@media (max-width:680px){.news{margin:12px 16px 0}}
 @media (max-width:680px){.banner{margin:16px 16px 0}}
 .flash{animation:flash 1.8s ease-out}
 @keyframes flash{0%,45%{box-shadow:0 0 0 3px var(--amber)}100%{box-shadow:0 0 0 0 rgba(173,114,16,0)}}
@@ -377,9 +425,11 @@ select{font:inherit;color:inherit;border:1px solid var(--rule);border-radius:6px
     <div class="height"><b id="height">–</b><span id="mempool">Block height</span></div>
     <div class="mine" role="group" aria-label="Move the chain forward" id="mineBtns"></div>
     <label class="switch tools-switch" title="Make the exchange go offline or cheat, change prices, and more, to see how the vault protects you"><input type="checkbox" id="toolsOn"> Test tools</label>
+    <button class="themebtn" type="button" id="themeBtn"></button>
   </div>
 </header>
 <div class="banner lost" id="lostBanner" role="alert" hidden><b>Lost contact with Castlekeep</b>The page can't reach the program it belongs to. Is its window still open? (The numbers below are from before.) The page reconnects by itself once it's back.</div>
+<section class="news" id="news" aria-labelledby="news-h" hidden></section>
 <section class="acct" id="acct" aria-label="Your test account across every coin"></section>
 <nav class="tabs" role="tablist" aria-label="Choose a blockchain" id="tabs"></nav>
 <details class="model" id="modelBox"><summary id="modelSum">How this vault works, in detail</summary><p id="model"></p></details>
@@ -560,6 +610,12 @@ select{font:inherit;color:inherit;border:1px solid var(--rule);border-radius:6px
   </section>
 </main>
 
+<section class="panel mktp" id="mktPanel" aria-labelledby="m-h" hidden>
+  <h2 id="m-h">Markets</h2>
+  <p class="sub">Every coin's last 24 hours. Pick one to see its chart and order book.</p>
+  <table class="mt" id="mktTable"></table>
+</section>
+
 <section class="panel chartp" id="chartPanel" aria-labelledby="c-h" hidden>
   <div class="charthead">
     <h2 id="c-h">Price chart</h2>
@@ -579,6 +635,13 @@ select{font:inherit;color:inherit;border:1px solid var(--rule);border-radius:6px
     <div class="charttip" id="chartTip" hidden></div>
   </div>
   <p class="small muted" style="margin:8px 0 0">Each candle is one stretch of time: its body runs from the first price to the last (green if it went up, red if down), the thin line from the highest to the lowest. Bars at the bottom: how much was traded on this exchange. ▲ your buys, ▼ your sells; dashed amber lines: your stop orders' triggers. Drag the chart (or use the arrow keys) to look further back; All fits everything in.<button class="link" type="button" id="chartLatest" hidden>Back to now</button></p>
+  <div class="depthhead"><h3 id="d-h">Depth</h3>
+    <span class="legend"><span><i class="sw bid" aria-hidden="true"></i>Bids: buyers waiting (added up from the middle, leftward)</span><span><i class="sw ask" aria-hidden="true"></i>Asks: sellers waiting (rightward)</span></span></div>
+  <div class="chartwrap depthwrap">
+    <canvas id="depth" role="img" aria-labelledby="d-h" aria-describedby="depthSum"></canvas>
+    <div class="charttip" id="depthTip" hidden></div>
+  </div>
+  <p class="small muted" id="depthSum" style="margin:6px 0 0"></p>
   <div class="alertbox">
     <label for="alertPrice" id="alertLabel">Price alert: tell me when the price reaches</label>
     <div class="field">
@@ -637,6 +700,19 @@ select{font:inherit;color:inherit;border:1px solid var(--rule);border-radius:6px
     <div class="field"><input id="lpPrice" type="number" min="0.000001" step="any" inputmode="decimal"></div>
     <label for="lpAmt" style="margin-top:8px;display:block">Amount</label>
     <div class="field"><input id="lpAmt" type="number" min="0" step="0.01" value="0.1" inputmode="decimal"><span class="muted" style="align-self:center" id="lpUnit"></span><button class="btn mini" type="button" data-max="lpAmt" title="The most you can still promise in orders">Max</button></div>
+    <div id="lpKeepBox" hidden>
+      <label for="lpKeep" style="margin-top:8px;display:block">How long it stays</label>
+      <select id="lpKeep">
+        <option value="">Until it fills or I cancel it</option>
+        <option value="1h">For 1 hour</option>
+        <option value="1d">For 24 hours</option>
+        <option value="7d">For 7 days</option>
+        <option value="at">Until a time I pick…</option>
+        <option value="now" id="lpKeepNow">Fill now, cancel the rest</option>
+      </select>
+      <div class="field" id="lpUntilBox" hidden><input id="lpUntil" type="datetime-local" aria-label="Good until (your computer's time)"></div>
+      <p class="hint" id="lpKeepHint"></p>
+    </div>
     <p class="hint" id="lpEst"></p>
     <button class="btn primary block" id="lpBtn" style="margin-top:8px">Place order</button>
     <p class="hint" id="lpHint">It matches the best opposite order first, at that order's price. Until it fills, the coins (or cash) it needs are set aside. Your wallet signs each fill only after checking it against this order: same coin and side, not more than you asked for, at your price or better.</p>
@@ -1026,7 +1102,7 @@ async function pollAccount() {
   if (!busy) await loadAccount();
   clearTimeout(acctTimer); acctTimer = setTimeout(pollAccount, every(2500));
 }
-document.addEventListener("visibilitychange", () => { if (!document.hidden) { poll(); pollAccount(); pollChart(); pollHistory(); } });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { poll(); pollAccount(); pollChart(); pollHistory(); pollMarkets(); } });
 
 // The browser wallet's backup on the server's watchtower (split_backup.go).
 let bk = null, bkTimer = null, bkMode = "on"; // bkMode: what the password form does ("on" or "change")
@@ -1217,9 +1293,10 @@ function renderAccount() {
     if (!h.ready) return `<button class="cell" data-goto="${esc(h.chain)}"${here} title="Go to ${esc(h.name)}"><div class="k">${coinIcon(h.chain, 14)} ${esc(h.name)}</div><div class="v muted">–</div><div class="d">starting or not installed</div></button>`;
     const total = h.walletSats + h.vaultSats;
     const where = h.vaultSats > 0 ? ` · ${esc(coinOf(h.vaultSats, "", 4))}in vault` : "";
-    return `<button class="cell" data-goto="${esc(h.chain)}"${here} title="${esc(h.name)} at ${money(h.price)}: ${esc(coinOf(h.walletSats, h.ticker, 8))} in your wallet, ${esc(coinOf(h.vaultSats, h.ticker, 8))} yours in the vault. Go to ${esc(h.name)}.">
+    const ch = change(h.chain, h.price);
+    return `<button class="cell" data-goto="${esc(h.chain)}"${here} title="${esc(h.name)} at ${money(h.price)}${ch ? ` (${ch.words})` : ""}: ${esc(coinOf(h.walletSats, h.ticker, 8))} in your wallet, ${esc(coinOf(h.vaultSats, h.ticker, 8))} yours in the vault. Go to ${esc(h.name)}.">
       <div class="k">${coinIcon(h.chain, 14)} ${esc(h.name)}</div><div class="v">${esc(coinOf(total, h.ticker, 4))}</div>
-      <div class="d">${h.price > 0 ? usd(h.valueCents / 100) : "no price yet"}${where}</div></button>`;
+      <div class="d">${h.price > 0 ? usd(h.valueCents / 100) : "no price yet"}${ch ? ch.html : ""}${where}</div></button>`;
   }).join("");
   const html = `<div class="coins">${cells}</div>
     <div class="sums">
@@ -1761,6 +1838,7 @@ function render() {
   renderSwap();
   renderBook();
   if ($("chartPanel").hidden !== (!chart.ok || !S.book || S.chain.id !== chart.chain)) drawChart();
+  drawDepth(); // the book may have changed
   renderVault(); renderLog(); renderTxs();
   renderStart();
   renderJump();
@@ -1825,14 +1903,23 @@ function renderBook() {
     (bids.length ? bids.map(l => row("bid", l)).join("") : `<tr><td colspan="3" class="muted small">No buy orders</td></tr>`));
   const mine = (b.Mine || []).slice().reverse();
   const live = o => o.Status === "open" || o.Status === "waiting";
-  setHTML("myOrders", mine.length
+  const editable = o => live(o) && !o.Link && !o.Trail; // linked orders and trailing stops: cancel and place again
+  if (orderEdit && !mine.some(o => o.ID === orderEdit.id && editable(o))) orderEdit = null;
+  const edRow = o => !orderEdit || orderEdit.id !== o.ID ? "" : `<tr class="edrow"><td colspan="5">
+      <div class="edf">${o.Trigger ? `<label>Trigger (USD)<input id="edTrig" type="number" min="0.000001" step="any" inputmode="decimal" value="${priceIn(orderEdit.trig)}"></label>` : ""}
+        <label>${o.Trigger ? "Then a limit order at (USD)" : "Price (USD)"}<input id="edPrice" type="number" min="0.000001" step="any" inputmode="decimal" value="${priceIn(orderEdit.price)}"></label>
+        <label>Amount (${esc(c.ticker)})<input id="edAmt" type="number" min="0" step="any" inputmode="decimal" value="${orderEdit.amt}"></label>
+        <span><button class="btn primary" type="button" data-editsave="${o.ID}">Save</button> <button class="btn" type="button" data-editback>Back</button></span></div>
+      <p class="hint" style="margin:6px 0 0">Saving cancels order #${o.ID} and places the new one in its place, with a new number${o.Until ? " (good until the same time)" : ""}. If the exchange refuses the new one, what's left of this one is put back as it was.</p></td></tr>`;
+  keepTyping($("myOrders"), mine.length
     ? `<tr><th>#</th><th>Side</th><th class="r">Price</th><th class="r">Filled</th><th></th></tr>` + mine.map(o =>
       `<tr><td>${o.ID}</td><td>${esc(o.Side)}${o.Trigger ? `<span class="house" title="A stop order">${esc(stopName(o.Side, orderKind(o)))}${o.Trail ? " " + trailPct(o.Trail) : ""}</span>` : ""}</td><td class="r">${money(o.Price)}</td><td class="r">${esc(coin(o.Sats - o.Left, 6))} of ${esc(coin(o.Sats, 6))}</td>
-       <td class="r">${live(o) ? `<button class="btn" data-cancel="${o.ID}">Cancel</button>` : `<span class="muted small">${esc(o.Status)}</span>`}</td></tr>` +
+       <td class="r acts">${live(o) ? `${editable(o) ? `<button class="btn" data-edit="${o.ID}" aria-expanded="${!!orderEdit && orderEdit.id === o.ID}">Edit</button>` : ""}<button class="btn" data-cancel="${o.ID}">Cancel</button>` : `<span class="muted small">${esc(o.Status)}</span>`}</td></tr>` +
       (o.Status === "waiting" ? `<tr><td colspan="5" class="small muted">Waiting outside the book until the price ${o.Above ? "rises" : "falls"} to ${money(o.Trigger)}${o.Trail
         ? ` (${trailPct(o.Trail)} ${o.Above ? "over its lowest" : "under its highest"} since you placed it; the trigger and the limit price move ${o.Above ? "down" : "up"} with the price, never back)` : ""}; what it needs is set aside.</td></tr>` : "") +
       (o.Link && live(o) ? `<tr><td colspan="5" class="small muted">Linked with order #${o.Link}: once one of them starts or fills, the other is cancelled.</td></tr>` : "") +
-      (o.Note ? `<tr><td colspan="5" class="small muted">${esc(o.Note)}</td></tr>` : "")).join("")
+      (o.Until && live(o) ? `<tr><td colspan="5" class="small muted">Good until ${esc(whenLocal(o.Until))}, then what's left is cancelled.</td></tr>` : "") +
+      (o.Note ? `<tr><td colspan="5" class="small muted">${esc(o.Note)}</td></tr>` : "") + edRow(o)).join("")
     : `<tr><td class="muted small">No orders yet on ${esc(c.ticker)}.</td></tr>`);
   const tr = (b.Trades || []).slice().reverse().slice(0, 12);
   setHTML("trades", tr.length
@@ -1872,6 +1959,19 @@ function renderBook() {
     $("lpLink").value = can.some(o => String(o.ID) === was) ? was : "";
     $("lpLinkBox").hidden = !can.length;
   }
+  { // how long it stays, if this exchange takes orders that expire
+    $("lpKeepBox").hidden = !b.Expiry;
+    if (!b.Expiry) $("lpKeep").value = "";
+    const noNow = stop || !!$("lpLink").value; // "fill now" never waits, so it can't be a stop order or linked
+    $("lpKeepNow").disabled = noNow;
+    if (noNow && $("lpKeep").value === "now") $("lpKeep").value = "";
+    const k = $("lpKeep").value, u = untilFor(k);
+    $("lpUntilBox").hidden = k !== "at";
+    $("lpKeepHint").textContent = k === "" ? "It stays until it fills or you cancel it."
+      : k === "now" ? "Fill now or cancel: it matches what it can straight away, at your price or better, and whatever doesn't match is cancelled instead of waiting in the book."
+      : u > 0 ? `Good until ${whenLocal(u)} (your computer's time), then the exchange cancels what's left.`
+      : "Pick a date and time (your computer's time).";
+  }
   let passed = "";
   if (trails) {
     $("lpTrailHint").textContent = !(tp >= 0.1 && tp <= 50) ? "Pick between 0.1% and 50%."
@@ -1894,7 +1994,8 @@ function renderBook() {
   }
   $("lpEst").textContent = passed || (p > 0 && a > 0 ? (bside === "sell" ? `You'd receive ${usd(p * a)} if it all fills.` : `It would cost up to ${usd(p * a)} of cash.`) : "");
   $("lpEst").classList.toggle("why", !!passed);
-  $("lpBtn").textContent = (stop ? `Place ${stopName(bside, lpWhen)}` : bside === "sell" ? `Place sell order` : `Place buy order`) + ($("lpLink").value ? ` linked with #${$("lpLink").value}` : "");
+  $("lpBtn").textContent = $("lpKeep").value === "now" ? `${bside === "sell" ? "Sell" : "Buy"} now, cancel the rest`
+    : (stop ? `Place ${stopName(bside, lpWhen)}` : bside === "sell" ? `Place sell order` : `Place buy order`) + ($("lpLink").value ? ` linked with #${$("lpLink").value}` : "");
   if (!busy) $("lpBtn").disabled = !!tradeWhy();
   const why = tradeWhy();
   $("lpHint").textContent = why || lpHintText;
@@ -1906,7 +2007,36 @@ document.querySelectorAll("[data-bside]").forEach(b => b.onclick = () => {
   if (lpWhen === "trails") $("lpTrail").oninput(); // the suggested limit is on the other side of the trigger now
   else if (S && S.ready) renderBook();
 });
-$("lpPrice").oninput = $("lpAmt").oninput = $("lpTrig").oninput = $("lpLink").onchange = () => { if (S && S.ready) renderBook(); };
+$("lpPrice").oninput = $("lpAmt").oninput = $("lpTrig").oninput = $("lpLink").onchange = $("lpUntil").oninput = () => { if (S && S.ready) renderBook(); };
+// Picking "Until a time I pick" suggests this time tomorrow.
+$("lpKeep").onchange = () => {
+  if ($("lpKeep").value === "at" && !$("lpUntil").value) {
+    const d = new Date(Date.now() + 86400000), p = n => String(n).padStart(2, "0");
+    $("lpUntil").value = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+  if (S && S.ready) renderBook();
+};
+// Orders that expire: when "How long it stays" ends (Unix seconds), or 0.
+function untilFor(k) {
+  const secs = {"1h": 3600, "1d": 86400, "7d": 7 * 86400}[k];
+  if (secs) return Math.floor(Date.now() / 1000) + secs;
+  if (k === "at" && $("lpUntil").value) return Math.floor(new Date($("lpUntil").value).getTime() / 1000) || 0;
+  return 0;
+}
+// whenLocal writes a time in this computer's time zone: "12 Dec, 15:04".
+const whenLocal = s => new Date(s * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"});
+// keepOf is what the order form sends for "How long it stays", or null if it's not right yet.
+function keepOf() {
+  const k = $("lpKeep").value;
+  if (k === "now") return {fillNow: true};
+  const until = untilFor(k);
+  if (k && !(until > Date.now() / 1000 + 60)) {
+    toast(k === "at" && !$("lpUntil").value ? "Pick the date and time the order is good until." : "Pick a time at least a minute from now.", true);
+    $("lpUntil").focus();
+    return null;
+  }
+  return until ? {until} : {};
+}
 // A new trailing distance moves the suggested limit with the trigger.
 $("lpTrail").oninput = () => {
   const now = S && S.book ? S.book.Price || S.price : 0, tp = parseFloat($("lpTrail").value) || 0;
@@ -1933,19 +2063,47 @@ $("lpBtn").onclick = () => {
   // So the browser can say when it fills, even while you're on another tab.
   if (canNotify() && Notification.permission === "default") Notification.requestPermission().catch(() => {});
   const link = +$("lpLink").value || 0, sats = Math.round((parseFloat($("lpAmt").value) || 0) * 1e8);
+  const keep = $("lpKeepBox").hidden ? {} : keepOf();
+  if (!keep) return;
   if (lpWhen === "trails") {
     const now = S.book.Price || S.price, tp = parseFloat($("lpTrail").value) || 0;
     if (!(tp >= 0.1 && tp <= 50)) { toast("Pick a trailing distance between 0.1% and 50%.", true); $("lpTrail").focus(); return; }
     if (!(now > 0)) { toast("There's no price for this coin yet.", true); return; }
-    act({action: "place", side: bside, price: priceFrom("lpPrice"), sats, trigger: trailStart(now, tp, bside), above: bside === "buy", trail: Math.round(tp * 100), link});
+    act({action: "place", side: bside, price: priceFrom("lpPrice"), sats, trigger: trailStart(now, tp, bside), above: bside === "buy", trail: Math.round(tp * 100), link, ...keep});
     return;
   }
   // Without a trigger it would be an ordinary order, placed at once.
   if (lpWhen !== "now" && !(priceFrom("lpTrig") > 0)) { toast("Type the trigger price, or pick Now for an ordinary order.", true); $("lpTrig").focus(); return; }
-  act({action: "place", side: bside, price: priceFrom("lpPrice"), sats, link,
+  act({action: "place", side: bside, price: priceFrom("lpPrice"), sats, link, ...keep,
     ...(lpWhen === "now" ? {} : {trigger: priceFrom("lpTrig"), above: lpWhen === "rises"})});
 };
-$("myOrders").addEventListener("click", e => { const b = e.target.closest("[data-cancel]"); if (b) act({action: "cancel", id: +b.dataset.cancel}); });
+// Editing an order (Wallet.Replace): orderEdit is the order being changed, with what the boxes start at.
+let orderEdit = null;
+$("myOrders").addEventListener("click", e => {
+  const b = e.target.closest("[data-cancel],[data-edit],[data-editback],[data-editsave]");
+  if (!b) return;
+  if (b.dataset.cancel) { orderEdit = null; act({action: "cancel", id: +b.dataset.cancel}); return; }
+  if (b.dataset.edit) {
+    const id = +b.dataset.edit, o = ((S.book && S.book.Mine) || []).find(x => x.ID === id);
+    orderEdit = orderEdit && orderEdit.id === id || !o ? null : {id, price: o.Price, trig: o.Trigger, amt: +(o.Left / 1e8).toFixed(8)};
+    renderBook();
+    if (orderEdit) setTimeout(() => { const i = $("edPrice"); if (i) i.focus(); }, 0);
+    return;
+  }
+  if (b.dataset.editback !== undefined && !b.dataset.editsave) { orderEdit = null; renderBook(); return; }
+  const id = +b.dataset.editsave, o = ((S.book && S.book.Mine) || []).find(x => x.ID === id);
+  if (!o) return;
+  const price = priceFrom("edPrice"), sats = Math.round((parseFloat($("edAmt").value) || 0) * 1e8), trigger = o.Trigger ? priceFrom("edTrig") : 0;
+  if (!(price > 0)) { toast("Type the price.", true); $("edPrice").focus(); return; }
+  if (!(sats > 0)) { toast("Type the amount.", true); $("edAmt").focus(); return; }
+  if (o.Trigger && !(trigger > 0)) { toast("Type the trigger price.", true); $("edTrig").focus(); return; }
+  orderEdit = null;
+  act({action: "edit", id, side: o.Side, price, sats, trigger});
+});
+$("myOrders").addEventListener("keydown", e => {
+  if (e.key === "Enter" && e.target.closest(".edrow input")) { e.preventDefault(); const s = document.querySelector("[data-editsave]"); if (s) s.click(); }
+  if (e.key === "Escape" && orderEdit) { orderEdit = null; renderBook(); }
+});
 
 // ------------------------------------------------------------------ price chart
 // The coin's candles from /api/candles (separate programs only; the one-program
@@ -2016,6 +2174,7 @@ function drawChart() {
   const panel = $("chartPanel");
   panel.hidden = !chart.ok || !S || !S.book || S.chain.id !== chart.chain;
   if (panel.hidden) return;
+  drawDepth();
   renderAlerts();
   $("chartNote").textContent = chart.note;
   document.querySelectorAll("[data-iv]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.iv === chart.iv)));
@@ -2157,7 +2316,113 @@ $("chartIvs").addEventListener("click", e => {
   try { localStorage.setItem("ck-chart-iv", chart.iv); } catch (err) {}
   pollChart();
 });
-window.addEventListener("resize", () => drawChart());
+window.addEventListener("resize", () => { drawChart(); drawDepth(true); });
+// The light/dark button (ckTheme is the script at the top of the page).
+const themeWords = {auto: ["◐", "Auto", "Colours follow your computer's setting. Click for light."], light: ["☀", "Light", "Light colours. Click for dark."], dark: ["☾", "Dark", "Dark colours. Click to follow your computer's setting again."]};
+function renderTheme() {
+  const b = $("themeBtn"), [icon, name, what] = themeWords[ckTheme.pick()];
+  b.innerHTML = `<span aria-hidden="true">${icon}</span> ${name}`;
+  b.title = what; b.setAttribute("aria-label", "Colours: " + what);
+}
+$("themeBtn").onclick = () => ckTheme.set({auto: "light", light: "dark", dark: "auto"}[ckTheme.pick()]);
+addEventListener("ck-theme", renderTheme);
+renderTheme();
+addEventListener("ck-theme", () => { drawChart(); drawDepth(true); drawValues(); }); // the charts read the colours when they draw
+
+// Depth chart (under the price chart): how much is waiting to be bought (bids,
+// added up from the best bid down) and sold (asks, from the best ask up), from
+// the book's levels, the exchange's own quotes included. Drawn again when the
+// book changes, on resize and when the colours change.
+const depth = {hover: null, key: ""};
+function drawDepth(force) {
+  const cv = $("depth");
+  if (!cv || $("chartPanel").hidden || !S || !S.book) return;
+  const b = S.book, tk = S.chain.ticker, box = cv.parentElement, dpr = window.devicePixelRatio || 1;
+  const W = box.clientWidth, H = box.clientHeight;
+  if (!W || !H) return;
+  const bids = (b.Bids || []).slice().sort((p, q) => q.Price - p.Price), asks = (b.Asks || []).slice().sort((p, q) => p.Price - q.Price);
+  const key = JSON.stringify([tk, bids, asks, W, H, dpr, depth.hover]);
+  if (!force && key === depth.key) return;
+  depth.key = key;
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  const g = cv.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, W, H);
+  const css = getComputedStyle(document.documentElement), col = n => css.getPropertyValue(n).trim();
+  const bidC = col("--pine"), askC = col("--red"), steel = col("--steel"), grid = col("--rule-soft");
+  g.font = `12px ${css.getPropertyValue("--body") || "sans-serif"}`;
+  const tip = $("depthTip");
+  if (!bids.length && !asks.length) {
+    g.fillStyle = steel; g.textBaseline = "top"; g.textAlign = "left";
+    g.fillText("Nobody is waiting to buy or sell yet.", 10, 12);
+    $("depthSum").textContent = ""; tip.hidden = true; depth.geo = null;
+    return;
+  }
+  const mid = bids.length && asks.length ? (bids[0].Price + asks[0].Price) / 2 : (bids[0] || asks[0]).Price;
+  // 15% each side of the middle, more if the best prices are further out.
+  let span = mid * 0.15;
+  if (bids.length) span = Math.max(span, (mid - bids[0].Price) * 1.5);
+  if (asks.length) span = Math.max(span, (asks[0].Price - mid) * 1.5);
+  const lo = Math.max(0, mid - span), hi = mid + span;
+  const steps = levels => { let s = 0, d = 0; return levels.map(l => ({p: l.Price, s: (s += l.Sats), d: (d += l.Price / PD * l.Sats / 1e8)})); };
+  const bc = steps(bids.filter(l => l.Price >= lo)), ac = steps(asks.filter(l => l.Price <= hi));
+  const top = Math.max(1, bc.length ? bc[bc.length - 1].s : 0, ac.length ? ac[ac.length - 1].s : 0) * 1.12;
+  const axisW = 92, axisH = 20, plotW = W - axisW, plotH = H - axisH;
+  const x = p => (p - lo) / (hi - lo) * plotW, y = s => plotH - s / top * (plotH - 6);
+  depth.geo = {lo, hi, mid, plotW, bc, ac};
+  // Amounts on the right, prices along the bottom.
+  g.lineWidth = 1; g.textBaseline = "middle"; g.textAlign = "left";
+  niceTicks(0, top, 3).forEach(s => {
+    const yy = Math.round(y(s)) + 0.5;
+    g.strokeStyle = grid; g.beginPath(); g.moveTo(0, yy); g.lineTo(plotW, yy); g.stroke();
+    g.fillStyle = steel; g.fillText(coinOf(s, tk, 8), plotW + 6, yy);
+  });
+  g.textBaseline = "top"; g.textAlign = "center";
+  niceTicks(lo, hi, W < 600 ? 3 : 5).forEach(p => { const xx = x(p); if (xx > 34 && xx < plotW - 34) g.fillText(money(p), xx, plotH + 4); });
+  // Each side as steps: flat until the next price, then up by what waits there.
+  const side = (pts, edge, color) => {
+    if (!pts.length) return;
+    g.beginPath(); g.moveTo(x(pts[0].p), y(0));
+    pts.forEach((q, i) => { g.lineTo(x(q.p), i ? y(pts[i - 1].s) : y(0)); g.lineTo(x(q.p), y(q.s)); });
+    g.lineTo(x(edge), y(pts[pts.length - 1].s));
+    g.strokeStyle = color; g.lineWidth = 2; g.lineJoin = "round"; g.stroke();
+    g.lineTo(x(edge), y(0)); g.closePath();
+    g.globalAlpha = 0.18; g.fillStyle = color; g.fill(); g.globalAlpha = 1;
+  };
+  side(bc, lo, bidC); side(ac, hi, askC);
+  // The middle.
+  const mx = Math.round(x(mid)) + 0.5;
+  g.lineWidth = 1; g.strokeStyle = steel; g.setLineDash([4, 4]); g.beginPath(); g.moveTo(mx, 0); g.lineTo(mx, plotH); g.stroke(); g.setLineDash([]);
+  // What waits at the price under the pointer.
+  const hx = depth.hover;
+  if (hx != null && hx >= 0 && hx < plotW) {
+    const raw = lo + hx / plotW * (hi - lo), unit = Math.pow(10, Math.max(0, Math.floor(Math.log10(raw)) - 4));
+    const p = Math.round(raw / unit) * unit, buy = p < mid; // about 5 significant digits, like the prices themselves
+    const pts = buy ? bc.filter(q => q.p >= p) : ac.filter(q => q.p <= p), at = pts[pts.length - 1];
+    g.strokeStyle = steel; g.setLineDash([2, 3]); g.beginPath(); g.moveTo(Math.round(hx) + 0.5, 0); g.lineTo(Math.round(hx) + 0.5, plotH); g.stroke(); g.setLineDash([]);
+    if (at) {
+      g.beginPath(); g.arc(hx, y(at.s), 4.5, 0, 2 * Math.PI); g.fillStyle = buy ? bidC : askC; g.fill();
+      g.lineWidth = 2; g.strokeStyle = col("--card"); g.stroke();
+    }
+    tip.innerHTML = at
+      ? `<b>${buy ? `${money(p)} or more` : `${money(p)} or less`}</b><br>${buy ? "Buyers" : "Sellers"} waiting: ${esc(coinOf(at.s, tk, 8))}<br>Worth about ${usd(at.d)}` +
+        `<br><span class="muted">${buy ? `Selling that much now would go down to ${money(at.p)}` : `Buying that much now would go up to ${money(at.p)}`}</span>`
+      : `<b>${money(p)}</b><br>Nobody waiting ${buy ? "to buy" : "to sell"} between here and the middle`;
+    tip.hidden = false;
+    const tw = tip.offsetWidth, th = tip.offsetHeight;
+    tip.style.left = Math.max(0, hx + 12 + tw > plotW ? hx - 12 - tw : hx + 12) + "px";
+    tip.style.top = Math.max(0, Math.min((at ? y(at.s) : plotH / 2) - th / 2, H - th - 4)) + "px";
+  } else tip.hidden = true;
+  const bAll = bc.length ? bc[bc.length - 1] : null, aAll = ac.length ? ac[ac.length - 1] : null;
+  const words = `Middle ${money(Math.round(mid))}. Within ${Math.round(span / mid * 100)}% of it: ` +
+    `${bAll ? `buyers wait for ${coinOf(bAll.s, tk, 8)} (about ${usd(bAll.d)})` : "no buyers"}, ` +
+    `${aAll ? `sellers offer ${coinOf(aAll.s, tk, 8)} (about ${usd(aAll.d)})` : "no sellers"}.`;
+  $("depthSum").textContent = words;
+}
+const depthAt = e => { depth.hover = e.clientX - e.currentTarget.getBoundingClientRect().left; drawDepth(); };
+$("depth").addEventListener("pointermove", depthAt);
+$("depth").addEventListener("pointerdown", depthAt); // a tap on a phone shows that price
+$("depth").addEventListener("pointerleave", e => { if (e.pointerType === "mouse") { depth.hover = null; drawDepth(); } });
 
 // ------------------------------------------------------------------ history
 // The wallet's history, trading result and value over time from /api/history
@@ -2173,6 +2438,106 @@ const histKinds = {buy: "Bought", sell: "Sold", cash: "Test cash added", lock: "
 const chainOf = id => chains.find(c => c.id === id) || {id, name: id, ticker: String(id || "").toUpperCase()};
 const dollarsOf = c => "$" + (Math.abs(c) / 100).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2});
 const signedDollars = c => (c > 0 ? "+" : c < 0 ? "−" : "") + dollarsOf(c);
+// ------------------------------------------------------------------ what's new
+// After an update, people who used this page before see what changed, once
+// (until they press Got it). The newest entry first; id goes up with each.
+// Someone opening the page for the first time sees none of it.
+const NEWS = [
+  {id: 2, when: "December 2026", items: [
+    "<b>Markets</b>: every coin's last 24 hours in one list (above the price chart), and each coin's 24-hour change in the bar at the top.",
+    "<b>Orders that expire</b>: in the limit order form, pick how long an order stays (an hour, a day, a week or until a time you pick), or <i>Fill now, cancel the rest</i>.",
+    "<b>Edit an order</b>: change the price or amount of a waiting order from Your orders, in one step.",
+    "<b>Depth chart</b> under the price chart: how much is waiting to buy and to sell at each price.",
+    "<b>Price alerts</b> are kept in your wallet now, so they come with your account to another device.",
+    "<b>Light or dark</b>: pick it with the ◐ button at the top, beside Test tools (until you do, it follows your computer).",
+    "Have a wallet from before accounts? <b>Make this wallet an account</b> in Your wallet gives it a username, a password and Sign out.",
+  ]},
+];
+function renderNews() {
+  let seen = 0, before = false;
+  try {
+    seen = +localStorage.getItem("ck-news-seen") || 0;
+    // Used this page before (anything of ours kept here)? Else it's all new anyway.
+    for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (/^(ck-|castlekeep:)/.test(k) && k !== "ck-news-seen") before = true; }
+  } catch (e) { return; }
+  const latest = NEWS[0].id;
+  if (!seen && !before) { try { localStorage.setItem("ck-news-seen", latest); } catch (e) {} return; }
+  const fresh = NEWS.filter(n => n.id > seen).slice(0, 2);
+  if (!fresh.length) return;
+  const el = $("news");
+  el.innerHTML = `<h2 id="news-h">What's new<span class="when">${esc(fresh[0].when)}</span></h2>` +
+    fresh.map(n => `<ul>${n.items.map(i => `<li>${i}</li>`).join("")}</ul>`).join("") +
+    `<button class="btn mini" type="button" id="newsOk">Got it</button>`;
+  el.hidden = false;
+  $("newsOk").onclick = () => { try { localStorage.setItem("ck-news-seen", latest); } catch (e) {} el.hidden = true; };
+}
+renderNews();
+
+// Markets: every coin's last 24 hours (/api/markets, split_markets.go), for
+// the markets list and the 24-hour change in the account bar. Not in the
+// one-program console, which has no price history.
+const mkt = {data: null, timer: 0};
+async function pollMarkets() {
+  clearTimeout(mkt.timer);
+  try {
+    const r = await fetch("/api/markets");
+    mkt.data = r.ok ? await r.json() : null;
+  } catch (e) { mkt.data = null; }
+  renderMarkets(); renderAccount();
+  mkt.timer = setTimeout(pollMarkets, every(60000));
+}
+const marketOf = id => mkt.data && (mkt.data.Coins || []).find(m => m.Chain === id);
+// change: how a coin's price moved since 24 hours ago (price = now), or null.
+function change(id, price) {
+  const m = marketOf(id);
+  if (!m || !m.Open24 || !(price > 0)) return null;
+  const pct = (price - m.Open24) / m.Open24 * 100, a = Math.abs(pct);
+  const shown = (a < 10 ? a.toFixed(2) : a.toFixed(1)) + "%";
+  const dir = a < 0.005 ? "flat" : pct > 0 ? "up" : "down";
+  const sign = dir === "up" ? "▲ " : dir === "down" ? "▼ " : "";
+  const words = dir === "flat" ? "no change in 24 hours" : `${dir} ${shown} in 24 hours`;
+  return {pct, words, html: `<span class="chg ${dir}" title="${words}"><span class="vh">${words}</span><span aria-hidden="true">${sign}${shown}</span></span>`};
+}
+// spark draws the last day's hourly prices, with the price 24 hours ago dashed.
+function spark(m, dir) {
+  const ps = m.Spark || [];
+  if (ps.length < 2) return "";
+  const W = 96, H = 28, all = m.Open24 ? ps.concat([m.Open24]) : ps;
+  const lo = Math.min(...all), hi = Math.max(...all), span = hi - lo || 1;
+  const y = p => (H - 3 - (p - lo) / span * (H - 6)).toFixed(1);
+  const pts = ps.map((p, i) => `${(i / (ps.length - 1) * (W - 2) + 1).toFixed(1)},${y(p)}`).join(" ");
+  const ref = m.Open24 ? `<line x1="0" x2="${W}" y1="${y(m.Open24)}" y2="${y(m.Open24)}" stroke="var(--rule)" stroke-width="1" stroke-dasharray="3 3"/>` : "";
+  const colour = dir === "up" ? "var(--pine)" : dir === "down" ? "var(--red)" : "var(--steel)";
+  return `<svg class="spark" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" aria-hidden="true">${ref}<polyline points="${pts}" fill="none" stroke="${colour}" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round"/></svg>`;
+}
+function renderMarkets() {
+  const panel = $("mktPanel"), d = mkt.data;
+  panel.hidden = !d || !(d.Coins || []).length;
+  if (panel.hidden) return;
+  const rows = d.Coins.map(m => {
+    const c = chains.find(x => x.id === m.Chain);
+    if (!c) return "";
+    const h = A && A.holdings.find(x => x.chain === m.Chain);
+    const price = h && h.price > 0 ? h.price : m.Price, ch = change(m.Chain, price);
+    const here = m.Chain === cur ? ` aria-current="true"` : "";
+    const hl = m.High24 > 0 ? `${money(m.High24)} / ${money(m.Low24)}` : "–";
+    return `<tr data-goto="${esc(m.Chain)}"${here}>
+      <td><button type="button" class="go" data-goto="${esc(m.Chain)}" title="See ${esc(c.name)}'s chart and order book">${coinIcon(m.Chain, 16)} ${esc(c.name)}</button></td>
+      <td class="r">${price > 0 ? money(price) : `<span class="muted">no price yet</span>`}</td>
+      <td class="r">${ch ? ch.html : `<span class="chg flat" title="No price from 24 hours ago yet">–</span>`}</td>
+      <td>${spark(m, ch ? (ch.pct > 0 ? "up" : ch.pct < 0 ? "down" : "flat") : "flat")}</td>
+      <td class="r wide">${hl}</td>
+      <td class="r wide">${m.Vol24 > 0 ? esc(coinOf(m.Vol24, c.ticker, 4)) : `<span class="muted">none</span>`}</td></tr>`;
+  }).join("");
+  const html = `<thead><tr><th>Coin</th><th class="r">Price</th><th class="r">24 hours</th><th><span class="vh">Price over the last day</span><span aria-hidden="true">Last day</span></th><th class="r wide">High / low</th><th class="r wide">Traded here</th></tr></thead><tbody>${rows}</tbody>`;
+  const t = $("mktTable");
+  if (t.dataset.h !== html) { t.innerHTML = html; t.dataset.h = html; }
+}
+$("mktTable").addEventListener("click", e => {
+  const r = e.target.closest("[data-goto]");
+  if (r) goChain(r.dataset.goto);
+});
+
 async function pollHistory() {
   clearTimeout(hist.timer);
   try {
@@ -2325,14 +2690,51 @@ $("histCsv").onclick = () => {
 window.addEventListener("resize", () => drawValues());
 
 // ------------------------------------------------------------------ price alerts
-// Kept in this browser only (localStorage "ck-alerts"; the last few that went
-// off in "ck-alerts-done"), checked against the account's prices each time the
-// page reads them, so only while a page of this wallet is open. Each goes off
-// once: a notification from the browser if it allows them, and a message here.
-const alertStore = {
+// Kept in the wallet's own file (/api/alerts, split_alerts.go), so they go
+// with it to another device or a backup; in the one-program console, which
+// has no such file, in this browser (localStorage "ck-alerts", the last few
+// that went off in "ck-alerts-done"). Alerts an older page kept in the
+// browser move into the wallet once. They're checked against the account's
+// prices each time the page reads them, so only while a page of this wallet
+// is open. Each goes off once: a notification from the browser if it allows
+// them, and a message here.
+const local = {
   get(k) { try { return JSON.parse(localStorage.getItem(k) || "[]"); } catch (e) { return []; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
 };
+const al = {list: [], done: [], inWallet: false, loaded: false};
+const fromWallet = a => ({id: a.ID, chain: a.Chain, ticker: a.Ticker, price: a.Price, up: a.Up});
+const toWallet = a => ({ID: a.id, Chain: a.chain, Ticker: a.ticker, Price: a.price, Up: !!a.up});
+function alertsFrom(v) {
+  al.list = (v.Alerts || []).map(fromWallet);
+  al.done = (v.Done || []).map(d => ({msg: d.Msg, at: d.At}));
+}
+// alertsCall reads or changes the wallet's alerts; it throws the wallet's error.
+async function alertsCall(body) {
+  const r = await fetch("/api/alerts", body ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : {});
+  if (!r.ok) throw new Error("no alerts here");
+  const v = await r.json();
+  alertsFrom(v);
+  if (v.Error) throw new Error(v.Error);
+  return v;
+}
+async function loadAlerts() {
+  try {
+    await alertsCall();
+    al.inWallet = true;
+    const old = local.get("ck-alerts"), oldDone = local.get("ck-alerts-done");
+    if (old.length || oldDone.length) { // kept in this browser by an older page: into the wallet, once
+      await alertsCall({Op: "import", Alerts: old.map(toWallet), Done: oldDone.map(d => ({Msg: d.msg, At: d.at}))});
+      try { localStorage.removeItem("ck-alerts"); localStorage.removeItem("ck-alerts-done"); } catch (e) {}
+    }
+  } catch (e) {
+    if (!al.inWallet) { al.list = local.get("ck-alerts"); al.done = local.get("ck-alerts-done"); }
+  }
+  al.loaded = true;
+  renderAlerts();
+}
+loadAlerts();
+setInterval(() => { if (!document.hidden) loadAlerts(); }, 15000); // another page of this wallet may have changed them
 const canNotify = () => "Notification" in window;
 function renderAlerts() {
   const tk = S && S.chain ? S.chain.ticker : "";
@@ -2342,27 +2744,36 @@ function renderAlerts() {
   put("alertHint", esc((perm === "granted" ? "This browser shows a notification when it happens"
     : perm === "denied" || perm === "none" ? "Notifications aren't allowed for this page, so it shows a message here"
     : "This browser will ask whether this page may show notifications")
-    + ", while a page of this wallet is open. Alerts are kept in this browser only."));
-  const list = alertStore.get("ck-alerts"), done = alertStore.get("ck-alerts-done");
+    + ", while a page of this wallet is open. " + (al.inWallet ? "Alerts are kept in the wallet, so they come with it to another device." : "Alerts are kept in this browser only.")));
+  const list = al.list, done = al.done;
   put("alertList", list.map(a => `<li><span>${esc(a.ticker)} ${a.up ? "rises" : "falls"} to <b>${money(a.price)}</b></span><button class="link" type="button" data-unalert="${esc(a.id)}">Remove</button></li>`).join("")
     + done.slice().reverse().map(d => `<li class="done"><span>Went off ${esc(new Date(d.at).toLocaleString([], {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"}))}: ${esc(d.msg)}</span></li>`).join(""));
 }
-function checkAlerts() {
-  const list = alertStore.get("ck-alerts");
-  if (!list.length || !A || !A.holdings) return;
-  const left = [], done = alertStore.get("ck-alerts-done");
-  for (const a of list) {
-    const h = A.holdings.find(h => h.chain === a.chain), p = h ? h.price : 0;
-    if (!(p > 0) || (a.up ? p < a.price : p > a.price)) { left.push(a); continue; }
-    const msg = `${a.ticker} ${a.up ? "rose" : "fell"} to ${money(p)} (your alert at ${money(a.price)}).`;
-    done.push({msg, at: Date.now()});
+let alertsFiring = false;
+async function checkAlerts() {
+  if (!al.loaded || alertsFiring || !al.list.length || !A || !A.holdings) return;
+  const tell = (a, msg) => {
     if (canNotify() && Notification.permission === "granted") {
       try { new Notification("Castlekeep price alert", {body: msg + " Test coins only.", tag: "ck-alert-" + a.id}); } catch (e) {}
     }
     toast("🔔 " + msg, false, 15000);
-  }
-  if (left.length === list.length) return;
-  alertStore.set("ck-alerts", left); alertStore.set("ck-alerts-done", done.slice(-5));
+  };
+  alertsFiring = true;
+  try {
+    for (const a of al.list.slice()) {
+      const h = A.holdings.find(h => h.chain === a.chain), p = h ? h.price : 0;
+      if (!(p > 0) || (a.up ? p < a.price : p > a.price)) continue;
+      const msg = `${a.ticker} ${a.up ? "rose" : "fell"} to ${money(p)} (your alert at ${money(a.price)}).`;
+      if (al.inWallet) {
+        try { if ((await alertsCall({Op: "fired", ID: a.id, Msg: msg})).Fired) tell(a, msg); } catch (e) {} // not fired: another page of this wallet said so
+      } else {
+        al.list = al.list.filter(x => x.id !== a.id);
+        al.done = al.done.concat([{msg, at: Date.now()}]).slice(-5);
+        local.set("ck-alerts", al.list); local.set("ck-alerts-done", al.done);
+        tell(a, msg);
+      }
+    }
+  } finally { alertsFiring = false; }
   renderAlerts();
 }
 $("alertAdd").onclick = async () => {
@@ -2370,22 +2781,27 @@ $("alertAdd").onclick = async () => {
   if (!S || !S.chain || !(S.price > 0)) { toast("There's no price for this coin yet.", true); return; }
   if (!(p > 0)) { toast("Type the price to be told about, in dollars.", true); return; }
   if (p === S.price) { toast("That's the price now: pick one above or below it.", true); return; }
-  const list = alertStore.get("ck-alerts");
-  if (list.length >= 20) { toast("That's 20 alerts already: remove one first.", true); return; }
+  if (al.list.length >= 20) { toast("That's 20 alerts already: remove one first.", true); return; }
   const a = {id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), chain: S.chain.id, ticker: S.chain.ticker, price: p, up: p > S.price};
-  list.push(a); alertStore.set("ck-alerts", list);
+  if (al.inWallet) {
+    try { await alertsCall({Op: "add", Alert: toWallet(a)}); } catch (e) { toast(e.message, true); return; }
+  } else { al.list.push(a); local.set("ck-alerts", al.list); }
   $("alertPrice").value = "";
   toast(`Alert added: you'll be told when ${a.ticker} ${a.up ? "rises" : "falls"} to ${money(p)}.`);
   if (canNotify() && Notification.permission === "default") { try { await Notification.requestPermission(); } catch (e) {} }
   renderAlerts();
 };
-$("alertList").addEventListener("click", e => {
+$("alertList").addEventListener("click", async e => {
   const b = e.target.closest("[data-unalert]");
   if (!b) return;
-  alertStore.set("ck-alerts", alertStore.get("ck-alerts").filter(a => a.id !== b.dataset.unalert));
+  if (al.inWallet) {
+    try { await alertsCall({Op: "remove", ID: b.dataset.unalert}); } catch (err) { toast(err.message, true); }
+  } else { al.list = al.list.filter(a => a.id !== b.dataset.unalert); local.set("ck-alerts", al.list); }
   renderAlerts();
 });
-window.addEventListener("storage", e => { if (e.key === "ck-alerts" || e.key === "ck-alerts-done") renderAlerts(); });
+window.addEventListener("storage", e => {
+  if (!al.inWallet && (e.key === "ck-alerts" || e.key === "ck-alerts-done")) { al.list = local.get("ck-alerts"); al.done = local.get("ck-alerts-done"); renderAlerts(); }
+});
 
 // ------------------------------------------------------------------ fill messages
 // Fills, stop orders that started and orders the exchange cancelled, from
@@ -2425,7 +2841,7 @@ setInterval(pollNotices, 3000);
 // goChain switches to another chain's tab.
 function goChain(id) {
   if (!id || id === cur || !chains.some(c => c.id === id)) return;
-  cur = id; S = null; lastChain = null; renderTabs(); renderAccount();
+  cur = id; S = null; lastChain = null; renderTabs(); renderAccount(); renderMarkets();
   fetch("/api/state?chain=" + cur).then(r => r.json()).then(s => { if (s.chain.id === cur) { S = s; render(); } });
   pollChart();
 }
@@ -2513,7 +2929,7 @@ $("startShowBtn").onclick = () => { startHidden = false; remember("ck-start-hidd
 $("toolsOn").onchange = e => { setTools(e.target.checked); if (S && S.ready) render(); };
 setTools(tools);
 
-pollChains().then(() => { poll(); pollChart(); pollHistory(); }); pollAccount();
+pollChains().then(() => { poll(); pollChart(); pollHistory(); pollMarkets(); }); pollAccount();
 
 </script>
 </body>

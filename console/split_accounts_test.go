@@ -249,4 +249,35 @@ func TestAccounts(t *testing.T) {
 	if a := tw2.accounts["sam"]; a == nil || a.User != "Sam" || tw2.backups[a.Backup] == nil || tw2.View().Accounts != 2 {
 		t.Fatalf("loaded: %+v", a)
 	}
+
+	// The operator's page: every account, unlock, delete.
+	tw.mu.Lock()
+	tw.accounts["sam"].Fails, tw.accounts["sam"].Wait = 7, time.Now().Unix()+600
+	tw.mu.Unlock()
+	list := tw.View().AccountList
+	byName := map[string]TowerAccountView{}
+	for _, a := range list {
+		byName[a.User] = a
+	}
+	if s, k := byName["Sam"], byName["Kim-Two"]; len(list) != 2 || s.Fails != 7 || s.WaitUntil == 0 || s.Created == "" || s.LastCopy == "" || s.Size == 0 ||
+		!k.SignedIn || k.Device != "Phone" {
+		t.Fatalf("accounts on the page: %+v", list)
+	}
+	if _, err := tw.accountAdmin(TowerAccountReq{User: "sam", Op: "unlock"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AccountSignIn(url, "Sam", "yet another password", "Desk"); err != nil {
+		t.Fatalf("after unlocking: %v", err)
+	}
+	backups := tw.View().Backups
+	if _, err := tw.accountAdmin(TowerAccountReq{User: "KIM-two", Op: "delete"}); err != nil {
+		t.Fatal(err)
+	}
+	if free, _ := AccountNameFree(url, "kim-two"); !free || tw.View().Backups != backups-1 || tw.View().Accounts != 1 {
+		t.Fatalf("after deleting: free %v, backups %d, accounts %d", free, tw.View().Backups, tw.View().Accounts)
+	}
+	_, err = AccountSignIn(url, "Kim-Two", pass, "Phone")
+	expect(err, "no account called")
+	_, err = tw.accountAdmin(TowerAccountReq{User: "Sam", Op: "rename"})
+	expect(err, "Unknown action")
 }

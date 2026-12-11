@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 type bookEnv struct {
@@ -579,4 +580,138 @@ func TestBookTrailingLinked(t *testing.T) {
 			t.Fatalf("page message %q", ok)
 		}
 	})
+
+	t.Run("Expiring", func(t *testing.T) {
+		e.t = t
+		setPrice(pct(100))
+		soon := time.Now().Unix() + 3600
+		place := func(s OrderSpec) error { _, err := e.alice.Place(chain, s); return err }
+		e.refused(place(OrderSpec{Side: "sell", Price: pct(150), Sats: 1_000_000, Until: time.Now().Unix() + 5}), "at least a minute")
+		e.refused(place(OrderSpec{Side: "sell", Price: pct(150), Sats: 1_000_000, Until: time.Now().Unix() + 400*86400}), "at most a year")
+		e.refused(place(OrderSpec{Side: "sell", Price: pct(150), Sats: 1_000_000, Trigger: pct(90), FillNow: true}), "never waits")
+
+		// Good until a time: a limit order and a stop order linked with it.
+		lim, err := e.alice.Place(chain, OrderSpec{Side: "sell", Price: pct(150), Sats: 1_000_000, Until: soon})
+		e.ok(err)
+		stop, err := e.alice.Place(chain, OrderSpec{Side: "sell", Price: pct(80), Sats: 1_000_000, Trigger: pct(85), Link: lim})
+		e.ok(err)
+		if o := mine(e.alice, lim); o.Status != "open" || o.Until != soon {
+			t.Fatalf("the order good until a time: %+v", o)
+		}
+		e.x.mu.Lock()
+		if rec := e.x.record(); len(rec.Books[chain].Orders) > 0 {
+			for _, r := range rec.Books[chain].Orders {
+				if r.ID == lim && r.Until != soon {
+					t.Errorf("saved as %+v", r)
+				}
+			}
+		}
+		e.x.expireOrders(time.Unix(soon, 0)) // its time is up
+		e.x.mu.Unlock()
+		o := mine(e.alice, lim)
+		if o.Status != "cancelled" || !strings.Contains(o.Note, "Expired at") {
+			t.Fatalf("after its time: %+v", o)
+		}
+		if o := mine(e.alice, stop); o.Status != "cancelled" || !strings.Contains(o.Note, fmt.Sprintf("linked order #%d expired", lim)) {
+			t.Fatalf("the order linked with it: %+v", o)
+		}
+		e.alice.Tick()
+		var all []string
+		for _, n := range e.alice.Notices(0).Notices {
+			all = append(all, n.Text)
+		}
+		if a := strings.Join(all, " | "); !strings.Contains(a, fmt.Sprintf("Order #%d: Expired at", lim)) {
+			t.Fatalf("Alice's messages: %s", a)
+		}
+
+		// Fill now or cancel: Bob bids 0.05 at 101%; Alice sells 0.08 at 100%.
+		e.cash(e.bob, orderCost(5_000_000, pct(101)))
+		bid, err := e.bob.PlaceOrder(chain, "buy", pct(101), 5_000_000)
+		e.ok(err)
+		before := e.alice.orderCount()
+		msg, err, _ := e.alice.bookAction(chain, "BTC", ActionReq{Action: "place", Side: "sell", Price: pct(100), Sats: 8_000_000, FillNow: true})
+		e.ok(err)
+		if !strings.Contains(msg, "0.05 BTC matched") || !strings.Contains(msg, "0.03 BTC was cancelled") {
+			t.Fatalf("page message %q", msg)
+		}
+		if e.alice.orderCount() != before+1 {
+			t.Fatal("the order wasn't recorded")
+		}
+		ioc := e.alice.Orders()[len(e.alice.Orders())-1]
+		if o := mine(e.alice, ioc.ID); o.Status != "cancelled" || o.Left != 3_000_000 || !strings.Contains(o.Note, "Fill now or cancel") {
+			t.Fatalf("the fill-now order: %+v", o)
+		}
+		if o := mine(e.bob, bid); o.Status != "filled" {
+			t.Fatalf("Bob's bid: %+v", o)
+		}
+		e.bob.Tick()
+		// Nothing to match: cancelled at once, and never in the book.
+		msg, err, _ = e.alice.bookAction(chain, "BTC", ActionReq{Action: "place", Side: "sell", Price: pct(200), Sats: 1_000_000, FillNow: true})
+		e.ok(err)
+		if !strings.Contains(msg, "Nothing matched") {
+			t.Fatalf("page message %q", msg)
+		}
+		b, err := e.alice.Book(chain)
+		e.ok(err)
+		for _, l := range b.Asks {
+			if l.Price == pct(200) {
+				t.Fatalf("a fill-now order waits in the book: %+v", b.Asks)
+			}
+		}
+		e.alice.Tick()
+		for _, n := range e.alice.Notices(0).Notices {
+			if strings.Contains(n.Text, "Fill now") {
+				t.Fatalf("a message about a fill-now order the page already reported: %q", n.Text)
+			}
+		}
+	})
+
+	t.Run("Edit", func(t *testing.T) {
+		e.t = t
+		setPrice(pct(100))
+		until := time.Now().Unix() + 7200
+		id, err := e.alice.Place(chain, OrderSpec{Side: "sell", Price: pct(150), Sats: 1_000_000, Until: until})
+		e.ok(err)
+		msg, err, _ := e.alice.bookAction(chain, "BTC", ActionReq{Action: "edit", ID: id, Side: "sell", Price: pct(160), Sats: 2_000_000})
+		e.ok(err)
+		if !strings.Contains(msg, fmt.Sprintf("Order #%d changed: it's now order #%d", id, id+1)) {
+			t.Fatalf("page message %q", msg)
+		}
+		if o := mine(e.alice, id); o.Status != "cancelled" {
+			t.Fatalf("the old order: %+v", o)
+		}
+		if o := mine(e.alice, id+1); o.Status != "open" || o.Price != pct(160) || o.Sats != 2_000_000 || o.Until != until {
+			t.Fatalf("the new order: %+v", o)
+		}
+		// A stop order keeps being one, with its new trigger.
+		stop, err := e.alice.PlaceStop(chain, "sell", pct(80), 1_000_000, pct(85), false)
+		e.ok(err)
+		nid, back, err := e.alice.Replace(chain, stop, pct(75), 1_000_000, pct(78))
+		e.ok(err)
+		if o := mine(e.alice, nid); back != 0 || o.Status != "waiting" || o.Trigger != pct(78) || o.Price != pct(75) {
+			t.Fatalf("the changed stop order: %+v", o)
+		}
+		// Refused by the exchange (more than the vault has): the old one is put back.
+		nid2, back, err := e.alice.Replace(chain, nid, pct(75), 50*oneCoin, pct(78))
+		e.refused(err, "free to sell")
+		if o := mine(e.alice, back); nid2 != 0 || back == 0 || o.Status != "waiting" || o.Sats != 1_000_000 || o.Trigger != pct(78) {
+			t.Fatalf("after a refused change: new %d, back %d %+v", nid2, back, o)
+		}
+		// Linked orders aren't changed this way.
+		other, err := e.alice.Place(chain, OrderSpec{Side: "sell", Price: pct(170), Sats: 1_000_000, Trigger: pct(165), Above: true, Link: back})
+		e.ok(err)
+		_, _, err = e.alice.Replace(chain, other, pct(175), 1_000_000, pct(165))
+		e.refused(err, "linked with order")
+		_, _, err = e.alice.Replace(chain, id, pct(175), 1_000_000, 0)
+		e.refused(err, "already cancelled")
+		e.ok(e.alice.CancelOrder(other))
+		e.ok(e.alice.CancelOrder(id + 1))
+	})
+}
+
+// orderCount is how many orders the wallet knows (for tests).
+func (w *Wallet) orderCount() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return len(w.orders)
 }

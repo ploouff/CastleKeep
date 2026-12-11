@@ -143,6 +143,7 @@ func authed[Req, Resp any](x *Exchange, fn func(Req) (Resp, error)) http.Handler
 func authedH[Req any](x *Exchange, inner http.Handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !x.shared {
+			x.noteActive(peekAccount(r)) // the admin page's stats (split_health.go)
 			inner.ServeHTTP(w, r)
 			return
 		}
@@ -175,6 +176,7 @@ func authedH[Req any](x *Exchange, inner http.Handler) http.HandlerFunc {
 			return
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
+		x.noteActive(acct)
 		inner.ServeHTTP(w, r)
 	}
 }
