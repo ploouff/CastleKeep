@@ -95,6 +95,23 @@ async function accounts(out) {
     out.changeError = c.error || "";
   } else if (phase === "acct-a") {
     try { await W().resume("Sara", origin, p); out.resumed = true; } catch (e) { out.resumeErr = e.message; }
+  } else if (phase === "acct-make") {
+    // The wallet "tom", kept only in this browser with a backup on the server, becomes an account.
+    await W().start("tom", origin, p);
+    const before = await state();
+    const r = await W().makeAccount("Tom-Acct", PASS, origin, "Test M");
+    out.made = r.name; out.code = r.code;
+    out.wallets = await W().wallets();
+    out.accounts = await W().accounts();
+    out.user = (await synced()).User;
+    const s = await state();
+    out.same = s.walletSats === before.walletSats && (s.vault && s.vault.status) === (before.vault && before.vault.status);
+    out.walletSats = s.walletSats;
+    try { await W().restoreServer("tom", "correct horse battery staple", origin, false); out.oldBackup = "still there"; } catch (e) { out.oldBackup = e.message; }
+  } else if (phase === "acct-make-again") {
+    await W().resume("tom-acct", origin, p);
+    out.user = (await api("GET", "/api/user")).user.User;
+    out.walletSats = (await state()).walletSats;
   } else if (phase === "acct-out") {
     try { await W().signIn("Sara", PASS, origin, "Test C", p); } catch (e) { out.oldPassword = e.message; }
     const r = await W().recover("SARA", extra.toLowerCase(), PASS3, origin, "Test C", p);
@@ -398,6 +415,20 @@ func TestBrowserWallet(t *testing.T) {
 	tw.mu.Unlock()
 	if acct == nil || acct.Session != "" {
 		t.Fatalf("the watchtower after signing out: %+v", acct)
+	}
+
+	// A wallet kept only in this browser (tom, with a backup on the server)
+	// becomes an account, then opens as one.
+	made := run("acct-make", "storage")
+	if made["made"] != "Tom-Acct" || len(asString(made["code"])) != 23 || made["user"] != "Tom-Acct" || made["same"] != true {
+		t.Fatalf("making an account of a wallet: %v", made)
+	}
+	if fmtList(made["wallets"]) != "" || fmtList(made["accounts"]) != "Tom-Acct" || !strings.Contains(asString(made["oldBackup"]), "No backup") {
+		t.Fatalf("after making an account of a wallet: %v", made)
+	}
+	again2 := run("acct-make-again", "storage")
+	if again2["user"] != "Tom-Acct" || made["walletSats"] == nil || again2["walletSats"] != made["walletSats"] {
+		t.Fatalf("opening the new account's wallet: %v", again2)
 	}
 }
 
