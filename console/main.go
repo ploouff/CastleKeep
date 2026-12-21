@@ -194,8 +194,10 @@ func consoleMux(engines []Engine, account func() AccountView, swapFn func(from, 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		b, _ := webFS.ReadFile("web/index.html")
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Write(b)
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Write([]byte(withVersion(string(b), pageVersion(), ""))) // split_version.go
 	})
+	mux.HandleFunc("/version", versionHandler(pageVersion))
 	mux.HandleFunc("/api/chains", func(w http.ResponseWriter, r *http.Request) {
 		type entry struct {
 			ChainInfo

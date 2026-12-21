@@ -203,19 +203,26 @@ type AcctNewReq struct {
 }
 type AcctNewResp struct{ Session string }
 
-// AcctSignInReq signs in with the password's Auth, or the recovery code's (Rec).
-type AcctSignInReq struct{ User, Auth, Rec, Device string }
+// AcctSignInReq signs in with the password's Auth, or the recovery code's
+// (Rec). With two-step sign-in on, the password needs Code too (split_twostep.go).
+type AcctSignInReq struct {
+	User, Auth, Rec, Device string
+	Code                    string `json:",omitempty"`
+}
 type AcctSignInResp struct {
 	User             string // as typed at sign-up
 	Session, Backup  string
 	Wrap             []byte // the wallet key, locked with what was signed in with
 	Copy             BackupGetResp
 	Elsewhere, Since string `json:",omitempty"` // the device this signed out, and since when it was signed in
+	TwoStep          bool   `json:",omitempty"` // two-step sign-in is on
+	TwoStepOff       bool   `json:",omitempty"` // the recovery code turned it off
 }
 type AcctSessionReq struct{ User, Session string }
 type AcctSessionResp struct {
 	OK               bool
 	Elsewhere, Since string `json:",omitempty"` // the device signed in now
+	TwoStep          bool   `json:",omitempty"`
 }
 
 // AcctChangeReq changes the password and/or the recovery code. It needs the
@@ -240,8 +247,10 @@ type accountRec struct {
 	Session           string `json:",omitempty"` // SHA-256 of the signed-in device's session token
 	Device, Since     string `json:",omitempty"`
 	Created           string
-	Fails             int   `json:",omitempty"` // wrong tries in a row
-	Wait              int64 `json:",omitempty"` // no tries before this (Unix seconds)
+	Fails             int    `json:",omitempty"` // wrong tries in a row
+	Wait              int64  `json:",omitempty"` // no tries before this (Unix seconds)
+	TwoStep           []byte `json:",omitempty"` // two-step sign-in's key (split_twostep.go); nil = off
+	TwoStepLast       int64  `json:",omitempty"` // the time step of the last code used
 }
 
 // accountOf finds an account (t.mu held).
@@ -273,23 +282,41 @@ func (a *accountRec) elsewhere() error {
 // tryAuth checks a password's or recovery code's auth value, counting wrong
 // tries (t.mu held). Exactly one of auth and rec is used.
 func (t *Tower) tryAuth(a *accountRec, auth, rec string) error {
-	now := time.Now()
-	if wait := time.Unix(a.Wait, 0).Sub(now); wait > 0 {
-		return limitErr(fmt.Sprintf("Too many wrong tries for %s: wait %s before the next one.", a.User, waitText(wait)))
+	if err := a.waitErr(); err != nil {
+		return err
 	}
 	want, got, what := a.AuthHash, auth, "password"
 	if rec != "" {
 		want, got, what = a.RecHash, rec, "recovery code"
 	}
-	if len(got) == 64 && subtle.ConstantTimeCompare([]byte(want), []byte(tokenHash(got))) == 1 {
+	if authOK(want, got) {
 		if a.Fails != 0 {
 			a.Fails, a.Wait = 0, 0
 			t.save()
 		}
 		return nil
 	}
+	return t.wrongTry(a, what, "")
+}
+
+// waitErr: the account is waiting after wrong tries.
+func (a *accountRec) waitErr() error {
+	if wait := time.Until(time.Unix(a.Wait, 0)); wait > 0 {
+		return limitErr(fmt.Sprintf("Too many wrong tries for %s: wait %s before the next one.", a.User, waitText(wait)))
+	}
+	return nil
+}
+
+// authOK checks an auth value against the hash kept.
+func authOK(hash, got string) bool {
+	return len(got) == 64 && subtle.ConstantTimeCompare([]byte(hash), []byte(tokenHash(got))) == 1
+}
+
+// wrongTry counts a wrong try (t.mu held) and answers what to tell the user.
+func (t *Tower) wrongTry(a *accountRec, what, more string) error {
+	now := time.Now()
 	a.Fails++
-	msg := fmt.Sprintf("Wrong %s for %s.", what, a.User)
+	msg := fmt.Sprintf("Wrong %s for %s.%s", what, a.User, more)
 	if a.Fails >= acctFailsFree {
 		wait := min(time.Minute<<min(a.Fails-acctFailsFree, 6), acctLockMax)
 		a.Wait = now.Add(wait).Unix()
@@ -398,7 +425,8 @@ func (t *Tower) acctSignIn(r AcctSignInReq) (AcctSignInResp, error) {
 	if err != nil {
 		return AcctSignInResp{}, err
 	}
-	if err := t.tryAuth(a, r.Auth, r.Rec); err != nil {
+	off, err := t.signInAuth(a, r) // split_twostep.go
+	if err != nil {
 		return AcctSignInResp{}, err
 	}
 	b := t.backups[a.Backup]
@@ -412,6 +440,7 @@ func (t *Tower) acctSignIn(r AcctSignInReq) (AcctSignInResp, error) {
 		wrap = a.WrapR
 	}
 	return AcctSignInResp{User: a.User, Session: session, Backup: a.Backup, Wrap: wrap, Elsewhere: was, Since: since,
+		TwoStep: a.TwoStep != nil, TwoStepOff: off,
 		Copy: BackupGetResp{Seq: b.Seq, PrevSeq: b.PrevSeq, Nonce: b.Nonce, Data: b.Data, PrevNonce: b.PrevNonce, PrevData: b.PrevData}}, nil
 }
 
@@ -423,7 +452,7 @@ func (t *Tower) acctSession(r AcctSessionReq) (AcctSessionResp, error) {
 		return AcctSessionResp{}, err
 	}
 	if a.sessionOK(r.Session) {
-		return AcctSessionResp{OK: true}, nil
+		return AcctSessionResp{OK: true, TwoStep: a.TwoStep != nil}, nil
 	}
 	return AcctSessionResp{Elsewhere: a.Device, Since: a.Since}, nil
 }
@@ -491,13 +520,14 @@ type TowerAccountView struct {
 	Since     string `json:",omitempty"`
 	Fails     int    `json:",omitempty"` // wrong tries in a row
 	WaitUntil int64  `json:",omitempty"` // no tries before this (Unix seconds)
+	TwoStep   bool   `json:",omitempty"` // two-step sign-in is on
 }
 
 // accountsView lists the accounts, newest copy first (t.mu held).
 func (t *Tower) accountsView() []TowerAccountView {
 	out := []TowerAccountView{}
 	for _, a := range t.accounts {
-		v := TowerAccountView{User: a.User, Created: a.Created, SignedIn: a.Session != "", Device: a.Device, Since: a.Since, Fails: a.Fails}
+		v := TowerAccountView{User: a.User, Created: a.Created, SignedIn: a.Session != "", Device: a.Device, Since: a.Since, Fails: a.Fails, TwoStep: a.TwoStep != nil}
 		if a.Wait > time.Now().Unix() {
 			v.WaitUntil = a.Wait
 		}
@@ -518,7 +548,9 @@ func (t *Tower) accountsView() []TowerAccountView {
 // TowerAccountReq is the operator's: "unlock" lets an account that's waiting
 // after wrong tries be tried again at once; "delete" removes the account and
 // the server's copy of its wallet (the username is free again). The wallet
-// stays in the browser it's signed in on, but nobody can sign in to it any more.
+// stays in the browser it's signed in on, but nobody can sign in to it any
+// more. "twostep-off" turns two-step sign-in off (a friend lost their phone
+// and their recovery code).
 type TowerAccountReq struct{ User, Op string }
 
 func (t *Tower) accountAdmin(r TowerAccountReq) (empty, error) {
@@ -531,6 +563,8 @@ func (t *Tower) accountAdmin(r TowerAccountReq) (empty, error) {
 	switch r.Op {
 	case "unlock":
 		a.Fails, a.Wait = 0, 0
+	case "twostep-off":
+		a.TwoStep, a.TwoStepLast = nil, 0
 	case "delete":
 		delete(t.backups, a.Backup)
 		delete(t.accounts, key)
@@ -562,6 +596,7 @@ func (t *Tower) accountHandlers(m *http.ServeMux) {
 	m.Handle("/v1/account/session", handle(t.acctSession))
 	m.Handle("/v1/account/change", handle(t.acctChange))
 	m.Handle("/v1/account/signout", handle(t.acctSignOut))
+	m.Handle("/v1/account/twostep", handle(t.acctTwoStep)) // split_twostep.go
 }
 
 // ------------------------------------------------------------------ the wallet's side
@@ -649,16 +684,24 @@ type AccountCopy struct {
 	Saved     time.Time // when that copy was made
 	Elsewhere string    // the device this sign-in signed out ("" none)
 	Since     string
-	rec       wBackupRec
+	// TwoStepOff: signing in with the recovery code turned two-step sign-in off.
+	TwoStepOff bool
+	rec        wBackupRec
 }
 
 // AccountSignIn signs in with the password and fetches the wallet.
 func AccountSignIn(towerURL, user, password, device string) (*AccountCopy, error) {
+	return AccountSignInCode(towerURL, user, password, "", device)
+}
+
+// AccountSignInCode is AccountSignIn with a code from an authenticator app,
+// for an account with two-step sign-in on (split_twostep.go).
+func AccountSignInCode(towerURL, user, password, code, device string) (*AccountCopy, error) {
 	pk, err := passwordKeys(user, password)
 	if err != nil {
 		return nil, err
 	}
-	return acctFetch(towerURL, user, AcctSignInReq{User: user, Auth: pk.Auth, Device: device}, pk)
+	return acctFetch(towerURL, user, AcctSignInReq{User: user, Auth: pk.Auth, Code: code, Device: device}, pk)
 }
 
 // AccountRecover signs in with the recovery code, sets a new password and
@@ -703,8 +746,8 @@ func acctFetch(towerURL, user string, req AcctSignInReq, k acctKeys) (*AccountCo
 	if err != nil {
 		return nil, userErr("The wallet the server keeps for this account can't be opened: %v", err)
 	}
-	c := &AccountCopy{User: r.User, Elsewhere: r.Elsewhere, Since: r.Since,
-		rec: wBackupRec{URL: towerURL, Name: r.User, User: r.User, ID: r.Backup, Token: r.Session, Key: key}}
+	c := &AccountCopy{User: r.User, Elsewhere: r.Elsewhere, Since: r.Since, TwoStepOff: r.TwoStepOff,
+		rec: wBackupRec{URL: towerURL, Name: r.User, User: r.User, ID: r.Backup, Token: r.Session, Key: key, TwoStep: r.TwoStep}}
 	c.Saved, _ = time.Parse(time.RFC3339, p.Saved)
 	if c.File, err = c.WithSession(p.Wallet); err != nil {
 		return nil, userErr("The server's copy doesn't hold a wallet file.")
@@ -726,7 +769,8 @@ func (c *AccountCopy) WithSession(file []byte) ([]byte, error) {
 
 // UserView is the page's view of the account (/api/user).
 type UserView struct {
-	User string // "" when this wallet has no account
+	User    string // "" when this wallet has no account
+	TwoStep bool   // two-step sign-in is on (split_twostep.go)
 	BackupView
 }
 
@@ -800,6 +844,7 @@ func (w *Wallet) AccountStillHere() error {
 		return err
 	}
 	if r.OK {
+		w.noteTwoStep(r.TwoStep)
 		return nil
 	}
 	if r.Elsewhere == "" {
@@ -834,13 +879,15 @@ func (w *Wallet) AccountSignOut() error {
 }
 
 // userAPI is the page's /api/user: GET for the account, POST to change the
-// password ({"op": "password", "password", "new"}) or make a new recovery
-// code ({"op": "recovery", "password"}, answers "code").
+// password ({"op": "password", "password", "new"}), make a new recovery
+// code ({"op": "recovery", "password"}, answers "code"), or set up two-step
+// sign-in: "twostep-new" answers "setup" (TwoStepSetup), "twostep-on" takes
+// "password" and "code", "twostep-off" "password".
 func userAPI(w *Wallet) http.HandlerFunc {
 	return func(rw http.ResponseWriter, r *http.Request) {
 		out := map[string]any{}
 		if r.Method == http.MethodPost {
-			var req struct{ Op, Password, New string }
+			var req struct{ Op, Password, New, Code string }
 			json.NewDecoder(r.Body).Decode(&req)
 			var err error
 			switch req.Op {
@@ -855,6 +902,15 @@ func userAPI(w *Wallet) http.HandlerFunc {
 				if code, err = w.AccountChange(req.Password, ""); err == nil {
 					out["code"] = code
 				}
+			case "twostep-new":
+				var s TwoStepSetup
+				if s, err = w.TwoStepStart(); err == nil {
+					out["setup"] = s
+				}
+			case "twostep-on":
+				err = w.TwoStepOn(req.Password, req.Code)
+			case "twostep-off":
+				err = w.TwoStepOff(req.Password)
 			default:
 				err = userErr("Unknown account action.")
 			}
@@ -866,7 +922,7 @@ func userAPI(w *Wallet) http.HandlerFunc {
 				out["error"] = msg
 			}
 		}
-		out["user"] = UserView{User: w.AccountUser(), BackupView: w.Backup()}
+		out["user"] = UserView{User: w.AccountUser(), TwoStep: w.TwoStepIsOn(), BackupView: w.Backup()}
 		writeJSON(rw, out)
 	}
 }

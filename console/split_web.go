@@ -64,8 +64,10 @@ func runWeb(args []string) {
 	fmt.Println("Each visitor's keys are made and kept in their own browser; this program never sees them.")
 	go func() {
 		err := webBuild(*src, app.dir, *loader, func(s string) { fmt.Println(s) })
+		stamp, _ := os.ReadFile(filepath.Join(app.dir, stampFile))
 		app.mu.Lock()
 		app.built, app.err = err == nil, err
+		app.stamp = shortStamp(string(stamp))
 		app.mu.Unlock()
 		if err != nil {
 			fmt.Println("Couldn't build the browser wallet:", err)
@@ -110,6 +112,7 @@ func (a *webApp) handler(pass map[string]string) (http.Handler, error) {
 		w.Header().Set("Cache-Control", "no-cache")
 		io.WriteString(w, bootJS)
 	})
+	mux.HandleFunc("/version", versionHandler(a.version)) // split_version.go
 	mux.HandleFunc("/"+loaderFile, a.file(loaderFile, "text/javascript; charset=utf-8"))
 	mux.HandleFunc("/"+wasmFile, a.file(wasmFile, "application/wasm"))
 	for prefix, to := range pass {
@@ -171,6 +174,7 @@ type webApp struct {
 	mu    sync.Mutex
 	built bool
 	err   error
+	stamp string // what the wallet was built from (sourceStamp), for /version; split_version.go
 }
 
 // page is the usual wallet page with boot.js added, which loads the wallet
@@ -198,7 +202,17 @@ func (a *webApp) page(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	b, _ := webFS.ReadFile("web/index.html")
-	io.WriteString(w, strings.Replace(string(b), "<head>", "<head>\n<script src=\"boot.js\"></script>", 1))
+	io.WriteString(w, withVersion(string(b), a.version(), "\n<script src=\"boot.js\"></script>")) // split_version.go
+}
+
+// version is the build stamp of the wallet being served, "" until it is built.
+func (a *webApp) version() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.built {
+		return ""
+	}
+	return a.stamp
 }
 
 // file serves one of the built files, compressed if the browser takes that.

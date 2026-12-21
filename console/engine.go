@@ -62,6 +62,8 @@ type ActionReq struct {
 	Above   bool   `json:"above"`   // place: it starts when the price rises to the trigger (else falls to it)
 	Until   int64  `json:"until"`   // place: good until this time, Unix seconds (split_book.go); 0 = until cancelled
 	FillNow bool   `json:"fillNow"` // place: match what it can now and cancel the rest
+	Address string `json:"address"` // send: where to (split_send.go)
+	All     bool   `json:"all"`     // send: everything the wallet can send
 }
 
 type Event struct {
@@ -185,6 +187,7 @@ type Snapshot struct {
 	HiddenReady bool         `json:"hiddenReady,omitempty"`  // Bitcoin/Litecoin, separate programs: a hidden-key vault can be opened here
 	TaprootSats int64        `json:"taprootSats,omitempty"`  // separate wallet: coins at its first, Taproot, address (wallet_hd.go)
 	Starter     *StarterView `json:"starter,omitempty"`      // separate programs, public test networks: starter coins the server gives new wallets
+	CanSend     bool         `json:"canSend,omitempty"`      // separate programs: the wallet can send coins out (split_send.go)
 }
 
 // StarterView: the server gives each new wallet Sats here once (split_starter.go).

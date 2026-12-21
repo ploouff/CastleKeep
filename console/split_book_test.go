@@ -250,11 +250,27 @@ func runBook(t *testing.T, chain string) {
 		if id == 0 || len(b.Asks) == 0 || b.Asks[len(b.Asks)-1].Price != high {
 			t.Fatalf("Bob's order isn't in the book: %+v", b)
 		}
+		// All your orders (split_orders.go) lists it, with its coin.
+		all := e.bob.MyOrders()
+		listed := false
+		for _, o := range all.Orders {
+			if o.ID == id {
+				listed = o.Chain == chain && o.Status == "open" && o.Price == high && o.Sats == 1_000_000
+			}
+		}
+		if !listed || len(all.Unread) != 0 {
+			t.Fatalf("All your orders doesn't list order #%d right: %+v", id, all)
+		}
 		_, err, _ = e.bob.bookAction(chain, "X", ActionReq{Action: "cancel", ID: id})
 		e.ok(err)
 		for _, o := range e.bob.bookSnapshot(chain).Mine {
 			if o.ID == id && o.Status != "cancelled" {
 				t.Fatalf("order #%d is %s after cancel", id, o.Status)
+			}
+		}
+		for _, o := range e.bob.MyOrders().Orders {
+			if o.ID == id {
+				t.Fatalf("All your orders still lists order #%d after cancel", id)
 			}
 		}
 		if _, _, handled := e.bob.bookAction(chain, "X", ActionReq{Action: "nope"}); handled {

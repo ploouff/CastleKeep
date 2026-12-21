@@ -63,8 +63,9 @@ td.acts{white-space:nowrap}
     their passwords, which this server never sees. <b>Unlock</b> lets an account that's waiting after wrong tries be
     tried again at once. <b>Delete</b> removes the account and the server's copy of its wallet, and frees the
     username: it can't be undone. The wallet stays in the browser it's signed in on (it can still be downloaded
-    there), but nobody can sign in to it any more.</p>
-    <table><thead><tr><th>Username</th><th>Made (UTC)</th><th>Newest copy (UTC)</th><th>Signed in on</th><th>Wrong tries</th><th></th></tr></thead><tbody id="accts"></tbody></table>
+    there), but nobody can sign in to it any more. <b>Turn off</b> under Two-step lets a friend who lost both their
+    phone and their recovery code sign in with only the password again; make sure it's really them first.</p>
+    <table><thead><tr><th>Username</th><th>Made (UTC)</th><th>Newest copy (UTC)</th><th>Signed in on</th><th>Wrong tries</th><th>Two-step</th><th></th></tr></thead><tbody id="accts"></tbody></table>
     <p class="err" id="acctErr"></p>
   </section>
   <div id="wallets"></div>
@@ -74,8 +75,10 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const names = {btc: "Bitcoin", ltc: "Litecoin", eth: "Ethereum", pol: "Polygon", base: "Base", bnb: "BNB Chain", avax: "Avalanche"};
 const token = () => new URLSearchParams(location.search).get("token") || "";
-// Delete takes a second click within 4 s (armed = the username and until when).
-let armed = {user: "", until: 0};
+// Delete and turning two-step sign-in off take a second click within 4 s
+// (armed = the username, which, and until when).
+let armed = {user: "", op: "", until: 0};
+const isArmed = (user, op) => armed.user === user && armed.op === op && armed.until > Date.now();
 function renderAccounts(list) {
   $("acctPanel").hidden = !list.length;
   const now = Date.now() / 1000;
@@ -83,9 +86,10 @@ function renderAccounts(list) {
   const html = list.map(a => {
     const waiting = a.WaitUntil > now;
     const tries = a.Fails ? `${a.Fails}${waiting ? `, waiting until ${new Date(a.WaitUntil * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})}` : ""}` : `<span class="muted">none</span>`;
-    const sure = armed.user === a.User && armed.until > Date.now();
+    const sure = isArmed(a.User, "delete");
+    const two = a.TwoStep ? `on <button data-op="twostep-off" data-user="${esc(a.User)}">${isArmed(a.User, "twostep-off") ? "Click again to turn off" : "Turn off"}</button>` : `<span class="muted">off</span>`;
     return `<tr><td><b>${esc(a.User)}</b></td><td>${esc(a.Created)}</td><td>${a.LastCopy ? `${esc(a.LastCopy)} <span class="muted">(${kb(a.Size)})</span>` : `<span class="muted">none</span>`}</td>
-      <td>${a.SignedIn ? `${esc(a.Device || "a device")}, since ${esc(a.Since)}` : `<span class="muted">signed out</span>`}</td><td>${tries}</td>
+      <td>${a.SignedIn ? `${esc(a.Device || "a device")}, since ${esc(a.Since)}` : `<span class="muted">signed out</span>`}</td><td>${tries}</td><td>${two}</td>
       <td class="acts">${a.Fails || waiting ? `<button data-op="unlock" data-user="${esc(a.User)}">Unlock</button>` : ""}<button class="danger" data-op="delete" data-user="${esc(a.User)}">${sure ? "Click again to delete" : "Delete"}</button></td></tr>`;
   }).join("");
   if ($("accts").dataset.h !== html) { $("accts").innerHTML = html; $("accts").dataset.h = html; }
@@ -95,13 +99,13 @@ $("accts").addEventListener("click", async e => {
   const b = e.target.closest("[data-op]");
   if (!b) return;
   const user = b.dataset.user, op = b.dataset.op;
-  if (op === "delete" && !(armed.user === user && armed.until > Date.now())) {
-    armed = {user, until: Date.now() + 4000};
+  if ((op === "delete" || op === "twostep-off") && !isArmed(user, op)) {
+    armed = {user, op, until: Date.now() + 4000};
     renderAccounts(lastAccounts);
     setTimeout(() => renderAccounts(lastAccounts), 4100);
     return;
   }
-  armed = {user: "", until: 0};
+  armed = {user: "", op: "", until: 0};
   b.disabled = true;
   try {
     const r = await fetch("v1/tower/account", {method: "POST", headers: {"X-Castlekeep-Admin": token()}, body: JSON.stringify({User: user, Op: op})});

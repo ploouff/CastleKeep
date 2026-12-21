@@ -277,12 +277,14 @@ type wBackup struct {
 	last      time.Time
 	err       string
 	paused    bool // the watchtower has a newer copy: wait for the user
+	twoStep   bool // an account with two-step sign-in on (split_twostep.go)
 }
 
 type wBackupRec struct {
 	URL, Name, ID, Token string
 	Key                  []byte
 	User                 string `json:",omitempty"` // an account's wallet (split_accounts.go)
+	TwoStep              bool   `json:",omitempty"` // the account has two-step sign-in on (split_twostep.go)
 }
 
 // BackupView is the page's view of the backup.
@@ -532,14 +534,14 @@ func (w *Wallet) backupSend(b *wBackup) {
 }
 
 func (b *wBackup) record() *wBackupRec {
-	return &wBackupRec{URL: b.url, Name: b.name, ID: b.key.ID, Token: b.key.Token, Key: b.key.enc, User: b.user}
+	return &wBackupRec{URL: b.url, Name: b.name, ID: b.key.ID, Token: b.key.Token, Key: b.key.enc, User: b.user, TwoStep: b.twoStep}
 }
 
 func (r *wBackupRec) load() *wBackup {
 	if r == nil || len(r.Key) != 32 || !backupIDOK(r.ID, r.Token) {
 		return nil
 	}
-	return &wBackup{url: r.URL, name: r.Name, user: r.User, key: &backupKey{enc: r.Key, ID: r.ID, Token: r.Token}}
+	return &wBackup{url: r.URL, name: r.Name, user: r.User, twoStep: r.TwoStep, key: &backupKey{enc: r.Key, ID: r.ID, Token: r.Token}}
 }
 
 // FetchBackup reads the backup kept under a wallet's name and password on a

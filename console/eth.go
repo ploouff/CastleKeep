@@ -384,14 +384,23 @@ func (e *EthEngine) send(from string, value *big.Int, data string, info *TxInfo,
 }
 
 func (e *EthEngine) sendRaw(tx map[string]string, info *TxInfo, okTitle, badTitle string) (string, error) {
-	info.Seq = e.txSeq
-	e.txSeq++
 	// Simulate against the latest block first so the contract's refusal shows
 	// up straight away, the same way a Bitcoin node rejects a bad spend.
 	gas, err := e.callStr("eth_estimateGas", tx, "latest")
-	var hash string
 	if err == nil {
 		tx["gas"] = "0x" + new(big.Int).Div(new(big.Int).Mul(hexBig(gas), big.NewInt(13)), big.NewInt(10)).Text(16)
+	}
+	return e.sendAs(tx, err, info, okTitle, badTitle)
+}
+
+// sendAs sends tx as it is (gas already set; maxFeePerGas and
+// maxPriorityFeePerGas too if the sender worked them out), or records err,
+// the reason it can't be sent, as a refused transaction.
+func (e *EthEngine) sendAs(tx map[string]string, err error, info *TxInfo, okTitle, badTitle string) (string, error) {
+	info.Seq = e.txSeq
+	e.txSeq++
+	var hash string
+	if err == nil {
 		if k := e.signerFor(tx["from"]); k != nil {
 			hash, err = e.sendSigned(tx, k)
 		} else {
