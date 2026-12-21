@@ -85,6 +85,11 @@ func (e *walletEthEngine) Do(r ActionReq) error {
 		if got, err = w.Starter(e.id); err == nil {
 			ok = "Received " + fmtCoin(got, e.info.Ticker) + " of starter coins from the server. " + e.nextBlock()
 		}
+	case "send":
+		var q SendQuote
+		if q, err = w.Send(SendReq{e.id, r.Address, r.Sats, r.All}, true); err == nil {
+			ok = sendText(q, e.info.Ticker, map[bool]string{true: "It confirms in a few seconds.", false: "Mine a block to confirm it."}[e.info.Public])
+		}
 	case "faucet":
 		if e.info.Public {
 			if bal := w.EthBalance(e.id); bal > 0 {
@@ -191,6 +196,7 @@ func (e *walletEthEngine) Snapshot() Snapshot {
 	}
 	s.Who, s.Book = e.w.Name, e.w.bookSnapshot(e.id)
 	s.Starter = e.w.starterView(e.id, e.info.Public)
+	s.CanSend = true
 	e.w.mu.Lock()
 	defer e.w.mu.Unlock()
 	s.Tower = e.w.towerNote(e.id)

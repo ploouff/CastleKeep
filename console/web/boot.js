@@ -112,6 +112,11 @@
     <div class="field"><input type="text" id="bwUser" maxlength="24" autocomplete="username" spellcheck="false" autocapitalize="off"></div>
     <label for="bwPass">Password</label>
     <div class="field"><input type="password" id="bwPass" autocomplete="current-password" spellcheck="false"></div>
+    <div id="bwTwoBox" hidden>
+      <label for="bwTwo">Code from your authenticator app</label>
+      <div class="field"><input type="text" id="bwTwo" inputmode="numeric" autocomplete="one-time-code" maxlength="7" spellcheck="false" placeholder="6 digits"></div>
+      <p class="hint">Lost your phone? <button class="link" type="button" id="bwTwoLost">Use your recovery code</button> instead; that turns two-step sign-in off.</p>
+    </div>
     <button class="btn primary block" type="submit">Sign in</button>
     <p class="hint"><button class="link" type="button" id="bwForgot">Forgot your password?</button></p>
   </form>
@@ -174,6 +179,8 @@
     $("bwIn").onsubmit = e => { e.preventDefault(); signIn(); };
     $("bwUp").onsubmit = e => { e.preventDefault(); signUp(); };
     $("bwRec").onsubmit = e => { e.preventDefault(); recover(); };
+    $("bwUser").addEventListener("input", () => { $("bwTwoBox").hidden = true; $("bwTwo").value = ""; });
+    $("bwTwoLost").onclick = () => $("bwForgot").click();
     $("bwForgot").onclick = () => { tab("rec"); $("bwRUser").value = $("bwUser").value.trim(); ($("bwRUser").value ? $("bwCode") : $("bwRUser")).focus(); };
     $("bwBack").onclick = () => tab("in");
     $("bwForm").onsubmit = e => { e.preventDefault(); open($("bwName").value.trim()); };
@@ -233,7 +240,10 @@
     const user = $("bwUser").value.trim(), pass = $("bwPass").value;
     if (!validUser(user)) { say("Type your username: 3 to 24 letters, digits, - and _.", "bad"); $("bwUser").focus(); return; }
     if (!pass) { say("Type your password.", "bad"); $("bwPass").focus(); return; }
-    await accountGo(user, "Signing in…", () => window.castlekeepWallet.signIn(user, pass, location.origin, device(), t => say(t, "busy")));
+    // Two-step sign-in (split_twostep.go): the box shows once the server asks for a code.
+    const code = $("bwTwoBox").hidden ? "" : $("bwTwo").value.replace(/[\s-]/g, "");
+    if (!$("bwTwoBox").hidden && !/^\d{6}$/.test(code)) { say("Type the 6-digit code your authenticator app shows for Castlekeep.", "bad"); $("bwTwo").focus(); return; }
+    await accountGo(user, "Signing in…", () => window.castlekeepWallet.signIn(user, pass, location.origin, device(), t => say(t, "busy"), code));
   }
   async function recover() {
     const user = $("bwRUser").value.trim(), code = $("bwCode").value.trim(), p1 = $("bwRP1").value, p2 = $("bwRP2").value;
@@ -253,12 +263,21 @@
       const r = await fn();
       rememberAcct(r.name); remember("");
       opened(r.name);
-      const note = [done, r.elsewhere ? `${r.name} was signed in on ${r.elsewhere} (since ${r.since}); that device is signed out now.` : ""].filter(Boolean).join(" ");
+      const note = [done, r.elsewhere ? `${r.name} was signed in on ${r.elsewhere} (since ${r.since}); that device is signed out now.` : "",
+        r.twoStepOff ? "Two-step sign-in is off now, since you used your recovery code. Turn it on again under Your wallet." : ""].filter(Boolean).join(" ");
       if (note) setTimeout(() => window.toast ? window.toast(note, false, 12000) : alert(note), 1500);
     } catch (e) {
       if (lockRelease) { lockRelease(); lockRelease = null; }
       lockForm(false);
-      say(msgOf(e), "bad");
+      const m = msgOf(e);
+      if (m.startsWith("twostep:")) {
+        $("bwTwoBox").hidden = false;
+        say(m.slice(8));
+        $("bwTwo").focus();
+        return;
+      }
+      say(m, "bad");
+      if (!$("bwTwoBox").hidden && /code from the authenticator/.test(m)) { $("bwTwo").select(); $("bwTwo").focus(); }
     }
   }
   async function signUp() {

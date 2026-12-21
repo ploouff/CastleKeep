@@ -873,7 +873,10 @@ func walletHandler(w *Wallet, engines []Engine) http.Handler {
 	mux.HandleFunc("/api/alerts", alertsAPI(w))            // split_alerts.go
 	mux.HandleFunc("/api/history", historyAPI(w, account)) // split_history.go
 	mux.HandleFunc("/api/notices", noticesAPI(w))          // split_notices.go
+	mux.HandleFunc("/api/orders", myOrdersAPI(w))          // split_orders.go
+	mux.HandleFunc("/api/favourites", favouritesAPI(w))    // split_markets.go
 	mux.HandleFunc("/api/user", userAPI(w))                // split_accounts.go
+	mux.HandleFunc("/api/send", sendAPI(w))                // split_send.go
 	return mux
 }
 
@@ -904,6 +907,11 @@ func (e *walletEngine) Do(r ActionReq) error {
 	switch r.Action {
 	case "speedup":
 		ok, err = w.SpeedUp(e.id)
+	case "send":
+		var q SendQuote
+		if q, err = w.Send(SendReq{e.id, r.Address, r.Sats, r.All}, true); err == nil {
+			ok = sendText(q, e.info.Ticker, map[bool]string{true: "It confirms in the next block (about 10 minutes).", false: "Mine a block to confirm it."}[e.info.Signet])
+		}
 	case "starter":
 		if got, err = w.Starter(e.id); err == nil {
 			ok = "Received " + fmtCoin(got, e.info.Ticker) + " of starter coins from the server. They can be locked once they're in a block"
@@ -1026,7 +1034,7 @@ func (e *walletEngine) Snapshot() Snapshot {
 	}
 	s.Who, s.Book = e.w.Name, e.w.bookSnapshot(e.id)
 	s.Starter = e.w.starterView(e.id, e.info.Signet)
-	s.HiddenReady = true
+	s.HiddenReady, s.CanSend = true, true
 	if e.info.Signet {
 		s.ReceiveAddr = e.w.Address(e.id)
 	}

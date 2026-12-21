@@ -7,6 +7,7 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"sort"
 	"time"
 )
@@ -113,4 +114,53 @@ func marketsAPI(w *Wallet) http.HandlerFunc {
 		}
 		writeJSON(rw, m)
 	}
+}
+
+// Favourite coins: kept in the wallet's file, so they come with an account to
+// another device, and listed first in the markets list. /api/favourites: GET
+// lists them, POST {Chain, On} adds or removes one.
+type favouritesReq struct {
+	Chain string
+	On    bool
+}
+
+type FavouritesView struct {
+	Favourites []string
+	Error      string `json:",omitempty"`
+}
+
+func favouritesAPI(w *Wallet) http.HandlerFunc {
+	return func(rw http.ResponseWriter, r *http.Request) {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		var v FavouritesView
+		if r.Method == http.MethodPost {
+			var req favouritesReq
+			if err := json.NewDecoder(http.MaxBytesReader(rw, r.Body, 4<<10)).Decode(&req); err != nil {
+				v.Error = "Bad request."
+			} else if err := w.setFavourite(req.Chain, req.On); err != nil {
+				v.Error = err.Error()
+			}
+		}
+		v.Favourites = append([]string{}, w.favs...)
+		writeJSON(rw, v)
+	}
+}
+
+// setFavourite adds or removes a favourite coin (w.mu held).
+func (w *Wallet) setFavourite(chain string, on bool) error {
+	if chainOrder(chain) == 100 {
+		return userErr("Unknown coin.")
+	}
+	i := slices.Index(w.favs, chain)
+	switch {
+	case on && i < 0:
+		w.favs = append(w.favs, chain)
+	case !on && i >= 0:
+		w.favs = slices.Delete(w.favs, i, i+1)
+	default:
+		return nil
+	}
+	w.save()
+	return nil
 }

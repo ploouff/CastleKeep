@@ -144,6 +144,24 @@ details pre{background:var(--card);border:1px solid var(--rule-soft);border-radi
 .ex{font-size:12px;font-weight:600;padding:2px 9px;border-radius:999px;white-space:nowrap;background:var(--rule-soft);color:var(--ink)}
 .ex.seen{background:var(--amber-tint);color:var(--amber-ink)}
 .ex.hid{background:var(--pine-tint);color:var(--pine)}
+.sendbox{margin-top:12px;padding:10px 14px;border:1px solid var(--rule);border-radius:8px;background:var(--card)}
+.sendbox summary{color:var(--ink);font-weight:600;font-size:14px}
+.sendbox label{display:block;margin-top:8px;color:var(--ink);font-weight:600;font-size:14px}
+.sendbox .hint.bad{color:var(--red);margin:8px 0 0}
+.sendq{margin-top:10px;padding:10px 12px;border:1px dashed var(--pine);border-radius:8px}
+.sendq dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;margin:0;font-size:14px}
+.sendq dt{color:var(--steel)}
+.sendq dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+.sendq dd.addr{text-align:left;word-break:break-all;font-family:var(--mono);font-size:12.5px}
+.sendq dd.big{font-weight:600}
+.twobox{margin-top:14px;padding-top:12px;border-top:1px solid var(--rule-soft)}
+.twobox h3{font:600 15px var(--display);margin:0 0 4px}
+.twobox label{display:block;margin-top:6px}
+.twobox ol{margin:6px 0 0;padding-left:20px;font-size:14px}
+.twobox ol li{margin:4px 0}
+.twoqr{margin:8px 0;width:184px;max-width:100%;border-radius:6px;overflow:hidden;border:1px solid var(--rule)}
+.twoqr svg{display:block;width:100%;height:auto}
+.twokey{font:600 14px var(--mono);letter-spacing:.04em;user-select:all;word-break:normal;overflow-wrap:normal}
 .lockbox{margin:4px 0 16px;padding:14px 16px;border:1px dashed var(--pine);border-radius:8px;background:var(--card)}
 .lockbox label{color:var(--ink);font-weight:600}
 .lockbox .switch{margin-top:10px;font-weight:500}
@@ -196,7 +214,41 @@ details pre{background:var(--card);border:1px solid var(--rule-soft);border-radi
 .chg{font-size:12.5px;white-space:nowrap}
 .chg.up{color:var(--pine)} .chg.down{color:var(--red)} .chg.flat{color:var(--steel)}
 .acct .d .chg{margin-left:4px;font-size:11.5px;white-space:nowrap}
+.mt .cc{display:flex;align-items:center}
+.mt .star{flex:none;background:none;border:0;padding:2px 4px;margin:-2px 2px -2px -4px;cursor:pointer;font-size:16px;line-height:1;color:var(--steel);display:inline-flex;align-items:center;justify-content:center;height:24px}
+.mt .star[aria-pressed="true"]{color:var(--amber)}
+.mt .star:hover{color:var(--amber)}
+.mt th .sortb{background:none;border:0;padding:0;color:inherit;cursor:pointer;white-space:nowrap}
+.mt th .sortb:hover,.mt th[aria-sort] .sortb{color:var(--ink)}
+.mt th[aria-sort] .sortb{font-weight:600}
+.mt tr.lastfav td{border-bottom:1px solid var(--rule)}
 @media (max-width:680px){.mktp{margin:0 16px 16px}.mt .wide{display:none}.mt td,.mt th{padding:6px 4px}.mt svg.spark{width:64px;height:24px}}
+@media (pointer:coarse){.mt .star{height:36px;padding:0 8px;margin:-6px 0 -6px -8px}}
+/* all your orders, on every coin (separate programs only) */
+.ordp{margin:0 28px 22px}
+.ordp .bt td{vertical-align:middle}
+.ordp .bt tr[aria-current] td{background:var(--pine-tint)}
+.ordp .go{background:none;border:0;padding:0;cursor:pointer;display:inline-flex;align-items:center;gap:6px;font-weight:600;text-align:left}
+.ordp .sub2{display:block;font-size:12px;color:var(--steel)}
+.ordp .ph{display:none}
+/* On a phone each order is a small block: coin, order and price; how much is filled; then its buttons. */
+@media (max-width:680px){
+  .ordp{margin:0 16px 16px}
+  .ordp .bt,.ordp .bt tbody{display:block}
+  .ordp .bt tr:first-child,.ordp .wide{display:none}
+  .ordp .bt tr{display:grid;grid-template-columns:auto 1fr auto;gap:6px 10px;align-items:start;padding:9px 6px;border-bottom:1px solid var(--rule-soft)}
+  .ordp .bt tr[aria-current]{background:var(--pine-tint)}
+  .ordp .bt tr[aria-current] td{background:none}
+  .ordp .bt td{padding:0;border:0}
+  .ordp .bt td:nth-child(1){grid-area:1/1}
+  .ordp .bt td:nth-child(2){grid-area:1/2}
+  .ordp .bt td:nth-child(3){grid-area:1/3}
+  .ordp .bt td:nth-child(4){grid-area:2/2/3/4;text-align:left;font-size:13px;color:var(--steel)}
+  .ordp .bt td.acts{grid-area:3/2/4/4;text-align:left}
+  .ordp .bt td.acts .btn{margin-right:6px}
+  .ordp .ph{display:inline}
+  .ordp td:nth-child(4) .sub2{display:inline;font-size:inherit;color:inherit}
+}
 /* price chart (separate programs only) */
 .chartp{margin:0 28px 22px}
 .charthead{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
@@ -289,13 +341,15 @@ details pre{background:var(--card);border:1px solid var(--rule-soft);border-radi
 .banner{margin:22px 28px 0;padding:12px 16px;border:1px solid var(--amber);background:var(--amber-tint);border-radius:10px;font-size:14px}
 .banner b{display:block;font:600 16px var(--display);margin-bottom:2px}
 .banner.lost{margin:12px 28px;border-color:var(--red);background:var(--red-tint)}
+.banner.upd{margin:12px 28px 0;border-color:var(--pine);background:var(--pine-tint);display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.banner.upd > span{flex:1 1 260px}
 .news{margin:16px 28px 0;padding:12px 16px;border:1px solid var(--slate);background:var(--slate-tint);border-radius:10px;font-size:14px}
 .news h2{font:600 16px var(--display);margin:0;letter-spacing:.02em}
 .news ul{margin:6px 0 8px;padding-left:20px}
 .news li{margin:2px 0}
 .news .when{color:var(--steel);font-size:13px;font-weight:400;margin-left:6px}
 @media (max-width:680px){.news{margin:12px 16px 0}}
-@media (max-width:680px){.banner{margin:16px 16px 0}}
+@media (max-width:680px){.banner,.banner.upd{margin:16px 16px 0}}
 .flash{animation:flash 1.8s ease-out}
 @keyframes flash{0%,45%{box-shadow:0 0 0 3px var(--amber)}100%{box-shadow:0 0 0 0 rgba(173,114,16,0)}}
 /* test tools: hidden until switched on at the top */
@@ -398,6 +452,10 @@ select{font:inherit;color:inherit;border:1px solid var(--rule);border-radius:6px
   .bt{font-size:13.5px}
   .bt td,.bt th{padding:5px 4px}
   .bt td.r{white-space:nowrap}
+  /* Your orders in the book: the buttons and amounts may wrap, so a stop order with its note fits. */
+  .bookp>div{min-width:0}
+  #myOrders td.acts,#myOrders td.r{white-space:normal}
+  #myOrders td.acts .btn{margin:2px 0 2px 4px}
   .bt .house{display:block;width:max-content;margin:2px 0 0}
   .seg.wrap2{flex-wrap:wrap;gap:1px;background:var(--rule)}
   .seg.wrap2 button{flex:1 1 40%;background:var(--card);border-left:0}
@@ -429,6 +487,7 @@ select{font:inherit;color:inherit;border:1px solid var(--rule);border-radius:6px
   </div>
 </header>
 <div class="banner lost" id="lostBanner" role="alert" hidden><b>Lost contact with Castlekeep</b>The page can't reach the program it belongs to. Is its window still open? (The numbers below are from before.) The page reconnects by itself once it's back.</div>
+<div class="banner upd" id="updBanner" role="status" hidden><span><b>Castlekeep was updated</b>Reload the page to get the new version. Your wallet opens again by itself; nothing in it changes.</span><button class="btn primary" type="button" id="updReload">Reload now</button></div>
 <section class="news" id="news" aria-labelledby="news-h" hidden></section>
 <section class="acct" id="acct" aria-label="Your test account across every coin"></section>
 <nav class="tabs" role="tablist" aria-label="Choose a blockchain" id="tabs"></nav>
@@ -475,6 +534,22 @@ select{font:inherit;color:inherit;border:1px solid var(--rule);border-radius:6px
       <button class="btn block" id="speedup">Speed up waiting transactions</button>
       <p class="hint" id="feeNote" style="margin:6px 0 0"></p>
     </div>
+    <details class="sendbox" id="sendBox" hidden>
+      <summary>Send coins out</summary>
+      <p class="hint" style="margin:6px 0 0">To a friend, back to a faucet, or to another wallet of yours. Only the coins in your wallet move; your vault stays as it is. A payment can't be taken back, so check the address.</p>
+      <label for="sendAddr">To address</label>
+      <div class="field"><input id="sendAddr" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="sendErr"></div>
+      <label for="sendAmt">Amount <span class="muted small" id="sendUnit"></span></label>
+      <div class="field"><input id="sendAmt" type="number" min="0" step="any" inputmode="decimal" aria-describedby="sendErr">
+        <button class="btn mini" type="button" id="sendMax" title="All your wallet can send, less the network fee">Max</button>
+        <button class="btn" type="button" id="sendCheck">Check</button></div>
+      <p class="hint bad" id="sendErr" role="alert" hidden></p>
+      <div class="sendq" id="sendQuote" role="status" aria-live="polite" hidden>
+        <dl id="sendQList"></dl>
+        <p class="hint" id="sendQNote" style="margin:8px 0 0"></p>
+        <div class="field" style="margin-top:10px;flex-wrap:wrap"><button class="btn primary" type="button" id="sendGo">Send</button><button class="btn" type="button" id="sendCancel">Change something</button></div>
+      </div>
+    </details>
     <div id="wtBox" hidden>
       <hr class="divider">
       <h2 style="font-size:16px">Your protection</h2>
@@ -527,6 +602,33 @@ select{font:inherit;color:inherit;border:1px solid var(--rule);border-radius:6px
           <div class="field"><button class="btn mini" type="button" id="acctCodeCopy">Copy</button><button class="btn mini" type="button" id="acctCodeDone">Done</button></div>
         </div>
         <div class="field" id="acctBtns" style="margin-top:8px;flex-wrap:wrap"><button class="btn mini" type="button" id="acctPw">Change password</button><button class="btn mini" type="button" id="acctRec">New recovery code</button><button class="btn mini" type="button" id="acctOut">Sign out</button></div>
+        <div class="twobox" id="twoBox">
+          <h3>Two-step sign-in</h3>
+          <p class="hint" id="twoStatus" role="status" aria-live="polite"></p>
+          <div id="twoSetup" hidden>
+            <ol>
+              <li>On your phone, open an authenticator app (Google Authenticator, Microsoft Authenticator, Authy, 2FAS...) and add an account.</li>
+              <li>Scan this QR code with it, or type the setup key instead.</li>
+              <li>Type the 6-digit code it shows for Castlekeep, and your password.</li>
+            </ol>
+            <div class="twoqr" id="twoQR"></div>
+            <p class="small" style="margin:4px 0 0">Setup key: <span class="twokey" id="twoKey"></span> <button class="btn mini" type="button" id="twoKeyCopy">Copy</button></p>
+            <form id="twoForm" novalidate>
+              <label for="twoCode">The 6-digit code from the app</label>
+              <div class="field"><input id="twoCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" spellcheck="false" placeholder="6 digits"></div>
+              <label for="twoPass">Your password</label>
+              <div class="field"><input id="twoPass" type="password" autocomplete="current-password" spellcheck="false"></div>
+              <div class="field" style="margin-top:8px"><button class="btn mini primary" type="submit" id="twoGo">Turn on</button><button class="btn mini" type="button" id="twoCancel">Cancel</button></div>
+            </form>
+            <p class="hint">Keep your recovery code too: if you lose the phone, it still signs you in (and turns two-step sign-in off). Two-step sign-in stops someone who learns your password from signing in; it doesn't stop someone who copies the server's files from trying passwords on their own computer, so a long password still matters.</p>
+          </div>
+          <form id="twoOffForm" novalidate hidden>
+            <label for="twoOffPass">Your password</label>
+            <div class="field"><input id="twoOffPass" type="password" autocomplete="current-password" spellcheck="false"></div>
+            <div class="field" style="margin-top:8px"><button class="btn mini danger" type="submit" id="twoOffGo">Turn off</button><button class="btn mini" type="button" id="twoOffCancel">Cancel</button></div>
+          </form>
+          <div class="field" id="twoBtns" style="margin-top:6px"><button class="btn mini" type="button" id="twoOn">Set up two-step sign-in</button><button class="btn mini" type="button" id="twoOff">Turn off two-step sign-in</button></div>
+        </div>
       </div>
       <div class="field" style="margin-top:8px;flex-wrap:wrap"><button class="btn mini" type="button" id="bwBackup">Download a backup</button><button class="btn mini" type="button" id="bwSwitch">Switch wallet</button></div>
       <div id="bkBox" hidden>
@@ -612,8 +714,15 @@ select{font:inherit;color:inherit;border:1px solid var(--rule);border-radius:6px
 
 <section class="panel mktp" id="mktPanel" aria-labelledby="m-h" hidden>
   <h2 id="m-h">Markets</h2>
-  <p class="sub">Every coin's last 24 hours. Pick one to see its chart and order book.</p>
+  <p class="sub">Every coin's last 24 hours. Pick one to see its chart and order book. ☆ makes a coin a favourite, kept at the top; a column's name sorts by it.</p>
   <table class="mt" id="mktTable"></table>
+</section>
+
+<section class="panel ordp" id="ordPanel" aria-labelledby="o-h" hidden>
+  <h2 id="o-h">All your orders</h2>
+  <p class="sub">Your open and waiting orders on every coin. Edit opens the order in its coin's order book.</p>
+  <p class="hint" id="ordNote" hidden></p>
+  <table class="bt" id="ordTable"></table>
 </section>
 
 <section class="panel chartp" id="chartPanel" aria-labelledby="c-h" hidden>
@@ -1012,7 +1121,8 @@ function toast(msg, isErr, ms) {
 }
 
 async function act(body) {
-  if (busy || !cur) return;
+  if (busy || !cur) return false;
+  let worked = false;
   busy = true; document.body.classList.add("busy");
   // The button that was pressed shows it's working; the result shows as a
   // message (the newest line of the Activity log).
@@ -1024,6 +1134,7 @@ async function act(body) {
   try {
     const r = await fetch("/api/action", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({chain: cur, ...body})});
     const j = await r.json();
+    worked = !j.error;
     if (j.error) toast(j.error, true);
     if (j.state && j.state.chain.id === cur) {
       const ev = j.state.events || [];
@@ -1035,9 +1146,13 @@ async function act(body) {
         toast(e.title + (more > 0 ? ` (${more} more line${more === 1 ? "" : "s"} in Activity)` : ""), e.kind === "bad");
       }
       S = j.state;
+    } else if (j.state && !j.error) {
+      // Another coin (All your orders): its newest line is the result.
+      const ev = j.state.events || [], e = ev[ev.length - 1];
+      if (e) toast(e.title, e.kind === "bad");
     }
     await loadAccount();
-    pollHistory();
+    pollHistory(); pollOrders();
   } catch (e) {
     toast(window.castlekeepBrowser ? "The wallet in this page stopped. Reload the page." : "Lost contact with the program. Is it still running?", true);
   } finally {
@@ -1046,9 +1161,10 @@ async function act(body) {
     btns.forEach((b, i) => b.disabled = was[i]);
     render();
   }
+  return worked;
 }
 // Enter in an amount box presses its button.
-const enterFor = {lockAmt: "lock", orderAmt: "order", swapAmt: "swap", lpAmt: "lpBtn", lpPrice: "lpBtn", lpTrig: "lpBtn", lpTrail: "lpBtn", capAmt: "capBtn", alertPrice: "alertAdd"};
+const enterFor = {sendAddr: "sendCheck", sendAmt: "sendCheck", lockAmt: "lock", orderAmt: "order", swapAmt: "swap", lpAmt: "lpBtn", lpPrice: "lpBtn", lpTrig: "lpBtn", lpTrail: "lpBtn", capAmt: "capBtn", alertPrice: "alertAdd"};
 document.addEventListener("keydown", e => {
   const to = e.key === "Enter" && e.target && enterFor[e.target.id];
   const b = to && $(to);
@@ -1076,9 +1192,30 @@ let pollTimer = null, acctTimer = null, lostFor = 0;
 if (window.castlekeepBrowser) $("lostBanner").innerHTML = "<b>The wallet in this page stopped</b>Reload the page to start it again. (The numbers below are from before.)";
 // lost shows (after two failed refreshes) or hides the "lost contact" banner.
 function lost(failed) {
+  const back = !failed && lostFor >= 2; // reconnected: the program may have been updated meanwhile
   lostFor = failed ? lostFor + 1 : 0;
   $("lostBanner").hidden = lostFor < 2;
+  if (back) checkVersion(true);
 }
+// A newer version: the page came with its version (ck-version) and asks
+// /version (split_version.go) every few minutes, when the tab is shown again
+// and after reconnecting. Another answer means the server or program has been
+// updated since, and a reload gets the new page.
+const myVersion = (document.querySelector('meta[name="ck-version"]') || {}).content || "";
+let verAsked = 0;
+async function checkVersion(now) {
+  if (!myVersion || !$("updBanner").hidden || (!now && Date.now() - verAsked < 60000)) return;
+  verAsked = Date.now();
+  try {
+    const r = await fetch("/version", {cache: "no-store"});
+    if (!r.ok) return; // being prepared again, or an older program without it
+    const v = (await r.json()).Version;
+    if (v && v !== myVersion) $("updBanner").hidden = false;
+  } catch (e) {}
+}
+setInterval(checkVersion, 5 * 60000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) checkVersion(); });
+$("updReload").onclick = () => location.reload();
 async function poll() {
   clearTimeout(pollTimer);
   if (cur) {
@@ -1102,7 +1239,7 @@ async function pollAccount() {
   if (!busy) await loadAccount();
   clearTimeout(acctTimer); acctTimer = setTimeout(pollAccount, every(2500));
 }
-document.addEventListener("visibilitychange", () => { if (!document.hidden) { poll(); pollAccount(); pollChart(); pollHistory(); pollMarkets(); } });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { poll(); pollAccount(); pollChart(); pollHistory(); pollMarkets(); pollOrders(); } });
 
 // The browser wallet's backup on the server's watchtower (split_backup.go).
 let bk = null, bkTimer = null, bkMode = "on"; // bkMode: what the password form does ("on" or "change")
@@ -1185,7 +1322,72 @@ function renderUser() {
     : acctMode === "password" ? "Type your password now, then the new one twice."
     : acctMode === "recovery" ? "Type your password to make a new recovery code. The old code stops working."
     : `Signed in. Last copy on the server: ${me.Last || "being sent"}${me.Waiting ? " (a newer one is on its way)" : ""}.`;
+  renderTwo();
 }
+// Two-step sign-in (split_twostep.go): set up with a QR code, turned on once
+// a code from the app checks out; turned off with the password.
+let twoMode = ""; // "", "setup" or "off"
+function renderTwo() {
+  const on = !!me.TwoStep;
+  if (on && twoMode === "setup") twoMode = "";
+  $("twoStatus").textContent = twoMode === "off" ? "Type your password to turn two-step sign-in off. Signing in will then need only your password."
+    : twoMode === "setup" ? ""
+    : on ? "On: signing in on another device needs your password and a 6-digit code from your authenticator app. Lost the phone? Your recovery code still signs you in, and turns this off."
+    : "Off. With it on, signing in on another device also needs a 6-digit code from an app on your phone, so your password alone isn't enough.";
+  $("twoStatus").hidden = twoMode === "setup";
+  $("twoSetup").hidden = twoMode !== "setup";
+  $("twoOffForm").hidden = twoMode !== "off";
+  $("twoBtns").hidden = !!twoMode;
+  $("twoOn").hidden = on;
+  $("twoOff").hidden = !on;
+}
+const twoSet = m => {
+  twoMode = m;
+  $("twoCode").value = $("twoPass").value = $("twoOffPass").value = "";
+  if (!m) $("twoQR").innerHTML = $("twoKey").textContent = "";
+  renderTwo();
+};
+$("twoOn").onclick = async () => {
+  const b = $("twoOn");
+  b.disabled = true; b.classList.add("working");
+  try {
+    const j = await userCall({op: "twostep-new"});
+    twoSet("setup");
+    $("twoQR").innerHTML = j.setup.QR || "";
+    $("twoQR").hidden = !j.setup.QR;
+    $("twoKey").textContent = j.setup.Key;
+    $("twoSetup").scrollIntoView({block: "nearest"});
+  } catch (err) { toast(err.message, true); }
+  finally { b.disabled = false; b.classList.remove("working"); }
+};
+$("twoKeyCopy").onclick = async () => { try { await navigator.clipboard.writeText($("twoKey").textContent.replace(/ /g, "")); toast("Copied the setup key."); } catch (e) { toast("Couldn't copy: select the key and copy it.", true); } };
+$("twoCancel").onclick = $("twoOffCancel").onclick = () => twoSet("");
+$("twoOff").onclick = () => { twoSet("off"); $("twoOffPass").focus(); };
+$("twoForm").onsubmit = async e => {
+  e.preventDefault();
+  const code = $("twoCode").value.replace(/[\s-]/g, ""), pass = $("twoPass").value;
+  if (!/^\d{6}$/.test(code)) { toast("Type the 6-digit code the app shows for Castlekeep.", true); $("twoCode").focus(); return; }
+  if (!pass) { toast("Type your password.", true); $("twoPass").focus(); return; }
+  $("twoGo").disabled = true; $("twoGo").classList.add("working");
+  try {
+    await userCall({op: "twostep-on", password: pass, code});
+    twoSet("");
+    toast("Two-step sign-in is on. Signing in on another device now needs a code from your app too.", false, 9000);
+  } catch (err) { toast(err.message, true); $("twoCode").select(); $("twoCode").focus(); }
+  finally { $("twoGo").disabled = false; $("twoGo").classList.remove("working"); }
+};
+$("twoOffForm").onsubmit = async e => {
+  e.preventDefault();
+  const pass = $("twoOffPass").value;
+  if (!pass) { toast("Type your password.", true); $("twoOffPass").focus(); return; }
+  $("twoOffGo").disabled = true; $("twoOffGo").classList.add("working");
+  try {
+    await userCall({op: "twostep-off", password: pass});
+    twoSet("");
+    toast("Two-step sign-in is off.");
+  } catch (err) { toast(err.message, true); }
+  finally { $("twoOffGo").disabled = false; $("twoOffGo").classList.remove("working"); }
+};
 async function pollUser() {
   clearTimeout(meTimer);
   try { await userCall(); } catch (e) {}
@@ -1785,6 +1987,7 @@ function render() {
     $("speedup").textContent = S.bumpable === 1 ? "Speed up your waiting transaction" : `Speed up your ${S.bumpable} waiting transactions`;
     $("feeNote").textContent = `Pays a higher fee with a new transaction that spends your output of the waiting one, so miners take both together. ${S.feeNote || ""}.`;
   }
+  renderSend(c);
   $("recvBox").hidden = !S.receiveAddr;
   $("recvAddr").textContent = S.receiveAddr || "";
   $("recvLink").innerHTML = c.explorer && S.receiveAddr
@@ -1904,7 +2107,7 @@ function renderBook() {
   const mine = (b.Mine || []).slice().reverse();
   const live = o => o.Status === "open" || o.Status === "waiting";
   const editable = o => live(o) && !o.Link && !o.Trail; // linked orders and trailing stops: cancel and place again
-  if (orderEdit && !mine.some(o => o.ID === orderEdit.id && editable(o))) orderEdit = null;
+  if (orderEdit && orderEdit.chain === c.id && !mine.some(o => o.ID === orderEdit.id && editable(o))) orderEdit = null;
   const edRow = o => !orderEdit || orderEdit.id !== o.ID ? "" : `<tr class="edrow"><td colspan="5">
       <div class="edf">${o.Trigger ? `<label>Trigger (USD)<input id="edTrig" type="number" min="0.000001" step="any" inputmode="decimal" value="${priceIn(orderEdit.trig)}"></label>` : ""}
         <label>${o.Trigger ? "Then a limit order at (USD)" : "Price (USD)"}<input id="edPrice" type="number" min="0.000001" step="any" inputmode="decimal" value="${priceIn(orderEdit.price)}"></label>
@@ -1921,6 +2124,11 @@ function renderBook() {
       (o.Until && live(o) ? `<tr><td colspan="5" class="small muted">Good until ${esc(whenLocal(o.Until))}, then what's left is cancelled.</td></tr>` : "") +
       (o.Note ? `<tr><td colspan="5" class="small muted">${esc(o.Note)}</td></tr>` : "") + edRow(o)).join("")
     : `<tr><td class="muted small">No orders yet on ${esc(c.ticker)}.</td></tr>`);
+  if (orderEdit && orderEdit.focus && orderEdit.chain === c.id && $("edPrice")) { // opened from All your orders
+    orderEdit.focus = false;
+    showMe("myOrders");
+    $("edPrice").focus({preventScroll: true});
+  }
   const tr = (b.Trades || []).slice().reverse().slice(0, 12);
   setHTML("trades", tr.length
     ? `<tr><th>Time</th><th class="r">Price</th><th class="r">Amount</th></tr>` + tr.map(t => `<tr><td>${esc(t.Time)}</td><td class="r">${money(t.Price)}</td><td class="r">${esc(coin(t.Sats, 6))}</td></tr>`).join("")
@@ -2085,7 +2293,7 @@ $("myOrders").addEventListener("click", e => {
   if (b.dataset.cancel) { orderEdit = null; act({action: "cancel", id: +b.dataset.cancel}); return; }
   if (b.dataset.edit) {
     const id = +b.dataset.edit, o = ((S.book && S.book.Mine) || []).find(x => x.ID === id);
-    orderEdit = orderEdit && orderEdit.id === id || !o ? null : {id, price: o.Price, trig: o.Trigger, amt: +(o.Left / 1e8).toFixed(8)};
+    orderEdit = orderEdit && orderEdit.id === id || !o ? null : {id, chain: S.chain.id, price: o.Price, trig: o.Trigger, amt: +(o.Left / 1e8).toFixed(8)};
     renderBook();
     if (orderEdit) setTimeout(() => { const i = $("edPrice"); if (i) i.focus(); }, 0);
     return;
@@ -2434,7 +2642,7 @@ const hist = {
   range: (() => { try { const v = localStorage.getItem("ck-val-range"); return v === null ? 7 : +v; } catch (e) { return 7; } })()
 };
 const histKinds = {buy: "Bought", sell: "Sold", cash: "Test cash added", lock: "Locked in a vault", settle: "Vault settled",
-  exit: "Exit requested", claim: "Claimed alone", capacity: "Bought capacity", starter: "Starter coins"};
+  exit: "Exit requested", claim: "Claimed alone", capacity: "Bought capacity", starter: "Starter coins", send: "Sent out"};
 const chainOf = id => chains.find(c => c.id === id) || {id, name: id, ticker: String(id || "").toUpperCase()};
 const dollarsOf = c => "$" + (Math.abs(c) / 100).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2});
 const signedDollars = c => (c > 0 ? "+" : c < 0 ? "−" : "") + dollarsOf(c);
@@ -2443,6 +2651,15 @@ const signedDollars = c => (c > 0 ? "+" : c < 0 ? "−" : "") + dollarsOf(c);
 // (until they press Got it). The newest entry first; id goes up with each.
 // Someone opening the page for the first time sees none of it.
 const NEWS = [
+  {id: 4, when: "December 2026", items: [
+    "<b>Send coins out</b>: under Your wallet, send coins to a friend, back to a faucet or to another wallet. <b>Check</b> shows the network fee before anything is sent.",
+    "<b>Two-step sign-in</b> for accounts: under Your wallet, link an authenticator app on your phone, so signing in on another device needs a 6-digit code as well as your password.",
+  ]},
+  {id: 3, when: "December 2026", items: [
+    "<b>All your orders</b> in one list, under Markets: the open and waiting orders on every coin, with Edit and Cancel.",
+    "<b>Favourites</b> in Markets: ☆ keeps a coin at the top (it comes with your account to another device). Click a column's name, such as <i>24 hours</i>, to sort by it.",
+    "When Castlekeep is updated, a bar at the top says so: <b>Reload now</b> gets the new version.",
+  ]},
   {id: 2, when: "December 2026", items: [
     "<b>Markets</b>: every coin's last 24 hours in one list (above the price chart), and each coin's 24-hour change in the bar at the top.",
     "<b>Orders that expire</b>: in the limit order form, pick how long an order stays (an hour, a day, a week or until a time you pick), or <i>Fill now, cancel the rest</i>.",
@@ -2476,15 +2693,33 @@ renderNews();
 // Markets: every coin's last 24 hours (/api/markets, split_markets.go), for
 // the markets list and the 24-hour change in the account bar. Not in the
 // one-program console, which has no price history.
-const mkt = {data: null, timer: 0};
+// Favourite coins (kept in the wallet: /api/favourites, split_markets.go) come
+// first; a column's name sorts by it (remembered in this browser, ck-mkt-sort).
+const mkt = {data: null, timer: 0, favs: []};
+let mktSort = (() => { try { return JSON.parse(localStorage.getItem("ck-mkt-sort")) || null; } catch (e) { return null; } })() || {by: "", desc: false};
 async function pollMarkets() {
   clearTimeout(mkt.timer);
   try {
     const r = await fetch("/api/markets");
     mkt.data = r.ok ? await r.json() : null;
   } catch (e) { mkt.data = null; }
+  try {
+    const r = await fetch("/api/favourites");
+    if (r.ok) mkt.favs = (await r.json()).Favourites || [];
+  } catch (e) {}
   renderMarkets(); renderAccount();
   mkt.timer = setTimeout(pollMarkets, every(60000));
+}
+async function setFav(chain, on) {
+  mkt.favs = mkt.favs.filter(x => x !== chain).concat(on ? [chain] : []); // shown at once, then as the wallet kept it
+  renderMarkets();
+  try {
+    const r = await fetch("/api/favourites", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({Chain: chain, On: on})});
+    const j = await r.json();
+    if (j.Error) toast(j.Error, true);
+    mkt.favs = j.Favourites || [];
+  } catch (e) { toast("Couldn't change your favourites just now.", true); }
+  renderMarkets();
 }
 const marketOf = id => mkt.data && (mkt.data.Coins || []).find(m => m.Chain === id);
 // change: how a coin's price moved since 24 hours ago (price = now), or null.
@@ -2510,32 +2745,122 @@ function spark(m, dir) {
   const colour = dir === "up" ? "var(--pine)" : dir === "down" ? "var(--red)" : "var(--steel)";
   return `<svg class="spark" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" aria-hidden="true">${ref}<polyline points="${pts}" fill="none" stroke="${colour}" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round"/></svg>`;
 }
+// Sorting: a column's value for a row (null = none, always last), and which
+// way it goes first. by "" is the usual order (the order of the tabs).
+const mktSorts = {
+  coin: {name: "coin", val: r => r.c.name.toLowerCase(), desc: false},
+  price: {name: "price", val: r => r.price > 0 ? r.price : null, desc: true},
+  chg: {name: "24-hour change", val: r => r.ch ? r.ch.pct : null, desc: true},
+  vol: {name: "dollars traded here", val: r => r.price > 0 ? r.m.Vol24 / 1e8 * r.price : null, desc: true},
+};
 function renderMarkets() {
   const panel = $("mktPanel"), d = mkt.data;
   panel.hidden = !d || !(d.Coins || []).length;
   if (panel.hidden) return;
-  const rows = d.Coins.map(m => {
+  const list = d.Coins.map(m => {
     const c = chains.find(x => x.id === m.Chain);
-    if (!c) return "";
+    if (!c) return null;
     const h = A && A.holdings.find(x => x.chain === m.Chain);
-    const price = h && h.price > 0 ? h.price : m.Price, ch = change(m.Chain, price);
+    const price = h && h.price > 0 ? h.price : m.Price;
+    return {m, c, price, ch: change(m.Chain, price), fav: mkt.favs.includes(m.Chain), pos: chains.indexOf(c)};
+  }).filter(Boolean);
+  const s = mktSorts[mktSort.by];
+  const cmp = (x, y) => x === y ? 0 : x === null ? 1 : y === null ? -1 : (x < y) === !mktSort.desc ? -1 : 1;
+  list.sort((a, b) => (b.fav - a.fav) || (s ? cmp(s.val(a), s.val(b)) : 0) || a.pos - b.pos);
+  const lastFav = list.filter(r => r.fav).length - 1;
+  const rows = list.map(({m, c, price, ch, fav}, i) => {
     const here = m.Chain === cur ? ` aria-current="true"` : "";
     const hl = m.High24 > 0 ? `${money(m.High24)} / ${money(m.Low24)}` : "–";
-    return `<tr data-goto="${esc(m.Chain)}"${here}>
-      <td><button type="button" class="go" data-goto="${esc(m.Chain)}" title="See ${esc(c.name)}'s chart and order book">${coinIcon(m.Chain, 16)} ${esc(c.name)}</button></td>
+    const star = `<button type="button" class="star" data-fav="${esc(m.Chain)}" aria-pressed="${fav}" aria-label="Favourite: ${esc(c.name)}" title="${fav ? `Take ${esc(c.name)} off your favourites` : `Keep ${esc(c.name)} at the top of this list`}">${fav ? "★" : "☆"}</button>`;
+    return `<tr data-goto="${esc(m.Chain)}"${here}${i === lastFav && i < list.length - 1 ? ` class="lastfav"` : ""}>
+      <td><div class="cc">${star}<button type="button" class="go" data-goto="${esc(m.Chain)}" title="See ${esc(c.name)}'s chart and order book">${coinIcon(m.Chain, 16)} ${esc(c.name)}</button></div></td>
       <td class="r">${price > 0 ? money(price) : `<span class="muted">no price yet</span>`}</td>
       <td class="r">${ch ? ch.html : `<span class="chg flat" title="No price from 24 hours ago yet">–</span>`}</td>
       <td>${spark(m, ch ? (ch.pct > 0 ? "up" : ch.pct < 0 ? "down" : "flat") : "flat")}</td>
       <td class="r wide">${hl}</td>
       <td class="r wide">${m.Vol24 > 0 ? esc(coinOf(m.Vol24, c.ticker, 4)) : `<span class="muted">none</span>`}</td></tr>`;
   }).join("");
-  const html = `<thead><tr><th>Coin</th><th class="r">Price</th><th class="r">24 hours</th><th><span class="vh">Price over the last day</span><span aria-hidden="true">Last day</span></th><th class="r wide">High / low</th><th class="r wide">Traded here</th></tr></thead><tbody>${rows}</tbody>`;
+  const th = (by, label, cls) => {
+    const on = mktSort.by === by, way = mktSort.desc ? "descending" : "ascending";
+    const next = !on ? "" : mktSort.desc === mktSorts[by].desc ? "; again to turn it round" : "; again for the usual order";
+    return `<th class="${cls}"${on ? ` aria-sort="${way}"` : ""}><button type="button" class="sortb" data-sort="${by}" title="Sort by ${mktSorts[by].name}${next}">${label}${on ? `<span aria-hidden="true"> ${mktSort.desc ? "▼" : "▲"}</span>` : ""}</button></th>`;
+  };
+  const html = `<thead><tr>${th("coin", "Coin", "")}${th("price", "Price", "r")}${th("chg", "24 hours", "r")}<th><span class="vh">Price over the last day</span><span aria-hidden="true">Last day</span></th><th class="r wide">High / low</th>${th("vol", "Traded here", "r wide")}</tr></thead><tbody>${rows}</tbody>`;
   const t = $("mktTable");
   if (t.dataset.h !== html) { t.innerHTML = html; t.dataset.h = html; }
 }
 $("mktTable").addEventListener("click", e => {
+  // A star or a column's name: change it, then keep the keyboard on the same button.
+  const again = sel => { renderMarkets(); const b = document.querySelector(`#mktTable ${sel}`); if (b) b.focus(); };
+  const f = e.target.closest("[data-fav]");
+  if (f) { const id = f.dataset.fav; setFav(id, f.getAttribute("aria-pressed") !== "true"); again(`[data-fav="${id}"]`); return; }
+  const s = e.target.closest("[data-sort]");
+  if (s) {
+    const by = s.dataset.sort, first = mktSorts[by].desc;
+    // A new column starts its usual way round; the second click turns it, the third goes back to the usual order.
+    mktSort = mktSort.by !== by ? {by, desc: first} : mktSort.desc === first ? {by, desc: !first} : {by: "", desc: false};
+    try { localStorage.setItem("ck-mkt-sort", JSON.stringify(mktSort)); } catch (e) {}
+    again(`[data-sort="${by}"]`);
+    return;
+  }
   const r = e.target.closest("[data-goto]");
   if (r) goChain(r.dataset.goto);
+});
+
+// All your orders: the open and waiting ones on every coin (/api/orders,
+// split_orders.go). Cancel works from here; Edit opens the order's edit row
+// in its coin's order book. Not in the one-program console (no order book).
+const ords = {data: null, timer: 0};
+async function pollOrders() {
+  try {
+    const r = await fetch("/api/orders");
+    ords.data = r.ok ? await r.json() : null;
+  } catch (e) { /* the console has none (its answer isn't JSON); a stopped wallet keeps what it showed */ }
+  renderOrders();
+  clearTimeout(ords.timer);
+  ords.timer = setTimeout(pollOrders, every(10000));
+}
+function renderOrders() {
+  const d = ords.data, list = (d && d.Orders) || [], unread = (d && d.Unread) || [];
+  const panel = $("ordPanel");
+  panel.hidden = !list.length && !unread.length;
+  if (panel.hidden) return;
+  const chainOf = id => chains.find(x => x.id === id) || {id, name: id, ticker: id.toUpperCase()};
+  $("o-h").textContent = list.length ? `All your orders (${list.length})` : "All your orders";
+  $("ordNote").hidden = !unread.length;
+  $("ordNote").textContent = unread.length ? `The exchange didn't answer for ${unread.map(id => chainOf(id).name).join(", ")} just now, so ${unread.length === 1 ? "those orders aren't" : "their orders aren't"} listed. It asks again in a few seconds.` : "";
+  const rows = list.map(o => {
+    const c = chainOf(o.Chain), here = o.Chain === cur ? ` aria-current="true"` : "";
+    const kind = o.Trigger ? `<span class="house" title="A stop order">${esc(stopName(o.Side, orderKind(o)))}${o.Trail ? " " + trailPct(o.Trail) : ""}</span>` : "";
+    const more = o.Status === "waiting" ? `starts when the price ${o.Above ? "rises" : "falls"} to ${money(o.Trigger)}` : "";
+    const link = o.Link ? `linked with #${o.Link}` : "";
+    const sub = [more, link].filter(Boolean).join("; ");
+    return `<tr${here}>
+      <td><button type="button" class="go" data-goto="${esc(o.Chain)}" title="Go to ${esc(c.name)}">${coinIcon(o.Chain, 14)} ${esc(c.ticker)}</button></td>
+      <td>#${o.ID} ${esc(o.Side)}${kind}${sub ? `<span class="sub2">${sub}</span>` : ""}</td>
+      <td class="r">${money(o.Price)}</td>
+      <td class="r">${esc(coinOf(o.Sats - o.Left, c.ticker, 6))}<span class="sub2"> of ${esc(coinOf(o.Sats, c.ticker, 6))}<span class="ph"> filled</span></span></td>
+      <td class="wide">${o.Until ? esc(whenLocal(o.Until)) : `<span class="muted">until cancelled</span>`}</td>
+      <td class="r acts">${!o.Link && !o.Trail ? `<button class="btn" type="button" data-oedit="${o.ID}" data-of="${esc(o.Chain)}">Edit</button>` : ""}<button class="btn" type="button" data-ocancel="${o.ID}" data-of="${esc(o.Chain)}">Cancel</button></td></tr>`;
+  }).join("");
+  setHTML("ordTable", list.length ? `<tr><th>Coin</th><th>Order</th><th class="r">Price</th><th class="r">Filled</th><th class="wide">Good until</th><th><span class="vh">Change it</span></th></tr>` + rows : "");
+}
+$("ordTable").addEventListener("click", e => {
+  const g = e.target.closest("[data-goto]");
+  if (g) { goChain(g.dataset.goto); return; }
+  const b = e.target.closest("[data-ocancel],[data-oedit]");
+  if (!b) return;
+  const chain = b.dataset.of, id = +(b.dataset.ocancel || b.dataset.oedit);
+  if (b.dataset.ocancel) {
+    if (orderEdit && orderEdit.id === id) orderEdit = null;
+    act({action: "cancel", id, chain});
+    return;
+  }
+  const o = ((ords.data && ords.data.Orders) || []).find(x => x.ID === id);
+  if (!o) return;
+  // The edit row shows in that coin's order book once its tab has loaded (renderBook).
+  orderEdit = {id, chain, price: o.Price, trig: o.Trigger, amt: +(o.Left / 1e8).toFixed(8), focus: true};
+  if (chain !== cur) goChain(chain); else renderBook();
 });
 
 async function pollHistory() {
@@ -2550,8 +2875,8 @@ async function pollHistory() {
 // What an entry did, for the table and the spreadsheet.
 function histWhat(e) {
   const with_ = e.With ? chainOf(e.With).ticker : "";
-  const note = e.Note === "swap" ? (e.Kind === "buy" ? `swap, paid with ${with_}` : `swap, for ${with_}`) : e.Note || "";
-  return {what: histKinds[e.Kind] || e.Kind, note,
+  const note = e.Note === "swap" ? (e.Kind === "buy" ? `swap, paid with ${with_}` : `swap, for ${with_}`) : e.Kind === "send" ? "to " + e.Note : e.Note || "";
+  return {what: histKinds[e.Kind] || e.Kind, note, short: e.Kind === "send" ? "to " + shortId(e.Note) : note,
     cash: e.Kind === "buy" ? -e.Cents : e.Kind === "sell" || e.Kind === "cash" ? e.Cents : 0};
 }
 function renderHistory() {
@@ -2578,7 +2903,7 @@ function renderHistory() {
     const k = e.Chain ? chainOf(e.Chain) : null, w = histWhat(e);
     const d = new Date(e.T * 1000), yr = d.getFullYear() === new Date().getFullYear() ? {} : {year: "numeric"};
     return `<tr><td style="white-space:nowrap">${esc(d.toLocaleString([], {...yr, month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"}))}</td>
-      <td>${esc(w.what)}${w.note ? `<div class="small muted">${esc(w.note)}</div>` : ""}</td>
+      <td>${esc(w.what)}${w.note ? `<div class="small muted" title="${esc(w.note)}">${esc(w.short)}</div>` : ""}</td>
       <td>${k ? `${coinIcon(e.Chain, 16)} ${esc(k.ticker)}` : ""}</td>
       <td class="r">${e.Sats ? esc(coinOf(e.Sats, k ? k.ticker : "", 8)) : ""}</td>
       <td class="r">${e.Price ? money(e.Price) : ""}</td>
@@ -2841,7 +3166,7 @@ setInterval(pollNotices, 3000);
 // goChain switches to another chain's tab.
 function goChain(id) {
   if (!id || id === cur || !chains.some(c => c.id === id)) return;
-  cur = id; S = null; lastChain = null; renderTabs(); renderAccount(); renderMarkets();
+  cur = id; S = null; lastChain = null; renderTabs(); renderAccount(); renderMarkets(); renderOrders();
   fetch("/api/state?chain=" + cur).then(r => r.json()).then(s => { if (s.chain.id === cur) { S = s; render(); } });
   pollChart();
 }
@@ -2891,6 +3216,72 @@ $("bookTable").addEventListener("click", e => {
 $("setPrice").onclick = () => { const v = priceFrom("priceInput"); if (v > 0) act({action: "price", price: v}); };
 $("priceInput").onkeydown = e => { if (e.key === "Enter") $("setPrice").click(); };
 $("faucet").onclick = () => act({action: "faucet"});
+// Sending coins out (separate wallet, split_send.go): Check asks /api/send
+// what it would cost, then Send sends it. Max asks for everything the wallet
+// can send; the exact amount is then worked out when it goes.
+const snd = {chain: "", all: false, quote: null};
+function renderSend(c) {
+  $("sendBox").hidden = !S.canSend;
+  if (snd.chain === c.id) return;
+  snd.chain = c.id;
+  $("sendAddr").value = $("sendAmt").value = "";
+  sendReset();
+  $("sendUnit").textContent = `(${c.ticker})`;
+  $("sendAddr").placeholder = c.evm ? "0x…" : c.signet ? "tb1…" : c.id === "ltc" ? "rltc1…" : "bcrt1…";
+}
+function sendReset(keepAll) {
+  snd.quote = null;
+  if (!keepAll) snd.all = false;
+  $("sendQuote").hidden = $("sendErr").hidden = true;
+}
+function sendSay(msg, focus) {
+  $("sendErr").textContent = msg;
+  $("sendErr").hidden = false;
+  if (focus) $(focus).focus();
+}
+async function sendCheck() {
+  const req = {chain: cur, address: $("sendAddr").value.trim(), sats: Math.round((parseFloat($("sendAmt").value) || 0) * 1e8), all: snd.all};
+  sendReset(true);
+  if (!req.address) return sendSay(snd.all ? "Type or paste the address first: Max works out the network fee for it." : "Type or paste the address to send to.", "sendAddr");
+  if (!req.all && req.sats <= 0) return sendSay("Type how much to send, or press Max.", "sendAmt");
+  const b = $("sendCheck");
+  b.classList.add("working"); b.disabled = true;
+  let q;
+  try {
+    q = await (await fetch("/api/send", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(req)})).json();
+  } catch (e) {
+    q = {Error: "Lost contact with the wallet. Is it still running?"};
+  } finally {
+    b.classList.remove("working"); b.disabled = false;
+  }
+  if (req.chain !== cur) return;
+  if (q.Error) return sendSay(q.Error);
+  snd.quote = {...q, req};
+  if (req.all) $("sendAmt").value = (q.Sats / 1e8).toFixed(8).replace(/0+$/, "").replace(/\.$/, "");
+  const c = S.chain, row = (k, v, cls) => `<dt>${k}</dt><dd${cls ? ` class="${cls}"` : ""}>${v}</dd>`;
+  $("sendQList").innerHTML = row("To", `${esc(q.Address)}<div class="small muted" style="font-family:var(--body)">${esc(c.name)} ${esc(q.Kind)}</div>`, "addr")
+    + row("Arrives there", esc(coin(q.Sats)), "big")
+    + row(c.evm ? "Network fee, at most" : "Network fee", esc(coin(q.Fee)))
+    + row("Leaves your wallet", esc(coin(q.Total)))
+    + row("Left in your wallet", esc(coin(q.Left)));
+  $("sendQNote").textContent = [q.Note ? q.Note + "." : "", q.Warn || "", req.all ? "With Max the exact amount is worked out as it's sent, in case the fee has moved." : ""].filter(Boolean).join(" ");
+  $("sendGo").textContent = `Send ${coin(q.Sats)}`;
+  $("sendQuote").hidden = false;
+  $("sendGo").focus();
+}
+$("sendCheck").onclick = sendCheck;
+$("sendMax").onclick = () => { snd.all = true; sendCheck(); };
+$("sendAddr").addEventListener("input", () => sendReset(true));
+$("sendAmt").addEventListener("input", () => sendReset());
+$("sendCancel").onclick = () => { sendReset(true); $("sendAmt").focus(); };
+$("sendGo").onclick = async () => {
+  const q = snd.quote;
+  if (!q || q.req.chain !== cur) return sendReset();
+  if (await act({action: "send", address: q.req.address, sats: q.Sats, all: q.req.all})) {
+    $("sendAddr").value = $("sendAmt").value = "";
+    sendReset();
+  }
+};
 $("starter").onclick = () => act({action: "starter"});
 $("speedup").onclick = () => act({action: "speedup"});
 $("order").onclick = () => act({action: "order", side, sats: Math.round((parseFloat($("orderAmt").value) || 0) * 1e8)});
@@ -2929,7 +3320,7 @@ $("startShowBtn").onclick = () => { startHidden = false; remember("ck-start-hidd
 $("toolsOn").onchange = e => { setTools(e.target.checked); if (S && S.ready) render(); };
 setTools(tools);
 
-pollChains().then(() => { poll(); pollChart(); pollHistory(); pollMarkets(); }); pollAccount();
+pollChains().then(() => { poll(); pollChart(); pollHistory(); pollMarkets(); pollOrders(); }); pollAccount();
 
 </script>
 </body>

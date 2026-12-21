@@ -226,6 +226,8 @@ and memory free, and each network's newest block. **Activity** shows how many wa
 the exchange in the last 7 days, the trades per day and how much was traded. The
 watchtower's page lists the **Accounts** (username, last copy, which device is signed in):
 **Unlock** one that's waiting after too many wrong passwords, or **Delete** one for good.
+The **Two-step** column says which accounts use two-step sign-in; **Turn off** there is for a
+friend who lost both their phone and their recovery code (make sure it's really them).
 
 **Prices.** The exchange starts with real-world prices: every 10 seconds it asks Coinbase
 (Kraken if Coinbase doesn't answer) for each coin's price in US dollars, and its market maker
@@ -284,6 +286,11 @@ trade, settle. The page works on a phone too.
   page). At sign-up the page shows a **recovery code** once; with it, **Forgot your
   password?** sets a new password. Nobody can reset a password without that code, you
   included. Five wrong passwords in a row make the account wait (1 minute, then 2, 4…).
+  Friends can turn on **two-step sign-in** under **Your wallet**: signing in then also needs a
+  6-digit code from an authenticator app on their phone (wrong codes count like wrong
+  passwords; the recovery code still works without the phone, and turns it off). The
+  watchtower keeps the app's key to check codes, so this stops someone who learns a password
+  from signing in, not someone who copies the server's files.
   Accounts live in `watchtower.json` with the backups: whoever copies that file can try
   passwords offline, so the same advice applies (a long password, and keep the server's
   files to yourself). New accounts count against the watchtower's limits like new backups.
@@ -378,6 +385,11 @@ friends' price alerts move from their browser into their wallet the first time t
 opens, and friends who had the page open before see a "What's new" box once. The admin page
 gets **Server health** and **Activity** at the top (counted from the update on), and the
 watchtower's page an **Accounts** list.
+
+**The update that added All your orders and favourites** also adds the "Castlekeep was
+updated" bar: from then on, pages your friends have open notice each later update by
+themselves (within five minutes, or when they switch back to the tab) and offer **Reload now**.
+Pages opened before this update don't have it yet, so this one time they need reloading by hand.
 
 ## Daily copies of the exchange's and watchtower's files
 

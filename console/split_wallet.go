@@ -101,6 +101,8 @@ type Wallet struct {
 
 	alerts     []wAlert     // price alerts (split_alerts.go); saved
 	alertsDone []wAlertDone // the last few that went off; saved
+	favs       []string     // favourite coins, kept at the top of Markets (split_markets.go); saved
+	twoStepNew []byte       // two-step sign-in key being set up, until it is turned on (split_twostep.go); not saved
 }
 
 func NewWallet(exchangeURL string, cfgs map[string]UTXOConfig, rpc map[string]string) (*Wallet, error) {

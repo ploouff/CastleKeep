@@ -76,31 +76,13 @@ func (e *EthEngine) sendSigned(tx map[string]string, key *btcec.PrivateKey) (str
 	if err != nil {
 		return "", err
 	}
-	raw, err := e.call("eth_getBlockByNumber", "latest", false)
-	if err != nil {
-		return "", err
-	}
-	var blk struct{ BaseFeePerGas string }
-	if err := json.Unmarshal(raw, &blk); err != nil {
-		return "", err
-	}
-	base := hexBig(blk.BaseFeePerGas)
-	// The tip: what the node suggests, but at least what its plain gas price
-	// leaves above the base fee (some networks, such as BNB Chain, have no
-	// base fee and a minimum gas price), and never zero.
-	tip := big.NewInt(0)
-	if t, err := e.callStr("eth_maxPriorityFeePerGas"); err == nil {
-		tip = hexBig(t)
-	}
-	if g, err := e.callStr("eth_gasPrice"); err == nil {
-		if left := new(big.Int).Sub(hexBig(g), base); left.Cmp(tip) > 0 {
-			tip = left
+	// The sender may have worked out the fee already (split_send.go).
+	tip, maxFee := hexBig(tx["maxPriorityFeePerGas"]), hexBig(tx["maxFeePerGas"])
+	if tx["maxFeePerGas"] == "" {
+		if tip, maxFee, err = e.feeCaps(); err != nil {
+			return "", err
 		}
 	}
-	if tip.Sign() == 0 {
-		tip = big.NewInt(1_000_000_000) // 1 gwei
-	}
-	maxFee := new(big.Int).Add(new(big.Int).Mul(base, big.NewInt(2)), tip)
 	to := hexBytes(tx["to"]) // empty: a new contract
 	if len(to) != 20 && len(to) != 0 {
 		return "", errors.New("sending to an address that isn't 20 bytes")
@@ -130,6 +112,36 @@ func (e *EthEngine) sendSigned(tx map[string]string, key *btcec.PrivateKey) (str
 	}
 	e.cache.forget() // what this program reads next should include it
 	return hash, nil
+}
+
+// feeCaps is what a transaction sent now offers per unit of gas: the tip is
+// what the node suggests, but at least what its plain gas price leaves above
+// the base fee (some networks, such as BNB Chain, have no base fee and a
+// minimum gas price), and never zero; the most is twice the base fee plus the
+// tip. The sender pays the base fee plus the tip; the most has to be there.
+func (e *EthEngine) feeCaps() (tip, maxFee *big.Int, err error) {
+	raw, err := e.call("eth_getBlockByNumber", "latest", false)
+	if err != nil {
+		return nil, nil, err
+	}
+	var blk struct{ BaseFeePerGas string }
+	if err := json.Unmarshal(raw, &blk); err != nil {
+		return nil, nil, err
+	}
+	base := hexBig(blk.BaseFeePerGas)
+	tip = big.NewInt(0)
+	if t, err := e.callStr("eth_maxPriorityFeePerGas"); err == nil {
+		tip = hexBig(t)
+	}
+	if g, err := e.callStr("eth_gasPrice"); err == nil {
+		if left := new(big.Int).Sub(hexBig(g), base); left.Cmp(tip) > 0 {
+			tip = left
+		}
+	}
+	if tip.Sign() == 0 {
+		tip = big.NewInt(1_000_000_000) // 1 gwei
+	}
+	return tip, new(big.Int).Add(new(big.Int).Mul(base, big.NewInt(2)), tip), nil
 }
 
 // signerFor is the key to sign a transaction from addr with, when this

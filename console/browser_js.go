@@ -103,13 +103,16 @@ func browserMain() bool {
 		user, password, server, device := argStr(a, 0), argStr(a, 1), argStr(a, 2), argStr(a, 3)
 		return promise(func() (any, error) { return bw.makeAccount(user, password, server, device) })
 	}))
+	// signIn(user, password, server, device, progress, code): code is the
+	// authenticator app's, for an account with two-step sign-in on; without
+	// one such an account answers an error starting "twostep:".
 	api.Set("signIn", js.FuncOf(func(_ js.Value, a []js.Value) any {
-		user, password, server, device, progress := argStr(a, 0), argStr(a, 1), argStr(a, 2), argStr(a, 3), argAt(a, 4)
-		return promise(func() (any, error) { return bw.signIn(user, password, "", server, device, progressOf(progress)) })
+		user, password, server, device, progress, code := argStr(a, 0), argStr(a, 1), argStr(a, 2), argStr(a, 3), argAt(a, 4), argStr(a, 5)
+		return promise(func() (any, error) { return bw.signIn(user, password, "", code, server, device, progressOf(progress)) })
 	}))
 	api.Set("recover", js.FuncOf(func(_ js.Value, a []js.Value) any {
 		user, code, password, server, device, progress := argStr(a, 0), argStr(a, 1), argStr(a, 2), argStr(a, 3), argStr(a, 4), argAt(a, 5)
-		return promise(func() (any, error) { return bw.signIn(user, password, code, server, device, progressOf(progress)) })
+		return promise(func() (any, error) { return bw.signIn(user, password, code, "", server, device, progressOf(progress)) })
 	}))
 	api.Set("resume", js.FuncOf(func(_ js.Value, a []js.Value) any {
 		user, server, progress := argStr(a, 0), argStr(a, 1), argAt(a, 2)
@@ -607,9 +610,10 @@ func (b *browserWallet) makeAccount(user, password, server, device string) (any,
 	return out, nil
 }
 
-// signIn signs in with the password, or with the recovery code (code != ""),
-// which then sets password as the new one.
-func (b *browserWallet) signIn(user, password, code, server, device string, progress func(string)) (any, error) {
+// signIn signs in with the password (and a code from an authenticator app
+// with two-step sign-in on), or with the recovery code (code != ""), which
+// then sets password as the new one.
+func (b *browserWallet) signIn(user, password, code, appCode, server, device string, progress func(string)) (any, error) {
 	if _, err := acctUser(user); err != nil {
 		return nil, err
 	}
@@ -620,9 +624,12 @@ func (b *browserWallet) signIn(user, password, code, server, device string, prog
 	if code != "" {
 		c, err = AccountRecover(tower, user, code, password, device)
 	} else {
-		c, err = AccountSignIn(tower, user, password, device)
+		c, err = AccountSignInCode(tower, user, password, appCode, device)
 	}
 	if err != nil {
+		if strings.Contains(err.Error(), twoStepAsk) {
+			return nil, userErr("twostep:%s", twoStepAsk)
+		}
 		return nil, err
 	}
 	before := func(file string) error {
@@ -645,6 +652,7 @@ func (b *browserWallet) signIn(user, password, code, server, device string, prog
 	out.Set("name", name)
 	out.Set("elsewhere", c.Elsewhere)
 	out.Set("since", c.Since)
+	out.Set("twoStepOff", c.TwoStepOff)
 	return out, nil
 }
 

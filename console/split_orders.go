@@ -1,0 +1,66 @@
+package main
+
+// All the wallet's open and waiting orders on every coin, for the page's
+// "All your orders" panel (/api/orders), so nobody has to go through the coins
+// one by one. It asks the exchange's order book only for the coins where the
+// wallet has an order that may still be live (as orderNews does on every
+// tick, so the answers usually come from the wallet's read cache,
+// split_limits.go). Cancel and Edit on the page use the usual actions.
+
+import (
+	"net/http"
+	"sort"
+)
+
+// MyOrder is one of the wallet's orders, with its coin.
+type MyOrder struct {
+	Chain string
+	BookOrderView
+}
+
+// MyOrdersView is /api/orders' answer.
+type MyOrdersView struct {
+	Orders []MyOrder
+	Unread []string `json:",omitempty"` // coins whose orders couldn't be read just now (the exchange didn't answer)
+}
+
+// MyOrders lists the wallet's open and waiting orders on every coin: by coin
+// (in the pages' order), newest first. Not with w.mu held: it calls the exchange.
+func (w *Wallet) MyOrders() MyOrdersView {
+	w.mu.Lock()
+	on := map[string]bool{}
+	for _, o := range w.orders {
+		if o.Left > 0 && o.Seen != "filled" && o.Seen != "cancelled" {
+			on[o.Chain] = true
+		}
+	}
+	w.mu.Unlock()
+	chains := make([]string, 0, len(on))
+	for c := range on {
+		chains = append(chains, c)
+	}
+	sort.Slice(chains, func(i, j int) bool { return chainOrder(chains[i]) < chainOrder(chains[j]) })
+	v := MyOrdersView{Orders: []MyOrder{}}
+	for _, chain := range chains {
+		var b BookResp
+		if err := w.look("/v1/book", BookReq{chain, w.Account}, &b); err != nil {
+			v.Unread = append(v.Unread, chain)
+			continue
+		}
+		var mine []MyOrder
+		for _, m := range b.Mine {
+			if m.Status == "open" || m.Status == "waiting" {
+				mine = append(mine, MyOrder{chain, m})
+			}
+		}
+		sort.Slice(mine, func(i, j int) bool { return mine[i].ID > mine[j].ID })
+		v.Orders = append(v.Orders, mine...)
+	}
+	return v
+}
+
+func myOrdersAPI(w *Wallet) http.HandlerFunc {
+	return func(rw http.ResponseWriter, r *http.Request) {
+		writeJSON(rw, w.MyOrders())
+	}
+}

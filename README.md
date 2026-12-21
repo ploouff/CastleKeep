@@ -200,6 +200,8 @@ This is a proof of concept, not a product.
 - [x] A markets list with each coin's 24-hour change, high, low and a small chart; a depth chart under the price chart
 - [x] Orders that expire (after an hour, a day, a week or at a time you pick), "fill now or cancel the rest", and editing an open order
 - [x] A light/dark button, and a "What's new" box after an update
+- [x] All your orders on every coin in one list, favourite coins and sorting in the markets list, and a "Reload" bar when the server or program has been updated
+- [x] Sending coins out of the wallet (with the fee shown first), and two-step sign-in for accounts with an authenticator app
 - [x] For the server's operator: one command to update (`update.sh`), server health and activity on the admin page, and the accounts on the watchtower's page (unlock, delete)
 - [x] Save the exchange, wallets and test chains between runs
 - [ ] Compile and test the Solana program

@@ -877,6 +877,76 @@ On the server, as root: `sh /home/castlekeep/CastleKeep/update.sh` (see SERVER.m
 builds it, restarts the four programs only if the build worked, and waits until the page
 answers. Run again with nothing new it says so and stops; `-again` rebuilds anyway.
 
+## AL. "Castlekeep was updated" bar (wallet page)
+
+Automatic test: `go test -run TestPageVersion -v` (the page carries its version, `/version`
+answers it, the browser wallet's says nothing while it is being built).
+
+By hand, browser wallet: open the page from `go run . web`, then change something small in
+`web/index.html` and restart the web program (it builds the wallet again). Within five
+minutes, or as soon as you switch back to the tab, a green bar at the top says
+**Castlekeep was updated** with **Reload now**; reloading opens the same wallet again and the
+bar is gone. While the web program is still building, nothing shows yet. The separate wallet
+program: change `web/index.html`, restart `go run . wallet`; once the page has reconnected
+(the red "Lost contact" bar goes away) the green bar shows. An unchanged restart shows none.
+
+## AM. All your orders (separate programs and browser wallet)
+
+Automatic test: `go test -run TestBookBitcoin -v` (subtest `PagePlaceAndCancel`: the order is
+listed with its coin, and gone once cancelled).
+
+By hand: place limit orders on two coins (for example a sell far above the price on Bitcoin
+and a buy far below on Ethereum) and a stop order on one. **All your orders** under Markets
+lists all of them, by coin, with how much is filled, "Good until" and, for a stop order, the
+price it waits for. The rows of the coin you're on are tinted. **Cancel** works from the list
+on any coin (a message says what happened). **Edit** goes to that coin's tab and opens the
+order's edit row in its order book, with the price box ready. Linked orders and trailing
+stops have only Cancel. With no open or waiting orders the panel isn't shown; on a phone the
+"Good until" column is left out.
+
+## AN. Favourites and sorting in Markets (separate programs and browser wallet)
+
+Automatic test: `go test -run TestFavourites -v` (added once, removed, an unknown coin
+refused, saved with the wallet).
+
+By hand: in **Markets**, press ☆ beside a coin: it turns into ★ and the coin moves to the top
+(several favourites keep the list's order among themselves, with a line under the last). The
+row itself isn't opened by the star. Click **24 hours**: biggest rise first (▼); again: biggest
+fall first (▲); a third time: the usual order. The same for **Price** and **Traded here** (in
+dollars); **Coin** sorts A to Z first. The sort is remembered in this browser; the favourites
+are kept in the wallet, so an account shows them on another device too.
+
+## AO. Sending coins out (separate programs and browser wallet)
+
+Automatic tests: `go test -run "TestSendAddresses|TestSendBitcoin|TestSendEthereum" -v`
+(which addresses are taken or refused, a payment and Max on Bitcoin, the fee, the history; on
+Ethereum, Max with a vault open keeps back enough to leave the vault alone, then exits).
+
+By hand, separate programs: in **Your wallet** open **Send coins out**. Paste an address (on
+signet a `tb1…` address, for example the exchange's from its admin page; on a local test chain
+`bcrt1…`; on an EVM chain `0x…`), type an amount and press **Check**: a box shows where it goes,
+what arrives, the network fee, what leaves the wallet and what's left. **Send …** sends it
+and a message gives the fee; it shows in **History** as "Sent out" (the address in the CSV).
+**Max** fills in everything the wallet can send. Refused with a plain message: a main-network
+address (`bc1…`, `1…`), an address for another test network, a typo (the checksum), more than
+the wallet holds with the fee, your own EVM address or the vault contract's. With a vault
+open on an EVM chain, Max keeps a little back for the gas of an exit. Changing the address or
+amount hides the quote, so Send always sends what was just checked.
+
+## AP. Two-step sign-in (browser wallet with an account)
+
+Automatic tests: `go test -run "TestTwoStep|TestQR" -v` (RFC 6238's codes, the QR code reads
+back, setting up and turning off, a code needed at sign-in, wrong and reused codes counted,
+the recovery code turning it off, the operator turning it off).
+
+By hand: sign in to an account (`go run . web`), **Your wallet** → **Set up two-step sign-in**.
+Scan the QR code with an authenticator app on a phone (or type the setup key), type the
+6-digit code and your password, **Turn on**. Sign out and sign in again: after the password,
+the start screen asks for the code; a wrong one says so (five wrong tries make the account
+wait), the same code twice is refused. **Forgot your password?** with the recovery code still
+works without the phone, and says two-step sign-in is off now. On the watchtower's page the
+account shows "on" under Two-step, with **Turn off** (a second click within 4 seconds).
+
 ## What a failure looks like
 
 - Automatic tests: a `--- FAIL` line with the expected and actual values.
