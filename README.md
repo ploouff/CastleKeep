@@ -202,7 +202,7 @@ This is a proof of concept, not a product.
 - [x] A light/dark button, and a "What's new" box after an update
 - [x] All your orders on every coin in one list, favourite coins and sorting in the markets list, and a "Reload" bar when the server or program has been updated
 - [x] Sending coins out of the wallet (with the fee shown first), and two-step sign-in for accounts with an authenticator app
-- [x] Separate pages instead of one long one: Home, Trade, Vault, Wallet, History and Account, with a menu at the top (at the bottom on a phone)
+- [x] Separate pages instead of one long one: Home, Trade (with a small vault card), Wallet, History and Account, with a menu at the top (at the bottom on a phone)
 - [x] For the server's operator: one command to update (`update.sh`), server health and activity on the admin page, and the accounts on the watchtower's page (unlock, delete)
 - [x] Save the exchange, wallets and test chains between runs
 - [ ] Compile and test the Solana program

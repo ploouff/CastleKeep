@@ -49,9 +49,20 @@ func (x *Exchange) statsFor(t time.Time) *dayStats {
 	k := statsDay(t)
 	d := x.stats[k]
 	if d == nil {
-		d = &dayStats{Trades: map[string]int{}, Sats: map[string]int64{}, Cents: map[string]int64{}}
+		d = &dayStats{}
 		x.stats[k] = d
 		x.statsTrim(t)
+	}
+	// Also for a day loaded from the file, which leaves out counts while they
+	// are empty (wallets seen, no trade yet).
+	if d.Trades == nil {
+		d.Trades = map[string]int{}
+	}
+	if d.Sats == nil {
+		d.Sats = map[string]int64{}
+	}
+	if d.Cents == nil {
+		d.Cents = map[string]int64{}
 	}
 	return d
 }
