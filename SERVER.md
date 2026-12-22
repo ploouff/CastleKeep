@@ -266,7 +266,7 @@ exchange writes down what it owes every wallet and records a digest of it in a t
 from its Sepolia address to itself, so that address pays a small fee each time (it skips the
 record, and says so, while the address holds less than 0.001 ETH). Anyone can see the totals at
 `https://castlekeep.example.com/exchange/reserves`, and each friend's wallet checks that it is
-counted (in **Your wallet**, under **Proof of reserves**). The admin page's **Proof of
+counted (on the **Account** page, under **Proof of reserves**). The admin page's **Proof of
 reserves** panel turns it off, picks the chain the record goes on (or none), and takes a
 snapshot now.
 
@@ -286,7 +286,7 @@ trade, settle. The page works on a phone too.
   page). At sign-up the page shows a **recovery code** once; with it, **Forgot your
   password?** sets a new password. Nobody can reset a password without that code, you
   included. Five wrong passwords in a row make the account wait (1 minute, then 2, 4…).
-  Friends can turn on **two-step sign-in** under **Your wallet**: signing in then also needs a
+  Friends can turn on **two-step sign-in** on the **Account** page: signing in then also needs a
   6-digit code from an authenticator app on their phone (wrong codes count like wrong
   passwords; the recovery code still works without the phone, and turns it off). The
   watchtower keeps the app's key to check codes, so this stops someone who learns a password
@@ -294,9 +294,10 @@ trade, settle. The page works on a phone too.
   Accounts live in `watchtower.json` with the backups: whoever copies that file can try
   passwords offline, so the same advice applies (a long password, and keep the server's
   files to yourself). New accounts count against the watchtower's limits like new backups.
-  A wallet made before accounts existed keeps opening by itself as a "No account" wallet;
-  **Make this wallet an account** in **Your wallet** turns that same wallet into an account
-  (then it has **Sign out** too).
+  A wallet made before accounts existed keeps opening by itself as a "No account" wallet.
+  **Sign out**, at the top of every page, leaves it (it stays in that browser, under **No
+  account**) so they can sign in to an account; **Make this wallet an account** on the
+  **Account** page turns that same wallet into an account.
 - The name is only a label: two friends can both be "sam". Each wallet has its own keys.
 - The keys are kept in that browser on that computer. Next time the page opens the same
   wallet by itself. Clearing the browser's data, or another browser or computer, gives a

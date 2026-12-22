@@ -80,7 +80,7 @@ running the contract), not from the app's own logic.
 | Polygon, Base, BNB Chain, Avalanche | The same contract as Ethereum, each on its own local test chain, or on its public test network | **Closed** |
 | Solana | Program design following the Ethereum model | Design only |
 
-All chains share **one test account**: a bar at the top of the console shows every coin
+All chains share **one test account**: the Home page of the console shows every coin
 (wallet plus vault share), one cash balance and the total value. You can also
 **swap** one coin for another in a single order: the exchange signs the new state for the
 coin you buy first, then you sign the sale. It is two vault states on two chains, not one
@@ -202,6 +202,7 @@ This is a proof of concept, not a product.
 - [x] A light/dark button, and a "What's new" box after an update
 - [x] All your orders on every coin in one list, favourite coins and sorting in the markets list, and a "Reload" bar when the server or program has been updated
 - [x] Sending coins out of the wallet (with the fee shown first), and two-step sign-in for accounts with an authenticator app
+- [x] Separate pages instead of one long one: Home, Trade, Vault, Wallet, History and Account, with a menu at the top (at the bottom on a phone)
 - [x] For the server's operator: one command to update (`update.sh`), server health and activity on the admin page, and the accounts on the watchtower's page (unlock, delete)
 - [x] Save the exchange, wallets and test chains between runs
 - [ ] Compile and test the Solana program

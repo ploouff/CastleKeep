@@ -43,7 +43,7 @@ a{color:var(--slate)}
 .themebtn{border:1px solid var(--rule);background:var(--card);color:inherit;border-radius:6px;padding:4px 10px;font-size:13px;white-space:nowrap;cursor:pointer}
 .themebtn:hover{border-color:var(--steel)}
 *{box-sizing:border-box}
-html{background:var(--paper)}
+html{background:var(--paper);scrollbar-gutter:stable} /* no sideways jump between a long page and a short one */
 body{margin:0;font:15px/1.5 var(--body);color:var(--ink);font-variant-numeric:tabular-nums}
 button,input{font:inherit;color:inherit}
 :focus-visible{outline:2px solid var(--slate);outline-offset:2px}
@@ -54,10 +54,10 @@ button,input{font:inherit;color:inherit}
 .small{font-size:13px}
 
 /* header */
-header{display:flex;align-items:center;gap:24px;flex-wrap:wrap;padding:18px 28px;border-bottom:1px solid var(--rule);background:var(--panel)}
-.brand{display:flex;align-items:baseline;gap:14px;flex:1 1 auto;min-width:260px}
+header{display:flex;align-items:center;gap:14px 24px;flex-wrap:wrap;padding:14px 28px;border-bottom:1px solid var(--rule);background:var(--panel)}
+.brand{display:flex;flex-direction:column;gap:5px;flex:1 1 300px;min-width:260px}
 .brand h1{font:600 28px/1 var(--display);margin:0;letter-spacing:.02em}
-.brand p{margin:0;color:var(--steel);font-size:14px}
+.brand p{margin:0;color:var(--steel);font-size:13px;line-height:1.35}
 .chain{display:flex;align-items:center;gap:18px;flex-wrap:wrap}
 .height{display:flex;flex-direction:column;line-height:1.1}
 .height b{font:600 26px/1 var(--display)}
@@ -74,8 +74,33 @@ header{display:flex;align-items:center;gap:24px;flex-wrap:wrap;padding:18px 28px
 .btn.danger{border-color:var(--red);color:var(--red)}
 .btn.block{width:100%;white-space:normal}
 
+/* Pages: the menu picks one (body's data-page, from the address: #/trade).
+   Anything with data-on shows only on the pages it names. */
+body[data-page=home] [data-on]:not([data-on~=home]),
+body[data-page=trade] [data-on]:not([data-on~=trade]),
+body[data-page=vault] [data-on]:not([data-on~=vault]),
+body[data-page=wallet] [data-on]:not([data-on~=wallet]),
+body[data-page=history] [data-on]:not([data-on~=history]),
+body[data-page=account] [data-on]:not([data-on~=account]),
+body.nocoin .needcoin{display:none!important} /* the chosen coin isn't running (yet) */
+.pages{display:flex;gap:4px;padding:0 28px;background:var(--panel);border-bottom:1px solid var(--rule);position:sticky;top:0;z-index:12}
+.pages a{position:relative;padding:11px 16px 12px;font:600 16px var(--display);letter-spacing:.02em;color:var(--steel);text-decoration:none;border-bottom:3px solid transparent;margin-bottom:-1px;white-space:nowrap}
+.pages a:hover{color:var(--ink)}
+.pages a[aria-current=page]{color:var(--ink);border-bottom-color:var(--pine)}
+.pages .mark{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--amber);margin-left:6px;vertical-align:2px}
+.seg.parts{display:none}
+.pageempty{padding:22px 28px;margin:0}
+
 /* layout */
-main{display:grid;grid-template-columns:minmax(250px,290px) minmax(0,1fr) minmax(280px,330px);gap:22px;padding:22px 28px;align-items:start}
+section,.vaultcols{scroll-margin-top:62px} /* clear of the menu */
+@media (min-width:1101px){header{min-height:82px}} /* the same on pages without the block height */
+.trade,.vaultcols{display:grid;grid-template-columns:minmax(0,1fr) minmax(290px,340px);gap:22px;padding:22px 28px;align-items:start}
+.trade:has(>#chartPanel[hidden]){grid-template-columns:minmax(0,560px)} /* the one-program console has no chart */
+.side{display:grid;gap:22px}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr));gap:22px;padding:22px 28px;align-items:start}
+.two>.panel{max-width:760px}
+.cashline{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
+.cashline b{color:var(--ink)}
 .panel{background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:18px 20px}
 .panel h2{font:600 19px/1.2 var(--display);margin:0 0 4px;letter-spacing:.02em}
 .panel .sub{margin:0 0 14px;color:var(--steel);font-size:13.5px}
@@ -144,11 +169,9 @@ details pre{background:var(--card);border:1px solid var(--rule-soft);border-radi
 .ex{font-size:12px;font-weight:600;padding:2px 9px;border-radius:999px;white-space:nowrap;background:var(--rule-soft);color:var(--ink)}
 .ex.seen{background:var(--amber-tint);color:var(--amber-ink)}
 .ex.hid{background:var(--pine-tint);color:var(--pine)}
-.sendbox{margin-top:12px;padding:10px 14px;border:1px solid var(--rule);border-radius:8px;background:var(--card)}
-.sendbox summary{color:var(--ink);font-weight:600;font-size:14px}
 .sendbox label{display:block;margin-top:8px;color:var(--ink);font-weight:600;font-size:14px}
 .sendbox .hint.bad{color:var(--red);margin:8px 0 0}
-.sendq{margin-top:10px;padding:10px 12px;border:1px dashed var(--pine);border-radius:8px}
+.sendq{margin-top:12px;padding:12px 14px;background:var(--card);border:1px dashed var(--pine);border-radius:8px}
 .sendq dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;margin:0;font-size:14px}
 .sendq dt{color:var(--steel)}
 .sendq dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
@@ -201,7 +224,7 @@ details pre{background:var(--card);border:1px solid var(--rule-soft);border-radi
 @media (max-width:1100px){.bookp{grid-template-columns:1fr}}
 
 /* markets list (separate programs only) */
-.mktp{margin:0 28px 22px}
+.mktp{margin:22px 28px}
 .mt{width:100%;border-collapse:collapse;font-size:14px}
 .mt th{font-weight:500;color:var(--steel);text-align:left;font-size:12.5px;padding:4px 8px;border-bottom:1px solid var(--rule)}
 .mt td{padding:6px 8px;border-bottom:1px solid var(--rule-soft);vertical-align:middle}
@@ -222,7 +245,7 @@ details pre{background:var(--card);border:1px solid var(--rule-soft);border-radi
 .mt th .sortb:hover,.mt th[aria-sort] .sortb{color:var(--ink)}
 .mt th[aria-sort] .sortb{font-weight:600}
 .mt tr.lastfav td{border-bottom:1px solid var(--rule)}
-@media (max-width:680px){.mktp{margin:0 16px 16px}.mt .wide{display:none}.mt td,.mt th{padding:6px 4px}.mt svg.spark{width:64px;height:24px}}
+@media (max-width:680px){.mktp{margin:16px}.mt .wide{display:none}.mt td,.mt th{padding:6px 4px}.mt svg.spark{width:64px;height:24px}}
 @media (pointer:coarse){.mt .star{height:36px;padding:0 8px;margin:-6px 0 -6px -8px}}
 /* all your orders, on every coin (separate programs only) */
 .ordp{margin:0 28px 22px}
@@ -250,12 +273,11 @@ details pre{background:var(--card);border:1px solid var(--rule-soft);border-radi
   .ordp td:nth-child(4) .sub2{display:inline;font-size:inherit;color:inherit}
 }
 /* price chart (separate programs only) */
-.chartp{margin:0 28px 22px}
 .charthead{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
 .charthead h2{margin:0}
 .charthead .seg{margin-left:auto}
 .charthead .seg button{flex:0 0 auto;padding:5px 10px}
-.histp{margin:0 28px 22px}
+.histp{margin:22px 28px}
 .histp h3{font:600 16px var(--display);margin:0 0 6px}
 .hstats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:4px 0 16px}
 .hstats>div{border:1px solid var(--rule-soft);border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:2px}
@@ -265,7 +287,7 @@ details pre{background:var(--card);border:1px solid var(--rule-soft);border-radi
 .hscroll{max-height:420px;overflow:auto}
 .up{color:var(--pine)} .down{color:var(--red)}
 @media (max-width:900px){.hgrid,.hstats{grid-template-columns:1fr}}
-@media (max-width:680px){.histp{margin:0 16px 16px}}
+@media (max-width:680px){.histp{margin:16px}}
 .alertbox{margin-top:14px;padding-top:12px;border-top:1px solid var(--rule-soft)}
 .alertlist{list-style:none;margin:6px 0 0;padding:0;font-size:13.5px}
 .alertlist li{display:flex;gap:10px;align-items:baseline;padding:3px 0}
@@ -311,7 +333,7 @@ details pre{background:var(--card);border:1px solid var(--rule-soft);border-radi
 .insp .err{background:var(--red-tint);color:var(--red);padding:8px 10px;border-radius:6px;font-size:13.5px;margin-top:10px}
 
 /* guide */
-.guide{margin:22px 28px 0;background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:12px 20px}
+.guide{margin:0 28px 22px;background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:12px 20px}
 .guide summary{font:600 16px var(--display);color:var(--ink);letter-spacing:.02em}
 .recipes{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:18px;margin:12px 0 6px}
 .recipes h4{margin:0 0 4px;font-size:14.5px}
@@ -355,8 +377,6 @@ details pre{background:var(--card);border:1px solid var(--rule-soft);border-radi
 /* test tools: hidden until switched on at the top */
 body:not(.tools) .tt{display:none!important}
 .tools-switch{font-size:13.5px;color:var(--steel);white-space:nowrap}
-details.model summary{font-size:13.5px}
-details.model p{margin:6px 0 0}
 
 /* overlay + toast */
 .overlay{display:flex;align-items:center;justify-content:center;padding:80px 24px;min-height:60vh}
@@ -370,34 +390,37 @@ details.model p{margin:6px 0 0}
 [hidden]{display:none!important}
 .busy{cursor:progress}
 
-@media (max-width:1100px){
-  main{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
-  main .vault{grid-column:1 / -1;order:-1}
-  .lower{grid-template-columns:1fr}
-}
+@media (max-width:1100px){.lower{grid-template-columns:1fr}}
+@media (max-width:900px){.trade,.vaultcols{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:680px){
-  main{grid-template-columns:minmax(0,1fr);padding:16px}
+  .trade,.vaultcols,.two{padding:16px;gap:16px}
+  .side{gap:16px}
+  .pageempty{padding:16px}
   header{padding:14px 16px;gap:14px}
   .brand{min-width:0;flex-direction:column;gap:4px}
   .chain{width:100%}
   .mine{flex-wrap:wrap}
   .mine .btn{flex:1 1 auto}
   .lower{padding:0 16px 32px}
-  .guide,.start{margin:16px 16px 0}
+  .start{margin:16px 16px 0}
+  .guide{margin:0 16px 16px}
   .reopen{margin:12px 16px 0}
   .ticks{grid-template-columns:repeat(48,1fr)}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 
 /* chains */
-.tabs{display:flex;gap:6px;padding:0 28px;border-bottom:1px solid var(--rule);background:var(--panel);flex-wrap:wrap}
-.tab{display:flex;align-items:center;gap:8px;border:0;background:none;padding:10px 14px 11px;cursor:pointer;font:600 15px var(--display);letter-spacing:.02em;color:var(--steel);border-bottom:3px solid transparent;margin-bottom:-1px}
-.tab[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--pine)}
+.tabs{display:flex;gap:8px;padding:16px 28px 0;flex-wrap:wrap}
+.tab{display:flex;align-items:center;gap:8px;border:1px solid var(--rule);border-radius:999px;background:var(--panel);padding:6px 14px 6px 12px;cursor:pointer;font:600 14.5px var(--display);letter-spacing:.02em;color:var(--steel)}
+.tab:hover{border-color:var(--steel);color:var(--ink)}
+.tab[aria-selected="true"]{color:var(--ink);border-color:var(--pine);background:var(--pine-tint)}
 .tab .dot{width:8px;height:8px;border-radius:50%;background:var(--rule)}
 .tab .dot.ready{background:var(--pine)} .tab .dot.starting{background:var(--amber)} .tab .dot.missing{background:var(--rule);outline:1px solid var(--steel)}
 .tab small{font:400 12.5px var(--body);color:var(--steel)}
 .coin{flex:none;vertical-align:-3px}
-.model{margin:14px 28px 0;font-size:14px;color:var(--steel)}
+.model{background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:14px 20px;font-size:14px;color:var(--steel)}
+.model summary{font:600 16px var(--display);color:var(--ink);letter-spacing:.02em}
+.model p{margin:8px 0 0}
 .model b{color:var(--ink);font-weight:600}
 .missing-box{max-width:620px}
 .missing-box pre{background:var(--card);border:1px solid var(--rule-soft);border-radius:6px;padding:10px 12px;white-space:pre-wrap;word-break:normal;overflow-wrap:anywhere}
@@ -405,9 +428,8 @@ details.model p{margin:6px 0 0}
 .switch input{width:18px;height:18px;accent-color:var(--pine)}
 .best{font-size:13.5px;margin-top:8px}
 @media (max-width:680px){
-  .tabs{padding:0 12px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin}
-  .tab{flex:none;padding:10px 10px 11px}
-  .model{margin:12px 16px 0}
+  .tabs{padding:12px 16px 2px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+  .tab{flex:none}
   .brand p{font-size:13px}
 }
 /* one account across every chain */
@@ -425,7 +447,7 @@ details.model p{margin:6px 0 0}
 .acct .total .v{color:var(--pine)}
 .acct .addcash{margin-top:3px;padding:2px 8px;font-size:12px}
 .acct .more{display:none}
-select{font:inherit;color:inherit;border:1px solid var(--rule);border-radius:6px;padding:7px 8px;background:var(--card)}
+select{max-width:100%;font:inherit;color:inherit;border:1px solid var(--rule);border-radius:6px;padding:7px 8px;background:var(--card)}
 @media (max-width:900px){
   .acct{flex-direction:column;padding:0 12px}
   .acct .sums{order:-1;border-left:0;padding-left:0;border-bottom:1px solid var(--rule-soft);align-items:center}
@@ -434,16 +456,14 @@ select{font:inherit;color:inherit;border:1px solid var(--rule);border-radius:6px
   .acct .sums .cell{flex:1 1 0}
   .acct .sums .k,.acct .sums .d{white-space:normal}
 }
-/* phones: one column, trading before the wallet's details, a bar at the bottom
-   to jump between the parts of a long page, nothing wider than the screen */
-.jump{display:none}
+/* phones: one column, the menu at the bottom, Trade in three parts, nothing
+   wider than the screen */
 @media (max-width:680px){
   body{padding-bottom:calc(58px + env(safe-area-inset-bottom))}
   input,select,textarea{font-size:16px} /* smaller makes phones zoom in on the box */
-  main>section:first-child{order:1}
   .panel{padding:16px 14px}
   .vault{padding:18px 14px}
-  .chartp,.bookp{margin:0 16px 16px}
+  .bookp{margin:0 16px 16px}
   .bookp{gap:16px}
   .mine{flex-wrap:nowrap}
   .mine .btn{padding:7px 6px;font-size:14px;flex:1 1 auto}
@@ -461,9 +481,25 @@ select{font:inherit;color:inherit;border:1px solid var(--rule);border-radius:6px
   .seg.wrap2 button{flex:1 1 40%;background:var(--card);border-left:0}
   .seg.wrap2 button[aria-pressed="true"]{background:var(--sel-bg)}
   .toast{left:12px;right:12px;bottom:calc(66px + env(safe-area-inset-bottom));max-width:none}
-  .jump{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:15;background:var(--panel);border-top:1px solid var(--rule);padding:4px 4px calc(4px + env(safe-area-inset-bottom));box-shadow:0 -2px 10px rgba(23,33,43,.08)}
-  .jump button{flex:1 1 0;min-width:0;border:0;background:none;padding:8px 2px;border-radius:6px;font:600 13px var(--display);letter-spacing:.01em;color:var(--steel);cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .jump button[aria-current="true"]{color:var(--ink);background:var(--rule-soft)}
+  .pages{position:fixed;left:0;right:0;top:auto;bottom:0;z-index:15;gap:0;border-top:1px solid var(--rule);border-bottom:0;padding:4px 4px calc(4px + env(safe-area-inset-bottom));box-shadow:0 -2px 10px rgba(23,33,43,.08)}
+  .pages a{flex:1 1 0;min-width:0;margin:0;border:0;padding:10px 2px;border-radius:6px;font-size:13px;letter-spacing:.01em;text-align:center}
+  .pages a[aria-current=page]{background:var(--rule-soft)}
+  .pages .mark{position:absolute;top:5px;right:8px;margin:0}
+  .seg.parts{display:flex;margin:12px 16px 0}
+  body[data-part=deal] [data-in]:not([data-in=deal]),
+  body[data-part=chart] [data-in]:not([data-in=chart]),
+  body[data-part=book] [data-in]:not([data-in=book]){display:none!important}
+  body[data-part=book] .trade{display:none}
+  .bookp{margin-top:16px}
+  .bookp>div:last-child{order:1} /* the order form right under the book: a tap on a price fills it in */
+  .bookp>div:nth-child(2){order:2}
+  /* Home has the whole header; the other pages only the name and the block. */
+  body:not([data-page=home]) header{padding:10px 16px;gap:8px}
+  body:not([data-page=home]) header :is(.brand p,.tools-switch,.themebtn:not(.outbtn)){display:none}
+  /* Sign out stays in the top right corner of every page. */
+  header{position:relative}
+  .outbtn{position:absolute;top:8px;right:16px;min-height:36px}
+  header:has(.outbtn:not([hidden])) h1{padding-right:88px;font-size:24px}
 }
 @media (pointer:coarse){
   .btn{min-height:40px}
@@ -473,33 +509,47 @@ select{font:inherit;color:inherit;border:1px solid var(--rule);border-radius:6px
 }
 </style>
 </head>
-<body>
+<body class="nocoin" data-page="home">
+<script>
+// Which page the address asks for (#/trade), before anything shows.
+document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|history|account)\b/) || [0, "home"])[1];
+</script>
 <header>
   <div class="brand">
     <h1>Castlekeep <span id="who" style="font-size:.6em;color:var(--steel);font-weight:500"></span></h1>
-    <p>Trade from a vault the exchange can't empty. <span id="where">Running on private test chains.</span></p>
+    <p><span data-on="home">Trade from a vault the exchange can't empty. </span><span id="where">Running on private test chains.</span></p>
   </div>
   <div class="chain">
-    <div class="height"><b id="height">–</b><span id="mempool">Block height</span></div>
-    <div class="mine" role="group" aria-label="Move the chain forward" id="mineBtns"></div>
+    <div class="height" data-on="home trade vault wallet"><b id="height">–</b><span id="mempool">Block height</span></div>
+    <div class="mine" data-on="home trade vault wallet" role="group" aria-label="Move the chain forward" id="mineBtns"></div>
     <label class="switch tools-switch" title="Make the exchange go offline or cheat, change prices, and more, to see how the vault protects you"><input type="checkbox" id="toolsOn"> Test tools</label>
     <button class="themebtn" type="button" id="themeBtn"></button>
+    <button class="themebtn outbtn" type="button" id="outBtn" hidden>Sign out</button> <!-- browser wallet only: boot.js -->
   </div>
 </header>
+<nav class="pages" id="pages" aria-label="Pages">
+  <a href="#/home" data-page="home">Home</a>
+  <a href="#/trade" data-page="trade">Trade</a>
+  <a href="#/vault" data-page="vault">Vault<span class="mark" id="vaultMark" hidden></span></a>
+  <a href="#/wallet" data-page="wallet">Wallet</a>
+  <a href="#/history" data-page="history">History</a>
+  <a href="#/account" data-page="account">Account</a>
+</nav>
 <div class="banner lost" id="lostBanner" role="alert" hidden><b>Lost contact with Castlekeep</b>The page can't reach the program it belongs to. Is its window still open? (The numbers below are from before.) The page reconnects by itself once it's back.</div>
 <div class="banner upd" id="updBanner" role="status" hidden><span><b>Castlekeep was updated</b>Reload the page to get the new version. Your wallet opens again by itself; nothing in it changes.</span><button class="btn primary" type="button" id="updReload">Reload now</button></div>
-<section class="news" id="news" aria-labelledby="news-h" hidden></section>
-<section class="acct" id="acct" aria-label="Your test account across every coin"></section>
-<nav class="tabs" role="tablist" aria-label="Choose a blockchain" id="tabs"></nav>
-<details class="model" id="modelBox"><summary id="modelSum">How this vault works, in detail</summary><p id="model"></p></details>
+<nav data-on="trade vault wallet" class="tabs" role="tablist" aria-label="Choose a blockchain" id="tabs"></nav>
+<section data-on="home" class="acct" id="acct" aria-label="Your test account across every coin"></section>
+<section data-on="home" class="news" id="news" aria-labelledby="news-h" hidden></section>
 
-<section class="overlay" id="overlay" hidden>
+<section class="overlay" id="overlay" data-on="home trade vault wallet" hidden>
   <div class="box" id="overlayBox"></div>
 </section>
 
-<div id="app" hidden>
-<div class="banner" id="exchDown" role="alert" hidden></div>
-<section class="start" id="start" aria-labelledby="s-h">
+<div id="app">
+<div class="banner needcoin" id="exchDown" role="alert" hidden></div>
+
+<!-- Home: getting started, every coin, every order (your coins and cash are the bar above) -->
+<section class="start needcoin" data-on="home" id="start" aria-labelledby="s-h">
   <div class="start-head"><h2 id="s-h">Start here</h2><button class="link" id="startHide">Hide this guide</button></div>
   <p class="intro" id="startIntro">Castlekeep lets you trade on an exchange while your coins stay in a vault that needs your signature to move.
   If the exchange disappears or cheats, you can still take your coins back on your own after a waiting period.
@@ -509,223 +559,28 @@ select{font:inherit;color:inherit;border:1px solid var(--rule);border-radius:6px
   <p class="start-done" id="startDone" hidden></p>
   <details class="gloss"><summary>What the words mean</summary><dl id="gloss"></dl></details>
 </section>
-<p class="reopen small" id="startShow" hidden><button class="link" id="startShowBtn">Show the getting-started guide</button></p>
-<details class="guide tt" id="guide" open>
-  <summary>Things to try with the test tools</summary>
-  <div class="recipes" id="recipes"></div>
-</details>
-
-<main>
-  <section class="panel" aria-labelledby="w-h">
-    <h2 id="w-h">Your wallet</h2>
-    <p class="sub">Coins only you control.</p>
-    <div class="figure" id="wallet">–</div>
-    <p class="hint" id="walletPending"></p>
-    <div id="recvBox" hidden>
-      <p class="hint" style="margin:8px 0 4px" id="recvText">Your signet address. Get free signet coins from a public signet faucet (search "signet faucet") and send them here. They have no value.</p>
-      <div class="field"><p class="mono small" id="recvAddr" style="flex:1;min-width:0;word-break:break-all;background:var(--card);border:1px solid var(--rule-soft);border-radius:6px;padding:6px 8px;margin:0;user-select:all"></p>
-        <button class="btn mini" type="button" id="copyAddr" title="Copy the address, to paste into a faucet">Copy</button></div>
-      <p class="small" id="recvLink" style="margin:4px 0 0"></p>
-    </div>
-    <button class="btn block primary" id="starter" hidden style="margin-top:12px">Get starter coins</button>
-    <p class="hint" id="starterNote" hidden style="margin:8px 0 0"></p>
-    <button class="btn block" id="faucet" style="margin-top:12px">Get 1 test coin</button>
-    <div id="bumpBox" hidden style="margin-top:10px">
-      <button class="btn block" id="speedup">Speed up waiting transactions</button>
-      <p class="hint" id="feeNote" style="margin:6px 0 0"></p>
-    </div>
-    <details class="sendbox" id="sendBox" hidden>
-      <summary>Send coins out</summary>
-      <p class="hint" style="margin:6px 0 0">To a friend, back to a faucet, or to another wallet of yours. Only the coins in your wallet move; your vault stays as it is. A payment can't be taken back, so check the address.</p>
-      <label for="sendAddr">To address</label>
-      <div class="field"><input id="sendAddr" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="sendErr"></div>
-      <label for="sendAmt">Amount <span class="muted small" id="sendUnit"></span></label>
-      <div class="field"><input id="sendAmt" type="number" min="0" step="any" inputmode="decimal" aria-describedby="sendErr">
-        <button class="btn mini" type="button" id="sendMax" title="All your wallet can send, less the network fee">Max</button>
-        <button class="btn" type="button" id="sendCheck">Check</button></div>
-      <p class="hint bad" id="sendErr" role="alert" hidden></p>
-      <div class="sendq" id="sendQuote" role="status" aria-live="polite" hidden>
-        <dl id="sendQList"></dl>
-        <p class="hint" id="sendQNote" style="margin:8px 0 0"></p>
-        <div class="field" style="margin-top:10px;flex-wrap:wrap"><button class="btn primary" type="button" id="sendGo">Send</button><button class="btn" type="button" id="sendCancel">Change something</button></div>
-      </div>
-    </details>
-    <div id="wtBox" hidden>
-      <hr class="divider">
-      <h2 style="font-size:16px">Your protection</h2>
-      <label class="switch" style="margin-top:8px"><input type="checkbox" id="wt"> <span id="wtLabel">Your watchtower is on</span></label>
-      <p class="hint" id="wtHint">It watches exits for you and submits your newest signed state if an older one shows up.</p>
-      <p class="hint" id="towerNote" hidden></p>
-    </div>
-    <div id="resBox" hidden>
-      <hr class="divider">
-      <h2 style="font-size:16px">Proof of reserves</h2>
-      <p class="hint" id="resStatus" role="status" aria-live="polite"></p>
-      <ul class="resList" id="resItems"></ul>
-      <div class="field" style="margin-top:8px;flex-wrap:wrap"><button class="btn mini" type="button" id="resCheck">Check now</button><a class="btn mini" id="resPage" target="_blank" rel="noopener">See the public page</a></div>
-      <p class="hint">Once an hour the exchange publishes the total it owes everyone and records it on a chain. Your wallet checks by itself that you are counted, with the cash the exchange shows you and each vault's side from the states you signed.</p>
-    </div>
-    <div id="browserBox" hidden>
-      <hr class="divider">
-      <h2 style="font-size:16px" id="bwKeptTitle">Kept in this browser</h2>
-      <p class="hint" id="bwKeptHint">This wallet's keys are only in this browser. If you clear its data, or use another browser or computer, you get a different, empty wallet: keep a backup. Anyone with the backup file can use this wallet.</p>
-      <div id="acctMakeBox" hidden>
-        <p class="hint">Or make it an account: with a username and password the server keeps this wallet locked with your password, so you can sign in to it on any device (one at a time) and sign out here. The coins and vaults stay as they are.</p>
-        <div class="field" style="margin-top:8px"><button class="btn mini" type="button" id="acctMake">Make this wallet an account</button></div>
-        <form id="acctMakeForm" novalidate hidden>
-          <label for="amUser" style="display:block;margin-top:8px">Username <span class="muted small">(3 to 24 letters, digits, - and _)</span></label>
-          <div class="field"><input id="amUser" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="24"></div>
-          <label for="amPass" style="display:block;margin-top:6px">Password <span class="muted small">(at least 12 characters)</span></label>
-          <div class="field"><input id="amPass" type="password" autocomplete="new-password" spellcheck="false"></div>
-          <label for="amPass2" style="display:block;margin-top:6px">The same password again</label>
-          <div class="field"><input id="amPass2" type="password" autocomplete="new-password" spellcheck="false"></div>
-          <div class="field" style="margin-top:8px"><button class="btn mini primary" type="submit" id="amGo">Make account</button><button class="btn mini" type="button" id="amCancel">Cancel</button></div>
-          <p class="hint">Use a long password, for example four random words: anyone who copies the server's data can try passwords on their own computer. If this wallet's backup on the server is on, the account's copies replace it.</p>
-        </form>
-      </div>
-      <div id="acctBox" hidden>
-        <p class="hint" id="acctStatus" role="status" aria-live="polite"></p>
-        <form id="acctForm" novalidate hidden>
-          <label for="acctCur" style="display:block;margin-top:6px">Your password now</label>
-          <div class="field"><input id="acctCur" type="password" autocomplete="current-password" spellcheck="false"></div>
-          <div id="acctNewBox">
-            <label for="acctNew" style="display:block;margin-top:6px">New password <span class="muted small">(at least 12 characters)</span></label>
-            <div class="field"><input id="acctNew" type="password" autocomplete="new-password" spellcheck="false"></div>
-            <label for="acctNew2" style="display:block;margin-top:6px">The new password again</label>
-            <div class="field"><input id="acctNew2" type="password" autocomplete="new-password" spellcheck="false"></div>
-          </div>
-          <div class="field" style="margin-top:8px"><button class="btn mini primary" type="submit" id="acctGo">Change password</button><button class="btn mini" type="button" id="acctCancel">Cancel</button></div>
-        </form>
-        <div id="acctCodeBox" hidden>
-          <p class="hint" id="acctCodeIntro">Your new recovery code. The old one no longer works. Keep this one somewhere safe: it's shown only now.</p>
-          <p id="acctCode" style="font:600 18px ui-monospace,Consolas,monospace;letter-spacing:.04em;user-select:all;margin:6px 0"></p>
-          <div class="field"><button class="btn mini" type="button" id="acctCodeCopy">Copy</button><button class="btn mini" type="button" id="acctCodeDone">Done</button></div>
-        </div>
-        <div class="field" id="acctBtns" style="margin-top:8px;flex-wrap:wrap"><button class="btn mini" type="button" id="acctPw">Change password</button><button class="btn mini" type="button" id="acctRec">New recovery code</button><button class="btn mini" type="button" id="acctOut">Sign out</button></div>
-        <div class="twobox" id="twoBox">
-          <h3>Two-step sign-in</h3>
-          <p class="hint" id="twoStatus" role="status" aria-live="polite"></p>
-          <div id="twoSetup" hidden>
-            <ol>
-              <li>On your phone, open an authenticator app (Google Authenticator, Microsoft Authenticator, Authy, 2FAS...) and add an account.</li>
-              <li>Scan this QR code with it, or type the setup key instead.</li>
-              <li>Type the 6-digit code it shows for Castlekeep, and your password.</li>
-            </ol>
-            <div class="twoqr" id="twoQR"></div>
-            <p class="small" style="margin:4px 0 0">Setup key: <span class="twokey" id="twoKey"></span> <button class="btn mini" type="button" id="twoKeyCopy">Copy</button></p>
-            <form id="twoForm" novalidate>
-              <label for="twoCode">The 6-digit code from the app</label>
-              <div class="field"><input id="twoCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" spellcheck="false" placeholder="6 digits"></div>
-              <label for="twoPass">Your password</label>
-              <div class="field"><input id="twoPass" type="password" autocomplete="current-password" spellcheck="false"></div>
-              <div class="field" style="margin-top:8px"><button class="btn mini primary" type="submit" id="twoGo">Turn on</button><button class="btn mini" type="button" id="twoCancel">Cancel</button></div>
-            </form>
-            <p class="hint">Keep your recovery code too: if you lose the phone, it still signs you in (and turns two-step sign-in off). Two-step sign-in stops someone who learns your password from signing in; it doesn't stop someone who copies the server's files from trying passwords on their own computer, so a long password still matters.</p>
-          </div>
-          <form id="twoOffForm" novalidate hidden>
-            <label for="twoOffPass">Your password</label>
-            <div class="field"><input id="twoOffPass" type="password" autocomplete="current-password" spellcheck="false"></div>
-            <div class="field" style="margin-top:8px"><button class="btn mini danger" type="submit" id="twoOffGo">Turn off</button><button class="btn mini" type="button" id="twoOffCancel">Cancel</button></div>
-          </form>
-          <div class="field" id="twoBtns" style="margin-top:6px"><button class="btn mini" type="button" id="twoOn">Set up two-step sign-in</button><button class="btn mini" type="button" id="twoOff">Turn off two-step sign-in</button></div>
-        </div>
-      </div>
-      <div class="field" style="margin-top:8px;flex-wrap:wrap"><button class="btn mini" type="button" id="bwBackup">Download a backup</button><button class="btn mini" type="button" id="bwSwitch">Switch wallet</button></div>
-      <div id="bkBox" hidden>
-        <h3 style="font:600 15px var(--display);margin:16px 0 4px">Backup on the server</h3>
-        <p class="hint" id="bkStatus" role="status" aria-live="polite"></p>
-        <form id="bkForm" novalidate>
-          <label for="bkPass" style="display:block;margin-top:6px">Password <span class="muted small">(at least 12 characters)</span></label>
-          <div class="field"><input id="bkPass" type="password" autocomplete="new-password" spellcheck="false"></div>
-          <label for="bkPass2" style="display:block;margin-top:6px">The same password again</label>
-          <div class="field"><input id="bkPass2" type="password" autocomplete="new-password" spellcheck="false"><button class="btn mini" type="submit" id="bkGo">Back up</button></div>
-        </form>
-        <div class="field" id="bkOnBtns" style="margin-top:8px;flex-wrap:wrap"><button class="btn mini" type="button" id="bkChange">Change password</button><button class="btn mini" type="button" id="bkResume" hidden>Send from here again</button><button class="btn mini" type="button" id="bkOff">Stop backing up</button></div>
-        <p class="hint" id="bkHelp">The server's watchtower keeps a copy of this wallet, locked with a password only you know, and gets a new copy a few seconds after every change. To get the wallet back on another device, or after clearing this browser, choose <b>Restore from the server</b> on the start screen and type the wallet's name and the password. The server never sees the password. Use a long one, for example four random words: anyone who copies the server's data can try passwords on their own computer, and a short or common one could be guessed. Whoever guesses it has this wallet's keys. If you forget it, the backup can't be opened.</p>
-      </div>
-    </div>
-  </section>
-
-  <section class="vault" aria-labelledby="v-h" id="vaultPanel"></section>
-
-  <section class="panel" aria-labelledby="x-h">
-    <h2 id="x-h">Exchange</h2>
-    <p class="sub">The order book and the other key holder.</p>
-    <label for="priceInput" id="priceLabel">Price (USD)</label>
-    <div class="price"><span class="figure" id="price">–</span></div>
-    <p class="hint" id="priceNote" hidden></p>
-    <div class="tt">
-      <div id="priceTools">
-        <div class="field" style="margin-top:8px" id="priceSteps"></div>
-        <div class="field" style="margin-top:8px">
-          <input id="priceInput" type="number" min="0.000001" step="any" placeholder="New price" aria-label="New price in dollars">
-          <button class="btn" id="setPrice">Set price</button>
-        </div>
-      </div>
-      <p class="hint" id="priceToolsNote" hidden>This price follows the real market, so it can't be set here. The exchange's operator can switch to test prices on its admin page.</p>
-    </div>
-    <hr class="divider">
-    <div id="orderBox">
-    <label>Trade now, at the exchange's price</label>
-    <div class="seg" role="group" aria-label="Order side">
-      <button aria-pressed="true" data-side="sell">Sell</button>
-      <button aria-pressed="false" data-side="buy">Buy back</button>
-    </div>
-    <div class="field" style="margin-top:10px">
-      <input id="orderAmt" type="number" min="0" step="0.1" value="0.6" inputmode="decimal" aria-label="Amount">
-      <span class="muted" style="align-self:center" id="orderUnit"></span>
-      <button class="btn mini" type="button" data-max="orderAmt" title="The most you can trade now">Max</button>
-    </div>
-    <p class="hint" id="orderEst"></p>
-    <button class="btn primary block" id="order" style="margin-top:10px">Sign and sell</button>
-    <p class="hint" id="orderHint"></p>
-    <p class="small" id="bookLink" hidden style="margin:6px 0 0"><button class="link" type="button" id="toBook">Or set your own price in the order book, with other wallets</button></p>
-    </div>
-    <hr class="divider">
-    <label for="swapTo">Swap into another coin</label>
-    <p class="hint" style="margin:0 0 8px">One order: sell <span id="swapFrom"></span> from this vault and buy another coin with the money, at the prices shown. No cash is used.</p>
-    <div class="field">
-      <input id="swapAmt" type="number" min="0" step="0.01" value="0.04" inputmode="decimal" aria-label="Amount to swap">
-      <span class="muted" style="align-self:center" id="swapUnit"></span>
-      <button class="btn mini" type="button" data-max="swapAmt" title="All of your share of the vault">Max</button>
-    </div>
-    <div class="field" style="margin-top:8px"><select id="swapTo" aria-label="Coin to buy" style="flex:1"></select></div>
-    <p class="hint" id="swapEst"></p>
-    <button class="btn primary block" id="swap" style="margin-top:10px">Sign and swap</button>
-    <p class="hint" id="swapHint">The exchange signs the new state for the coin you buy first. Only then do you sign the sale, so you never give up one coin without already holding the other.</p>
-    <div class="tt">
-      <hr class="divider">
-      <label>How the exchange behaves <span class="small">(test tool)</span></label>
-      <div class="seg" role="group" aria-label="Exchange behaviour" id="modes">
-        <button data-mode="honest">Honest</button>
-        <button data-mode="offline">Offline</button>
-        <button data-mode="malicious">Malicious</button>
-      </div>
-      <p class="mode-desc" id="modeDesc"></p>
-    </div>
-    <p class="hint" id="modeNote" hidden></p>
-    <div class="tt">
-      <button class="btn danger block" id="steal" style="margin-top:12px">Have the exchange try to steal</button>
-      <hr class="divider">
-      <p class="small muted" style="margin:0">Exchange wallet change since the start: <span class="num" id="exchWallet">0</span></p>
-    </div>
-  </section>
-</main>
-
-<section class="panel mktp" id="mktPanel" aria-labelledby="m-h" hidden>
+<p class="reopen small needcoin" data-on="home" id="startShow" hidden><button class="link" id="startShowBtn">Show the getting-started guide</button></p>
+<section data-on="home" class="panel mktp" id="mktPanel" aria-labelledby="m-h" hidden>
   <h2 id="m-h">Markets</h2>
   <p class="sub">Every coin's last 24 hours. Pick one to see its chart and order book. ☆ makes a coin a favourite, kept at the top; a column's name sorts by it.</p>
   <table class="mt" id="mktTable"></table>
 </section>
 
-<section class="panel ordp" id="ordPanel" aria-labelledby="o-h" hidden>
+<section data-on="home" class="panel ordp" id="ordPanel" aria-labelledby="o-h" hidden>
   <h2 id="o-h">All your orders</h2>
   <p class="sub">Your open and waiting orders on every coin. Edit opens the order in its coin's order book.</p>
   <p class="hint" id="ordNote" hidden></p>
   <table class="bt" id="ordTable"></table>
 </section>
 
-<section class="panel chartp" id="chartPanel" aria-labelledby="c-h" hidden>
+<!-- Trade: one coin's chart, buying and selling, its order book -->
+<div class="seg parts needcoin" id="parts" data-on="trade" role="group" aria-label="Part of the Trade page" hidden>
+  <button type="button" data-part="deal">Buy / sell</button>
+  <button type="button" data-part="chart">Chart</button>
+  <button type="button" data-part="book">Order book</button>
+</div>
+<div class="trade needcoin" data-on="trade">
+<section data-on="trade" data-in="chart" class="panel chartp" id="chartPanel" aria-labelledby="c-h" hidden>
   <div class="charthead">
     <h2 id="c-h">Price chart</h2>
     <div class="seg" role="group" aria-label="Length of each candle" id="chartIvs">
@@ -762,7 +617,57 @@ select{font:inherit;color:inherit;border:1px solid var(--rule);border-radius:6px
   </div>
 </section>
 
-<section class="panel bookp" id="bookPanel" aria-labelledby="b-h" hidden>
+  <section data-on="trade" data-in="deal" class="panel" aria-labelledby="x-h">
+    <h2 id="x-h">Buy and sell</h2>
+    <p class="sub">You trade from your vault, with the exchange holding the other key.</p>
+    <label for="priceInput" id="priceLabel">Price (USD)</label>
+    <div class="price"><span class="figure" id="price">–</span></div>
+    <p class="hint" id="priceNote" hidden></p>
+    <div class="tt">
+      <div id="priceTools">
+        <div class="field" style="margin-top:8px" id="priceSteps"></div>
+        <div class="field" style="margin-top:8px">
+          <input id="priceInput" type="number" min="0.000001" step="any" placeholder="New price" aria-label="New price in dollars">
+          <button class="btn" id="setPrice">Set price</button>
+        </div>
+      </div>
+      <p class="hint" id="priceToolsNote" hidden>This price follows the real market, so it can't be set here. The exchange's operator can switch to test prices on its admin page.</p>
+    </div>
+    <p class="hint cashline">Cash on the exchange: <b id="tradeCash">–</b> <button class="btn mini" type="button" id="tradeCashAdd">+ $10,000 test cash</button></p>
+    <hr class="divider">
+    <div id="orderBox">
+    <label>Trade now, at the exchange's price</label>
+    <div class="seg" role="group" aria-label="Order side">
+      <button aria-pressed="true" data-side="sell">Sell</button>
+      <button aria-pressed="false" data-side="buy">Buy back</button>
+    </div>
+    <div class="field" style="margin-top:10px">
+      <input id="orderAmt" type="number" min="0" step="0.1" value="0.6" inputmode="decimal" aria-label="Amount">
+      <span class="muted" style="align-self:center" id="orderUnit"></span>
+      <button class="btn mini" type="button" data-max="orderAmt" title="The most you can trade now">Max</button>
+    </div>
+    <p class="hint" id="orderEst"></p>
+    <button class="btn primary block" id="order" style="margin-top:10px">Sign and sell</button>
+    <p class="hint" id="orderHint"></p>
+    <p class="small" id="toVault" hidden style="margin:6px 0 0"><a href="#/vault">Go to your vault</a></p>
+    <p class="small" id="bookLink" hidden style="margin:6px 0 0"><button class="link" type="button" id="toBook">Or set your own price in the order book, with other wallets</button></p>
+    </div>
+    <hr class="divider">
+    <label for="swapTo">Swap into another coin</label>
+    <p class="hint" style="margin:0 0 8px">One order: sell <span id="swapFrom"></span> from this vault and buy another coin with the money, at the prices shown. No cash is used.</p>
+    <div class="field">
+      <input id="swapAmt" type="number" min="0" step="0.01" value="0.04" inputmode="decimal" aria-label="Amount to swap">
+      <span class="muted" style="align-self:center" id="swapUnit"></span>
+      <button class="btn mini" type="button" data-max="swapAmt" title="All of your share of the vault">Max</button>
+    </div>
+    <div class="field" style="margin-top:8px"><select id="swapTo" aria-label="Coin to buy" style="flex:1"></select></div>
+    <p class="hint" id="swapEst"></p>
+    <button class="btn primary block" id="swap" style="margin-top:10px">Sign and swap</button>
+    <p class="hint" id="swapHint">The exchange signs the new state for the coin you buy first. Only then do you sign the sale, so you never give up one coin without already holding the other.</p>
+    <p class="hint" id="modeNote" hidden></p>
+  </section>
+</div>
+<section data-on="trade" data-in="book" class="panel bookp needcoin" id="bookPanel" aria-labelledby="b-h" hidden>
   <div>
     <h2 id="b-h">Order book</h2>
     <p class="sub">Trade with other wallets on this exchange, at a price you choose. Sells (asks) on top, buys (bids) below.</p>
@@ -828,7 +733,96 @@ select{font:inherit;color:inherit;border:1px solid var(--rule);border-radius:6px
   </div>
 </section>
 
-<section class="panel histp" id="histPanel" aria-labelledby="h-h" hidden>
+<!-- Vault: one coin's vault, what protects it, and what happened on its chain -->
+<div class="vaultcols needcoin" data-on="vault">
+  <section class="vault" aria-labelledby="v-h" id="vaultPanel"></section>
+  <div class="side">
+  <section class="panel" id="wtBox" aria-labelledby="p-h" hidden>
+    <h2 id="p-h">Your protection</h2>
+      <label class="switch" style="margin-top:8px"><input type="checkbox" id="wt"> <span id="wtLabel">Your watchtower is on</span></label>
+      <p class="hint" id="wtHint">It watches exits for you and submits your newest signed state if an older one shows up.</p>
+      <p class="hint" id="towerNote" hidden></p>
+  </section>
+    <section class="panel tt" aria-labelledby="t-h">
+      <h2 id="t-h">Test the exchange</h2>
+      <p class="sub">Make it go offline or cheat, and see what your vault does.</p>
+      <label>How the exchange behaves</label>
+      <div class="seg" role="group" aria-label="Exchange behaviour" id="modes">
+        <button data-mode="honest">Honest</button>
+        <button data-mode="offline">Offline</button>
+        <button data-mode="malicious">Malicious</button>
+      </div>
+      <p class="mode-desc" id="modeDesc"></p>
+      <button class="btn danger block" id="steal" style="margin-top:12px">Have the exchange try to steal</button>
+      <hr class="divider">
+      <p class="small muted" style="margin:0">Exchange wallet change since the start: <span class="num" id="exchWallet">0</span></p>
+    </section>
+<details class="model" id="modelBox"><summary id="modelSum">How this vault works, in detail</summary><p id="model"></p></details>
+  </div>
+</div>
+<details data-on="vault" class="guide tt needcoin" id="guide" open>
+  <summary>Things to try with the test tools</summary>
+  <div class="recipes" id="recipes"></div>
+</details>
+
+<div data-on="vault" class="lower needcoin">
+  <section class="panel" aria-labelledby="a-h">
+    <h2 id="a-h">Activity</h2>
+    <p class="sub">Newest first. Every accepted or refused transaction came from the chain itself.</p>
+    <ol class="log" id="log" aria-live="polite"></ol>
+  </section>
+  <section class="panel insp" aria-labelledby="i-h">
+    <h2 id="i-h">Transaction inspector</h2>
+    <p class="sub">Pick a transaction to see what it moves and which rule decided it.</p>
+    <div id="inspector"><p class="muted small">No transaction selected yet.</p></div>
+    <ul class="txlist" id="txlist"></ul>
+  </section>
+</div>
+
+<!-- Wallet: one coin's own coins, receiving and sending -->
+<div class="two needcoin" data-on="wallet">
+  <section class="panel" aria-labelledby="w-h">
+    <h2 id="w-h">Your wallet</h2>
+    <p class="sub">Coins only you control.</p>
+    <div class="figure" id="wallet">–</div>
+    <p class="hint" id="walletPending"></p>
+    <p class="hint" id="walletVault" hidden></p>
+    <div id="recvBox" hidden>
+      <p class="hint" style="margin:8px 0 4px" id="recvText">Your signet address. Get free signet coins from a public signet faucet (search "signet faucet") and send them here. They have no value.</p>
+      <div class="field"><p class="mono small" id="recvAddr" style="flex:1;min-width:0;word-break:break-all;background:var(--card);border:1px solid var(--rule-soft);border-radius:6px;padding:6px 8px;margin:0;user-select:all"></p>
+        <button class="btn mini" type="button" id="copyAddr" title="Copy the address, to paste into a faucet">Copy</button></div>
+      <p class="small" id="recvLink" style="margin:4px 0 0"></p>
+    </div>
+    <button class="btn block primary" id="starter" hidden style="margin-top:12px">Get starter coins</button>
+    <p class="hint" id="starterNote" hidden style="margin:8px 0 0"></p>
+    <button class="btn block" id="faucet" style="margin-top:12px">Get 1 test coin</button>
+    <div id="bumpBox" hidden style="margin-top:10px">
+      <button class="btn block" id="speedup">Speed up waiting transactions</button>
+      <p class="hint" id="feeNote" style="margin:6px 0 0"></p>
+    </div>
+  </section>
+
+
+  <section class="panel sendbox" id="sendBox" aria-labelledby="sd-h" hidden>
+      <h2 id="sd-h">Send coins out</h2>
+      <p class="sub">To a friend, back to a faucet, or to another wallet of yours. Only the coins in your wallet move; your vault stays as it is. A payment can't be taken back, so check the address.</p>
+      <label for="sendAddr">To address</label>
+      <div class="field"><input id="sendAddr" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="sendErr"></div>
+      <label for="sendAmt">Amount <span class="muted small" id="sendUnit"></span></label>
+      <div class="field"><input id="sendAmt" type="number" min="0" step="any" inputmode="decimal" aria-describedby="sendErr">
+        <button class="btn mini" type="button" id="sendMax" title="All your wallet can send, less the network fee">Max</button>
+        <button class="btn" type="button" id="sendCheck">Check</button></div>
+      <p class="hint bad" id="sendErr" role="alert" hidden></p>
+      <div class="sendq" id="sendQuote" role="status" aria-live="polite" hidden>
+        <dl id="sendQList"></dl>
+        <p class="hint" id="sendQNote" style="margin:8px 0 0"></p>
+        <div class="field" style="margin-top:10px;flex-wrap:wrap"><button class="btn primary" type="button" id="sendGo">Send</button><button class="btn" type="button" id="sendCancel">Change something</button></div>
+      </div>
+  </section>
+</div>
+
+<!-- History: every coin -->
+<section data-on="history" class="panel histp" id="histPanel" aria-labelledby="h-h" hidden>
   <div class="charthead">
     <h2 id="h-h">History</h2>
     <button class="btn mini" type="button" id="histCsv" style="margin-left:auto">Download as a spreadsheet (CSV)</button>
@@ -864,29 +858,98 @@ select{font:inherit;color:inherit;border:1px solid var(--rule);border-radius:6px
   <button class="btn mini" type="button" id="histMore" style="margin-top:8px" hidden>Show more</button>
 </section>
 
-<div class="lower">
-  <section class="panel" aria-labelledby="a-h">
-    <h2 id="a-h">Activity</h2>
-    <p class="sub">Newest first. Every accepted or refused transaction came from the chain itself.</p>
-    <ol class="log" id="log" aria-live="polite"></ol>
+<!-- Account: signing in, backups, checking the exchange -->
+<div class="two" data-on="account">
+  <section class="panel" id="browserBox" aria-labelledby="bwKeptTitle" hidden>
+    <h2 id="bwKeptTitle">Kept in this browser</h2>
+      <p class="hint" id="bwKeptHint">This wallet's keys are only in this browser. If you clear its data, or use another browser or computer, you get a different, empty wallet: keep a backup. Anyone with the backup file can use this wallet.</p>
+      <div id="acctMakeBox" hidden>
+        <p class="hint">Or make it an account: with a username and password the server keeps this wallet locked with your password, so you can sign in to it on any device (one at a time), and signing out removes it from this browser. The coins and vaults stay as they are.</p>
+        <div class="field" style="margin-top:8px"><button class="btn mini" type="button" id="acctMake">Make this wallet an account</button></div>
+        <form id="acctMakeForm" novalidate hidden>
+          <label for="amUser" style="display:block;margin-top:8px">Username <span class="muted small">(3 to 24 letters, digits, - and _)</span></label>
+          <div class="field"><input id="amUser" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="24"></div>
+          <label for="amPass" style="display:block;margin-top:6px">Password <span class="muted small">(at least 12 characters)</span></label>
+          <div class="field"><input id="amPass" type="password" autocomplete="new-password" spellcheck="false"></div>
+          <label for="amPass2" style="display:block;margin-top:6px">The same password again</label>
+          <div class="field"><input id="amPass2" type="password" autocomplete="new-password" spellcheck="false"></div>
+          <div class="field" style="margin-top:8px"><button class="btn mini primary" type="submit" id="amGo">Make account</button><button class="btn mini" type="button" id="amCancel">Cancel</button></div>
+          <p class="hint">Use a long password, for example four random words: anyone who copies the server's data can try passwords on their own computer. If this wallet's backup on the server is on, the account's copies replace it.</p>
+        </form>
+      </div>
+      <div id="acctBox" hidden>
+        <p class="hint" id="acctStatus" role="status" aria-live="polite"></p>
+        <form id="acctForm" novalidate hidden>
+          <label for="acctCur" style="display:block;margin-top:6px">Your password now</label>
+          <div class="field"><input id="acctCur" type="password" autocomplete="current-password" spellcheck="false"></div>
+          <div id="acctNewBox">
+            <label for="acctNew" style="display:block;margin-top:6px">New password <span class="muted small">(at least 12 characters)</span></label>
+            <div class="field"><input id="acctNew" type="password" autocomplete="new-password" spellcheck="false"></div>
+            <label for="acctNew2" style="display:block;margin-top:6px">The new password again</label>
+            <div class="field"><input id="acctNew2" type="password" autocomplete="new-password" spellcheck="false"></div>
+          </div>
+          <div class="field" style="margin-top:8px"><button class="btn mini primary" type="submit" id="acctGo">Change password</button><button class="btn mini" type="button" id="acctCancel">Cancel</button></div>
+        </form>
+        <div id="acctCodeBox" hidden>
+          <p class="hint" id="acctCodeIntro">Your new recovery code. The old one no longer works. Keep this one somewhere safe: it's shown only now.</p>
+          <p id="acctCode" style="font:600 18px ui-monospace,Consolas,monospace;letter-spacing:.04em;user-select:all;margin:6px 0"></p>
+          <div class="field"><button class="btn mini" type="button" id="acctCodeCopy">Copy</button><button class="btn mini" type="button" id="acctCodeDone">Done</button></div>
+        </div>
+        <div class="field" id="acctBtns" style="margin-top:8px;flex-wrap:wrap"><button class="btn mini" type="button" id="acctPw">Change password</button><button class="btn mini" type="button" id="acctRec">New recovery code</button><button class="btn mini" type="button" id="acctOut">Sign out</button></div>
+        <div class="twobox" id="twoBox">
+          <h3>Two-step sign-in</h3>
+          <p class="hint" id="twoStatus" role="status" aria-live="polite"></p>
+          <div id="twoSetup" hidden>
+            <ol>
+              <li>On your phone, open an authenticator app (Google Authenticator, Microsoft Authenticator, Authy, 2FAS...) and add an account.</li>
+              <li>Scan this QR code with it, or type the setup key instead.</li>
+              <li>Type the 6-digit code it shows for Castlekeep, and your password.</li>
+            </ol>
+            <div class="twoqr" id="twoQR"></div>
+            <p class="small" style="margin:4px 0 0">Setup key: <span class="twokey" id="twoKey"></span> <button class="btn mini" type="button" id="twoKeyCopy">Copy</button></p>
+            <form id="twoForm" novalidate>
+              <label for="twoCode">The 6-digit code from the app</label>
+              <div class="field"><input id="twoCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" spellcheck="false" placeholder="6 digits"></div>
+              <label for="twoPass">Your password</label>
+              <div class="field"><input id="twoPass" type="password" autocomplete="current-password" spellcheck="false"></div>
+              <div class="field" style="margin-top:8px"><button class="btn mini primary" type="submit" id="twoGo">Turn on</button><button class="btn mini" type="button" id="twoCancel">Cancel</button></div>
+            </form>
+            <p class="hint">Keep your recovery code too: if you lose the phone, it still signs you in (and turns two-step sign-in off). Two-step sign-in stops someone who learns your password from signing in; it doesn't stop someone who copies the server's files from trying passwords on their own computer, so a long password still matters.</p>
+          </div>
+          <form id="twoOffForm" novalidate hidden>
+            <label for="twoOffPass">Your password</label>
+            <div class="field"><input id="twoOffPass" type="password" autocomplete="current-password" spellcheck="false"></div>
+            <div class="field" style="margin-top:8px"><button class="btn mini danger" type="submit" id="twoOffGo">Turn off</button><button class="btn mini" type="button" id="twoOffCancel">Cancel</button></div>
+          </form>
+          <div class="field" id="twoBtns" style="margin-top:6px"><button class="btn mini" type="button" id="twoOn">Set up two-step sign-in</button><button class="btn mini" type="button" id="twoOff">Turn off two-step sign-in</button></div>
+        </div>
+      </div>
+      <div class="field" style="margin-top:8px;flex-wrap:wrap"><button class="btn mini" type="button" id="bwBackup">Download a backup</button><button class="btn mini" type="button" id="bwSwitch">Sign out</button></div>
+      <div id="bkBox" hidden>
+        <h3 style="font:600 15px var(--display);margin:16px 0 4px">Backup on the server</h3>
+        <p class="hint" id="bkStatus" role="status" aria-live="polite"></p>
+        <form id="bkForm" novalidate>
+          <label for="bkPass" style="display:block;margin-top:6px">Password <span class="muted small">(at least 12 characters)</span></label>
+          <div class="field"><input id="bkPass" type="password" autocomplete="new-password" spellcheck="false"></div>
+          <label for="bkPass2" style="display:block;margin-top:6px">The same password again</label>
+          <div class="field"><input id="bkPass2" type="password" autocomplete="new-password" spellcheck="false"><button class="btn mini" type="submit" id="bkGo">Back up</button></div>
+        </form>
+        <div class="field" id="bkOnBtns" style="margin-top:8px;flex-wrap:wrap"><button class="btn mini" type="button" id="bkChange">Change password</button><button class="btn mini" type="button" id="bkResume" hidden>Send from here again</button><button class="btn mini" type="button" id="bkOff">Stop backing up</button></div>
+        <p class="hint" id="bkHelp">The server's watchtower keeps a copy of this wallet, locked with a password only you know, and gets a new copy a few seconds after every change. To get the wallet back on another device, or after clearing this browser, choose <b>Restore from the server</b> on the start screen and type the wallet's name and the password. The server never sees the password. Use a long one, for example four random words: anyone who copies the server's data can try passwords on their own computer, and a short or common one could be guessed. Whoever guesses it has this wallet's keys. If you forget it, the backup can't be opened.</p>
+      </div>
   </section>
-  <section class="panel insp" aria-labelledby="i-h">
-    <h2 id="i-h">Transaction inspector</h2>
-    <p class="sub">Pick a transaction to see what it moves and which rule decided it.</p>
-    <div id="inspector"><p class="muted small">No transaction selected yet.</p></div>
-    <ul class="txlist" id="txlist"></ul>
-  </section>
-</div>
-</div>
 
-<nav class="jump" id="jump" aria-label="Go to a part of the page">
-  <button type="button" data-jump="vaultPanel">Vault</button>
-  <button type="button" data-jump="x-h">Trade</button>
-  <button type="button" data-jump="chartPanel">Chart</button>
-  <button type="button" data-jump="bookPanel">Orders</button>
-  <button type="button" data-jump="histPanel">History</button>
-  <button type="button" data-jump="w-h">Wallet</button>
-</nav>
+  <section class="panel" id="resBox" aria-labelledby="r-h" hidden>
+    <h2 id="r-h">Proof of reserves</h2>
+      <p class="hint" id="resStatus" role="status" aria-live="polite"></p>
+      <ul class="resList" id="resItems"></ul>
+      <div class="field" style="margin-top:8px;flex-wrap:wrap"><button class="btn mini" type="button" id="resCheck">Check now</button><a class="btn mini" id="resPage" target="_blank" rel="noopener">See the public page</a></div>
+      <p class="hint">Once an hour the exchange publishes the total it owes everyone and records it on a chain. Your wallet checks by itself that you are counted, with the cash the exchange shows you and each vault's side from the states you signed.</p>
+  </section>
+</div>
+<p class="muted pageempty" id="pageEmpty" hidden></p>
+
+</div>
 
 <div class="toast" id="toast" role="status" hidden></div>
 
@@ -961,7 +1024,7 @@ function recipes(c) {
   if (c.public) {
     const t = c.ticker;
     return [
-      [`Get test ${t}`, `Copy your address (under Your wallet), get free test ${t} from a faucet for this network, and send them there. Send some to the exchange's address too (on its admin page): it needs them to put the contract on this network, and to lock ${t} when you buy.`],
+      [`Get test ${t}`, `Copy your address (on the Wallet page), get free test ${t} from a faucet for this network, and send them there. Send some to the exchange's address too (on its admin page): it needs them to put the contract on this network, and to lock ${t} when you buy.`],
       ["A normal trade", `Lock ${c.defaultLock} ${t} and wait a few seconds for the next block. Sell ${c.defaultOrder}, then settle. Your coins come back in the next block.`],
       ["Buy into the vault", `Ask the exchange to lock some ${t} in your vault, wait a block, add test cash, then buy. You can ask again later for more.`],
       ["The exchange disappears", "Set the exchange to offline and request an exit. Once the exit window is over (shown on the clock), press the pay-out button. Your watchtower and the exchange's keep running, and everything is saved if you close the programs."],
@@ -969,7 +1032,7 @@ function recipes(c) {
     ];
   }
   if (c.signet) return [
-    ["Get signet coins", "Copy your signet address (under Your wallet), get coins from a public signet faucet, and press \"Check for coins sent to your address\". Send some to the exchange's address too (on its admin page) if you want to buy."],
+    ["Get signet coins", "Copy your signet address (on the Wallet page), get coins from a public signet faucet, and press \"Check for coins sent to your address\". Send some to the exchange's address too (on its admin page) if you want to buy."],
     ["A normal trade", "Lock 0.002 and wait for the next block (about 10 minutes). Sell 0.001, then settle. Your coins come back in the next block."],
     ["Buy into the vault", "Once the exchange's wallet has coins, ask it to lock some in your vault, wait a block, add test cash, then buy."],
     ["The exchange disappears", "Set the exchange to offline and request an exit. The exit window is 144 blocks, about one day on signet, before you can claim alone. Your watchtower and the exchange's keep running, and everything is saved if you close the programs."]
@@ -987,7 +1050,7 @@ function recipes(c) {
     ["Attempted theft", `With a vault open, press "Have the exchange try to steal". It's refused because your signature is missing.`],
     ...(eth ? [] : [["Cheat as the user", `Sell 0.6, request an exit, and before mining press "Publish an older state yourself". It publishes the state from before your sale. Mine a block: the exchange's watchtower uses your revocation secret to take your share. Try it with the exchange offline to see the old state stand.`]]),
     ["Swap coins", eth
-      ? `Open a vault on Bitcoin too. Here, lock 1 ${t}, ask the exchange to lock 1 ${t}, and mine a block. On the Bitcoin tab, swap 0.04 BTC into ${t}: both vaults get a new state, and the account bar at the top shows the result.`
+      ? `Open a vault on Bitcoin too. Here, lock 1 ${t}, ask the exchange to lock 1 ${t}, and mine a block. On the Bitcoin tab, swap 0.04 BTC into ${t}: both vaults get a new state, and the Home page shows the result.`
       : `Lock 1 ${t} here. On Ethereum, lock 1 ETH, ask the exchange to lock 1 ETH and mine a block. Back here, swap 0.04 ${t} into ETH. Once the exchange has locked some ${t} here too, you can also swap other coins into new ${t}.`]
   ].concat(c.dualFund ? [["Buy new " + t, `Lock 1 ${t} and mine a block. Ask the exchange to lock 1 ${t}, mine a block, add enough test cash, then buy 0.8 ${t}. Settle and mine: your wallet gets about 1.8 ${t}.`]] : []);
 }
@@ -1003,6 +1066,57 @@ function setTools(on) {
   document.body.classList.toggle("tools", on);
   $("toolsOn").checked = on;
 }
+
+// ------------------------------------------------------------------ pages
+// The menu shows one page at a time: anything with data-on is only on the
+// pages it names (see the style). The end of the address says which one is
+// open (#/trade), so Back, a reload and a bookmark keep the place. On a phone
+// Trade has three parts (#/trade/chart): buying and selling, chart, order book.
+const PAGES = ["home", "trade", "vault", "wallet", "history", "account"], PARTS = ["deal", "chart", "book"];
+const isPage = p => document.body.dataset.page === p;
+const asked = () => { const [, p, part] = location.hash.match(/^#\/(\w+)(?:\/(\w+))?$/) || []; return {page: PAGES.includes(p) ? p : "home", part: PARTS.includes(part) ? part : "deal"}; };
+let shown = "";
+function showPage() {
+  const {page, part} = asked(), d = document.body.dataset, moved = shown !== page + "/" + part;
+  d.page = page;
+  renderPages();
+  if (!moved) return;
+  shown = page + "/" + part;
+  scrollTo(0, 0);
+  const t = document.querySelector("#tabs [aria-selected=true]"); // the chosen coin, if its row scrolls
+  if (t) $("tabs").scrollLeft = t.offsetLeft - ($("tabs").clientWidth - t.offsetWidth) / 2;
+  // What this page shows is asked for again now; the charts need their size to draw.
+  if (page === "home") { pollMarkets(); pollOrders(); }
+  if (page === "trade") { drawChart(); drawDepth(true); pollChart(); }
+  if (page === "history") { drawValues(); pollHistory(); }
+  if (page === "account" && res) pollReserves();
+}
+function goPage(page, part) {
+  const h = "#/" + page + (part ? "/" + part : "");
+  if (location.hash !== h) location.hash = h;
+  showPage();
+}
+// renderPages marks the menu, and leaves out pages with nothing on them (the
+// one-program console has no history or account).
+function renderPages() {
+  const {page, part} = asked(), split = !$("chartPanel").hidden || !$("bookPanel").hidden;
+  const none = {history: !!hist.asked && $("histPanel").hidden, account: resAsked && $("resBox").hidden && $("browserBox").hidden};
+  document.querySelectorAll("#pages a").forEach(a => {
+    a.hidden = !!none[a.dataset.page];
+    if (a.dataset.page === page) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+  });
+  document.body.dataset.part = split ? part : "deal";
+  $("parts").hidden = !split;
+  document.querySelectorAll("#parts button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.part === part)));
+  $("pageEmpty").hidden = !(page === "history" && $("histPanel").hidden || page === "account" && $("resBox").hidden && $("browserBox").hidden);
+  $("pageEmpty").textContent = none[page] ? "There's nothing here in this version of Castlekeep." : "Loading…";
+  // The vault's page is marked while its vault needs watching.
+  const v = S && S.vault, wait = !!v && ["exit_pending", "exit_window", "ready"].includes(v.status);
+  $("vaultMark").hidden = !wait;
+  if (wait) setHTML("vaultMark", `<span class="vh"> (${esc(S.chain.name)}: ${esc(statusInfo(v)[1])})</span>`);
+}
+addEventListener("hashchange", showPage);
+$("parts").addEventListener("click", e => { const b = e.target.closest("[data-part]"); if (b) goPage("trade", b.dataset.part); });
 
 // The words a newcomer meets on this page, in plain language.
 function glossary(c) {
@@ -1036,7 +1150,7 @@ function startSteps() {
   let amt = spare >= def ? def : Math.floor(spare * 100) / 100;
   if (amt <= 0 && spare > 0) amt = Math.floor(spare * 1e4) / 1e4;
   const lockBtn = amt > 0 ? ["lock:" + amt, `Lock ${amt} ${t}`]
-    : S.walletPending > 0 && mine1 ? ["mine", mine1.label] : ["show:lockBox", "Show me"];
+    : S.walletPending > 0 && mine1 ? ["mine", mine1.label] : ["show:lockBox", "Go to Vault"];
   const sv = S.starter, starter = pub && !!sv && !sv.got && !sv.note;
   return [
     starter ? {done: S.walletSats + S.walletPending > 0 || !!v, title: `Get some test ${t}`,
@@ -1044,9 +1158,9 @@ function startSteps() {
      btn: ["starter", "Get starter coins"]} :
     {done: S.walletSats + S.walletPending > 0 || !!v, title: `Get some test ${t}`,
      text: !pub ? "Free coins on this private test chain. They have no value."
-       : c.signet ? `Copy your signet address under Your wallet, get free coins from a signet faucet (search "signet faucet"), then press the button. They have no value.`
-       : `Copy your ${c.name} address under Your wallet, get free test ${t} from a faucet for this network, then press the button. They have no value.`,
-     btn: pub ? ["faucet", "Check for coins"] : ["faucet", `Get 1 test ${t}`]},
+       : c.signet ? `Copy your signet address from the Wallet page, get free coins from a signet faucet (search "signet faucet"), then press the button. They have no value.`
+       : `Copy your ${c.name} address from the Wallet page, get free test ${t} from a faucet for this network, then press the button. They have no value.`,
+     btn: pub ? ["faucet", "Check for coins"] : ["faucet", `Get 1 test ${t}`], link: pub ? ["wallet", "Open Wallet"] : null},
     {done: !!v, title: `Lock ${t} in a vault`,
      text: "Moving it then needs your key and the exchange's, so neither of you can take it alone. You can always get it back, even without the exchange."
        + (S.walletSats === 0 && S.walletPending > 0 ? " Your coins are on their way: they need a block first." : ""),
@@ -1055,13 +1169,13 @@ function startSteps() {
      text: pub ? `It counts once it's in a block: ${blockWait(c)}.` : "On a private test chain you make the next block yourself.",
      btn: mine1 ? ["mine", mine1.label] : null},
     {done: !!v && ((v.states || []).length > 1 || closedV || ["exit_pending", "exit_window", "ready"].includes(v.status)), title: "Make a trade",
-     text: `Sell some ${t} for test dollars in the Exchange panel. ` + (c.evm
+     text: `Sell some ${t} for test dollars on the Trade page. ` + (c.evm
        ? "You and the exchange both sign the new split, and a newer one always replaces an older one."
        : "You sign the new split before the order goes out, so a filled trade can't be undone."),
-     btn: ["show:orderBox", "Show me"]},
+     btn: ["show:orderBox", "Go to Trade"]},
     exitStep(v, c, pub, mine1) || {done: closedV, title: "Get your coins back",
      text: `Settle with the exchange: you both sign and your share comes back ${pub ? "in the next block" : "once you mine a block"}. If the exchange ever stops answering, request an exit instead: after the exit window you take your coins without it.`,
-     btn: ["show:vaultActions", "Show me"]}
+     btn: ["show:vaultActions", "Go to Vault"]}
   ];
 }
 
@@ -1072,11 +1186,11 @@ function exitStep(v, c, pub, mine1) {
   switch (v.status) {
   case "exit_pending":
     return {done: false, title: t, text: `Your exit request is on its way: it starts the exit clock once it's in a block${pub ? "" : " (mine one)"}.`,
-      btn: mine1 ? ["mine", mine1.label] : ["show:vaultActions", "Show me"]};
+      btn: mine1 ? ["mine", mine1.label] : ["show:vaultActions", "Go to Vault"]};
   case "exit_window":
     return {done: false, title: t, text: `The exit window is running (see the exit clock). During it the exchange can only answer with a state you both signed. When it's over, press "${c.claimLabel}".`
       + (pub ? "" : ` On this private chain you can move time forward with the buttons at the top.`),
-      btn: ["show:vaultActions", "Show me"]};
+      btn: ["show:vaultActions", "Go to Vault"]};
   case "ready":
     return {done: false, title: t, text: `The exit window is over: "${c.claimLabel}" takes your coins without the exchange.`,
       btn: ["claim", c.claimLabel]};
@@ -1094,22 +1208,24 @@ function renderStart() {
     <h3><span class="n">${s.done ? "✓" : i + 1}</span>${esc(s.title)}</h3></li>`).join(""));
   const st = steps[now];
   setHTML("stepNow", !st ? "" : `<p><b>Step ${now + 1}: ${esc(st.title)}.</b> ${esc(st.text)}</p>
-    ${st.btn ? `<button class="btn ${st.btn[0].startsWith("show:") ? "" : "primary"}" data-step="${esc(st.btn[0])}">${esc(st.btn[1])}</button>` : ""}`);
+    ${st.btn ? `<button class="btn ${st.btn[0].startsWith("show:") ? "" : "primary"}" data-step="${esc(st.btn[0])}">${esc(st.btn[1])}</button>` : ""}${st.link ? `<a class="btn" href="#/${esc(st.link[0])}">${esc(st.link[1])}</a>` : ""}`);
   const done = now < 0;
   // All five done: the steps fold away, leaving the next idea.
   $("steps").hidden = done; $("stepNow").hidden = done; $("startIntro").hidden = done;
   $("startDone").hidden = !done;
   if (done) {
     setHTML("startDone", `That's the whole cycle: coins in, a trade, coins out. Next, see what happens when the exchange misbehaves:
-      ${tools ? "try the recipes under <b>Things to try with the test tools</b>." : "switch on <b>Test tools</b> at the top of the page, then try the recipes that appear."}
+      ${tools ? "try the recipes on the <a href=\"#/vault\">Vault page</a>, under <b>Things to try with the test tools</b>." : "switch on <b>Test tools</b> at the top of the page, then try the recipes that appear on the <a href=\"#/vault\">Vault page</a>."}
       To go round again, lock some more ${esc(S.chain.ticker)}.`);
   }
 }
 
-// showMe scrolls to a part of the page and makes it blink once.
+// showMe goes to the page a part is on, scrolls to it and makes it blink once.
 function showMe(id) {
   let el = $(id);
   if (!el) return;
+  const on = el.closest("[data-on]"), part = el.closest("[data-in]");
+  if (on) goPage(on.dataset.on.split(" ")[0], part ? part.dataset.in : "");
   el.scrollIntoView({behavior: "smooth", block: "center"});
   el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash");
 }
@@ -1143,7 +1259,7 @@ async function act(body) {
         // ("ok"), else the newest line.
         const fresh = ev.slice(before), last = k => fresh.filter(e => e.kind === k).pop();
         const e = last("bad") || last("ok") || fresh[fresh.length - 1], more = fresh.length - 1;
-        toast(e.title + (more > 0 ? ` (${more} more line${more === 1 ? "" : "s"} in Activity)` : ""), e.kind === "bad");
+        toast(e.title + (more > 0 ? ` (${more} more line${more === 1 ? "" : "s"} in Activity, on the Vault page)` : ""), e.kind === "bad");
       }
       S = j.state;
     } else if (j.state && !j.error) {
@@ -1293,7 +1409,8 @@ if (window.castlekeepBrowser) pollBackup();
 
 // The account a browser wallet belongs to (split_accounts.go): its state from
 // /api/user, changing the password, a new recovery code. Signing out is
-// boot.js's (it removes the wallet from this browser).
+// boot.js's (askOut: an account's wallet is removed from this browser, one
+// without an account stays in it).
 let me = null, meTimer = null, acctMode = ""; // acctMode: "", "password" or "recovery"
 async function userCall(body) {
   const r = await fetch("/api/user", body ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : undefined);
@@ -1449,7 +1566,7 @@ if (window.castlekeepBrowser) pollUser();
 
 // Proof of reserves: the wallet's own check of the exchange's latest snapshot
 // (split_reserves.go). Only the separate wallet programs answer /api/reserves.
-let res = null, resTimer = null;
+let res = null, resTimer = null, resAsked = false;
 async function reservesCall(post) {
   const r = await fetch("/api/reserves", post ? {method: "POST"} : undefined);
   if (!r.ok) throw new Error(r.statusText);
@@ -1473,7 +1590,8 @@ function renderReserves() {
 }
 async function pollReserves() {
   clearTimeout(resTimer);
-  try { await reservesCall(); } catch (e) { return; } // the one-program console has no exchange to check
+  try { await reservesCall(); } catch (e) { resAsked = true; renderPages(); return; } // the one-program console has no exchange to check
+  resAsked = true; renderPages();
   resTimer = setTimeout(pollReserves, every(20000));
 }
 $("resCheck").onclick = async () => {
@@ -1518,7 +1636,7 @@ function renderAccount() {
 }
 $("acct").addEventListener("click", e => {
   const b = e.target.closest("[data-goto]");
-  if (b) goChain(b.dataset.goto);
+  if (b) { goChain(b.dataset.goto); goPage("wallet"); }
 });
 
 // capInput stops an amount box at the most you can use. While you're typing
@@ -1568,7 +1686,7 @@ function keepTyping(el, html) {
 function tradeWhy() {
   const v = S.vault, c = S.chain;
   if (S.exchangeDown) return "The exchange isn't answering, so trading waits until it's back.";
-  if (!v || v.closeTxid) return `Lock some ${c.ticker} first (in the vault panel): you trade from your vault.`;
+  if (!v || v.closeTxid) return `Lock some ${c.ticker} first, on the Vault page: you trade from your vault.`;
   if (v.status === "funding") return `Your deposit needs a block first: ${isPublic(c) ? blockWait(c) : "mine one with the buttons at the top"}.`;
   if (v.status !== "open") return "Trading has stopped on this vault while it's being exited.";
   return "";
@@ -1655,7 +1773,7 @@ function lockForm(c, title) {
     ? `Opens a vault that needs your key and the exchange's to move. Then ${confirm} to confirm the deposit.`
       + (!c.evm && S.feeNote ? ` ${esc(S.feeNote)}; the deposit pays that for its size, at least 0.00001 ${esc(c.ticker)}.` : "")
     : S.walletPending > 0 ? `Your coins are on their way: they need a block first.`
-    : `Get some test ${esc(c.ticker)} first (under Your wallet).`;
+    : `Get some test ${esc(c.ticker)} first, on the <a href="#/wallet">Wallet page</a>.`;
   const pq = c.evm && S.pqReady ? `<label class="switch"><input type="checkbox" id="lockPQ" ${lockPQ ? "checked" : ""} aria-describedby="pqHint"> Quantum-resistant vault</label>
       <p class="hint" id="pqHint" style="margin-top:4px">Every signature that moves the vault is a one-time hash-based signature instead of an ordinary (ECDSA) one, on a second contract. Your wallet address, gas and payouts stay ordinary. Each signature is about 2.5 KB, so settling or an exit costs about 4 to 5 times the gas. Our own build, for testing.</p>`
     : !c.evm && S.hiddenReady ? `<label class="switch"><input type="checkbox" id="lockHidden" ${lockHidden ? "checked" : ""} aria-describedby="hiddenHint"> Hidden keys</label>
@@ -1957,8 +2075,9 @@ function render() {
   renderTabs();
   const c = S.chain;
   const showApp = S.available && S.ready && !S.initErr;
-  $("app").hidden = !showApp;
+  document.body.classList.toggle("nocoin", !showApp);
   $("overlay").hidden = showApp;
+  renderPages();
   if (!S.available) {
     $("model").innerHTML = `<b>${esc(c.name)}:</b> ${esc(c.model)}`;
     $("mineBtns").innerHTML = ""; $("height").textContent = "–"; $("mempool").textContent = "Not installed"; lastChain = null;
@@ -1987,6 +2106,9 @@ function render() {
     $("speedup").textContent = S.bumpable === 1 ? "Speed up your waiting transaction" : `Speed up your ${S.bumpable} waiting transactions`;
     $("feeNote").textContent = `Pays a higher fee with a new transaction that spends your output of the waiting one, so miners take both together. ${S.feeNote || ""}.`;
   }
+  const inVault = S.vault && S.vault.userSats > 0 && S.vault.status !== "closed" ? S.vault.userSats : 0;
+  $("walletVault").hidden = !inVault;
+  if (inVault) setHTML("walletVault", `${esc(coin(inVault))} more of yours is in your vault. <a href="#/vault">Go to your vault</a>`);
   renderSend(c);
   $("recvBox").hidden = !S.receiveAddr;
   $("recvAddr").textContent = S.receiveAddr || "";
@@ -2000,6 +2122,7 @@ function render() {
   $("starterNote").textContent = sv && !sv.got && sv.note ? sv.note : "";
   $("price").textContent = S.exchangeDown ? "–" : money(S.price);
   // Real-world or test prices (separate programs, split_prices.go).
+  $("tradeCash").textContent = usd(S.cashCents / 100);
   $("priceNote").hidden = !S.priceNote || !!S.exchangeDown;
   $("priceNote").textContent = S.priceNote || "";
   $("priceTools").hidden = !!S.priceLive;
@@ -2014,7 +2137,7 @@ function render() {
   $("modeDesc").textContent = modeText[S.mode];
   // With the test tools hidden, still say when the exchange isn't behaving normally.
   $("modeNote").hidden = tools || !S.mode || S.mode === "honest";
-  $("modeNote").textContent = `The exchange is set to ${S.mode} (a test setting): ${modeText[S.mode] || ""} Switch on Test tools at the top to change it.`;
+  $("modeNote").textContent = `The exchange is set to ${S.mode} (a test setting): ${modeText[S.mode] || ""} Switch on Test tools at the top of the Home page to change it.`;
   $("wtBox").hidden = !S.hasUserWatchtower;
   $("wt").checked = !!S.watchtower;
   $("wtLabel").textContent = S.watchtower ? "Your watchtower is on" : "Your watchtower is off";
@@ -2034,6 +2157,7 @@ function render() {
     ? "You sign the new vault state with the order and the exchange signs it on the fill. A newer state always beats an older one."
     : "You sign the new vault state before the order is sent, so a filled trade can't be undone.");
   $("orderHint").classList.toggle("why", !!why);
+  $("toVault").hidden = !why || !!S.exchangeDown;
   if (!busy) {
     $("order").disabled = !!tradeWhy();
     $("steal").disabled = !v || v.status === "closed" || v.status === "closing";
@@ -2044,34 +2168,8 @@ function render() {
   drawDepth(); // the book may have changed
   renderVault(); renderLog(); renderTxs();
   renderStart();
-  renderJump();
+  renderPages();
 }
-
-// The bar at the bottom on phones: a button for each part of the page that's
-// shown, the one on screen marked.
-const jumpTarget = b => { const el = $(b.dataset.jump); return el && el.closest("section"); };
-function renderJump() {
-  document.querySelectorAll("#jump [data-jump]").forEach(b => { const s = jumpTarget(b); b.hidden = !s || s.hidden; });
-  markJump();
-}
-// The part that fills most of the screen is marked.
-function markJump() {
-  if (getComputedStyle($("jump")).display === "none") return;
-  const h = innerHeight, bs = [...document.querySelectorAll("#jump [data-jump]")];
-  let best = null, most = 0;
-  bs.forEach(b => {
-    const s = jumpTarget(b); if (!s || s.hidden) return;
-    const r = s.getBoundingClientRect(), seen = Math.min(r.bottom, h) - Math.max(r.top, 0);
-    if (seen > most) { most = seen; best = b; }
-  });
-  bs.forEach(b => b.setAttribute("aria-current", String(b === best)));
-}
-let jumpWait = 0;
-addEventListener("scroll", () => { clearTimeout(jumpWait); jumpWait = setTimeout(markJump, 80); }, {passive: true});
-$("jump").addEventListener("click", e => {
-  const b = e.target.closest("[data-jump]");
-  if (b) jumpTarget(b).scrollIntoView({behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start"});
-});
 
 // The order book panel: only the separate wallet program sends a book.
 let bside = "sell", lpChain = null, lpWhen = "now";
@@ -2343,6 +2441,7 @@ function mergeCandles(list) {
 }
 async function pollChart() {
   clearTimeout(chart.timer);
+  if (!isPage("trade")) return; // showPage starts it again
   const want = cur, iv = chart.iv;
   if (want) {
     if (chart.chain !== want || chart.shown !== iv) {
@@ -2651,9 +2750,14 @@ const signedDollars = c => (c > 0 ? "+" : c < 0 ? "−" : "") + dollarsOf(c);
 // (until they press Got it). The newest entry first; id goes up with each.
 // Someone opening the page for the first time sees none of it.
 const NEWS = [
+  {id: 5, when: "December 2026", items: [
+    "<b>Castlekeep is in pages now</b>, instead of one long page: Home, Trade, Vault, Wallet, History and Account. The menu is at the top on a computer and at the bottom on a phone.",
+    "Your coins and cash, Markets and All your orders are on <b>Home</b>. Passwords, two-step sign-in, backups and Proof of reserves are on <b>Account</b>.",
+    "In the browser wallet, <b>Sign out</b> is at the top of every page now, also for a wallet without an account (that one stays in this browser, under No account).",
+  ]},
   {id: 4, when: "December 2026", items: [
-    "<b>Send coins out</b>: under Your wallet, send coins to a friend, back to a faucet or to another wallet. <b>Check</b> shows the network fee before anything is sent.",
-    "<b>Two-step sign-in</b> for accounts: under Your wallet, link an authenticator app on your phone, so signing in on another device needs a 6-digit code as well as your password.",
+    "<b>Send coins out</b>: on the Wallet page, send coins to a friend, back to a faucet or to another wallet. <b>Check</b> shows the network fee before anything is sent.",
+    "<b>Two-step sign-in</b> for accounts: on the Account page, link an authenticator app on your phone, so signing in on another device needs a 6-digit code as well as your password.",
   ]},
   {id: 3, when: "December 2026", items: [
     "<b>All your orders</b> in one list, under Markets: the open and waiting orders on every coin, with Edit and Cancel.",
@@ -2661,13 +2765,13 @@ const NEWS = [
     "When Castlekeep is updated, a bar at the top says so: <b>Reload now</b> gets the new version.",
   ]},
   {id: 2, when: "December 2026", items: [
-    "<b>Markets</b>: every coin's last 24 hours in one list (above the price chart), and each coin's 24-hour change in the bar at the top.",
+    "<b>Markets</b>: every coin's last 24 hours in one list, and each coin's 24-hour change on the Home page.",
     "<b>Orders that expire</b>: in the limit order form, pick how long an order stays (an hour, a day, a week or until a time you pick), or <i>Fill now, cancel the rest</i>.",
     "<b>Edit an order</b>: change the price or amount of a waiting order from Your orders, in one step.",
     "<b>Depth chart</b> under the price chart: how much is waiting to buy and to sell at each price.",
     "<b>Price alerts</b> are kept in your wallet now, so they come with your account to another device.",
     "<b>Light or dark</b>: pick it with the ◐ button at the top, beside Test tools (until you do, it follows your computer).",
-    "Have a wallet from before accounts? <b>Make this wallet an account</b> in Your wallet gives it a username, a password and Sign out.",
+    "Have a wallet from before accounts? <b>Make this wallet an account</b> on the Account page gives it a username, a password and Sign out.",
   ]},
 ];
 function renderNews() {
@@ -2699,6 +2803,7 @@ const mkt = {data: null, timer: 0, favs: []};
 let mktSort = (() => { try { return JSON.parse(localStorage.getItem("ck-mkt-sort")) || null; } catch (e) { return null; } })() || {by: "", desc: false};
 async function pollMarkets() {
   clearTimeout(mkt.timer);
+  if (!isPage("home") && mkt.data) return; // showPage starts it again
   try {
     const r = await fetch("/api/markets");
     mkt.data = r.ok ? await r.json() : null;
@@ -2804,7 +2909,7 @@ $("mktTable").addEventListener("click", e => {
     return;
   }
   const r = e.target.closest("[data-goto]");
-  if (r) goChain(r.dataset.goto);
+  if (r) { goChain(r.dataset.goto); goPage("trade", "chart"); }
 });
 
 // All your orders: the open and waiting ones on every coin (/api/orders,
@@ -2812,6 +2917,8 @@ $("mktTable").addEventListener("click", e => {
 // in its coin's order book. Not in the one-program console (no order book).
 const ords = {data: null, timer: 0};
 async function pollOrders() {
+  clearTimeout(ords.timer);
+  if (!isPage("home") && ords.data) return; // showPage starts it again
   try {
     const r = await fetch("/api/orders");
     ords.data = r.ok ? await r.json() : null;
@@ -2847,7 +2954,7 @@ function renderOrders() {
 }
 $("ordTable").addEventListener("click", e => {
   const g = e.target.closest("[data-goto]");
-  if (g) { goChain(g.dataset.goto); return; }
+  if (g) { goChain(g.dataset.goto); goPage("trade", "book"); return; }
   const b = e.target.closest("[data-ocancel],[data-oedit]");
   if (!b) return;
   const chain = b.dataset.of, id = +(b.dataset.ocancel || b.dataset.oedit);
@@ -2861,16 +2968,19 @@ $("ordTable").addEventListener("click", e => {
   // The edit row shows in that coin's order book once its tab has loaded (renderBook).
   orderEdit = {id, chain, price: o.Price, trig: o.Trigger, amt: +(o.Left / 1e8).toFixed(8), focus: true};
   if (chain !== cur) goChain(chain); else renderBook();
+  goPage("trade", "book");
 });
 
 async function pollHistory() {
   clearTimeout(hist.timer);
+  if (!isPage("history") && hist.data) return; // showPage starts it again
   try {
     const r = await fetch("/api/history");
     hist.data = r.ok ? await r.json() : null;
   } catch (e) { /* the one-program console has no history; a stopped wallet keeps what it showed */ }
-  renderHistory();
-  hist.timer = setTimeout(pollHistory, every(10000));
+  hist.asked = true;
+  renderHistory(); renderPages();
+  clearTimeout(hist.timer); hist.timer = setTimeout(pollHistory, every(10000));
 }
 // What an entry did, for the table and the spreadsheet.
 function histWhat(e) {
@@ -3213,6 +3323,7 @@ $("bookTable").addEventListener("click", e => {
   $("lpPrice").dispatchEvent(new Event("input"));
   $("lpAmt").focus();
 });
+$("tradeCashAdd").onclick = () => act({action: "cash"});
 $("setPrice").onclick = () => { const v = priceFrom("priceInput"); if (v > 0) act({action: "price", price: v}); };
 $("priceInput").onkeydown = e => { if (e.key === "Enter") $("setPrice").click(); };
 $("faucet").onclick = () => act({action: "faucet"});
@@ -3301,7 +3412,7 @@ document.addEventListener("click", e => {
   const t = e.target.closest("[data-tx]");
   if (!t) return;
   selectedTx = t.dataset.tx; renderTxs();
-  if (t.classList.contains("link")) document.querySelector(".insp").scrollIntoView({behavior: "smooth", block: "start"});
+  if (t.classList.contains("link")) { goPage("vault"); document.querySelector(".insp").scrollIntoView({behavior: "smooth", block: "start"}); }
 });
 // getting started and test tools
 $("start").addEventListener("click", e => {
@@ -3319,6 +3430,7 @@ $("startHide").onclick = () => { startHidden = true; remember("ck-start-hidden",
 $("startShowBtn").onclick = () => { startHidden = false; remember("ck-start-hidden", false); renderStart(); };
 $("toolsOn").onchange = e => { setTools(e.target.checked); if (S && S.ready) render(); };
 setTools(tools);
+showPage();
 
 pollChains().then(() => { poll(); pollChart(); pollHistory(); pollMarkets(); pollOrders(); }); pollAccount();
 

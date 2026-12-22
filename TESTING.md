@@ -57,7 +57,7 @@ exchange's watchtower took your share: you lose the whole vault.
 
 **Swap coins.** Open a vault on Bitcoin and on Ethereum (lock 1, mine, on each). On Ethereum
 ask the exchange to lock 1 ETH and mine. On the Bitcoin tab, in "Swap into another coin",
-enter `0.04`, pick **into ETH**, **Sign and swap**. The account bar shows 0.04 less BTC and
+enter `0.04`, pick **into ETH**, **Sign and swap**. The Home page shows 0.04 less BTC and
 about 0.867 more ETH; cash and the total are unchanged.
 
 **A malicious exchange.** Lock, mine, sell 0.5, buy 0.5 back. Set the exchange to
@@ -230,7 +230,7 @@ node that behaves like a public network (it mines by itself and can't send for a
    Sepolia and skip the signet download: `-coins eth`. Each network prints "connected".
 2. Second window: `go run . exchange`. It prints the exchange's address on each network.
 3. Third window: `go run . wallet -name alice`. It prints your addresses; they are also on
-   the page under **Your wallet**.
+   the page, on its **Wallet** page.
 4. From a faucet for that network, send test coins to the **exchange's** address. Within
    about half a minute the exchange window says it put the CastleVault contract on the
    network, and the chains window shows its address.
@@ -321,9 +321,9 @@ that the public test networks keep their files in `castlekeep-data\testnets`.
 
 On the wallet page (any of the ways above):
 
-- The account bar is one row on a laptop screen. Pick a coin in it: its tab opens. Make the
-  window narrow: only the totals show, with **Show coins**.
-- With no vault, the vault panel has the box to lock coins. Type an amount and press Enter:
+- On **Home**, your coins and cash are one row on a laptop screen. Pick a coin in it: its
+  Wallet page opens. Make the window narrow: only the totals show, with **Show coins**.
+- With no vault, the **Vault** page has the box to lock coins. Type an amount and press Enter:
   the Lock button shows it's working, then a message in the bottom-right says what happened
   ("Locked 0.5 BTC into a new vault…").
 - Before the deposit confirms, the Exchange panel says why trading is off. Mine a block: it
@@ -363,9 +363,10 @@ On the wallet page (any of the ways above):
    with test coins on every chain. Lock, trade, settle and mine as on the normal page.
 4. Reload the page: the same wallet opens by itself, with the same vaults and coins.
 5. Open the same address in a second tab: it says the wallet is already open in another tab.
-6. In Your wallet, under **Kept in this browser**: **Download a backup** saves
-   `castlekeep-wallet-<name>.json`. **Switch wallet** goes back to the start screen, which
-   lists the wallets kept in this browser.
+6. On the **Account** page, under **Kept in this browser**: **Download a backup** saves
+   `castlekeep-wallet-<name>.json`. **Sign out**, at the top of every page, asks first, then
+   goes back to the start screen; the wallet stays in this browser, listed under **No
+   account**.
 7. On the start screen, **Load a backup** with that file: it asks before replacing a wallet
    with the same name that's different, then opens it.
 8. Open the address in a private window (or another browser): it's a new, empty wallet.
@@ -426,7 +427,7 @@ there too, for trying only):
    ```
 2. Open the exchange's admin page (`http://127.0.0.1:9200`). The **Starter coins** box lists
    every network as Off. Type `0.01` for Bitcoin and press **Save**: it says On.
-3. On the wallet page's Bitcoin tab, **Your wallet** now has a **Get 0.01 BTC of starter
+3. In the wallet, the **Wallet** page (Bitcoin) now has a **Get 0.01 BTC of starter
    coins** button. Press it: the wallet shows 0.01 BTC waiting for a block, and the button
    goes away. Mine a block.
 4. Back on the admin page, Bitcoin says "1 of 10" given today.
@@ -489,7 +490,7 @@ and checks it is the same wallet and still backing up.
 By hand (with `go run . start`, then `go run . web` in another window):
 
 1. Open `http://127.0.0.1:9500`, start a wallet called `zed`.
-2. In **Your wallet**, under **Kept in this browser**, find **Backup on the server**. Type a
+2. On the **Account** page, under **Kept in this browser**, find **Backup on the server**. Type a
    password of at least 12 characters twice and press **Back up**. It says "On, under the name
    "zed". Last copy: ..." and the time moves on a few seconds after each change (lock some
    coins to see it).
@@ -533,7 +534,7 @@ By hand (with `go run . start`):
 2. Mine a block on the Ethereum tab. The admin page then says "Record: in a block".
 3. **Open the public page** (`http://127.0.0.1:9200/reserves`): the totals per coin against the
    coins in the vaults ("covered"), the record, the root and digest, and the vaults' coins.
-4. In the wallet, **Your wallet**, **Proof of reserves**: press **Check now**. Every line has a
+4. In the wallet, the **Account** page, **Proof of reserves**: press **Check now**. Every line has a
    tick: your entry, your cash, each vault and its coins, the vault coins overall and the record.
    A line with a dash is checked again later (for example a record still waiting for a block).
 5. Trade, take another snapshot, check again: the vault line shows the new state number.
@@ -572,7 +573,7 @@ By hand (with `go run . start`; the exchange needs the internet for real prices)
    pressed (the exchange starts with them). Within a few seconds each coin's row shows a price
    marked **live** and "Coinbase a second ago" under **Last answer**. Under **Chains** the
    **Set price** box is replaced by "Follows the real market".
-2. In your wallet, the **Price chart** panel on each coin's tab shows candles. The note above it
+2. In your wallet, the **Price chart** on each coin's **Trade** page shows candles. The note above it
    says "Real-world price from Coinbase". Buttons **1m**, **15m**, **1h**, **1d**, **1w**,
    **1mo** change the candle size; drag the chart (or use the arrow keys after clicking it) to
    look back, **Back to now** returns. **All** fits the coin's whole history on one screen
@@ -735,22 +736,22 @@ By hand, with the browser wallet (`go run . web`, see M):
 2. **New account**: a username (3 to 24 letters, digits, `-` and `_`) and a password of at
    least 12 characters, twice. **Create account** shows your **recovery code** once: copy it
    or download it, tick "I've kept my recovery code somewhere safe", then **Open my wallet**.
-3. In **Your wallet**, the box at the bottom says "Your account: …" with **Change password**,
+3. The **Account** page says "Your account: …" with **Change password**,
    **New recovery code** and **Sign out**.
 4. Open the page in another browser (or a private window) and **Sign in**: the same wallet.
    Within about 20 seconds the first page goes back to the start screen and says the wallet
    was signed in on another device.
 5. **Forgot your password?** on the start screen: the username, the recovery code and a new
    password. The old password stops working.
-6. **Sign out** (press it twice within 4 seconds): the newest copy goes to the server, then the
+6. **Sign out** (at the top of every page) asks first; then the newest copy goes to the server, then the
    wallet is removed from this browser. **Sign in** brings it back.
 7. Five wrong passwords in a row make the account wait 1 minute, then 2, 4… before the next
    try. The watchtower's page shows how many accounts it keeps.
 8. **A wallet you already have** ("No account", for example one made before accounts
-   existed): in **Your wallet**, under **Kept in this browser**, press **Make this wallet an
+   existed): on the **Account** page, under **Kept in this browser**, press **Make this wallet an
    account**, pick a username and password, and keep the recovery code it shows. The same
    wallet (coins, vaults, history) is now the account: the box turns into **Your account: …**
-   with **Sign out**, and **Switch wallet** no longer lists it. If its backup on the server
+   and **No account** on the start screen no longer lists it. If its backup on the server
    was on, the account's copies replace it.
 
 ## AA. Network fees (Bitcoin and Litecoin, separate programs)
@@ -770,9 +771,10 @@ network fee of about …" and nothing is sent).
 ## AB. On a phone
 
 Open the wallet page on a phone (or in a desktop browser's phone view, about 375 pixels
-wide). The page is one column with the vault first, then trading, then your wallet. A bar at
-the bottom jumps to **Vault**, **Trade**, **Chart**, **Orders**, **History** and **Wallet** and
-marks the part you're looking at. Nothing should be wider than the screen (wide tables scroll
+wide). Every page is one column, and the menu is a bar at the bottom: **Home**, **Trade**,
+**Vault**, **Wallet**, **History** and **Account**. Trade is split into **Buy / sell**,
+**Chart** and **Order book** by a switch at its top. Tapping a price in the order book fills
+in the order form right under it. Nothing should be wider than the screen (wide tables scroll
 sideways inside their panel). Tapping a candle on the price chart shows its prices; dragging
 sideways moves the chart. The start screen, the admin page and the watchtower's page fit too.
 
@@ -781,11 +783,11 @@ sideways moves the chart. The start screen, the admin page and the watchtower's 
 Automatic test: `go test -run TestMarkets -v` (the open 24 hours ago from the 15-minute
 candles, high and low, volume here, the small chart, a coin with no history).
 
-By hand: the **Markets** panel above the price chart lists every coin with its price, the
+By hand: **Markets** on the **Home** page lists every coin with its price, the
 change over 24 hours (▲ green / ▼ red, with the percent), a small chart of the last day
 (dashed line = the price 24 hours ago), the day's high and low, and how much was traded on
-this exchange. Click a row to go to that coin. The account bar at the top shows the same
-change beside each coin's price. A coin whose price history is shorter than a day shows the
+this exchange. Click a row to open that coin's chart on the **Trade** page. The row of your
+coins above shows the same change beside each coin's price. A coin whose price history is shorter than a day shows the
 change since its first price; one with no history shows "–". It updates every minute.
 
 ## AD. Orders that expire, and "fill now or cancel" (separate programs and browser wallet)
@@ -827,7 +829,7 @@ same in words. With an empty book it says nobody is waiting yet.
 
 ## AG. Light or dark colours
 
-The button at the top of the wallet page (beside **Test tools**) cycles **◐ Auto** (follows the computer's
+The button at the top of the wallet (beside **Test tools**; on a phone, on the **Home** page) cycles **◐ Auto** (follows the computer's
 setting, as before) → **☀ Light** → **☾ Dark**. The admin page and the watchtower's page
 have the same button. It is kept in this browser; on a server, where all the pages share one
 address, one choice covers them all (and the proof of reserves page). The charts redraw in
@@ -835,7 +837,7 @@ the new colours straight away.
 
 ## AH. What's new (wallet page)
 
-After an update, a box above the account bar lists what changed, with **Got it** to close
+After an update, a box on the **Home** page lists what changed, with **Got it** to close
 it. Someone opening the page for the first time doesn't see it (there's nothing "new" for
 them); it shows again only when a later update adds to the list.
 
@@ -896,10 +898,10 @@ Automatic test: `go test -run TestBookBitcoin -v` (subtest `PagePlaceAndCancel`:
 listed with its coin, and gone once cancelled).
 
 By hand: place limit orders on two coins (for example a sell far above the price on Bitcoin
-and a buy far below on Ethereum) and a stop order on one. **All your orders** under Markets
+and a buy far below on Ethereum) and a stop order on one. **All your orders** under Markets, on **Home**,
 lists all of them, by coin, with how much is filled, "Good until" and, for a stop order, the
 price it waits for. The rows of the coin you're on are tinted. **Cancel** works from the list
-on any coin (a message says what happened). **Edit** goes to that coin's tab and opens the
+on any coin (a message says what happened). **Edit** goes to that coin on the **Trade** page and opens the
 order's edit row in its order book, with the price box ready. Linked orders and trailing
 stops have only Cancel. With no open or waiting orders the panel isn't shown; on a phone the
 "Good until" column is left out.
@@ -922,7 +924,7 @@ Automatic tests: `go test -run "TestSendAddresses|TestSendBitcoin|TestSendEthere
 (which addresses are taken or refused, a payment and Max on Bitcoin, the fee, the history; on
 Ethereum, Max with a vault open keeps back enough to leave the vault alone, then exits).
 
-By hand, separate programs: in **Your wallet** open **Send coins out**. Paste an address (on
+By hand, separate programs: on the **Wallet** page, under **Send coins out**, paste an address (on
 signet a `tb1…` address, for example the exchange's from its admin page; on a local test chain
 `bcrt1…`; on an EVM chain `0x…`), type an amount and press **Check**: a box shows where it goes,
 what arrives, the network fee, what leaves the wallet and what's left. **Send …** sends it
@@ -939,13 +941,34 @@ Automatic tests: `go test -run "TestTwoStep|TestQR" -v` (RFC 6238's codes, the Q
 back, setting up and turning off, a code needed at sign-in, wrong and reused codes counted,
 the recovery code turning it off, the operator turning it off).
 
-By hand: sign in to an account (`go run . web`), **Your wallet** → **Set up two-step sign-in**.
+By hand: sign in to an account (`go run . web`), **Account** page → **Set up two-step sign-in**.
 Scan the QR code with an authenticator app on a phone (or type the setup key), type the
 6-digit code and your password, **Turn on**. Sign out and sign in again: after the password,
 the start screen asks for the code; a wrong one says so (five wrong tries make the account
 wait), the same code twice is refused. **Forgot your password?** with the recovery code still
 works without the phone, and says two-step sign-in is off now. On the watchtower's page the
 account shows "on" under Two-step, with **Turn off** (a second click within 4 seconds).
+
+## AQ. Pages (every version of the wallet)
+
+No automatic test covers the page's layout; check it by hand.
+
+1. The menu under the title has **Home**, **Trade**, **Vault**, **Wallet**, **History** and
+   **Account**, and marks the page you're on. Each page shows only its own parts:
+   - Home: What's new, your coins and cash, Start here, Markets, All your orders.
+   - Trade: price chart, Buy and sell (and swap), order book.
+   - Vault: the vault, Your protection, Activity, the transaction inspector, and with **Test
+     tools** on, **Test the exchange** and the things to try.
+   - Wallet: your balance and address, Send coins out.
+   - History: results, account value, everything you did.
+   - Account: sign-in, backups and Proof of reserves.
+2. Reload, and use the browser's back button: you stay on, or return to, the right page. The
+   address ends in `#/trade`, `#/vault` and so on, so a page can be bookmarked.
+3. The coin buttons show only on Trade, Vault and Wallet, and the coin you picked stays
+   picked when you change page.
+4. Request an exit: **Vault** in the menu gets a dot until the exit is over, and Trade says why
+   trading is off, with **Go to your vault**.
+5. In the one-program console (`go run .`) there is no History or Account page.
 
 ## What a failure looks like
 

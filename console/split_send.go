@@ -310,7 +310,7 @@ func (w *Wallet) ethSend(r SendReq, send bool) (SendQuote, error) {
 	case strings.EqualFold(to, we.addr):
 		return SendQuote{}, userErr("That's your own wallet's address.")
 	case we.c.contract != "" && strings.EqualFold(to, we.c.contract), we.q != nil && we.q.contract != "" && strings.EqualFold(to, we.q.contract):
-		return SendQuote{}, userErr("That's the vault contract's address. To put coins in a vault, use Lock in the vault panel.")
+		return SendQuote{}, userErr("That's the vault contract's address. To put coins in a vault, use Lock on the Vault page.")
 	}
 	if !r.All && r.Sats <= 0 {
 		return SendQuote{}, userErr("Type how much to send.")
