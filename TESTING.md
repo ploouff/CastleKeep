@@ -47,8 +47,8 @@ buttons are hidden, and the page says so if the exchange was left offline or mal
 
 **Buy new BTC.** On the Bitcoin tab: lock `1`, Mine 1 block. In the vault's "Buy more than
 you sell" box click **Ask the exchange to lock BTC**, Mine 1 block. Click **Add $10,000 test
-cash** six times (0.8 BTC costs $52,000). In the Exchange panel choose **Buy**, enter `0.8`,
-**Sign and buy**. **Settle with the exchange**, Mine 1 block. Your wallet goes up by about
+cash** six times (0.8 BTC costs $52,000). In **Buy and sell** choose **Buy**, enter `0.8`,
+**Sign and buy**. **Settle**, Mine 1 block. Your wallet goes up by about
 0.798 BTC.
 
 **Cheat as the user.** On Bitcoin: lock 1, mine, sell 0.6. Click **Request exit**, then
@@ -197,7 +197,7 @@ saved. `TestKeptChainRestarts` stops and restarts a kept Bitcoin chain.
    public signet faucet (search the web for "signet faucet"), send them to that address,
    and press **Check for coins sent to your address**.
 4. Lock `0.002` and wait for the next block (about 10 minutes). The vault opens.
-5. Sell `0.001`, then **Settle with the exchange**. Your coins come back in the next block.
+5. Sell `0.001`, then **Settle**. Your coins come back in the next block.
 6. To try buying into the vault, send signet coins to the exchange's address (shown on its
    admin page) first, then ask the exchange to lock some in your vault.
 
@@ -323,13 +323,13 @@ On the wallet page (any of the ways above):
 
 - On **Home**, your coins and cash are one row on a laptop screen. Pick a coin in it: its
   Wallet page opens. Make the window narrow: only the totals show, with **Show coins**.
-- With no vault, the **Vault** page has the box to lock coins. Type an amount and press Enter:
+- With no vault, the vault card on the **Trade** page has the box to lock coins. Type an amount and press Enter:
   the Lock button shows it's working, then a message in the bottom-right says what happened
   ("Locked 0.5 BTC into a new vault…").
-- Before the deposit confirms, the Exchange panel says why trading is off. Mine a block: it
+- Before the deposit confirms, **Buy and sell** says why trading is off. Mine a block: it
   turns on.
 - Settle and mine: the closed vault shows the box to open the next one.
-- Switch on **Test tools**, set the exchange to Offline and press **Settle with the exchange**:
+- Switch on **Test tools**, set the exchange to Offline and press **Settle**:
   the message is red and says why.
 - **Max** next to an amount fills in the most you can use: your share to sell or swap, your
   wallet less the network fee to lock. In the order book, pick a price: the limit order form
@@ -345,7 +345,7 @@ On the wallet page (any of the ways above):
 - **Request exit** asks for a second click ("Click again to request the exit"); left alone, it
   goes back after a few seconds and nothing happens.
 - Switch Windows to dark mode (Settings, Personalization, Colors): all three pages follow.
-- Open **What's exposed on the chain** at the bottom of the vault panel. On Bitcoin in the
+- On **Trade**, open **Vault details**, then **What's exposed on the chain** in it. On Bitcoin in the
   separate wallet it says your wallet addresses' keys are hidden (a new address for every
   use), and once a vault is open, the vault's key is visible (Taproot), plus the revocation
   hash locks; a hidden-key vault (section P) says "Hash only". In the one-program console the
@@ -390,13 +390,13 @@ By hand:
 
 1. From `console`: `go run . start`. When the page opens, pick the **Base** tab (any EVM
    coin works).
-2. In the vault panel, tick **Quantum-resistant vault**, type an amount and lock it. Mine a
-   block. The vault says "Open for trading", and a line under it says how many one-time keys
-   each side has used (1 each after opening, out of 1,023).
+2. In the vault card on **Trade**, open **More options**, tick **Quantum-resistant vault**,
+   type an amount and lock it. Mine a block. The vault says "Open for trading", and a line in
+   **Vault details** says how many one-time keys each side has used (1 each after opening, out of 1,023).
 3. Sell a little. Both numbers go up by one.
-4. Open **What's exposed on the chain** at the bottom of the vault panel: it lists
+4. Open **What's exposed on the chain** in **Vault details**: it lists
    "Hash-based keys" for this vault.
-5. **Settle with the exchange**, then mine a block: "Settled with the exchange".
+5. **Settle**, then mine a block: "Settled with the exchange".
 6. Open another quantum-resistant vault and click **Request exit** twice. It uses the key
    kept for exits, so it works even if every other key were used. Finish as for any EVM
    vault.
@@ -457,12 +457,12 @@ low-S signatures are accepted, saving and loading, the watchtower and the order 
 By hand:
 
 1. From `console`: `go run . start`. Pick the **Bitcoin** tab and get a test coin.
-2. In the vault panel, tick **Hidden keys**, type `0.5` and press **Lock BTC**. Mine a block.
-   A line under the vault's name says "Hidden keys", and the scripts listed under the vault
-   are the SegWit ones (IF ... CHECKSEQUENCEVERIFY ...).
+2. In the vault card on **Trade**, open **More options**, tick **Hidden keys**, type `0.5` and
+   press **Lock BTC**. Mine a block. A line in **Vault details** says "Hidden keys", and the
+   scripts listed there are the SegWit ones (IF ... CHECKSEQUENCEVERIFY ...).
 3. Open **What's exposed on the chain**: your wallet addresses say "Key hidden" and the vault
    says "Hash only".
-4. Sell a little. Open **Buy more than you sell** in the vault panel, ask for `0.5` and mine
+4. Sell a little. Open **Buy more than you sell** in the vault card, ask for `0.5` and mine
    a block (the vault output moves to new keys), then buy some.
 5. Request an exit (two clicks), mine a block. With the exchange honest it publishes the
    latest state; your share arrives at a new address of your wallet after a block.
@@ -772,7 +772,7 @@ network fee of about …" and nothing is sent).
 
 Open the wallet page on a phone (or in a desktop browser's phone view, about 375 pixels
 wide). Every page is one column, and the menu is a bar at the bottom: **Home**, **Trade**,
-**Vault**, **Wallet**, **History** and **Account**. Trade is split into **Buy / sell**,
+**Wallet**, **History** and **Account**. Trade is split into **Buy / sell** (with the vault card),
 **Chart** and **Order book** by a switch at its top. Tapping a price in the order book fills
 in the order form right under it. Nothing should be wider than the screen (wide tables scroll
 sideways inside their panel). Tapping a candle on the price chart shows its prices; dragging
@@ -953,22 +953,27 @@ account shows "on" under Two-step, with **Turn off** (a second click within 4 se
 
 No automatic test covers the page's layout; check it by hand.
 
-1. The menu under the title has **Home**, **Trade**, **Vault**, **Wallet**, **History** and
+1. The menu under the title has **Home**, **Trade**, **Wallet**, **History** and
    **Account**, and marks the page you're on. Each page shows only its own parts:
    - Home: What's new, your coins and cash, Start here, Markets, All your orders.
-   - Trade: price chart, Buy and sell (and swap), order book.
-   - Vault: the vault, Your protection, Activity, the transaction inspector, and with **Test
-     tools** on, **Test the exchange** and the things to try.
+   - Trade: the price chart, beside it a small vault card with Buy and sell (and swap) under
+     it, then the order book. At the bottom, two lines that open: **Vault details** (states
+     you've signed, scripts, what's exposed, your watchtower) and **Activity and
+     transactions**. With **Test tools** on, also **Test the exchange** and the things to try.
    - Wallet: your balance and address, Send coins out.
    - History: results, account value, everything you did.
    - Account: sign-in, backups and Proof of reserves.
 2. Reload, and use the browser's back button: you stay on, or return to, the right page. The
-   address ends in `#/trade`, `#/vault` and so on, so a page can be bookmarked.
-3. The coin buttons show only on Trade, Vault and Wallet, and the coin you picked stays
+   address ends in `#/trade`, `#/wallet` and so on, so a page can be bookmarked. An old
+   `#/vault` address opens Trade.
+3. The coin buttons show only on Trade and Wallet, and the coin you picked stays
    picked when you change page.
-4. Request an exit: **Vault** in the menu gets a dot until the exit is over, and Trade says why
-   trading is off, with **Go to your vault**.
-5. In the one-program console (`go run .`) there is no History or Account page.
+4. Request an exit: **Trade** in the menu gets a dot until the exit is over, the vault card
+   shows the exit clock, and Buy and sell says why trading is off.
+5. **Vault details** in the card opens that line and goes to it; **Inspect transaction** in the
+   Activity list shows the transaction beside it.
+6. In the one-program console (`go run .`) there is no History or Account page, and with no
+   price chart the vault card and Buy and sell are side by side.
 
 ## What a failure looks like
 

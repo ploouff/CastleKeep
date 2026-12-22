@@ -26,7 +26,7 @@
   --display:"Bahnschrift","DIN Alternate","DIN 2014","Barlow","Roboto Condensed","Arial Narrow",sans-serif;
   --body:"Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;
   --mono:"Cascadia Mono",Consolas,"SF Mono",ui-monospace,monospace;
-  --card:#fff; --vault-bg:#FBFCFC; --bad-bg:#FCF6F5; --idle:#E3E8EC; --amber-ink:#7a4f08; --over:#b4442c;
+  --card:#fff; --vault-bg:#FBFCFC; --bad-bg:#FCF6F5; --amber-ink:#7a4f08; --over:#b4442c;
   --pine-btn:#2D5D4C; --pine-hover:#244c3e; --sel-bg:#17212B; --sel-ink:#fff; --toast-bg:#17212B; --toast-ink:#fff; --red-strong:#A3322A;
   color-scheme:light;
 }
@@ -36,7 +36,7 @@
   --paper:#11171D; --panel:#182028; --ink:#E3E8ED; --steel:#9BA8B4; --rule:#34414D; --rule-soft:#29343E;
   --pine:#5BAA8C; --pine-tint:#1E372E; --slate:#93AFD0; --slate-tint:#223140;
   --amber:#D69D3E; --amber-tint:#3A2D16; --red:#E26F64; --red-tint:#3C2220;
-  --card:#1F2830; --vault-bg:#1B242C; --bad-bg:#2D1E1D; --idle:#26313B; --amber-ink:#E3BC6E; --over:#E26F64;
+  --card:#1F2830; --vault-bg:#1B242C; --bad-bg:#2D1E1D; --amber-ink:#E3BC6E; --over:#E26F64;
   --pine-btn:#2F6E57; --pine-hover:#38806A; --sel-bg:#E3E8ED; --sel-ink:#11171D; --toast-bg:#E3E8ED; --toast-ink:#11171D;
 }
 a{color:var(--slate)}
@@ -78,7 +78,6 @@ header{display:flex;align-items:center;gap:14px 24px;flex-wrap:wrap;padding:14px
    Anything with data-on shows only on the pages it names. */
 body[data-page=home] [data-on]:not([data-on~=home]),
 body[data-page=trade] [data-on]:not([data-on~=trade]),
-body[data-page=vault] [data-on]:not([data-on~=vault]),
 body[data-page=wallet] [data-on]:not([data-on~=wallet]),
 body[data-page=history] [data-on]:not([data-on~=history]),
 body[data-page=account] [data-on]:not([data-on~=account]),
@@ -92,11 +91,21 @@ body.nocoin .needcoin{display:none!important} /* the chosen coin isn't running (
 .pageempty{padding:22px 28px;margin:0}
 
 /* layout */
-section,.vaultcols{scroll-margin-top:62px} /* clear of the menu */
+section,.fold,#vaultActions,#lockBox{scroll-margin-top:62px} /* clear of the menu */
 @media (min-width:1101px){header{min-height:82px}} /* the same on pages without the block height */
-.trade,.vaultcols{display:grid;grid-template-columns:minmax(0,1fr) minmax(290px,340px);gap:22px;padding:22px 28px;align-items:start}
-.trade:has(>#chartPanel[hidden]){grid-template-columns:minmax(0,560px)} /* the one-program console has no chart */
-.side{display:grid;gap:22px}
+.trade,.vaultcols{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,350px);gap:22px;align-items:start}
+.trade{padding:22px 28px}
+.side{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:start}
+/* The one-program console has no chart: the vault and buying stand side by side. */
+.trade:has(>#chartPanel[hidden]){grid-template-columns:minmax(0,1040px)}
+.trade:has(>#chartPanel[hidden]) .side{grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:22px}
+/* folded lines at the bottom of Trade */
+.fold{margin:0 28px 14px;background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:0 20px}
+.fold>summary{padding:13px 0;font:600 17px/1.2 var(--display);color:var(--ink);letter-spacing:.02em}
+.fold>summary span{font:400 13px var(--body,inherit);color:var(--steel);letter-spacing:0;margin-left:8px}
+.fold[open]{padding-bottom:20px}
+.fold h3{font:600 16px var(--display);margin:0 0 2px;letter-spacing:.02em}
+.toolrow{display:grid;grid-template-columns:minmax(290px,340px) minmax(0,1fr);gap:22px;padding:0 28px 22px;align-items:start}
 .two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr));gap:22px;padding:22px 28px;align-items:start}
 .two>.panel{max-width:760px}
 .cashline{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
@@ -120,17 +129,19 @@ label{display:block;font-size:13.5px;color:var(--steel);margin-bottom:5px}
 a.btn{text-decoration:none;display:inline-block}
 
 /* vault */
-.vault{border:2px solid var(--pine);background:var(--vault-bg);border-radius:12px;padding:22px 24px}
+.vault{border:2px solid var(--pine);background:var(--vault-bg);border-radius:10px;padding:14px 16px}
+.vault h2{font:600 18px/1.25 var(--display);margin:0}
+.vault .bar{height:10px;margin-top:12px}
+.vault .legend{gap:4px 16px;margin-top:7px;font-size:13px}
+.vault .lockbox{margin:12px 0 0;padding:12px}
+.vault .capbox{padding:8px 12px}
+.lockopt{margin-top:8px}
+.lockopt summary{font-size:13px}
 .vault-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
 .status{font-size:13.5px;padding:4px 10px;border-radius:999px;background:var(--rule-soft);color:var(--ink)}
 .status.open{background:var(--pine-tint);color:var(--pine)}
 .status.wait{background:var(--amber-tint);color:var(--amber-ink)}
 .status.closed{background:var(--slate-tint);color:var(--slate)}
-.keys{display:flex;gap:10px;margin:16px 0 4px;flex-wrap:wrap}
-.key{display:flex;align-items:center;gap:9px;border:1px solid var(--rule);border-radius:8px;padding:8px 12px;background:var(--card);font-size:14px}
-.key svg{flex:none}
-.keys-note{font-size:13px;color:var(--steel);margin:6px 0 18px}
-.split-top{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px}
 .bar{display:flex;height:16px;border-radius:4px;overflow:hidden;background:var(--rule-soft)}
 .bar i{display:block;height:100%;transition:width .35s ease}
 .bar .you{background:var(--pine)} .bar .buy{background:var(--slate)}
@@ -138,17 +149,17 @@ a.btn{text-decoration:none;display:inline-block}
 .legend span::before{content:"";display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:7px;vertical-align:-1px;background:var(--c)}
 
 /* exit clock: the one memorable element */
-.clock{margin-top:22px;padding:16px 16px 14px;border-radius:10px;background:var(--card);border:1px solid var(--rule-soft)}
-.clock-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.clock{margin-top:14px;padding:12px;border-radius:10px;background:var(--card);border:1px solid var(--rule-soft)}
+.clock-head{display:flex;justify-content:space-between;align-items:baseline;gap:2px 12px;flex-wrap:wrap;margin-bottom:8px}
 .clock-head h3{font:600 16px/1.2 var(--display);margin:0;letter-spacing:.02em}
-.ticks{display:grid;grid-template-columns:repeat(72,1fr);gap:3px}
-.ticks i{height:18px;border-radius:2px;background:var(--rule-soft);transition:background-color .25s ease}
+.ticks{display:grid;grid-template-columns:repeat(48,1fr);gap:2px}
+.ticks i{height:9px;border-radius:1px;background:var(--rule-soft);transition:background-color .25s ease}
 .ticks i.on{background:var(--amber)}
 .ticks.done i.on{background:var(--pine)}
-.ticks.idle i{background:var(--idle)}
 .clock-foot{display:flex;justify-content:space-between;font-size:12.5px;color:var(--steel);margin-top:7px}
-.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:20px}
-.actions .btn{padding:9px 16px}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.actions .btn{flex:1 1 auto;padding:7px 10px}
+.actions .btn.danger{white-space:normal}
 .states{width:100%;border-collapse:collapse;font-size:14px;margin-top:6px}
 .states th{font-weight:500;color:var(--steel);text-align:left;font-size:13px;padding:6px 8px;border-bottom:1px solid var(--rule)}
 .states td{padding:7px 8px;border-bottom:1px solid var(--rule-soft)}
@@ -156,8 +167,6 @@ a.btn{text-decoration:none;display:inline-block}
 .states tr.latest td{background:var(--pine-tint)}
 details summary{cursor:pointer;color:var(--slate);font-size:14px}
 details pre{background:var(--card);border:1px solid var(--rule-soft);border-radius:6px;padding:10px;white-space:pre-wrap;margin:8px 0 0}
-.empty{text-align:center;padding:26px 12px 20px}
-.empty p{max-width:46ch;margin:8px auto 0;color:var(--steel)}
 .capbox{margin-top:14px;padding:10px 14px;border:1px dashed var(--rule);border-radius:8px;background:var(--card)}
 .capbox summary{color:var(--ink);font-weight:600;font-size:14px}
 .expose{margin-top:14px;padding:10px 14px;border:1px solid var(--rule);border-radius:8px;background:var(--card)}
@@ -306,7 +315,7 @@ details pre{background:var(--card);border:1px solid var(--rule-soft);border-radi
 @media (max-width:700px){.chartwrap{height:260px}}
 
 /* bottom */
-.lower{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:22px;padding:0 28px 40px}
+.lower{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:22px}
 .log{list-style:none;margin:0;padding:0;max-height:560px;overflow:auto}
 .log li{border-left:3px solid var(--rule);padding:8px 12px 9px;margin-bottom:6px;background:var(--card);border-radius:0 6px 6px 0}
 .log li.ok{border-color:var(--pine)} .log li.bad{border-color:var(--red);background:var(--bad-bg)}
@@ -333,7 +342,7 @@ details pre{background:var(--card);border:1px solid var(--rule-soft);border-radi
 .insp .err{background:var(--red-tint);color:var(--red);padding:8px 10px;border-radius:6px;font-size:13.5px;margin-top:10px}
 
 /* guide */
-.guide{margin:0 28px 22px;background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:12px 20px}
+.guide{background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:12px 20px}
 .guide summary{font:600 16px var(--display);color:var(--ink);letter-spacing:.02em}
 .recipes{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:18px;margin:12px 0 6px}
 .recipes h4{margin:0 0 4px;font-size:14.5px}
@@ -391,19 +400,19 @@ body:not(.tools) .tt{display:none!important}
 .busy{cursor:progress}
 
 @media (max-width:1100px){.lower{grid-template-columns:1fr}}
-@media (max-width:900px){.trade,.vaultcols{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:900px){.trade,.vaultcols,.toolrow{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:680px){
-  .trade,.vaultcols,.two{padding:16px;gap:16px}
-  .side{gap:16px}
+  .trade,.two{padding:16px;gap:16px}
   .pageempty{padding:16px}
   header{padding:14px 16px;gap:14px}
   .brand{min-width:0;flex-direction:column;gap:4px}
   .chain{width:100%}
   .mine{flex-wrap:wrap}
   .mine .btn{flex:1 1 auto}
-  .lower{padding:0 16px 32px}
+  .fold{margin:0 16px 12px;padding:0 14px}
+  .fold>summary span{display:block;margin:3px 0 0}
+  .toolrow{padding:0 16px 16px;gap:16px}
   .start{margin:16px 16px 0}
-  .guide{margin:0 16px 16px}
   .reopen{margin:12px 16px 0}
   .ticks{grid-template-columns:repeat(48,1fr)}
 }
@@ -418,15 +427,11 @@ body:not(.tools) .tt{display:none!important}
 .tab .dot.ready{background:var(--pine)} .tab .dot.starting{background:var(--amber)} .tab .dot.missing{background:var(--rule);outline:1px solid var(--steel)}
 .tab small{font:400 12.5px var(--body);color:var(--steel)}
 .coin{flex:none;vertical-align:-3px}
-.model{background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:14px 20px;font-size:14px;color:var(--steel)}
-.model summary{font:600 16px var(--display);color:var(--ink);letter-spacing:.02em}
-.model p{margin:8px 0 0}
-.model b{color:var(--ink);font-weight:600}
 .missing-box{max-width:620px}
 .missing-box pre{background:var(--card);border:1px solid var(--rule-soft);border-radius:6px;padding:10px 12px;white-space:pre-wrap;word-break:normal;overflow-wrap:anywhere}
 .switch{display:flex;align-items:center;gap:10px;cursor:pointer;font-size:14px}
 .switch input{width:18px;height:18px;accent-color:var(--pine)}
-.best{font-size:13.5px;margin-top:8px}
+.best{font-size:13px;margin:8px 0 0}
 @media (max-width:680px){
   .tabs{padding:12px 16px 2px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
   .tab{flex:none}
@@ -462,7 +467,7 @@ select{max-width:100%;font:inherit;color:inherit;border:1px solid var(--rule);bo
   body{padding-bottom:calc(58px + env(safe-area-inset-bottom))}
   input,select,textarea{font-size:16px} /* smaller makes phones zoom in on the box */
   .panel{padding:16px 14px}
-  .vault{padding:18px 14px}
+  .vault{padding:14px}
   .bookp{margin:0 16px 16px}
   .bookp{gap:16px}
   .mine{flex-wrap:nowrap}
@@ -520,8 +525,8 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
     <p><span data-on="home">Trade from a vault the exchange can't empty. </span><span id="where">Running on private test chains.</span></p>
   </div>
   <div class="chain">
-    <div class="height" data-on="home trade vault wallet"><b id="height">–</b><span id="mempool">Block height</span></div>
-    <div class="mine" data-on="home trade vault wallet" role="group" aria-label="Move the chain forward" id="mineBtns"></div>
+    <div class="height" data-on="home trade wallet"><b id="height">–</b><span id="mempool">Block height</span></div>
+    <div class="mine" data-on="home trade wallet" role="group" aria-label="Move the chain forward" id="mineBtns"></div>
     <label class="switch tools-switch" title="Make the exchange go offline or cheat, change prices, and more, to see how the vault protects you"><input type="checkbox" id="toolsOn"> Test tools</label>
     <button class="themebtn" type="button" id="themeBtn"></button>
     <button class="themebtn outbtn" type="button" id="outBtn" hidden>Sign out</button> <!-- browser wallet only: boot.js -->
@@ -529,19 +534,18 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
 </header>
 <nav class="pages" id="pages" aria-label="Pages">
   <a href="#/home" data-page="home">Home</a>
-  <a href="#/trade" data-page="trade">Trade</a>
-  <a href="#/vault" data-page="vault">Vault<span class="mark" id="vaultMark" hidden></span></a>
+  <a href="#/trade" data-page="trade">Trade<span class="mark" id="vaultMark" hidden></span></a>
   <a href="#/wallet" data-page="wallet">Wallet</a>
   <a href="#/history" data-page="history">History</a>
   <a href="#/account" data-page="account">Account</a>
 </nav>
 <div class="banner lost" id="lostBanner" role="alert" hidden><b>Lost contact with Castlekeep</b>The page can't reach the program it belongs to. Is its window still open? (The numbers below are from before.) The page reconnects by itself once it's back.</div>
 <div class="banner upd" id="updBanner" role="status" hidden><span><b>Castlekeep was updated</b>Reload the page to get the new version. Your wallet opens again by itself; nothing in it changes.</span><button class="btn primary" type="button" id="updReload">Reload now</button></div>
-<nav data-on="trade vault wallet" class="tabs" role="tablist" aria-label="Choose a blockchain" id="tabs"></nav>
+<nav data-on="trade wallet" class="tabs" role="tablist" aria-label="Choose a blockchain" id="tabs"></nav>
 <section data-on="home" class="acct" id="acct" aria-label="Your test account across every coin"></section>
 <section data-on="home" class="news" id="news" aria-labelledby="news-h" hidden></section>
 
-<section class="overlay" id="overlay" data-on="home trade vault wallet" hidden>
+<section class="overlay" id="overlay" data-on="home trade wallet" hidden>
   <div class="box" id="overlayBox"></div>
 </section>
 
@@ -617,7 +621,9 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
   </div>
 </section>
 
-  <section data-on="trade" data-in="deal" class="panel" aria-labelledby="x-h">
+  <div class="side" data-in="deal">
+  <section class="vault" aria-labelledby="v-h" id="vaultPanel"></section>
+  <section class="panel" aria-labelledby="x-h">
     <h2 id="x-h">Buy and sell</h2>
     <p class="sub">You trade from your vault, with the exchange holding the other key.</p>
     <label for="priceInput" id="priceLabel">Price (USD)</label>
@@ -649,7 +655,6 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
     <p class="hint" id="orderEst"></p>
     <button class="btn primary block" id="order" style="margin-top:10px">Sign and sell</button>
     <p class="hint" id="orderHint"></p>
-    <p class="small" id="toVault" hidden style="margin:6px 0 0"><a href="#/vault">Go to your vault</a></p>
     <p class="small" id="bookLink" hidden style="margin:6px 0 0"><button class="link" type="button" id="toBook">Or set your own price in the order book, with other wallets</button></p>
     </div>
     <hr class="divider">
@@ -666,6 +671,27 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
     <p class="hint" id="swapHint">The exchange signs the new state for the coin you buy first. Only then do you sign the sale, so you never give up one coin without already holding the other.</p>
     <p class="hint" id="modeNote" hidden></p>
   </section>
+  </div>
+</div>
+<div class="toolrow tt needcoin" data-on="trade" data-in="deal">
+  <section class="panel" aria-labelledby="t-h">
+    <h2 id="t-h">Test the exchange</h2>
+    <p class="sub">Make it go offline or cheat, and see what your vault does.</p>
+    <label>How the exchange behaves</label>
+    <div class="seg" role="group" aria-label="Exchange behaviour" id="modes">
+      <button data-mode="honest">Honest</button>
+      <button data-mode="offline">Offline</button>
+      <button data-mode="malicious">Malicious</button>
+    </div>
+    <p class="mode-desc" id="modeDesc"></p>
+    <button class="btn danger block" id="steal" style="margin-top:12px">Have the exchange try to steal</button>
+    <hr class="divider">
+    <p class="small muted" style="margin:0">Exchange wallet change since the start: <span class="num" id="exchWallet">0</span></p>
+  </section>
+  <details class="guide" id="guide" open>
+    <summary>Things to try with the test tools</summary>
+    <div class="recipes" id="recipes"></div>
+  </details>
 </div>
 <section data-on="trade" data-in="book" class="panel bookp needcoin" id="bookPanel" aria-labelledby="b-h" hidden>
   <div>
@@ -733,51 +759,38 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
   </div>
 </section>
 
-<!-- Vault: one coin's vault, what protects it, and what happened on its chain -->
-<div class="vaultcols needcoin" data-on="vault">
-  <section class="vault" aria-labelledby="v-h" id="vaultPanel"></section>
-  <div class="side">
-  <section class="panel" id="wtBox" aria-labelledby="p-h" hidden>
-    <h2 id="p-h">Your protection</h2>
-      <label class="switch" style="margin-top:8px"><input type="checkbox" id="wt"> <span id="wtLabel">Your watchtower is on</span></label>
-      <p class="hint" id="wtHint">It watches exits for you and submits your newest signed state if an older one shows up.</p>
-      <p class="hint" id="towerNote" hidden></p>
-  </section>
-    <section class="panel tt" aria-labelledby="t-h">
-      <h2 id="t-h">Test the exchange</h2>
-      <p class="sub">Make it go offline or cheat, and see what your vault does.</p>
-      <label>How the exchange behaves</label>
-      <div class="seg" role="group" aria-label="Exchange behaviour" id="modes">
-        <button data-mode="honest">Honest</button>
-        <button data-mode="offline">Offline</button>
-        <button data-mode="malicious">Malicious</button>
-      </div>
-      <p class="mode-desc" id="modeDesc"></p>
-      <button class="btn danger block" id="steal" style="margin-top:12px">Have the exchange try to steal</button>
-      <hr class="divider">
-      <p class="small muted" style="margin:0">Exchange wallet change since the start: <span class="num" id="exchWallet">0</span></p>
-    </section>
-<details class="model" id="modelBox"><summary id="modelSum">How this vault works, in detail</summary><p id="model"></p></details>
+<!-- Trade, folded: the vault's details, and what happened on its chain -->
+<details class="fold needcoin" data-on="trade" data-in="deal" id="vaultMore">
+  <summary>Vault details <span>states you've signed, scripts, what's exposed, your protection</span></summary>
+  <div class="vaultcols">
+    <div id="vaultInfo"></div>
+    <div class="side">
+      <section id="wtBox" aria-labelledby="p-h" hidden>
+        <h3 id="p-h">Your protection</h3>
+        <label class="switch" style="margin-top:8px"><input type="checkbox" id="wt"> <span id="wtLabel">Your watchtower is on</span></label>
+        <p class="hint" id="wtHint">It watches exits for you and submits your newest signed state if an older one shows up.</p>
+        <p class="hint" id="towerNote" hidden></p>
+      </section>
+      <details class="expose" id="modelBox"><summary id="modelSum">How this vault works, in detail</summary><p class="small" id="model" style="margin:8px 0 0"></p></details>
+    </div>
   </div>
-</div>
-<details data-on="vault" class="guide tt needcoin" id="guide" open>
-  <summary>Things to try with the test tools</summary>
-  <div class="recipes" id="recipes"></div>
 </details>
-
-<div data-on="vault" class="lower needcoin">
-  <section class="panel" aria-labelledby="a-h">
-    <h2 id="a-h">Activity</h2>
-    <p class="sub">Newest first. Every accepted or refused transaction came from the chain itself.</p>
-    <ol class="log" id="log" aria-live="polite"></ol>
-  </section>
-  <section class="panel insp" aria-labelledby="i-h">
-    <h2 id="i-h">Transaction inspector</h2>
-    <p class="sub">Pick a transaction to see what it moves and which rule decided it.</p>
-    <div id="inspector"><p class="muted small">No transaction selected yet.</p></div>
-    <ul class="txlist" id="txlist"></ul>
-  </section>
-</div>
+<details class="fold needcoin" data-on="trade" data-in="deal" id="actBox">
+  <summary>Activity and transactions <span>everything that happened on this coin's chain</span></summary>
+  <div class="lower">
+    <section aria-labelledby="a-h">
+      <h3 id="a-h">Activity</h3>
+      <p class="hint" style="margin:0 0 10px">Newest first. Every accepted or refused transaction came from the chain itself.</p>
+      <ol class="log" id="log" aria-live="polite"></ol>
+    </section>
+    <section class="insp" aria-labelledby="i-h">
+      <h3 id="i-h">Transaction inspector</h3>
+      <p class="hint" style="margin:0 0 10px">Pick a transaction to see what it moves and which rule decided it.</p>
+      <div id="inspector"><p class="muted small">No transaction selected yet.</p></div>
+      <ul class="txlist" id="txlist"></ul>
+    </section>
+  </div>
+</details>
 
 <!-- Wallet: one coin's own coins, receiving and sending -->
 <div class="two needcoin" data-on="wallet">
@@ -1045,8 +1058,8 @@ function recipes(c) {
     ["The exchange disappears", `Lock and confirm, set the exchange to offline, request an exit, mine a block. Try "${c.claimLabel}" (refused), press "${day}", mine a block, then try again.`],
     ["Try to undo a sale", `Sell 0.6, raise the price, request an exit and mine a block. The exchange ${eth ? "submits" : "publishes"} the sale you already signed.`],
     eth
-      ? ["A malicious exchange", `Sell 0.5, buy 0.5 back, set the exchange to malicious, request an exit and mine twice. It submits your old state, then your watchtower replaces it with the newer one. Turn the watchtower off to see what happens without it.`]
-      : ["A malicious exchange", `Sell 0.5, buy 0.5 back, set the exchange to malicious, request an exit and mine twice. It publishes your older state, and your watchtower uses that state's revocation secret to take the exchange's share (a penalty sweep). Mine once more: you get the whole vault. Turn the watchtower off to see the exchange keep its share instead.`],
+      ? ["A malicious exchange", `Sell 0.5, buy 0.5 back, set the exchange to malicious, request an exit and mine twice. It submits your old state, then your watchtower replaces it with the newer one. Turn the watchtower off (under Vault details) to see what happens without it.`]
+      : ["A malicious exchange", `Sell 0.5, buy 0.5 back, set the exchange to malicious, request an exit and mine twice. It publishes your older state, and your watchtower uses that state's revocation secret to take the exchange's share (a penalty sweep). Mine once more: you get the whole vault. Turn the watchtower off (under Vault details) to see the exchange keep its share instead.`],
     ["Attempted theft", `With a vault open, press "Have the exchange try to steal". It's refused because your signature is missing.`],
     ...(eth ? [] : [["Cheat as the user", `Sell 0.6, request an exit, and before mining press "Publish an older state yourself". It publishes the state from before your sale. Mine a block: the exchange's watchtower uses your revocation secret to take your share. Try it with the exchange offline to see the old state stand.`]]),
     ["Swap coins", eth
@@ -1072,9 +1085,9 @@ function setTools(on) {
 // pages it names (see the style). The end of the address says which one is
 // open (#/trade), so Back, a reload and a bookmark keep the place. On a phone
 // Trade has three parts (#/trade/chart): buying and selling, chart, order book.
-const PAGES = ["home", "trade", "vault", "wallet", "history", "account"], PARTS = ["deal", "chart", "book"];
+const PAGES = ["home", "trade", "wallet", "history", "account"], PARTS = ["deal", "chart", "book"];
 const isPage = p => document.body.dataset.page === p;
-const asked = () => { const [, p, part] = location.hash.match(/^#\/(\w+)(?:\/(\w+))?$/) || []; return {page: PAGES.includes(p) ? p : "home", part: PARTS.includes(part) ? part : "deal"}; };
+const asked = () => { let [, p, part] = location.hash.match(/^#\/(\w+)(?:\/(\w+))?$/) || []; if (p === "vault") p = "trade"; /* the vault had its own page once */ return {page: PAGES.includes(p) ? p : "home", part: PARTS.includes(part) ? part : "deal"}; };
 let shown = "";
 function showPage() {
   const {page, part} = asked(), d = document.body.dataset, moved = shown !== page + "/" + part;
@@ -1110,7 +1123,7 @@ function renderPages() {
   document.querySelectorAll("#parts button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.part === part)));
   $("pageEmpty").hidden = !(page === "history" && $("histPanel").hidden || page === "account" && $("resBox").hidden && $("browserBox").hidden);
   $("pageEmpty").textContent = none[page] ? "There's nothing here in this version of Castlekeep." : "Loading…";
-  // The vault's page is marked while its vault needs watching.
+  // Trade is marked while its vault needs watching.
   const v = S && S.vault, wait = !!v && ["exit_pending", "exit_window", "ready"].includes(v.status);
   $("vaultMark").hidden = !wait;
   if (wait) setHTML("vaultMark", `<span class="vh"> (${esc(S.chain.name)}: ${esc(statusInfo(v)[1])})</span>`);
@@ -1150,7 +1163,7 @@ function startSteps() {
   let amt = spare >= def ? def : Math.floor(spare * 100) / 100;
   if (amt <= 0 && spare > 0) amt = Math.floor(spare * 1e4) / 1e4;
   const lockBtn = amt > 0 ? ["lock:" + amt, `Lock ${amt} ${t}`]
-    : S.walletPending > 0 && mine1 ? ["mine", mine1.label] : ["show:lockBox", "Go to Vault"];
+    : S.walletPending > 0 && mine1 ? ["mine", mine1.label] : ["show:lockBox", "Go to your vault"];
   const sv = S.starter, starter = pub && !!sv && !sv.got && !sv.note;
   return [
     starter ? {done: S.walletSats + S.walletPending > 0 || !!v, title: `Get some test ${t}`,
@@ -1175,7 +1188,7 @@ function startSteps() {
      btn: ["show:orderBox", "Go to Trade"]},
     exitStep(v, c, pub, mine1) || {done: closedV, title: "Get your coins back",
      text: `Settle with the exchange: you both sign and your share comes back ${pub ? "in the next block" : "once you mine a block"}. If the exchange ever stops answering, request an exit instead: after the exit window you take your coins without it.`,
-     btn: ["show:vaultActions", "Go to Vault"]}
+     btn: ["show:vaultActions", "Go to your vault"]}
   ];
 }
 
@@ -1186,11 +1199,11 @@ function exitStep(v, c, pub, mine1) {
   switch (v.status) {
   case "exit_pending":
     return {done: false, title: t, text: `Your exit request is on its way: it starts the exit clock once it's in a block${pub ? "" : " (mine one)"}.`,
-      btn: mine1 ? ["mine", mine1.label] : ["show:vaultActions", "Go to Vault"]};
+      btn: mine1 ? ["mine", mine1.label] : ["show:vaultActions", "Go to your vault"]};
   case "exit_window":
     return {done: false, title: t, text: `The exit window is running (see the exit clock). During it the exchange can only answer with a state you both signed. When it's over, press "${c.claimLabel}".`
       + (pub ? "" : ` On this private chain you can move time forward with the buttons at the top.`),
-      btn: ["show:vaultActions", "Go to Vault"]};
+      btn: ["show:vaultActions", "Go to your vault"]};
   case "ready":
     return {done: false, title: t, text: `The exit window is over: "${c.claimLabel}" takes your coins without the exchange.`,
       btn: ["claim", c.claimLabel]};
@@ -1215,7 +1228,7 @@ function renderStart() {
   $("startDone").hidden = !done;
   if (done) {
     setHTML("startDone", `That's the whole cycle: coins in, a trade, coins out. Next, see what happens when the exchange misbehaves:
-      ${tools ? "try the recipes on the <a href=\"#/vault\">Vault page</a>, under <b>Things to try with the test tools</b>." : "switch on <b>Test tools</b> at the top of the page, then try the recipes that appear on the <a href=\"#/vault\">Vault page</a>."}
+      ${tools ? "try the recipes on the <a href=\"#/trade\">Trade page</a>, under <b>Things to try with the test tools</b>." : "switch on <b>Test tools</b> at the top of the page, then try the recipes that appear on the <a href=\"#/trade\">Trade page</a>."}
       To go round again, lock some more ${esc(S.chain.ticker)}.`);
   }
 }
@@ -1226,6 +1239,7 @@ function showMe(id) {
   if (!el) return;
   const on = el.closest("[data-on]"), part = el.closest("[data-in]");
   if (on) goPage(on.dataset.on.split(" ")[0], part ? part.dataset.in : "");
+  for (let d = el; d; d = d.parentElement) if (d.tagName === "DETAILS") d.open = true;
   el.scrollIntoView({behavior: "smooth", block: "center"});
   el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash");
 }
@@ -1259,7 +1273,7 @@ async function act(body) {
         // ("ok"), else the newest line.
         const fresh = ev.slice(before), last = k => fresh.filter(e => e.kind === k).pop();
         const e = last("bad") || last("ok") || fresh[fresh.length - 1], more = fresh.length - 1;
-        toast(e.title + (more > 0 ? ` (${more} more line${more === 1 ? "" : "s"} in Activity, on the Vault page)` : ""), e.kind === "bad");
+        toast(e.title + (more > 0 ? ` (${more} more line${more === 1 ? "" : "s"} under Activity, on the Trade page)` : ""), e.kind === "bad");
       }
       S = j.state;
     } else if (j.state && !j.error) {
@@ -1686,7 +1700,7 @@ function keepTyping(el, html) {
 function tradeWhy() {
   const v = S.vault, c = S.chain;
   if (S.exchangeDown) return "The exchange isn't answering, so trading waits until it's back.";
-  if (!v || v.closeTxid) return `Lock some ${c.ticker} first, on the Vault page: you trade from your vault.`;
+  if (!v || v.closeTxid) return `Lock some ${c.ticker} in your vault first: you trade from it.`;
   if (v.status === "funding") return `Your deposit needs a block first: ${isPublic(c) ? blockWait(c) : "mine one with the buttons at the top"}.`;
   if (v.status !== "open") return "Trading has stopped on this vault while it's being exited.";
   return "";
@@ -1738,10 +1752,6 @@ function statusInfo(v) {
   return ["", v.status];
 }
 
-function keySvg(color) {
-  return `<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="12" r="4.5" fill="none" stroke="${color}" stroke-width="2"/><path d="M12.5 12H21M18 12v3.5M21 12v2.5" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round"/></svg>`;
-}
-
 function clockWords(v) {
   const c = S.chain, total = v.clockTotal, done = v.clockDone, left = total - done;
   const fmtSecs = s => { const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return h ? `${h} h ${m} min` : `${m} min`; };
@@ -1770,8 +1780,8 @@ document.addEventListener("change", e => {
 function lockForm(c, title) {
   const confirm = isPublic(c) ? blockWait(c) : "mine a block";
   const hint = S.walletSats > 0
-    ? `Opens a vault that needs your key and the exchange's to move. Then ${confirm} to confirm the deposit.`
-      + (!c.evm && S.feeNote ? ` ${esc(S.feeNote)}; the deposit pays that for its size, at least 0.00001 ${esc(c.ticker)}.` : "")
+    ? `Then ${confirm} to confirm the deposit.`
+      + (!c.evm && S.feeNote ? ` <span title="${esc(S.feeNote)}. The deposit pays that for its size, at least 0.00001 ${esc(c.ticker)}.">${esc(S.feeNote.replace(/ \(.*\)$/, ""))}.</span>` : "")
     : S.walletPending > 0 ? `Your coins are on their way: they need a block first.`
     : `Get some test ${esc(c.ticker)} first, on the <a href="#/wallet">Wallet page</a>.`;
   const pq = c.evm && S.pqReady ? `<label class="switch"><input type="checkbox" id="lockPQ" ${lockPQ ? "checked" : ""} aria-describedby="pqHint"> Quantum-resistant vault</label>
@@ -1783,7 +1793,8 @@ function lockForm(c, title) {
       <div class="field"><input id="lockAmt" type="number" min="0.001" step="0.1" value="${esc(c.defaultLock)}" inputmode="decimal" aria-describedby="lockHint">
         <button class="btn mini" type="button" data-max="lockAmt" title="All your wallet holds, less the network fee">Max</button>
         <button class="btn primary" id="lock" ${S.walletSats > 0 ? "" : "disabled"}>Lock ${esc(c.ticker)}</button></div>
-      <p class="hint" id="lockHint">${hint}</p>${pq}
+      <p class="hint" id="lockHint">${hint}</p>
+      ${pq ? `<details class="lockopt" id="lockOpt" ${lockOptOpen || (c.evm ? lockPQ : lockHidden) ? "open" : ""}><summary>More options</summary>${pq}</details>` : ""}
     </div>`;
 }
 // exchangeName: the exchange's address in a few words (separate wallet).
@@ -1814,14 +1825,12 @@ function bindLock() {
 
 function renderVault() {
   const el = $("vaultPanel"), v = S.vault, c = S.chain;
+  const title = `<h2 id="v-h">${coinIcon(c.id, 19)} ${esc(c.name)} vault</h2>`;
   if (!v) {
-    keepTyping(el, `<h2 id="v-h" style="font:600 22px var(--display);margin:0">${coinIcon(c.id, 22)} ${esc(c.name)} vault</h2>
-      <div class="empty">
-        <svg width="56" height="56" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5" fill="none" stroke="var(--pine)" stroke-width="1.5"/><circle cx="12" cy="12" r="3.5" fill="none" stroke="var(--pine)" stroke-width="1.5"/><path d="M12 8.5v-1M12 16.5v-1M8.5 12h-1M16.5 12h-1" stroke="var(--pine)" stroke-width="1.5"/></svg>
-        <p>No vault open yet. Lock some ${esc(c.ticker)} to open one: moving it then needs your key and the exchange's, and you can always get it back on your own.</p>
-      </div>
-      ${lockForm(c, `Lock ${esc(c.ticker)} into a new vault`)}
-      ${exposure(c, null)}`);
+    keepTyping(el, `${title}
+      <p class="hint">Lock some ${esc(c.ticker)} to trade. Moving it then needs your key and the exchange's, and you can always get it back on your own.</p>
+      ${lockForm(c, `Lock ${esc(c.ticker)} into a new vault`)}`);
+    keepTyping($("vaultInfo"), `<p class="hint" style="margin:0">No vault open yet.</p>${exposure(c, null)}`);
     bindLock();
     return;
   }
@@ -1843,10 +1852,8 @@ function renderVault() {
     published: v.publishedBy === "user" ? "You closed the vault by publishing a state the exchange had signed." : "The exchange closed the vault by publishing a state you had signed.",
     finalized: "The vault paid out after the window, using the newest submitted state."
   };
-  if (v.closeKind === "published") sub = v.publishedBy === "user" ? "You published a signed state inside the window." : "The exchange answered inside the window by publishing a signed state.";
-  if (v.closeKind === "claimed") sub = "You claimed the coins alone after the clock ran out.";
   const ticks = Array.from({length: cells}, (_, i) => `<i class="${i < filled ? "on" : ""}"></i>`).join("");
-  const closed = v.status === "closed" || v.status === "closing";
+  const closed = v.status === "closed" || v.status === "closing", clock = v.exitSent && !v.closeTxid;
   const canClaim = v.exitSent && !v.closeTxid;
   const best = c.evm && v.clockStarted
     ? `<p class="best">${v.bestState >= 0 ? `Newest state submitted so far: <b>#${v.bestState}</b>. Only a higher number can replace it.` : "No state submitted yet. If none is, you get the whole vault after the window."}</p>` : "";
@@ -1869,48 +1876,42 @@ function renderVault() {
   if (v.sweepKind === "user") sweepNote = `You collected your share of state #${v.publishedState} after the ${v.penaltyDelay}-block wait.`;
   const scripts = (v.scripts || []).map(x => `<p class="small muted" style="margin:10px 0 4px">${esc(x.label)}</p><pre class="mono">${esc(x.text)}</pre>`).join("");
 
+  // The card: what you look at and press day to day. The exit clock shows once
+  // an exit is under way.
   keepTyping(el, `
-    <div class="vault-head">
-      <div><h2 id="v-h" style="font:600 22px var(--display);margin:0">${coinIcon(c.id, 22)} ${esc(c.name)} vault</h2>
-      <div class="small muted">Locked <span class="num">${coin(v.locked)}</span></div></div>
-      <span class="status ${cls}">${label}</span>
-    </div>
-    <div class="keys" aria-label="Keys that must sign">
-      <span class="key">${keySvg("var(--pine)")}Your key</span>
-      <span class="key">${keySvg("var(--slate)")}Exchange key</span>
-    </div>
-    <p class="keys-note">Both keys must sign to move these coins. The only exception is the exit window, which protects you if the exchange stops cooperating.</p>
-    ${v.pq ? `<p class="keys-note" style="margin-top:-12px">Quantum-resistant vault: each key is a book of one-time hash-based keys, and each signature uses a new one. You've used <b>${v.pq.used}</b> of ${v.pq.total.toLocaleString()}, the exchange <b>${v.pq.theirUsed}</b>. One more of yours is kept for an exit request.</p>` : ""}
-    ${v.hidden ? `<p class="keys-note" style="margin-top:-12px">Hidden keys: the chain shows only a hash of each of this vault's scripts until coins move, and every output has new keys, yours and the exchange's. Payouts go to new addresses in your wallet.</p>` : ""}
-    ${closed && closeNotes[v.closeKind] ? `<p class="small" style="margin:-6px 0 14px;color:var(--slate)">${closeNotes[v.closeKind]}${sweepNote ? " " + esc(sweepNote) : ""}</p>` : ""}
-    ${v.closeTxid ? lockForm(c, `This vault is ${v.status === "closed" ? "closed" : "closing"}. Lock ${esc(c.ticker)} to open a new one`) : ""}
-    <div class="split-top"><span class="small muted">Who owns what now (the latest split you both signed)</span></div>
-    <div class="bar" role="img" aria-label="Yours ${coin(v.userSats)}, ${exchLabel.toLowerCase()} ${coin(v.exchSats)}">
+    <div class="vault-head">${title}<span class="status ${cls}">${label}</span></div>
+    ${closed && closeNotes[v.closeKind] ? `<p class="small" style="margin:8px 0 0;color:var(--slate)">${closeNotes[v.closeKind]}${sweepNote ? " " + esc(sweepNote) : ""}</p>` : ""}
+    ${v.closeTxid ? lockForm(c, `This vault is ${v.status === "closed" ? "closed" : "closing"}. Lock ${esc(c.ticker)} to open a new one`) : `
+    <div class="bar" role="img" aria-label="Yours ${coin(v.userSats)}, ${exchLabel.toLowerCase()} ${coin(v.exchSats)}" title="Who owns what now: the latest split you both signed">
       <i class="you" style="width:${youPct}%"></i><i class="buy" style="width:${buyPct}%"></i>
     </div>
     <div class="legend">
       <span style="--c:var(--pine)">Yours <b class="num">${coin(v.userSats)}</b></span>
       <span style="--c:var(--slate)">${exchLabel} <b class="num">${coin(v.exchSats)}</b></span>
-    </div>
-    ${capacityBlock(v, c)}
-    <div class="clock" aria-labelledby="clock-h">
+    </div>`}
+    ${clock ? `<div class="clock" aria-labelledby="clock-h">
       <div class="clock-head"><h3 id="clock-h">Exit clock</h3><span class="small">${head}</span></div>
-      <div class="ticks ${!v.exitSent ? "idle" : ""} ${v.clockReady ? "done" : ""}" role="progressbar" aria-valuemin="0" aria-valuemax="${v.clockTotal}" aria-valuenow="${v.clockDone}" aria-label="Exit clock">${ticks}</div>
-      <div class="clock-foot"><span>Exit request confirms</span><span>${foot}</span></div>
-      <p class="hint" style="margin-top:8px">${sub}</p>${best}
-    </div>
-    <div class="actions" id="vaultActions" ${v.status === "closed" ? "hidden" : ""}>
-      <button class="btn primary" id="settle" ${v.status === "open" ? "" : "disabled"}>Settle with the exchange</button>
-      <button class="btn amber" id="exit" data-confirm="Click again to request the exit" ${v.status === "open" ? "" : "disabled"}>Request exit</button>
-      <button class="btn" id="claim" ${canClaim ? "" : "disabled"}>${esc(c.claimLabel)}</button>
-      ${rev ? `<button class="btn danger tt" id="cheat" data-confirm="Click again: you may lose your share" ${canClaim ? "" : "disabled"} title="Test tool: publish your copy of an older state that paid you more">Publish an older state yourself</button>` : ""}
+      <div class="ticks ${v.clockReady ? "done" : ""}" role="progressbar" aria-valuemin="0" aria-valuemax="${v.clockTotal}" aria-valuenow="${v.clockDone}" aria-label="Exit clock">${ticks}</div>
+      ${v.clockStarted ? "" : `<div class="clock-foot"><span>${foot}</span></div>`}
+      <p class="hint" style="margin-top:6px">${sub}</p>${best}
+    </div>` : ""}
+    <div class="actions" id="vaultActions" ${v.closeTxid ? "hidden" : ""}>
+      ${v.exitSent ? `<button class="btn ${v.clockReady ? "primary" : ""}" id="claim" ${canClaim ? "" : "disabled"}>${esc(c.claimLabel)}</button>
+      ${rev ? `<button class="btn danger tt" id="cheat" data-confirm="Click again: you may lose your share" ${canClaim ? "" : "disabled"} title="Test tool: publish your copy of an older state that paid you more">Publish an older state yourself</button>` : ""}`
+      : `<button class="btn primary" id="settle" ${v.status === "open" ? "" : "disabled"} title="You both sign, and your share goes back to your wallet">Settle</button>
+      <button class="btn amber" id="exit" data-confirm="Click again to exit" ${v.status === "open" ? "" : "disabled"} title="Get out without the exchange, after a waiting period">Request exit</button>`}
     </div>
     <p class="hint">${v.status === "funding" ? (isPublic(c) ? "Waiting for the next block to confirm your deposit (or the exchange's) before trading." : "Mine a block to confirm your deposit before trading.") :
-      v.status === "open" ? "Settling is instant when the exchange cooperates. Request an exit if it won't." : ""}</p>
-    <hr class="divider">
-    <h3 style="font:600 16px var(--display);margin:0 0 2px;letter-spacing:.02em">States you've signed</h3>
+      v.status === "open" ? "Settle brings your share back to your wallet. If the exchange doesn't answer, request an exit instead." : ""} <button class="link" type="button" data-more>Vault details</button></p>
+    ${capacityBlock(v, c)}`);
+  // The rest, folded at the bottom of the page.
+  keepTyping($("vaultInfo"), `
+    <p class="small" style="margin:0">Locked <b class="num">${coin(v.locked)}</b>. Your key and the exchange's must both sign to move these coins. The only exception is the exit window (${c.clockUnit === "seconds" ? durWords(v.clockTotal) : v.clockTotal + " blocks"} after an exit request confirms), which protects you if the exchange stops cooperating.</p>
+    ${v.pq ? `<p class="hint">Quantum-resistant vault: each key is a book of one-time hash-based keys, and each signature uses a new one. You've used <b>${v.pq.used}</b> of ${v.pq.total.toLocaleString()}, the exchange <b>${v.pq.theirUsed}</b>. One more of yours is kept for an exit request.</p>` : ""}
+    ${v.hidden ? `<p class="hint">Hidden keys: the chain shows only a hash of each of this vault's scripts until coins move, and every output has new keys, yours and the exchange's. Payouts go to new addresses in your wallet.</p>` : ""}
+    <h3 style="margin-top:16px">States you've signed</h3>
     <p class="hint" style="margin:0 0 6px">${c.evm ? "Each trade creates a new split that you and the exchange both sign. The highest number always wins." : "Each trade creates a new split that you sign before the order is sent. The highlighted row is the latest."}</p>
-    <table class="states"><thead><tr><th>#</th><th>What happened</th><th class="r">Yours</th><th class="r">${exchLabel}</th>${rev ? "<th>Revocation</th>" : ""}</tr></thead><tbody>${rows}</tbody></table>${revNote}
+    <div class="hscroll"><table class="states"><thead><tr><th>#</th><th>What happened</th><th class="r">Yours</th><th class="r">${exchLabel}</th>${rev ? "<th>Revocation</th>" : ""}</tr></thead><tbody>${rows}</tbody></table></div>${revNote}
     <details style="margin-top:14px"><summary>${c.evm ? "Show the contract's rules" : "Show the vault's scripts"}</summary>
       <p class="small muted" style="margin:10px 0 4px">${c.evm ? "Contract and vault" : "Vault address"}</p><pre class="mono">${esc(v.address)}</pre>${c.explorer && c.evm ? `<p class="small" style="margin:4px 0 0"><a href="${esc(c.explorer)}/address/${esc(v.address.split(" ")[0])}" target="_blank" rel="noopener">See the contract on the block explorer</a></p>` : ""}${scripts}
     </details>
@@ -1918,9 +1919,9 @@ function renderVault() {
   bindLock();
   const capBtn = $("capBtn");
   if (capBtn) capBtn.onclick =() => act({action: "capacity", sats: Math.round((parseFloat($("capAmt").value) || 0) * 1e8)});
-  $("settle").onclick = () => act({action: "settle"});
-  $("exit").onclick = confirmFirst(() => act({action: "exit", by: "user"}));
-  $("claim").onclick = () => act({action: "claim"});
+  if ($("settle")) $("settle").onclick = () => act({action: "settle"});
+  if ($("exit")) $("exit").onclick = confirmFirst(() => act({action: "exit", by: "user"}));
+  if ($("claim")) $("claim").onclick = () => act({action: "claim"});
   if ($("cheat")) $("cheat").onclick = confirmFirst(() => act({action: "cheat"}));
 }
 
@@ -1947,8 +1948,8 @@ function capacityBlock(v, c) {
     </details>`;
 }
 // Whether you opened or closed the buying-capacity box (null: not touched yet).
-let capOpen = null;
-document.addEventListener("toggle", e => { if (e.target.id === "capBox") capOpen = e.target.open; }, true);
+let capOpen = null, lockOptOpen = false;
+document.addEventListener("toggle", e => { if (e.target.id === "capBox") capOpen = e.target.open; if (e.target.id === "lockOpt") lockOptOpen = e.target.open; }, true);
 
 // exposure: which of your public keys can be seen on this chain right now,
 // and what would be at stake if its signatures could ever be forged.
@@ -2006,10 +2007,11 @@ function exposure(c, v) {
 }
 
 function renderLog() {
-  const log = $("log"), key = S.chain.id + ":" + S.events.length;
+  const events = S.events || []; // none yet: null
+  const log = $("log"), key = S.chain.id + ":" + events.length;
   if (log.dataset.key === key) return;
   log.dataset.key = key;
-  log.innerHTML = S.events.slice().reverse().map(e => `
+  log.innerHTML = !events.length ? `<li><div class="d">Nothing yet since this wallet was opened.</div></li>` : events.slice().reverse().map(e => `
     <li class="${e.kind}"><div class="t">${esc(e.title)}</div>
     ${e.detail ? `<div class="d">${esc(e.detail)}</div>` : ""}
     <div class="m"><span>Block ${e.height}, ${e.time}</span>
@@ -2057,7 +2059,7 @@ function renderStatic() {
     ? `Your ${c.name} address. Get free test ${c.ticker} from a faucet for this network and send them here. They have no value.`
     : "Your next signet address. Get free signet coins from a public signet faucet (search \"signet faucet\") and send them here. They have no value. Once coins arrive the wallet shows a new address (older ones still work), so each address is used once.";
   // A new chain: the vault panel starts again from that chain's amounts.
-  $("vaultPanel").innerHTML = ""; $("vaultPanel").dataset.h = "";
+  for (const id of ["vaultPanel", "vaultInfo"]) { $(id).innerHTML = ""; $(id).dataset.h = ""; }
   $("orderAmt").value = c.defaultOrder;
   $("orderUnit").textContent = c.ticker;
   $("swapUnit").textContent = c.ticker; $("swapFrom").textContent = c.ticker;
@@ -2108,7 +2110,7 @@ function render() {
   }
   const inVault = S.vault && S.vault.userSats > 0 && S.vault.status !== "closed" ? S.vault.userSats : 0;
   $("walletVault").hidden = !inVault;
-  if (inVault) setHTML("walletVault", `${esc(coin(inVault))} more of yours is in your vault. <a href="#/vault">Go to your vault</a>`);
+  if (inVault) setHTML("walletVault", `${esc(coin(inVault))} more of yours is in your vault. <a href="#/trade">Go to your vault</a>`);
   renderSend(c);
   $("recvBox").hidden = !S.receiveAddr;
   $("recvAddr").textContent = S.receiveAddr || "";
@@ -2157,7 +2159,6 @@ function render() {
     ? "You sign the new vault state with the order and the exchange signs it on the fill. A newer state always beats an older one."
     : "You sign the new vault state before the order is sent, so a filled trade can't be undone.");
   $("orderHint").classList.toggle("why", !!why);
-  $("toVault").hidden = !why || !!S.exchangeDown;
   if (!busy) {
     $("order").disabled = !!tradeWhy();
     $("steal").disabled = !v || v.status === "closed" || v.status === "closing";
@@ -2750,8 +2751,12 @@ const signedDollars = c => (c > 0 ? "+" : c < 0 ? "−" : "") + dollarsOf(c);
 // (until they press Got it). The newest entry first; id goes up with each.
 // Someone opening the page for the first time sees none of it.
 const NEWS = [
+  {id: 6, when: "December 2026", items: [
+    "<b>Your vault is on the Trade page now</b>: a small card above Buy and sell, with Settle, Request exit and the exit clock when you need it.",
+    "The rest of it (states you've signed, scripts, what's exposed, your watchtower) is folded under <b>Vault details</b> at the bottom of Trade, next to <b>Activity and transactions</b>.",
+  ]},
   {id: 5, when: "December 2026", items: [
-    "<b>Castlekeep is in pages now</b>, instead of one long page: Home, Trade, Vault, Wallet, History and Account. The menu is at the top on a computer and at the bottom on a phone.",
+    "<b>Castlekeep is in pages now</b>, instead of one long page: Home, Trade, Wallet, History and Account. The menu is at the top on a computer and at the bottom on a phone.",
     "Your coins and cash, Markets and All your orders are on <b>Home</b>. Passwords, two-step sign-in, backups and Proof of reserves are on <b>Account</b>.",
     "In the browser wallet, <b>Sign out</b> is at the top of every page now, also for a wallet without an account (that one stays in this browser, under No account).",
   ]},
@@ -3412,9 +3417,10 @@ document.addEventListener("click", e => {
   const t = e.target.closest("[data-tx]");
   if (!t) return;
   selectedTx = t.dataset.tx; renderTxs();
-  if (t.classList.contains("link")) { goPage("vault"); document.querySelector(".insp").scrollIntoView({behavior: "smooth", block: "start"}); }
+  if (t.classList.contains("link")) { goPage("trade", "deal"); $("actBox").open = true; document.querySelector(".insp").scrollIntoView({behavior: "smooth", block: "start"}); }
 });
 // getting started and test tools
+$("vaultPanel").addEventListener("click", e => { if (e.target.closest("[data-more]")) { $("vaultMore").open = true; $("vaultMore").scrollIntoView({behavior: "smooth", block: "start"}); } });
 $("start").addEventListener("click", e => {
   const b = e.target.closest("[data-step]");
   if (!b) return;

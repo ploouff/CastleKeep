@@ -56,6 +56,25 @@ func TestHealth(t *testing.T) {
 		t.Fatalf("loaded: %+v", v.Days[0])
 	}
 
+	// Saved on a day with wallets but no trades yet (the counts are left out of
+	// the file while empty): the first trade after loading must still count.
+	quiet, _ := NewExchange(nil, nil)
+	quiet.noteActive("alice-1")
+	file = filepath.Join(t.TempDir(), "exchange.json")
+	quiet.SaveTo(file)
+	x3, _ := NewExchange(nil, nil)
+	if ok, err := x3.Load(file); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	x3.chains["btc"] = &xChain{id: "btc", price: dollars(60000), mode: "honest"}
+	x3.mu.Lock()
+	x3.candleTrade("btc", 10_000_000)
+	v3 := x3.statsView(time.Now())
+	x3.mu.Unlock()
+	if v3.Days[0].Trades != 1 || v3.Days[0].Active != 1 {
+		t.Fatalf("a trade after loading a day without trades: %+v", v3.Days[0])
+	}
+
 	// Health: what this computer says, and the warnings.
 	h, err := x.healthView(empty{})
 	if err != nil {
