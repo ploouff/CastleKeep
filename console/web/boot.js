@@ -83,6 +83,11 @@
 .bw-tabs{display:flex;margin:4px 0 6px}.bw-tabs button{flex:1}
 .bw-card form .btn.primary.block{width:100%;margin-top:14px}
 .bw-code{font:600 22px/1.3 ui-monospace,Consolas,monospace;letter-spacing:.04em;text-align:center;background:var(--card);border:1px dashed var(--rule);border-radius:8px;padding:14px 8px;margin:10px 0;user-select:all;word-break:break-all}
+.bw-out{width:min(440px,calc(100vw - 28px));box-sizing:border-box;background:var(--panel);color:inherit;border:1px solid var(--rule);border-radius:10px;padding:22px 24px}
+.bw-out::backdrop{background:rgba(10,18,26,.55)}
+.bw-out h2{font:600 20px/1.2 var(--display, inherit);margin:0 0 8px}
+.bw-out p{margin:0 0 10px}
+.bw-out .field{flex-wrap:wrap;margin-top:14px}
 .bw-check{display:flex;gap:8px;align-items:flex-start;font-weight:400 !important;margin-top:12px !important}
 @media (max-width:480px){
   .bw-shade{padding:14px 10px 32px}
@@ -148,7 +153,7 @@
   <div id="bwCodeBox" hidden>
     <h2>Your recovery code</h2>
     <p class="bw-code" id="bwCodeText"></p>
-    <p class="hint">If you forget your password, this code is the only way back into your account: the server can't reset it. Write it down, or keep the file somewhere safe. It's shown only now (you can make a new one later in Your wallet).</p>
+    <p class="hint">If you forget your password, this code is the only way back into your account: the server can't reset it. Write it down, or keep the file somewhere safe. It's shown only now (you can make a new one later on the Account page).</p>
     <div class="field" style="flex-wrap:wrap;margin-top:10px"><button class="btn mini" type="button" id="bwCodeCopy">Copy</button><button class="btn mini" type="button" id="bwCodeSave">Download as a file</button></div>
     <label class="bw-check"><input type="checkbox" id="bwCodeOk"> I've kept my recovery code somewhere safe</label>
     <button class="btn primary block" type="button" id="bwCodeGo" disabled>Open my wallet</button>
@@ -172,6 +177,7 @@
   </form>
   </div>
   <p class="bw-status" id="bwStatus" role="status" aria-live="polite"></p>
+  <p class="hint" id="bwOther" hidden><button class="link" type="button" id="bwOtherGo">Sign in to an account instead</button></p>
   <p class="hint bw-keys">Your wallet runs inside this page. Its keys are made here and never sent to the server unlocked, so the exchange can't move your coins on its own.</p>
 </div>`;
     document.body.appendChild(d);
@@ -187,6 +193,7 @@
     $("bwLoad").onclick = () => $("bwFile").click();
     $("bwFile").onchange = () => { const f = $("bwFile").files[0]; $("bwFile").value = ""; if (f) loadBackup(f); };
     $("bwSrv").onclick = () => { $("bwRestore").hidden = false; $("bwRName").value = $("bwRName").value || $("bwName").value.trim(); ($("bwRName").value ? $("bwRPass") : $("bwRName")).focus(); };
+    $("bwOtherGo").onclick = () => leave("");
     $("bwRestore").onsubmit = e => { e.preventDefault(); restoreServer($("bwRName").value.trim(), $("bwRPass").value); };
   }
 
@@ -212,6 +219,7 @@
   }
   function lockForm(on) {
     for (const el of document.querySelectorAll("#bwShade button, #bwShade input")) el.disabled = on;
+    $("bwOtherGo").disabled = false; // the way out of a wallet that opens by itself
     if (!on) $("bwCodeGo").disabled = !$("bwCodeOk").checked;
   }
 
@@ -223,8 +231,10 @@
       lock => lock ? new Promise(release => { lockRelease = release; res(true); }) : res(false)));
     if (!got) throw new Error(`${what} is already open in another tab of this browser. Use that tab, or close it and try again.`);
   }
-  // opened: the wallet is running; the page takes over.
-  function opened(name) {
+  // opened: the wallet is running; the page takes over. acct: it belongs to an account.
+  let openName = "", openAcct = false, leaving = false;
+  function opened(name, acct) {
+    openName = name; openAcct = !!acct;
     document.title = "Castlekeep: " + name;
     $("bwShade").remove();
     showBox();
@@ -262,9 +272,9 @@
       await lockTab("account-" + user, "This account");
       const r = await fn();
       rememberAcct(r.name); remember("");
-      opened(r.name);
+      opened(r.name, true);
       const note = [done, r.elsewhere ? `${r.name} was signed in on ${r.elsewhere} (since ${r.since}); that device is signed out now.` : "",
-        r.twoStepOff ? "Two-step sign-in is off now, since you used your recovery code. Turn it on again under Your wallet." : ""].filter(Boolean).join(" ");
+        r.twoStepOff ? "Two-step sign-in is off now, since you used your recovery code. Turn it on again on the Account page." : ""].filter(Boolean).join(" ");
       if (note) setTimeout(() => window.toast ? window.toast(note, false, 12000) : alert(note), 1500);
     } catch (e) {
       if (lockRelease) { lockRelease(); lockRelease = null; }
@@ -313,7 +323,7 @@
         document.body.appendChild(a); a.click(); a.remove();
         setTimeout(() => URL.revokeObjectURL(a.href), 10000);
       };
-      $("bwCodeGo").onclick = () => opened(r.name);
+      $("bwCodeGo").onclick = () => opened(r.name, true);
     } catch (e) {
       if (lockRelease) { lockRelease(); lockRelease = null; }
       lockForm(false);
@@ -329,7 +339,7 @@
       await boot;
       await lockTab("account-" + user, "This account");
       const name = await window.castlekeepWallet.resume(user, location.origin, t => say(t, "busy"));
-      opened(name);
+      opened(name, true);
     } catch (e) {
       if (lockRelease) { lockRelease(); lockRelease = null; }
       lockForm(false);
@@ -366,6 +376,7 @@
       await lockTab("wallet-" + name, `${name}'s wallet`);
       say("Connecting to the server…", "busy");
       const shown = await window.castlekeepWallet.start(name, location.origin, text => say(text, "busy"));
+      if (leaving) return;
       remember(shown); rememberAcct("");
       opened(shown);
     } catch (e) {
@@ -446,37 +457,62 @@
         setTimeout(() => URL.revokeObjectURL(a.href), 10000);
       } catch (e) { alert("Couldn't make the backup: " + (e && e.message ? e.message : e)); }
     };
-    $("bwSwitch").onclick = () => { remember(""); location.reload(); };
+    // Sign out: at the top of every page, and on the Account page.
+    for (const id of ["outBtn", "bwSwitch", "acctOut"]) if ($(id)) { $(id).hidden = false; $(id).onclick = askOut; }
     // The page's "Make this wallet an account" (index.html): from now on this
     // browser opens the account's wallet, which the same wallet has become.
     window.castlekeepMakeAccount = async (user, pass) => {
       const r = await window.castlekeepWallet.makeAccount(user, pass, location.origin, device());
       rememberAcct(r.name); remember("");
+      openName = r.name; openAcct = true;
       return r;
     };
-    // An account's wallet: Sign out instead of Switch wallet (the page's
-    // account box, index.html, shows the rest).
-    const out = $("acctOut");
-    // A second click within 4 s signs out, as the page asks before an exit.
-    if (out) out.onclick = async () => {
-      if (out.dataset.armed !== "1") {
-        out.dataset.armed = "1"; out.textContent = "Click again to sign out";
-        clearTimeout(out._t);
-        out._t = setTimeout(() => { out.dataset.armed = ""; out.textContent = "Sign out"; }, 4000);
-        if (window.toast) window.toast("Signing out sends the newest copy of your wallet to the server, then removes it from this browser. Sign in again to use it, here or on another device.", false, 6000);
-        return;
-      }
-      clearTimeout(out._t); out.dataset.armed = ""; out.textContent = "Sign out";
-      out.disabled = true; out.classList.add("working");
+  }
+
+  // leave goes back to the start screen, ready to sign in. A wallet without
+  // an account stays in this browser; name (if any) is the one to mention there.
+  function leave(name) {
+    leaving = true;
+    remember("");
+    try { if (name) sessionStorage.setItem(OUT, JSON.stringify({left: name})); } catch (e) {}
+    location.reload();
+  }
+  // askOut says what signing out does to this wallet, then does it. An
+  // account's wallet is sent to the server and removed from this browser; one
+  // without an account only closes.
+  function askOut() {
+    if ($("bwOutBox")) return;
+    const d = document.createElement("dialog"), acct = openAcct, n = esc(openName);
+    d.className = "bw-out"; d.id = "bwOutBox"; d.setAttribute("aria-labelledby", "bwOutTitle");
+    d.innerHTML = acct ? `<h2 id="bwOutTitle">Sign out of ${n}?</h2>
+  <p>The newest copy of your wallet goes to the server, then it's removed from this browser. Sign in with your password to use it again, here or on another device.</p>`
+      : `<h2 id="bwOutTitle">Sign out of ${n}'s wallet?</h2>
+  <p>This wallet has no account, so there's no password for it. It stays in this browser: to open it again, pick <b>No account</b> on the start screen. Anyone who uses this browser can open it too.</p>
+  <p>To use it on other devices, make it an account first.</p>`;
+    d.innerHTML += `<p class="bw-status" id="bwOutStatus" role="status" aria-live="polite" style="min-height:0"></p>
+  <div class="field"><button class="btn primary" type="button" id="bwOutGo">Sign out</button>${acct ? "" : `<button class="btn" type="button" id="bwOutMake">Make it an account</button>`}<button class="btn" type="button" id="bwOutNo">Cancel</button></div>`;
+    document.body.appendChild(d);
+    let busy = false;
+    d.addEventListener("cancel", e => { if (busy) e.preventDefault(); });
+    d.addEventListener("close", () => d.remove());
+    $("bwOutNo").onclick = () => d.close();
+    if (!acct) $("bwOutMake").onclick = () => { d.close(); location.hash = "#/account"; setTimeout(() => { if ($("acctMakeForm").hidden) $("acctMake").click(); $("amUser").focus(); }, 100); };
+    $("bwOutGo").onclick = async () => {
+      if (!acct) { leave(openName); return; }
+      busy = true;
+      for (const b of d.querySelectorAll("button")) b.disabled = true;
+      $("bwOutStatus").className = "bw-status"; $("bwOutStatus").textContent = "Sending the newest copy to the server…";
       try {
         await window.castlekeepWallet.signOut();
         rememberAcct("");
         location.reload();
       } catch (e) {
-        out.disabled = false; out.classList.remove("working");
-        if (window.toast) window.toast(msgOf(e), true); else alert(msgOf(e));
+        busy = false;
+        for (const b of d.querySelectorAll("button")) b.disabled = false;
+        $("bwOutStatus").className = "bw-status bad"; $("bwOutStatus").textContent = msgOf(e);
       }
     };
+    d.showModal();
   }
 
   document.addEventListener("DOMContentLoaded", () => {
@@ -484,7 +520,11 @@
     let out = null;
     try { out = JSON.parse(sessionStorage.getItem(OUT) || "null"); sessionStorage.removeItem(OUT); } catch (e) {}
     const user = account(), name = last();
-    if (out) {
+    if (out && out.left) {
+      tab("in");
+      say(`Signed out. ${out.left}'s wallet is still in this browser, under No account.`);
+      boot.catch(e => say(msgOf(e) + " Reload the page to try again.", "bad"));
+    } else if (out) {
       // Another device signed in: say so, and don't open the wallet again by itself.
       rememberAcct("");
       tab("in");
@@ -496,6 +536,7 @@
     } else if (valid(name)) {
       tab("local");
       $("bwName").value = name;
+      $("bwOther").hidden = false;
       say("Opening " + name + "'s wallet…", "busy");
       open(name);
     } else {
