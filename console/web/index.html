@@ -42,8 +42,6 @@
   --pine-btn:#2F6E57; --pine-hover:#38806A; --sel-bg:#E3E8ED; --sel-ink:#11171D; --toast-bg:#E3E8ED; --toast-ink:#11171D;
 }
 a{color:var(--slate)}
-.themebtn{border:1px solid var(--rule);background:var(--card);color:inherit;border-radius:6px;padding:4px 10px;font-size:13px;white-space:nowrap;cursor:pointer}
-.themebtn:hover{border-color:var(--steel)}
 *{box-sizing:border-box}
 html{background:var(--paper);scrollbar-gutter:stable} /* no sideways jump between a long page and a short one */
 body{margin:0;font:15px/1.5 var(--body);color:var(--ink);font-variant-numeric:tabular-nums}
@@ -84,7 +82,33 @@ body[data-page=wallet] [data-on]:not([data-on~=wallet]),
 body[data-page=history] [data-on]:not([data-on~=history]),
 body[data-page=account] [data-on]:not([data-on~=account]),
 body.nocoin .needcoin{display:none!important} /* the chosen coin isn't running (yet) */
-.pages{display:flex;gap:4px;padding:0 28px;background:var(--panel);border-bottom:1px solid var(--rule);position:sticky;top:0;z-index:12}
+.topbar{display:flex;align-items:center;gap:16px;padding:0 28px;background:var(--panel);border-bottom:1px solid var(--rule);position:sticky;top:0;z-index:12}
+.pages{display:flex;gap:4px;align-self:stretch}
+/* the corner: your dollars on the exchange, more of them, settings */
+.corner{display:flex;align-items:center;gap:8px;margin-left:auto}
+.funds{display:flex;align-items:baseline;gap:8px;margin-right:4px;white-space:nowrap}
+.funds .k{font-size:13px;color:var(--steel)}
+.funds b{font:600 19px/1 var(--display)}
+.corner .btn{display:flex;align-items:center;gap:6px;padding:5px 11px;font-size:14px;min-height:0}
+.corner svg{width:16px;height:16px;flex:none}
+@media (max-width:1040px){
+  .funds .long{display:none}
+  .corner .lbl{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)} /* read aloud, not shown */
+  .corner .btn:has(.lbl){width:36px;height:34px;padding:0;justify-content:center;position:relative}
+}
+/* settings */
+.setdlg{width:min(480px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto;padding:18px 20px 8px;border:1px solid var(--rule);border-radius:10px;background:var(--panel);color:var(--ink);box-shadow:0 12px 40px rgba(0,0,0,.28)}
+.setdlg::backdrop{background:rgba(10,16,22,.5)}
+.setdlg h2{margin:0;font:600 21px var(--display)}
+.sethead{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:6px}
+.setrow{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 0;border-top:1px solid var(--rule-soft)}
+.setrow b{font-weight:600;color:var(--ink)}
+.setrow small{display:block;margin:2px 0 0;font-size:13px;color:var(--steel)}
+.setrow>:last-child{flex:none}
+.setrow input[type=checkbox]{width:20px;height:20px;accent-color:var(--pine)}
+label.setrow{cursor:pointer}
+.setrow .seg button{padding:6px 12px}
+@media (max-width:480px){.setrow.stack{flex-direction:column;align-items:stretch;gap:8px}}
 .pages a{position:relative;padding:11px 16px 12px;font:600 16px var(--display);letter-spacing:.02em;color:var(--steel);text-decoration:none;border-bottom:3px solid transparent;margin-bottom:-1px;white-space:nowrap}
 .pages a:hover{color:var(--ink)}
 .pages a[aria-current=page]{color:var(--ink);border-bottom-color:var(--pine)}
@@ -112,6 +136,7 @@ section,.fold,#vaultActions,#lockBox{scroll-margin-top:62px} /* clear of the men
 .two>.panel{max-width:760px}
 .cashline{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
 .cashline b{color:var(--ink)}
+@media (min-width:681px){.cashline{display:none}} /* it's in the corner, which stays in view; on a phone that scrolls away */
 .panel{background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:18px 20px}
 .panel h2{font:600 19px/1.2 var(--display);margin:0 0 4px;letter-spacing:.02em}
 .panel .sub{margin:0 0 14px;color:var(--steel);font-size:13.5px}
@@ -408,9 +433,8 @@ details pre{background:var(--card);border:1px solid var(--rule-soft);border-radi
 @media (max-width:680px){.banner,.banner.upd{margin:16px 16px 0}}
 .flash{animation:flash 1.8s ease-out}
 @keyframes flash{0%,45%{box-shadow:0 0 0 3px var(--amber)}100%{box-shadow:0 0 0 0 rgba(173,114,16,0)}}
-/* test tools: hidden until switched on at the top */
+/* test tools: hidden until switched on in Settings */
 body:not(.tools) .tt{display:none!important}
-.tools-switch{font-size:13.5px;color:var(--steel);white-space:nowrap}
 
 /* overlay + toast */
 .overlay{display:flex;align-items:center;justify-content:center;padding:80px 24px;min-height:60vh}
@@ -475,7 +499,6 @@ body:not(.tools) .tt{display:none!important}
 .acct .sums{display:flex;flex:none;border-left:1px solid var(--rule);padding-left:14px}
 .acct .sums .cell:last-child{border-right:0;margin-right:0}
 .acct .total .v{color:var(--pine)}
-.acct .addcash{margin-top:3px;padding:2px 8px;font-size:12px}
 .acct .more{display:none}
 select{max-width:100%;font:inherit;color:inherit;border:1px solid var(--rule);border-radius:6px;padding:7px 8px;background:var(--card)}
 @media (max-width:900px){
@@ -511,7 +534,13 @@ select{max-width:100%;font:inherit;color:inherit;border:1px solid var(--rule);bo
   .seg.wrap2 button{flex:1 1 40%;background:var(--card);border-left:0}
   .seg.wrap2 button[aria-pressed="true"]{background:var(--sel-bg)}
   .toast{left:12px;right:12px;bottom:calc(66px + env(safe-area-inset-bottom));max-width:none}
-  .pages{position:fixed;left:0;right:0;top:auto;bottom:0;z-index:15;gap:0;border-top:1px solid var(--rule);border-bottom:0;padding:4px 4px calc(4px + env(safe-area-inset-bottom));box-shadow:0 -2px 10px rgba(23,33,43,.08)}
+  .topbar{position:static;display:block;padding:0;border:0}
+  .corner{position:absolute;top:9px;right:16px;gap:6px}
+  .corner .btn:has(.lbl){height:36px}
+  .corner .outbtn{display:none} /* in Settings, and on the Account page */
+  .funds b{font-size:18px}
+  header h1{padding-right:172px;font-size:24px}
+  .pages{position:fixed;left:0;right:0;top:auto;bottom:0;z-index:15;gap:0;background:var(--panel);border-top:1px solid var(--rule);border-bottom:0;padding:4px 4px calc(4px + env(safe-area-inset-bottom));box-shadow:0 -2px 10px rgba(23,33,43,.08)}
   .pages a{flex:1 1 0;min-width:0;margin:0;border:0;padding:10px 2px;border-radius:6px;font-size:13px;letter-spacing:.01em;text-align:center}
   .pages a[aria-current=page]{background:var(--rule-soft)}
   .pages .mark{position:absolute;top:5px;right:8px;margin:0}
@@ -525,11 +554,7 @@ select{max-width:100%;font:inherit;color:inherit;border:1px solid var(--rule);bo
   .bookp>div:nth-child(2){order:2}
   /* Home has the whole header; the other pages only the name and the block. */
   body:not([data-page=home]) header{padding:10px 16px;gap:8px}
-  body:not([data-page=home]) header :is(.brand p,.tools-switch,.themebtn:not(.outbtn)){display:none}
-  /* Sign out stays in the top right corner of every page. */
-  header{position:relative}
-  .outbtn{position:absolute;top:8px;right:16px;min-height:36px}
-  header:has(.outbtn:not([hidden])) h1{padding-right:88px;font-size:24px}
+  body:not([data-page=home]) header .brand p{display:none}
 }
 @media (pointer:coarse){
   .btn{min-height:40px}
@@ -549,14 +574,12 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
     <h1>Castlekeep <span id="who" style="font-size:.6em;color:var(--steel);font-weight:500"></span></h1>
     <p><span data-on="home">Trade from a vault the exchange can't empty. </span><span id="where">Running on private test chains.</span></p>
   </div>
-  <div class="chain">
-    <div class="height" data-on="home trade wallet"><b id="height">–</b><span id="mempool">Block height</span></div>
-    <div class="mine" data-on="home trade wallet" role="group" aria-label="Move the chain forward" id="mineBtns"></div>
-    <label class="switch tools-switch" title="Make the exchange go offline or cheat, change prices, and more, to see how the vault protects you"><input type="checkbox" id="toolsOn"> Test tools</label>
-    <button class="themebtn" type="button" id="themeBtn"></button>
-    <button class="themebtn outbtn" type="button" id="outBtn" hidden>Sign out</button> <!-- browser wallet only: boot.js -->
+  <div class="chain" data-on="home trade wallet">
+    <div class="height"><b id="height">–</b><span id="mempool">Block height</span></div>
+    <div class="mine" role="group" aria-label="Move the chain forward" id="mineBtns"></div>
   </div>
 </header>
+<div class="topbar">
 <nav class="pages" id="pages" aria-label="Pages">
   <a href="#/home" data-page="home">Home</a>
   <a href="#/trade" data-page="trade">Trade<span class="mark" id="vaultMark" hidden></span></a>
@@ -564,6 +587,23 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
   <a href="#/history" data-page="history">History</a>
   <a href="#/account" data-page="account">Account</a>
 </nav>
+<div class="corner">
+  <div class="funds" title="Your dollars on the exchange: one balance, so money from selling one coin can buy another. The exchange holds it like any normal account; only the coins are in your own hands. Test money, with no value."><span class="k">Cash<span class="long"> on the exchange</span></span><b id="topCash">–</b></div>
+  <button class="btn" type="button" id="topAdd" title="Adds $10,000 of test dollars. They have no value."><span aria-hidden="true">+</span><span class="lbl">Add test funds</span></button>
+  <button class="btn" type="button" id="setBtn" title="Settings" aria-haspopup="dialog"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3.4"/><circle cx="12" cy="12" r="7"/><path d="M12 1.8V5M12 19v3.2M1.8 12H5M19 12h3.2M4.8 4.8l2.3 2.3M16.9 16.9l2.3 2.3M4.8 19.2l2.3-2.3M16.9 7.1l2.3-2.3"/></svg><span class="lbl">Settings</span></button>
+  <button class="btn outbtn" type="button" id="outBtn" hidden>Sign out</button> <!-- browser wallet only: boot.js -->
+</div>
+</div>
+<dialog class="setdlg" id="setDlg" aria-labelledby="setTitle">
+  <div class="sethead"><h2 id="setTitle">Settings</h2><button class="btn mini" type="button" id="setClose">Close</button></div>
+  <div class="setrow stack"><div><b>Colours</b><small>Auto follows your computer or phone.</small></div>
+    <div class="seg" role="group" aria-label="Colours" id="setTheme"><button type="button" data-pick="auto">Auto</button><button type="button" data-pick="light">Light</button><button type="button" data-pick="dark">Dark</button></div></div>
+  <label class="setrow"><span><b>Notifications</b><small id="setNoteHint"></small></span><input type="checkbox" id="setNote"></label>
+  <label class="setrow"><span><b>Getting-started guide</b><small>The five steps on the Home page.</small></span><input type="checkbox" id="setGuide"></label>
+  <label class="setrow"><span><b>Test tools</b><small>Shows buttons that make the exchange go offline or cheat, change prices, and more, so you can see how the vault protects you.</small></span><input type="checkbox" id="toolsOn"></label>
+  <div class="setrow" id="setAcctRow" hidden><div><b>Password and backups</b><small>On the Account page, with two-step sign-in.</small></div><button class="btn mini" type="button" id="setAcct">Open Account</button></div>
+  <div class="setrow" id="setOutRow" hidden><div><b>Sign out</b><small>Leaves this wallet. It asks first.</small></div><button class="btn mini" type="button" id="setOut">Sign out</button></div>
+</dialog>
 <div class="banner lost" id="lostBanner" role="alert" hidden><b>Lost contact with Castlekeep</b>The page can't reach the program it belongs to. Is its window still open? (The numbers below are from before.) The page reconnects by itself once it's back.</div>
 <div class="banner upd" id="updBanner" role="status" hidden><span><b>Castlekeep was updated</b>Reload the page to get the new version. Your wallet opens again by itself; nothing in it changes.</span><button class="btn primary" type="button" id="updReload">Reload now</button></div>
 <nav data-on="trade wallet" class="tabs" role="tablist" aria-label="Choose a blockchain" id="tabs"></nav>
@@ -1142,6 +1182,7 @@ function showPage() {
   renderPages();
   if (!moved) return;
   shown = page + "/" + part;
+  $("setDlg").close();
   scrollTo(0, 0);
   const t = document.querySelector("#tabs [aria-selected=true]"); // the chosen coin, if its row scrolls
   if (t) $("tabs").scrollLeft = t.offsetLeft - ($("tabs").clientWidth - t.offsetWidth) / 2;
@@ -1196,7 +1237,7 @@ function glossary(c) {
       : "Transactions count once they're in a block. On these private test chains you make blocks yourself with the Mine buttons at the top."],
     ["Test coins and faucets", "Coins with no value, only for testing. A faucet is a website that gives them away."],
     ["Cash on the exchange", "Pretend dollars for testing. The exchange holds them like any normal account; only the coins are in your vault."],
-    ["Test tools", "The switch at the top. It shows buttons that make the exchange go offline or cheat, change the price, and more, so you can see how the vault protects you."]
+    ["Test tools", "A switch in Settings. It shows buttons that make the exchange go offline or cheat, change the price, and more, so you can see how the vault protects you."]
   ].filter(Boolean);
 }
 
@@ -1275,7 +1316,7 @@ function renderStart() {
   $("startDone").hidden = !done;
   if (done) {
     setHTML("startDone", `That's the whole cycle: coins in, a trade, coins out. Next, see what happens when the exchange misbehaves:
-      ${tools ? "try the recipes on the <a href=\"#/trade\">Trade page</a>, under <b>Things to try with the test tools</b>." : "switch on <b>Test tools</b> at the top of the page, then try the recipes that appear on the <a href=\"#/trade\">Trade page</a>."}
+      ${tools ? "try the recipes on the <a href=\"#/trade\">Trade page</a>, under <b>Things to try with the test tools</b>." : "switch on <b>Test tools</b> in <button class=\"link\" type=\"button\" data-settings>Settings</button>, then try the recipes that appear on the <a href=\"#/trade\">Trade page</a>."}
       To go round again, lock some more ${esc(S.chain.ticker)}.`);
   }
 }
@@ -1306,7 +1347,7 @@ async function act(body) {
   const pressed = document.activeElement && document.activeElement.closest ? document.activeElement.closest("button") : null;
   if (pressed) pressed.classList.add("working");
   const before = S && S.chain.id === cur && S.events ? S.events.length : -1;
-  const btns = [...document.querySelectorAll("#app button, #mineBtns button")];
+  const btns = [...document.querySelectorAll("#app button, #mineBtns button, #topAdd")];
   const was = btns.map(b => b.disabled); btns.forEach(b => b.disabled = true);
   try {
     const r = await fetch("/api/action", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({chain: cur, ...body})});
@@ -1669,6 +1710,7 @@ pollReserves();
 let acctOpen = false;
 function renderAccount() {
   if (!A) return;
+  $("topCash").textContent = usd(A.cashCents / 100);
   const cells = A.holdings.map(h => {
     const here = h.chain === cur ? ` aria-current="true"` : "";
     if (!h.ready) return `<button class="cell" data-goto="${esc(h.chain)}"${here} title="Go to ${esc(h.name)}"><div class="k">${coinIcon(h.chain, 14)} ${esc(h.name)}</div><div class="v muted">–</div><div class="d">starting or not installed</div></button>`;
@@ -1681,17 +1723,13 @@ function renderAccount() {
   }).join("");
   const html = `<div class="coins">${cells}</div>
     <div class="sums">
-      <div class="cell" title="One cash balance for your whole account: money from selling one coin can be spent on another. The exchange holds this cash like any normal account; only the coins are self-custodied.">
-        <div class="k">Cash on the exchange</div><div class="v">${usd(A.cashCents / 100)}</div>
-        <button class="btn addcash" id="acctCash">+ $10,000 test cash</button></div>
-      <div class="cell total"><div class="k">Total (test dollars)</div><div class="v">${A.holdings.some(h => h.ready && h.price <= 0) ? "–" : usd(A.totalCents / 100)}</div><div class="d">coins at today's prices, plus cash</div></div>
+      <div class="cell total"><div class="k">Total (test dollars)</div><div class="v">${A.holdings.some(h => h.ready && h.price <= 0) ? "–" : usd(A.totalCents / 100)}</div><div class="d">coins at today's prices, plus your cash</div></div>
       <button class="btn more" id="acctMore" aria-expanded="${acctOpen}">${acctOpen ? "Hide coins" : "Show coins"}</button>
     </div>`;
   const el = $("acct");
   el.classList.toggle("open", acctOpen);
   if (el.dataset.h === html) return;
   el.innerHTML = html; el.dataset.h = html;
-  $("acctCash").onclick = () => act({action: "cash"});
   $("acctMore").onclick = () => { acctOpen = !acctOpen; renderAccount(); };
   if (S && S.ready && !busy) renderSwap();
 }
@@ -2192,7 +2230,7 @@ function render() {
   $("modeDesc").textContent = modeText[S.mode];
   // With the test tools hidden, still say when the exchange isn't behaving normally.
   $("modeNote").hidden = tools || !S.mode || S.mode === "honest";
-  $("modeNote").textContent = `The exchange is set to ${S.mode} (a test setting): ${modeText[S.mode] || ""} Switch on Test tools at the top of the Home page to change it.`;
+  $("modeNote").textContent = `The exchange is set to ${S.mode} (a test setting): ${modeText[S.mode] || ""} Switch on Test tools in Settings to change it.`;
   $("wtBox").hidden = !S.hasUserWatchtower;
   $("wt").checked = !!S.watchtower;
   $("wtLabel").textContent = S.watchtower ? "Your watchtower is on" : "Your watchtower is off";
@@ -2884,16 +2922,38 @@ $("indBtns").addEventListener("click", e => {
   drawChart();
 });
 window.addEventListener("resize", () => { drawChart(); drawDepth(true); });
-// The light/dark button (ckTheme is the script at the top of the page).
-const themeWords = {auto: ["◐", "Auto", "Colours follow your computer's setting. Click for light."], light: ["☀", "Light", "Light colours. Click for dark."], dark: ["☾", "Dark", "Dark colours. Click to follow your computer's setting again."]};
-function renderTheme() {
-  const b = $("themeBtn"), [icon, name, what] = themeWords[ckTheme.pick()];
-  b.innerHTML = `<span aria-hidden="true">${icon}</span> ${name}`;
-  b.title = what; b.setAttribute("aria-label", "Colours: " + what);
+// ---- Settings (the button in the corner): what this browser remembers about
+// the page. Colours are ckTheme's (the script at the top of the page).
+function renderSettings() {
+  document.querySelectorAll("#setTheme [data-pick]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.pick === ckTheme.pick())));
+  const can = "Notification" in window, perm = can ? Notification.permission : "none";
+  $("setNote").disabled = !can || perm === "denied";
+  $("setNote").checked = canNotify() && perm === "granted";
+  $("setNoteHint").textContent = !can ? "This browser can't show them for this page. Messages still show on the page itself."
+    : perm === "denied" ? "Blocked in this browser. To allow them, use the icon beside the page's address. Messages still show on the page itself."
+    : "When an order fills or a price alert goes off, also while you're on another tab. A page of this wallet has to be open.";
+  $("setGuide").checked = !startHidden;
+  $("setAcctRow").hidden = $("browserBox").hidden;
+  $("setOutRow").hidden = $("outBtn").hidden;
 }
-$("themeBtn").onclick = () => ckTheme.set({auto: "light", light: "dark", dark: "auto"}[ckTheme.pick()]);
-addEventListener("ck-theme", renderTheme);
-renderTheme();
+function openSettings() { renderSettings(); if (!$("setDlg").open) $("setDlg").showModal(); }
+$("setBtn").onclick = openSettings;
+$("setClose").onclick = () => $("setDlg").close();
+$("setDlg").addEventListener("click", e => { if (e.target === $("setDlg")) { // on the dialog's edge or outside it
+  const r = $("setDlg").getBoundingClientRect();
+  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) $("setDlg").close();
+} });
+document.addEventListener("click", e => { if (e.target.closest("[data-settings]")) openSettings(); });
+$("setTheme").addEventListener("click", e => { const b = e.target.closest("[data-pick]"); if (b) ckTheme.set(b.dataset.pick); });
+$("setNote").onchange = async e => {
+  remember("ck-notes-off", !e.target.checked);
+  if (e.target.checked && Notification.permission === "default") { try { await Notification.requestPermission(); } catch (err) {} }
+  renderSettings(); renderAlerts();
+};
+$("setGuide").onchange = e => { startHidden = !e.target.checked; remember("ck-start-hidden", startHidden); if (S && S.ready) renderStart(); };
+$("setAcct").onclick = () => { $("setDlg").close(); goPage("account"); };
+$("setOut").onclick = () => { $("setDlg").close(); $("outBtn").click(); };
+addEventListener("ck-theme", renderSettings);
 addEventListener("ck-theme", () => { drawChart(); drawDepth(true); drawValues(); }); // the charts read the colours when they draw
 
 // Depth chart (under the price chart): how much is waiting to be bought (bids,
@@ -3010,6 +3070,10 @@ const signedDollars = c => (c > 0 ? "+" : c < 0 ? "−" : "") + dollarsOf(c);
 // (until they press Got it). The newest entry first; id goes up with each.
 // Someone opening the page for the first time sees none of it.
 const NEWS = [
+  {id: 10, when: "December 2026", items: [
+    "<b>Your dollars are always in view</b>: the cash you have on the exchange is at the top of every page, with <b>Add test funds</b> beside it.",
+    "<b>Settings</b>, beside it: colours, notifications, the getting-started guide and Test tools are together there now. On a phone, Sign out is there too.",
+  ]},
   {id: 9, when: "December 2026", items: [
     "<b>Buying coins is one step now</b>: on the Trade page, choose Buy, type how much you want and press the button. You don't have to lock coins and ask for \"buying capacity\" first: your wallet does whatever is missing, and shows how far it is.",
     "Before you press it you see each step and what it costs, and you set the most you'll pay. You can stop it at any time before the trade itself.",
@@ -3446,14 +3510,14 @@ async function loadAlerts() {
 }
 loadAlerts();
 setInterval(() => { if (!document.hidden) loadAlerts(); }, 15000); // another page of this wallet may have changed them
-const canNotify = () => "Notification" in window;
+const canNotify = () => "Notification" in window && !recall("ck-notes-off"); // (off in Settings)
 function renderAlerts() {
   const tk = S && S.chain ? S.chain.ticker : "";
   const put = (id, html) => { const el = $(id); if (el._html !== html) el.innerHTML = el._html = html; }; // only when it changed, so a click isn't lost
   put("alertLabel", esc(`Price alert: tell me when ${tk ? tk + "'s" : "the"} price reaches`));
   const perm = canNotify() ? Notification.permission : "none";
   put("alertHint", esc((perm === "granted" ? "This browser shows a notification when it happens"
-    : perm === "denied" || perm === "none" ? "Notifications aren't allowed for this page, so it shows a message here"
+    : perm === "denied" || perm === "none" ? "Notifications are off for this page (see Settings), so it shows a message here"
     : "This browser will ask whether this page may show notifications")
     + ", while a page of this wallet is open. " + (al.inWallet ? "Alerts are kept in the wallet, so they come with it to another device." : "Alerts are kept in this browser only.")));
   const list = al.list, done = al.done;
@@ -3599,7 +3663,13 @@ $("bookTable").addEventListener("click", e => {
   $("lpPrice").dispatchEvent(new Event("input"));
   $("lpAmt").focus();
 });
-$("tradeCashAdd").onclick = () => act({action: "cash"});
+// Test dollars: through the coin that's open, or any other that's running
+// (there's one balance for all of them).
+function addFunds() {
+  const on = id => !!A && A.holdings.some(h => h.chain === id && h.ready), other = A && A.holdings.find(h => h.ready);
+  act({action: "cash", chain: on(cur) || !other ? cur : other.chain});
+}
+$("tradeCashAdd").onclick = $("topAdd").onclick = addFunds;
 $("setPrice").onclick = () => { const v = priceFrom("priceInput"); if (v > 0) act({action: "price", price: v}); };
 $("priceInput").onkeydown = e => { if (e.key === "Enter") $("setPrice").click(); };
 $("faucet").onclick = () => act({action: "faucet"});

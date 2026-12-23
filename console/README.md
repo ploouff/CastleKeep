@@ -53,10 +53,11 @@ it is smaller (cheaper) and doesn't show that it was a vault or that two parties
 
 ### One account, and swapping coins
 
-All the chains belong to **one test account**. The bar at the top of every tab shows
-every coin (wallet plus your share of each vault), one cash balance, and the
-total in test dollars. Cash from selling one coin can be spent on another, and **Add
-$10,000 test cash** works on every tab.
+All the chains belong to **one test account**. The bar on the **Home** page shows
+every coin (wallet plus your share of each vault), and the total in test
+dollars. Your cash on the exchange is at the top right of every page, one balance for every
+coin: cash from selling one can be spent on another. **Add test funds**, beside it, adds
+$10,000 of test dollars.
 
 The **Swap into another coin** box sells some of this tab's coin and buys another coin with
 the money, in one order and at the prices shown. No cash is used. Behind the scenes it is
@@ -506,9 +507,10 @@ EVM chains. Their coins have no value and come from public faucets.
 | Area | What it does |
 | --- | --- |
 | **Start here** | A first try in five steps, ticked off as you go: get test coins, lock them, wait for the deposit to confirm, make a trade, get your coins back. The steps sit in one row; under them, the current one says what to do and has one button that does it or shows you where. During an exit the last step follows it (the window running, then the button to take your coins). Once all five are done it folds to one line. Below it, **What the words mean** explains vault, state, settle, exit window, watchtower and the rest. **Hide this guide** puts it away (the page remembers). |
-| **Test tools** (switch at the top) | Off at first. It shows the tools for trying the safety features: how the exchange behaves (honest, offline, malicious), setting the price, **Have the exchange try to steal**, **Publish an older state yourself**, the exchange's wallet change, and the **Things to try with the test tools** recipes. With it off, the page still says when the exchange has been set to offline or malicious. |
+| **Your dollars and Settings** (top right, every page) | Your cash on the exchange, **Add test funds** ($10,000 of test dollars, with no value) and **Settings**: colours, notifications, the getting-started guide, **Test tools**, and in the browser wallet Sign out. |
+| **Test tools** (a switch in Settings) | Off at first. It shows the tools for trying the safety features: how the exchange behaves (honest, offline, malicious), setting the price, **Have the exchange try to steal**, **Publish an older state yourself**, the exchange's wallet change, and the **Things to try with the test tools** recipes. With it off, the page still says when the exchange has been set to offline or malicious. |
 | **Pages** | **Home** (your coins, first steps, markets, all your orders), **Trade** (chart, vault, buy and sell, order book), **Wallet** (receive and send), **History** and **Account**. On a phone the menu is at the bottom. |
-| **Your coins and cash** (Home) | Every coin you hold, the shared cash balance (with **+ $10,000 test cash**) and the total value. Pick a coin to go to its wallet. On a narrow window only the totals show, with **Show coins**. |
+| **Your coins and cash** (Home) | Every coin you hold and the total value, cash included. Pick a coin to go to its wallet. On a narrow window only the total shows, with **Show coins**. |
 | **Chain tabs** | Switch between the coins. Each has a small coloured badge (drawn by the page, not the coin's official logo). A green dot means ready. Under them, **How the … vault works, in detail** opens the technical description. |
 | **Buttons at the top** | Move the chain forward. On Bitcoin and Litecoin these mine blocks; on the EVM chains they mine one block or skip the clock ahead an hour or a day. (None on the public test networks: blocks come by themselves.) |
 | **Your wallet** | Test coins only you control, and the faucet. On the EVM chains, gas fees come out of this. Under **Your protection**: your watchtower's switch and, with a separate watchtower, what it holds for you. |
@@ -519,7 +521,7 @@ EVM chains. Their coins have no value and come from public faucets.
 
 ## Things to try
 
-Switch on **Test tools** at the top first. Each tab's "Things to try with the test tools" box
+Switch on **Test tools** in **Settings** first. Each tab's "Things to try with the test tools" box
 then has the steps for that chain. The best comparison:
 
 1. **Bitcoin tab:** sell 0.5, buy 0.5 back, set the exchange to malicious, request an exit,
@@ -538,7 +540,7 @@ swap 0.04 BTC into ETH. Both vaults get a new state, and the account bar shows a
 0.87 more ETH and 0.04 less BTC.
 
 **Buying new ETH:** on the Ethereum tab, lock 1 ETH and mine a block. In the vault, ask
-the exchange to lock 1 ETH and mine a block. Click **Add $10,000 test cash**, choose
+the exchange to lock 1 ETH and mine a block. Click **Add test funds**, choose
 **Buy**, buy 0.8 ETH, then settle and mine. Your wallet gets about 1.8 ETH back.
 
 ## Files
