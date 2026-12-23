@@ -53,11 +53,10 @@ button,input{font:inherit;color:inherit}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap} /* read aloud, not shown */
 .small{font-size:13px}
 
-/* header */
-header{display:flex;align-items:center;gap:14px 24px;flex-wrap:wrap;padding:14px 28px;border-bottom:1px solid var(--rule);background:var(--panel)}
-.brand{display:flex;flex-direction:column;gap:5px;flex:1 1 300px;min-width:260px}
-.brand h1{font:600 28px/1 var(--display);margin:0;letter-spacing:.02em}
-.brand p{margin:0;color:var(--steel);font-size:13px;line-height:1.35}
+/* header: the bar at the top (name, menu, the corner) stays; the row under it scrolls away */
+.under{display:flex;align-items:center;gap:14px 24px;flex-wrap:wrap;padding:12px 28px;border-bottom:1px solid var(--rule);background:var(--panel)}
+.brand{flex:1 1 300px;min-width:260px;margin:0;color:var(--steel);font-size:13px;line-height:1.4}
+.brand b{font:600 16px var(--display);color:var(--ink);margin-right:6px}
 .chain{display:flex;align-items:center;gap:18px;flex-wrap:wrap}
 .height{display:flex;flex-direction:column;line-height:1.1}
 .height b{font:600 26px/1 var(--display)}
@@ -82,34 +81,48 @@ body[data-page=wallet] [data-on]:not([data-on~=wallet]),
 body[data-page=history] [data-on]:not([data-on~=history]),
 body[data-page=account] [data-on]:not([data-on~=account]),
 body.nocoin .needcoin{display:none!important} /* the chosen coin isn't running (yet) */
-.topbar{display:flex;align-items:center;gap:16px;padding:0 28px;background:var(--panel);border-bottom:1px solid var(--rule);position:sticky;top:0;z-index:12}
+.topbar{display:flex;align-items:center;gap:8px 28px;padding:0 28px;min-height:54px;background:var(--panel);border-bottom:1px solid var(--rule);position:sticky;top:0;z-index:12}
 .pages{display:flex;gap:4px;align-self:stretch}
-/* the corner: your dollars on the exchange, more of them, settings */
-.corner{display:flex;align-items:center;gap:8px;margin-left:auto}
-.funds{display:flex;align-items:baseline;gap:8px;margin-right:4px;white-space:nowrap}
-.funds .k{font-size:13px;color:var(--steel)}
-.funds b{font:600 19px/1 var(--display)}
-.corner .btn{display:flex;align-items:center;gap:6px;padding:5px 11px;font-size:14px;min-height:0}
-.corner svg{width:16px;height:16px;flex:none}
-@media (max-width:1040px){
-  .funds .long{display:none}
-  .corner .lbl{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)} /* read aloud, not shown */
-  .corner .btn:has(.lbl){width:36px;height:34px;padding:0;justify-content:center;position:relative}
+.topbar h1{font:600 26px/1 var(--display);margin:0;letter-spacing:.02em}
+/* the corner: your money and the settings, two buttons that drop down */
+.corner{display:flex;align-items:center;gap:8px;margin-left:auto;position:relative}
+.dropbtn{display:flex;align-items:center;gap:8px;padding:6px 10px;min-height:38px}
+.dropbtn svg{width:19px;height:19px;flex:none}
+.dropbtn .chev{width:11px;height:11px;color:var(--steel);transition:transform .15s}
+.dropbtn b{font:600 18px/1 var(--display)}
+.dropbtn[aria-expanded=true]{border-color:var(--steel);background:var(--rule-soft)}
+.dropbtn[aria-expanded=true] .chev{transform:rotate(180deg)}
+.drop{position:absolute;top:calc(100% + 8px);right:0;width:min(370px,calc(100vw - 24px));max-height:calc(100vh - 80px);max-height:calc(100dvh - 80px);overflow:auto;padding:14px 16px;border:1px solid var(--rule);border-radius:10px;background:var(--panel);color:var(--ink);box-shadow:0 12px 36px rgba(0,0,0,.28)}
+.drop h2{margin:0 0 8px;font:600 18px var(--display)}
+.drop .cash{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.drop .cash b{display:block;font:600 27px/1.15 var(--display)}
+.drop .cash span{font-size:13px;color:var(--steel)}
+.drop .hint{margin:8px 0 10px}
+.wcoin{display:flex;align-items:center;gap:10px;width:100%;padding:7px 6px;border:0;border-top:1px solid var(--rule-soft);background:none;text-align:left;cursor:pointer}
+.wcoin:hover{background:var(--rule-soft)}
+.wcoin>span{flex:1 1 auto;min-width:0}
+.wcoin>span:last-child{text-align:right;flex:none}
+.wcoin small{display:block;font-size:12.5px;color:var(--steel)}
+.drop .total{display:flex;justify-content:space-between;padding:9px 6px 11px;border-top:1px solid var(--rule);font-weight:600}
+.drop .total b{color:var(--pine)}
+@media (max-width:900px) and (min-width:681px){
+  .topbar{gap:8px 12px;padding:0 16px}
+  .topbar .pages a{padding-left:9px;padding-right:9px;font-size:15px}
+  .topbar h1{font-size:22px}
 }
 /* settings */
-.setdlg{width:min(480px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto;padding:18px 20px 8px;border:1px solid var(--rule);border-radius:10px;background:var(--panel);color:var(--ink);box-shadow:0 12px 40px rgba(0,0,0,.28)}
-.setdlg::backdrop{background:rgba(10,16,22,.5)}
-.setdlg h2{margin:0;font:600 21px var(--display)}
-.sethead{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:6px}
 .setrow{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 0;border-top:1px solid var(--rule-soft)}
 .setrow b{font-weight:600;color:var(--ink)}
+.drop h2+.setrow{border-top:0;padding-top:2px}
 .setrow small{display:block;margin:2px 0 0;font-size:13px;color:var(--steel)}
 .setrow>:last-child{flex:none}
 .setrow input[type=checkbox]{width:20px;height:20px;accent-color:var(--pine)}
 label.setrow{cursor:pointer}
 .setrow .seg button{padding:6px 12px}
-@media (max-width:480px){.setrow.stack{flex-direction:column;align-items:stretch;gap:8px}}
-.pages a{position:relative;padding:11px 16px 12px;font:600 16px var(--display);letter-spacing:.02em;color:var(--steel);text-decoration:none;border-bottom:3px solid transparent;margin-bottom:-1px;white-space:nowrap}
+.setrow.stack{flex-direction:column;align-items:stretch;gap:8px}
+.setrow.stack .seg button{flex:1 1 0}
+.pages a{position:relative;display:flex;align-items:center;justify-content:center;padding:3px 16px 0;font:600 16px var(--display);letter-spacing:.02em;color:var(--steel);text-decoration:none;border-bottom:3px solid transparent;margin-bottom:-1px;white-space:nowrap}
+.pages a[hidden]{display:none}
 .pages a:hover{color:var(--ink)}
 .pages a[aria-current=page]{color:var(--ink);border-bottom-color:var(--pine)}
 .pages .mark{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--amber);margin-left:6px;vertical-align:2px}
@@ -118,7 +131,7 @@ label.setrow{cursor:pointer}
 
 /* layout */
 section,.fold,#vaultActions,#lockBox{scroll-margin-top:62px} /* clear of the menu */
-@media (min-width:1101px){header{min-height:82px}} /* the same on pages without the block height */
+@media (min-width:1101px){.under{min-height:64px}} /* the same on pages without the block height */
 .trade,.vaultcols{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,350px);gap:22px;align-items:start}
 .trade{padding:22px 28px}
 .side{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:start}
@@ -136,7 +149,6 @@ section,.fold,#vaultActions,#lockBox{scroll-margin-top:62px} /* clear of the men
 .two>.panel{max-width:760px}
 .cashline{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
 .cashline b{color:var(--ink)}
-@media (min-width:681px){.cashline{display:none}} /* it's in the corner, which stays in view; on a phone that scrolls away */
 .panel{background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:18px 20px}
 .panel h2{font:600 19px/1.2 var(--display);margin:0 0 4px;letter-spacing:.02em}
 .panel .sub{margin:0 0 14px;color:var(--steel);font-size:13.5px}
@@ -453,7 +465,7 @@ body:not(.tools) .tt{display:none!important}
 @media (max-width:680px){
   .trade,.two{padding:16px;gap:16px}
   .pageempty{padding:16px}
-  header{padding:14px 16px;gap:14px}
+  .under{padding:12px 16px;gap:12px}
   .brand{min-width:0;flex-direction:column;gap:4px}
   .chain{width:100%}
   .mine{flex-wrap:wrap}
@@ -534,12 +546,11 @@ select{max-width:100%;font:inherit;color:inherit;border:1px solid var(--rule);bo
   .seg.wrap2 button{flex:1 1 40%;background:var(--card);border-left:0}
   .seg.wrap2 button[aria-pressed="true"]{background:var(--sel-bg)}
   .toast{left:12px;right:12px;bottom:calc(66px + env(safe-area-inset-bottom));max-width:none}
-  .topbar{position:static;display:block;padding:0;border:0}
-  .corner{position:absolute;top:9px;right:16px;gap:6px}
-  .corner .btn:has(.lbl){height:36px}
-  .corner .outbtn{display:none} /* in Settings, and on the Account page */
-  .funds b{font-size:18px}
-  header h1{padding-right:172px;font-size:24px}
+  .topbar{padding:0 12px 0 16px;min-height:54px;z-index:15}
+  .topbar h1{font-size:23px}
+  .corner{gap:6px}
+  .dropbtn{padding:6px 9px;gap:7px}
+  .drop{max-height:calc(100vh - 132px);max-height:calc(100dvh - 132px)}
   .pages{position:fixed;left:0;right:0;top:auto;bottom:0;z-index:15;gap:0;background:var(--panel);border-top:1px solid var(--rule);border-bottom:0;padding:4px 4px calc(4px + env(safe-area-inset-bottom));box-shadow:0 -2px 10px rgba(23,33,43,.08)}
   .pages a{flex:1 1 0;min-width:0;margin:0;border:0;padding:10px 2px;border-radius:6px;font-size:13px;letter-spacing:.01em;text-align:center}
   .pages a[aria-current=page]{background:var(--rule-soft)}
@@ -552,10 +563,11 @@ select{max-width:100%;font:inherit;color:inherit;border:1px solid var(--rule);bo
   .bookp{margin-top:16px}
   .bookp>div:last-child{order:1} /* the order form right under the book: a tap on a price fills it in */
   .bookp>div:nth-child(2){order:2}
-  /* Home has the whole header; the other pages only the name and the block. */
-  body:not([data-page=home]) header{padding:10px 16px;gap:8px}
-  body:not([data-page=home]) header .brand p{display:none}
+  /* Home has the whole row under the bar; the other pages only the block, or nothing. */
+  body:not([data-page=home]) .under{padding:10px 16px;gap:8px}
+  body:not([data-page=home]) .brand,body[data-page=history] .under,body[data-page=account] .under{display:none}
 }
+@media (max-width:360px){.dropbtn .chev{display:none}} /* room for the name and the amount */
 @media (pointer:coarse){
   .btn{min-height:40px}
   .btn.mini{min-height:34px}
@@ -569,17 +581,8 @@ select{max-width:100%;font:inherit;color:inherit;border:1px solid var(--rule);bo
 // Which page the address asks for (#/trade), before anything shows.
 document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|history|account)\b/) || [0, "home"])[1];
 </script>
-<header>
-  <div class="brand">
-    <h1>Castlekeep <span id="who" style="font-size:.6em;color:var(--steel);font-weight:500"></span></h1>
-    <p><span data-on="home">Trade from a vault the exchange can't empty. </span><span id="where">Running on private test chains.</span></p>
-  </div>
-  <div class="chain" data-on="home trade wallet">
-    <div class="height"><b id="height">–</b><span id="mempool">Block height</span></div>
-    <div class="mine" role="group" aria-label="Move the chain forward" id="mineBtns"></div>
-  </div>
-</header>
-<div class="topbar">
+<header class="topbar">
+<h1>Castlekeep</h1>
 <nav class="pages" id="pages" aria-label="Pages">
   <a href="#/home" data-page="home">Home</a>
   <a href="#/trade" data-page="trade">Trade<span class="mark" id="vaultMark" hidden></span></a>
@@ -587,23 +590,36 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
   <a href="#/history" data-page="history">History</a>
   <a href="#/account" data-page="account">Account</a>
 </nav>
-<div class="corner">
-  <div class="funds" title="Your dollars on the exchange: one balance, so money from selling one coin can buy another. The exchange holds it like any normal account; only the coins are in your own hands. Test money, with no value."><span class="k">Cash<span class="long"> on the exchange</span></span><b id="topCash">–</b></div>
-  <button class="btn" type="button" id="topAdd" title="Adds $10,000 of test dollars. They have no value."><span aria-hidden="true">+</span><span class="lbl">Add test funds</span></button>
-  <button class="btn" type="button" id="setBtn" title="Settings" aria-haspopup="dialog"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3.4"/><circle cx="12" cy="12" r="7"/><path d="M12 1.8V5M12 19v3.2M1.8 12H5M19 12h3.2M4.8 4.8l2.3 2.3M16.9 16.9l2.3 2.3M4.8 19.2l2.3-2.3M16.9 7.1l2.3-2.3"/></svg><span class="lbl">Settings</span></button>
-  <button class="btn outbtn" type="button" id="outBtn" hidden>Sign out</button> <!-- browser wallet only: boot.js -->
+<div class="corner" id="corner">
+  <button class="btn dropbtn" type="button" id="walBtn" aria-expanded="false" aria-controls="walDrop" title="Your money: the dollars you have on the exchange, and your coins"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18.5 7V5.2A1.7 1.7 0 0 0 16.8 3.5H5A2 2 0 0 0 3 5.5v12.5A2.5 2.5 0 0 0 5.5 20.5H19a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2H5a2 2 0 0 1-2-1.5"/><circle cx="16.7" cy="13.7" r="1.2" fill="currentColor" stroke="none"/></svg><span class="vh">Your money: </span><b id="topCash">–</b><svg class="chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg></button>
+  <button class="btn dropbtn" type="button" id="setBtn" aria-expanded="false" aria-controls="setDrop" title="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3.4"/><circle cx="12" cy="12" r="7"/><path d="M12 1.8V5M12 19v3.2M1.8 12H5M19 12h3.2M4.8 4.8l2.3 2.3M16.9 16.9l2.3 2.3M4.8 19.2l2.3-2.3M16.9 7.1l2.3-2.3"/></svg><span class="vh">Settings</span><svg class="chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg></button>
+  <div class="drop" id="walDrop" role="group" aria-label="Your money" hidden>
+    <h2 id="walWho">Your money</h2>
+    <div class="cash"><div><span>Cash on the exchange</span><b id="walCash">–</b></div><button class="btn primary" type="button" id="topAdd" title="Adds $10,000 of test dollars. They have no value.">+ Add test funds</button></div>
+    <p class="hint">Test dollars, with no value: one balance for every coin. The exchange holds this money for you; the coins below can't move without your key.</p>
+    <div id="walCoins"></div>
+    <div class="total"><span>Total</span><b id="walTotal">–</b></div>
+    <button class="btn block" type="button" id="walOpen">Receive or send coins</button>
+  </div>
+  <div class="drop" id="setDrop" role="group" aria-label="Settings" hidden>
+    <h2>Settings</h2>
+    <div class="setrow stack"><div><b>Colours</b><small>Auto follows your computer or phone.</small></div>
+      <div class="seg" role="group" aria-label="Colours" id="setTheme"><button type="button" data-pick="auto">Auto</button><button type="button" data-pick="light">Light</button><button type="button" data-pick="dark">Dark</button></div></div>
+    <label class="setrow"><span><b>Notifications</b><small id="setNoteHint"></small></span><input type="checkbox" id="setNote"></label>
+    <label class="setrow"><span><b>Getting-started guide</b><small>The five steps on the Home page.</small></span><input type="checkbox" id="setGuide"></label>
+    <label class="setrow"><span><b>Test tools</b><small>Shows buttons that make the exchange go offline or cheat, change prices, and more, so you can see how the vault protects you.</small></span><input type="checkbox" id="toolsOn"></label>
+    <div class="setrow" id="setAcctRow" hidden><div><b>Password and backups</b><small>On the Account page, with two-step sign-in.</small></div><button class="btn mini" type="button" id="setAcct">Open Account</button></div>
+    <div class="setrow" id="setOutRow" hidden><div><b>Sign out</b><small>Leaves this wallet. It asks first.</small></div><button class="btn mini" type="button" id="outBtn" hidden>Sign out</button></div> <!-- browser wallet only: boot.js -->
+  </div>
 </div>
+</header>
+<div class="under">
+  <p class="brand"><b id="who"></b><span data-on="home">Trade from a vault the exchange can't empty. </span><span id="where">Running on private test chains.</span></p>
+  <div class="chain" data-on="home trade wallet">
+    <div class="height"><b id="height">–</b><span id="mempool">Block height</span></div>
+    <div class="mine" role="group" aria-label="Move the chain forward" id="mineBtns"></div>
+  </div>
 </div>
-<dialog class="setdlg" id="setDlg" aria-labelledby="setTitle">
-  <div class="sethead"><h2 id="setTitle">Settings</h2><button class="btn mini" type="button" id="setClose">Close</button></div>
-  <div class="setrow stack"><div><b>Colours</b><small>Auto follows your computer or phone.</small></div>
-    <div class="seg" role="group" aria-label="Colours" id="setTheme"><button type="button" data-pick="auto">Auto</button><button type="button" data-pick="light">Light</button><button type="button" data-pick="dark">Dark</button></div></div>
-  <label class="setrow"><span><b>Notifications</b><small id="setNoteHint"></small></span><input type="checkbox" id="setNote"></label>
-  <label class="setrow"><span><b>Getting-started guide</b><small>The five steps on the Home page.</small></span><input type="checkbox" id="setGuide"></label>
-  <label class="setrow"><span><b>Test tools</b><small>Shows buttons that make the exchange go offline or cheat, change prices, and more, so you can see how the vault protects you.</small></span><input type="checkbox" id="toolsOn"></label>
-  <div class="setrow" id="setAcctRow" hidden><div><b>Password and backups</b><small>On the Account page, with two-step sign-in.</small></div><button class="btn mini" type="button" id="setAcct">Open Account</button></div>
-  <div class="setrow" id="setOutRow" hidden><div><b>Sign out</b><small>Leaves this wallet. It asks first.</small></div><button class="btn mini" type="button" id="setOut">Sign out</button></div>
-</dialog>
 <div class="banner lost" id="lostBanner" role="alert" hidden><b>Lost contact with Castlekeep</b>The page can't reach the program it belongs to. Is its window still open? (The numbers below are from before.) The page reconnects by itself once it's back.</div>
 <div class="banner upd" id="updBanner" role="status" hidden><span><b>Castlekeep was updated</b>Reload the page to get the new version. Your wallet opens again by itself; nothing in it changes.</span><button class="btn primary" type="button" id="updReload">Reload now</button></div>
 <nav data-on="trade wallet" class="tabs" role="tablist" aria-label="Choose a blockchain" id="tabs"></nav>
@@ -717,7 +733,6 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
       </div>
       <p class="hint" id="priceToolsNote" hidden>This price follows the real market, so it can't be set here. The exchange's operator can switch to test prices on its admin page.</p>
     </div>
-    <p class="hint cashline">Cash on the exchange: <b id="tradeCash">–</b> <button class="btn mini" type="button" id="tradeCashAdd">+ $10,000 test cash</button></p>
     <hr class="divider">
     <div id="orderBox">
     <div class="buycard" id="buyCard" role="status" aria-live="polite" hidden></div>
@@ -740,6 +755,7 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
       </div>
       <p class="hint" id="buyMostNote"></p>
     </div>
+    <p class="hint cashline" id="cashLine" hidden>Cash on the exchange: <b id="tradeCash">–</b> <button class="btn mini" type="button" id="tradeCashAdd">+ Add test funds</button></p>
     <button class="btn primary block" id="order" style="margin-top:10px">Sign and sell</button>
     <p class="hint" id="orderHint"></p>
     <p class="small" id="bookLink" hidden style="margin:6px 0 0"><button class="link" type="button" id="toBook">Or set your own price in the order book, with other wallets</button></p>
@@ -1182,7 +1198,7 @@ function showPage() {
   renderPages();
   if (!moved) return;
   shown = page + "/" + part;
-  $("setDlg").close();
+  openDrop("");
   scrollTo(0, 0);
   const t = document.querySelector("#tabs [aria-selected=true]"); // the chosen coin, if its row scrolls
   if (t) $("tabs").scrollLeft = t.offsetLeft - ($("tabs").clientWidth - t.offsetWidth) / 2;
@@ -1710,7 +1726,7 @@ pollReserves();
 let acctOpen = false;
 function renderAccount() {
   if (!A) return;
-  $("topCash").textContent = usd(A.cashCents / 100);
+  renderMoney();
   const cells = A.holdings.map(h => {
     const here = h.chain === cur ? ` aria-current="true"` : "";
     if (!h.ready) return `<button class="cell" data-goto="${esc(h.chain)}"${here} title="Go to ${esc(h.name)}"><div class="k">${coinIcon(h.chain, 14)} ${esc(h.name)}</div><div class="v muted">–</div><div class="d">starting or not installed</div></button>`;
@@ -1733,6 +1749,20 @@ function renderAccount() {
   $("acctMore").onclick = () => { acctOpen = !acctOpen; renderAccount(); };
   if (S && S.ready && !busy) renderSwap();
 }
+// renderMoney fills the wallet button in the corner and what drops down from it.
+function renderMoney() {
+  const on = A.holdings.filter(h => h.ready);
+  $("topCash").textContent = $("walCash").textContent = usd(A.cashCents / 100);
+  $("walTotal").textContent = on.some(h => h.price <= 0) ? "–" : usd(A.totalCents / 100);
+  setHTML("walCoins", on.map(h => `<button class="wcoin" type="button" data-goto="${esc(h.chain)}">${coinIcon(h.chain, 20)}
+    <span>${esc(h.name)}${h.vaultSats > 0 ? `<small>${esc(coinOf(h.vaultSats, "", 4))}in the vault</small>` : ""}</span>
+    <span>${esc(coinOf(h.walletSats + h.vaultSats, h.ticker, 4))}<small>${h.price > 0 ? usd(h.valueCents / 100) : "no price yet"}</small></span></button>`).join(""));
+}
+$("walCoins").addEventListener("click", e => {
+  const b = e.target.closest("[data-goto]");
+  if (b) { goChain(b.dataset.goto); goPage("wallet"); openDrop(""); }
+});
+$("walOpen").onclick = () => { goPage("wallet"); openDrop(""); };
 $("acct").addEventListener("click", e => {
   const b = e.target.closest("[data-goto]");
   if (b) { goChain(b.dataset.goto); goPage("wallet"); }
@@ -2216,6 +2246,7 @@ function render() {
   $("price").textContent = S.exchangeDown ? "–" : money(S.price);
   // Real-world or test prices (separate programs, chart_prices.go).
   $("tradeCash").textContent = usd(S.cashCents / 100);
+  $("cashLine").hidden = side !== "buy";
   $("priceNote").hidden = !S.priceNote || !!S.exchangeDown;
   $("priceNote").textContent = S.priceNote || "";
   $("priceTools").hidden = !!S.priceLive;
@@ -2366,6 +2397,7 @@ function renderBook() {
   $("bookPanel").hidden = !b;
   $("bookLink").hidden = !b;
   $("who").textContent = S.who ? `${S.who}'s wallet` : "";
+  $("walWho").textContent = S.who ? `${S.who}'s wallet` : "Your money";
   if (S.who) document.title = `Castlekeep: ${S.who}, ${c.name}`;
   if (!b) return;
   if (lpChain !== c.id) { lpChain = c.id; lpWhen = "now"; $("lpPrice").value = priceIn(b.Price || S.price); $("lpUnit").textContent = c.ticker; }
@@ -2922,8 +2954,28 @@ $("indBtns").addEventListener("click", e => {
   drawChart();
 });
 window.addEventListener("resize", () => { drawChart(); drawDepth(true); });
-// ---- Settings (the button in the corner): what this browser remembers about
-// the page. Colours are ckTheme's (the script at the top of the page).
+// ---- The corner: the wallet and settings buttons, which drop down. One is
+// open at a time; a click anywhere else, Esc or another page closes it.
+function openDrop(id) { // "" closes them
+  document.querySelectorAll("#corner .drop").forEach(d => {
+    d.hidden = d.id !== id;
+    document.querySelector(`[aria-controls=${d.id}]`).setAttribute("aria-expanded", String(d.id === id));
+  });
+  if (id === "setDrop") renderSettings();
+}
+document.querySelectorAll("#corner .dropbtn").forEach(b => b.onclick = () => openDrop(b.getAttribute("aria-expanded") === "true" ? "" : b.getAttribute("aria-controls")));
+document.addEventListener("click", e => {
+  if (e.target.closest("[data-settings]")) openDrop("setDrop");
+  else if (e.target.isConnected && !e.target.closest("#corner")) openDrop("");
+});
+document.addEventListener("keydown", e => {
+  const b = e.key === "Escape" && document.querySelector("#corner [aria-expanded=true]");
+  if (b) { openDrop(""); b.focus(); }
+});
+$("corner").addEventListener("focusout", e => { if (e.relatedTarget && !$("corner").contains(e.relatedTarget)) openDrop(""); });
+
+// Settings: what this browser remembers about the page. Colours are ckTheme's
+// (the script at the top of the page).
 function renderSettings() {
   document.querySelectorAll("#setTheme [data-pick]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.pick === ckTheme.pick())));
   const can = "Notification" in window, perm = can ? Notification.permission : "none";
@@ -2936,14 +2988,6 @@ function renderSettings() {
   $("setAcctRow").hidden = $("browserBox").hidden;
   $("setOutRow").hidden = $("outBtn").hidden;
 }
-function openSettings() { renderSettings(); if (!$("setDlg").open) $("setDlg").showModal(); }
-$("setBtn").onclick = openSettings;
-$("setClose").onclick = () => $("setDlg").close();
-$("setDlg").addEventListener("click", e => { if (e.target === $("setDlg")) { // on the dialog's edge or outside it
-  const r = $("setDlg").getBoundingClientRect();
-  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) $("setDlg").close();
-} });
-document.addEventListener("click", e => { if (e.target.closest("[data-settings]")) openSettings(); });
 $("setTheme").addEventListener("click", e => { const b = e.target.closest("[data-pick]"); if (b) ckTheme.set(b.dataset.pick); });
 $("setNote").onchange = async e => {
   remember("ck-notes-off", !e.target.checked);
@@ -2951,8 +2995,8 @@ $("setNote").onchange = async e => {
   renderSettings(); renderAlerts();
 };
 $("setGuide").onchange = e => { startHidden = !e.target.checked; remember("ck-start-hidden", startHidden); if (S && S.ready) renderStart(); };
-$("setAcct").onclick = () => { $("setDlg").close(); goPage("account"); };
-$("setOut").onclick = () => { $("setDlg").close(); $("outBtn").click(); };
+$("setAcct").onclick = () => { goPage("account"); openDrop(""); };
+$("setOutRow").addEventListener("click", e => { if (e.target.closest("button")) openDrop(""); }); // boot.js's button asks first
 addEventListener("ck-theme", renderSettings);
 addEventListener("ck-theme", () => { drawChart(); drawDepth(true); drawValues(); }); // the charts read the colours when they draw
 
@@ -3071,8 +3115,8 @@ const signedDollars = c => (c > 0 ? "+" : c < 0 ? "−" : "") + dollarsOf(c);
 // Someone opening the page for the first time sees none of it.
 const NEWS = [
   {id: 10, when: "December 2026", items: [
-    "<b>Your dollars are always in view</b>: the cash you have on the exchange is at the top of every page, with <b>Add test funds</b> beside it.",
-    "<b>Settings</b>, beside it: colours, notifications, the getting-started guide and Test tools are together there now. On a phone, Sign out is there too.",
+    "<b>The wallet in the top corner</b> shows the dollars you have on the exchange, on every page. Press it for <b>Add test funds</b> and all your coins.",
+    "<b>The gear beside it</b> has the settings: colours, notifications, the getting-started guide and Test tools. <b>Sign out</b> is in there now too.",
   ]},
   {id: 9, when: "December 2026", items: [
     "<b>Buying coins is one step now</b>: on the Trade page, choose Buy, type how much you want and press the button. You don't have to lock coins and ask for \"buying capacity\" first: your wallet does whatever is missing, and shows how far it is.",
