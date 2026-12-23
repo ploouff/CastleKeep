@@ -1090,9 +1090,8 @@ No automatic test covers the page's layout; check it by hand.
 1. The bar with the name stays at the top when you scroll. In its right corner are two buttons: a
    wallet with the dollars you have on the exchange, and a gear. Each drops down when you press
    it; a click anywhere else, Esc or another page closes it, and only one is open at a time.
-2. The wallet: **Add test funds** adds $10,000 of test dollars and the amounts go up at once (on a
-   shared server it stops at $100,000 of cash). Under it, every coin with what it's worth; pick
-   one to go to its Wallet page.
+2. The wallet has your money on the exchange and **Add test funds**: it adds $10,000 of test
+   dollars and the amounts go up at once (on a shared server it stops at $100,000 of cash).
 3. The gear: colours, notifications (off here means messages only show on the page), the
    getting-started guide and **Test tools**. In the browser wallet also a way to the **Account**
    page, and **Sign out**. Everything in it is remembered in this browser.
