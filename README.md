@@ -56,6 +56,17 @@ Exit output    (reached by an exit request both sides pre-sign when the vault op
 
 ## What's in this repository
 
+**Which guide do you need?**
+
+| You want to | Read |
+| --- | --- |
+| Try it on your own computer | [Quick start](#quick-start), then [`console/README.md`](console/README.md) |
+| Put it on a server for friends, or update that server | [`SERVER.md`](SERVER.md) |
+| Check that something works | [`TESTING.md`](TESTING.md) |
+| Find your way in the code | [The file list](console/README.md#files): the first word of a file's name says what it belongs to |
+
+**The folders and files:**
+
 | Folder | What it is |
 | --- | --- |
 | [`console/`](console/) | A clickable web app for **Bitcoin, Litecoin, Ethereum, Polygon, Base, BNB Chain and Avalanche**. Lock, trade, settle, exit, move the chain forward and switch the exchange between honest, offline and malicious. **Start here.** |

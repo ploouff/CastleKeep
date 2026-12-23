@@ -66,13 +66,13 @@ func openBrowser(url string) {
 }
 
 func main() {
-	// Built for the browser, this is the browser wallet (browser_js.go).
+	// Built for the browser, this is the browser wallet (app_browser_js.go).
 	if browserMain() {
 		return
 	}
 	// The separate programs: go run . chains | exchange | wallet | watchtower,
-	// or go run . start for all of them in one window (split_start.go), and
-	// go run . web for the browser wallet's page (split_web.go).
+	// or go run . start for all of them in one window (app_start.go), and
+	// go run . web for the browser wallet's page (app_web.go).
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "chains":
@@ -195,7 +195,7 @@ func consoleMux(engines []Engine, account func() AccountView, swapFn func(from, 
 		b, _ := webFS.ReadFile("web/index.html")
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache")
-		w.Write([]byte(withVersion(string(b), pageVersion(), ""))) // split_version.go
+		w.Write([]byte(withVersion(string(b), pageVersion(), ""))) // app_version.go
 	})
 	mux.HandleFunc("/version", versionHandler(pageVersion))
 	mux.HandleFunc("/api/chains", func(w http.ResponseWriter, r *http.Request) {

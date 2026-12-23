@@ -14,6 +14,14 @@ node, or the CastleVault smart contract on an EVM test node) decides whether eac
 > **Test networks only.** The coins have no value, nothing leaves your computer, and the
 > code hasn't been audited. Never use it with real coins.
 
+## Contents
+
+- **Start:** [Set up (Windows, Command Prompt)](#set-up-windows-command-prompt), [Run it](#run-it), [Separate exchange and wallet programs (preview)](#separate-exchange-and-wallet-programs-preview)
+- **Use it:** [The screen](#the-screen), [Things to try](#things-to-try), [Order book (several wallets)](#order-book-several-wallets)
+- **Other ways to run it:** [In the browser (friends only need a link)](#in-the-browser-friends-only-need-a-link), [On a server, for friends (shared mode)](#on-a-server-for-friends-shared-mode), [Bitcoin signet (public test network)](#bitcoin-signet-public-test-network), [Public EVM test networks (Sepolia, Amoy, Base Sepolia, BNB Chain testnet, Fuji)](#public-evm-test-networks-sepolia-amoy-base-sepolia-bnb-chain-testnet-fuji)
+- **How it works:** [How each chain works](#how-each-chain-works), [Saved between runs](#saved-between-runs), [A separate watchtower (keeps watching while your wallet is closed)](#a-separate-watchtower-keeps-watching-while-your-wallet-is-closed)
+- **The code:** [Files](#files), [Known limits](#known-limits)
+
 ## How each chain works
 
 | Chain | How the vault is built | Exit window | Old-state attack |
@@ -482,11 +490,12 @@ EVM chains. Their coins have no value and come from public faucets.
 | --- | --- |
 | **Start here** | A first try in five steps, ticked off as you go: get test coins, lock them, wait for the deposit to confirm, make a trade, get your coins back. The steps sit in one row; under them, the current one says what to do and has one button that does it or shows you where. During an exit the last step follows it (the window running, then the button to take your coins). Once all five are done it folds to one line. Below it, **What the words mean** explains vault, state, settle, exit window, watchtower and the rest. **Hide this guide** puts it away (the page remembers). |
 | **Test tools** (switch at the top) | Off at first. It shows the tools for trying the safety features: how the exchange behaves (honest, offline, malicious), setting the price, **Have the exchange try to steal**, **Publish an older state yourself**, the exchange's wallet change, and the **Things to try with the test tools** recipes. With it off, the page still says when the exchange has been set to offline or malicious. |
-| **Account bar** | Every coin you hold, the shared cash balance (with **+ $10,000 test cash**) and the total value, on every tab. Pick a coin to go to its tab. On a narrow window only the totals show, with **Show coins**. |
+| **Pages** | **Home** (your coins, first steps, markets, all your orders), **Trade** (chart, vault, buy and sell, order book), **Wallet** (receive and send), **History** and **Account**. On a phone the menu is at the bottom. |
+| **Your coins and cash** (Home) | Every coin you hold, the shared cash balance (with **+ $10,000 test cash**) and the total value. Pick a coin to go to its wallet. On a narrow window only the totals show, with **Show coins**. |
 | **Chain tabs** | Switch between the coins. Each has a small coloured badge (drawn by the page, not the coin's official logo). A green dot means ready. Under them, **How the … vault works, in detail** opens the technical description. |
 | **Buttons at the top** | Move the chain forward. On Bitcoin and Litecoin these mine blocks; on the EVM chains they mine one block or skip the clock ahead an hour or a day. (None on the public test networks: blocks come by themselves.) |
 | **Your wallet** | Test coins only you control, and the faucet. On the EVM chains, gas fees come out of this. Under **Your protection**: your watchtower's switch and, with a separate watchtower, what it holds for you. |
-| **Vault** | With no vault, the box to lock coins into one. Then: who owns what now (the latest split you both signed), the exit clock, and the Settle, Request exit and Claim (or Pay out) buttons. On Ethereum it also shows the newest state submitted during an exit. Once closed, the box to open the next one. |
+| **Vault** (on Trade) | With no vault, the box to lock coins into one. While one opens, what it's waiting for. Then: who owns what now (the latest split you both signed), the exit clock, and the Settle, Request exit and Claim (or Pay out) buttons. On Ethereum it also shows the newest state submitted during an exit. Once closed, the box to open the next one. |
 | **Exchange** | **Trade now, at the exchange's price** (sell or buy), and swap into another coin. When trading is off, it says why. **Max** fills in the most you can trade or swap. |
 | **Messages** | Each button shows it's working while you wait, and the result appears in the bottom-right corner (red if something was refused). Enter in an amount box presses its button. If the exchange can't be reached at all, a banner says so (and that your coins stay in your vault). The pages follow your computer's dark or light setting. **Request exit** and **Publish an older state yourself** can't be undone, so they ask for a second click. A separate wallet's header says which exchange it uses. |
 | **Activity and Transaction inspector** | Everything that happened, and the exact rule that accepted or refused each transaction. |
@@ -517,33 +526,122 @@ the exchange to lock 1 ETH and mine a block. Click **Add $10,000 test cash**, ch
 
 ## Files
 
-| File | Purpose |
+The first word of a file's name says what it belongs to, so each part sits together in the
+folder. A file ending in `_test.go` holds the tests for the file it's named after.
+
+### Start here
+
+| File | What it does |
 | --- | --- |
-| `main.go` | Starts the chains and the web server |
-| `engine.go` | Types shared by every chain |
-| `account.go` | The shared test account (one cash balance) and coin-to-coin swaps |
-| `utxo.go`, `utxo_vault.go` | Bitcoin and Litecoin engine: Taproot scripts and transactions |
-| `musig.go` | MuSig2: the combined key, nonces, partial signatures for settling and splices |
-| `evm_public.go` | The public EVM test networks (Sepolia, Amoy, Base Sepolia, BNB Chain testnet, Fuji) |
-| `eth.go` | Ethereum engine: JSON-RPC, Keccak, signatures and contract calls |
-| `evm.go` | The EVM chains (Ethereum, Polygon, Base, BNB Chain, Avalanche): names, chain IDs, test prices, icon colours, and starting Hardhat |
-| `evm_keep.go` | Keeps the EVM test chains between runs (records changes, plays them back) |
-| `contract/CastleVault.sol` | The Ethereum smart contract (`.bin` is the compiled bytecode) |
-| `web/index.html` | The interface |
-| `split_core.go`, `split_net.go` | Separate programs: the vault built from public keys only, and the messages between them |
-| `split_exchange.go`, `split_wallet.go` | The exchange server and your wallet as separate programs |
-| `split_finish.go` | Trades that happen completely or not at all, also when an answer is lost or a program stops half way |
-| `split_apps.go`, `web/exchange.html` | The `chains`, `exchange` and `wallet` commands, and the exchange's admin page |
-| `split_eth.go`, `split_apps_eth.go` | The EVM chains in the separate programs |
-| `split_swap.go` | Swaps in the separate programs |
-| `split_tower.go`, `web/tower.html` | The separate watchtower program and its page, and the wallet's side of it |
-| `split_shared.go` | Shared mode for a server: signed requests, ownership checks, the admin token, EVM vault claims, the chains gateway (see `../SERVER.md`) |
-| `split_limits.go` | Limits on a shared server: requests a second per address and per account, accounts, vaults, orders, test cash, what the watchtower keeps, calls to the node at once, request size; the wallet reuses what its page shows from the exchange for 2 seconds |
-| `split_start.go` | `go run . start`: the chains, exchange, watchtower and a wallet in one window (each still its own process); Ctrl+C stops them in order |
-| `split_server.go` | The wallet's `-server` option: a shared server's chains, exchange and watchtower from one address, remembered in the wallet's file |
-| `split_web.go`, `web/boot.js` | `go run . web`: builds the wallet for the browser and serves the page with a start screen (name, wallets kept in this browser, load a backup) |
-| `browser_js.go` | The wallet as it runs in the browser: start, the page's `/api/` requests, backups, files kept in the browser's storage |
-| `term_*.go`, `split_start_js.go`, `browser_other.go` | Small pieces that differ between the browser build and the normal one |
+| `main.go` | Where every program starts: picks the command (`chains`, `exchange`, `wallet`...) or runs the one-program console |
+| `base_types.go` | Types everything shares: the page's requests, a vault as the page sees it, the activity list |
+| `base_price.go` | Prices and amounts: units, rounding, how they're written |
+
+### `console_`: the one-program console (`go run .`): both sides in one program
+
+| File | What it does |
+| --- | --- |
+| `console_account.go` | The shared test account (one cash balance) and coin-to-coin swaps |
+| `console_btc.go` | Bitcoin and Litecoin |
+| `console_btc_vault.go` | Their vault's scripts and transactions |
+| `console_eth.go` | The EVM chains: talking to a node, signatures, contract calls (the separate programs use this too) |
+
+### `app_`: starting, saving and serving the separate programs
+
+| File | What it does |
+| --- | --- |
+| `app_programs.go` | The `chains`, `exchange`, `watchtower` and `wallet` commands |
+| `app_programs_eth.go` | What they show for the EVM chains |
+| `app_start.go` | `go run . start`: everything in one window (`_windows`, `_other`, `_js`: the small parts that differ per system) |
+| `app_server.go` | The wallet's `-server` option: one address for a shared server |
+| `app_shared.go` | Shared mode for a server: signed requests, who may do what, the admin token |
+| `app_limits.go` | Limits on a shared server: requests, accounts, vaults, orders |
+| `app_save.go` | Saving and loading everybody's files |
+| `app_save_daily.go` | Daily copies of the exchange's and watchtower's files |
+| `app_save_password.go` | Files protected with a password |
+| `app_web.go` | `go run . web`: builds the browser wallet and serves its page |
+| `app_browser_js.go` | The wallet as it runs inside the browser (`app_browser_other.go`: nothing, for the normal build) |
+| `app_term_other.go` | Typing a password without showing it (`app_term_js.go`: not in the browser) |
+| `app_version.go` | The "Castlekeep was updated" bar |
+
+### `exchange`: the exchange
+
+| File | What it does |
+| --- | --- |
+| `exchange.go` | The exchange's server: its keys, coins and cash, and its own watchtower |
+| `exchange_book.go` | The order book: limit, stop, trailing and linked orders |
+| `exchange_maker.go` | The exchange's own quotes in the book |
+| `exchange_starter.go` | Starter coins for new wallets on the public test networks |
+| `exchange_reserves.go` | Proof of reserves |
+| `exchange_health.go` | Server health and activity on the admin page (`_unix`, `_windows`, `_other`: disk and memory per system) |
+
+### `chart_`: prices and charts
+
+| File | What it does |
+| --- | --- |
+| `chart_prices.go` | Real-world prices and the candles |
+| `chart_markets.go` | The Markets list |
+
+### `wallet`: your wallet
+
+| File | What it does |
+| --- | --- |
+| `wallet.go` | Your wallet: your keys, checking everything the exchange sends, its own watchtower |
+| `wallet_addresses.go` | A new address for every payment |
+| `wallet_send.go` | Sending coins out |
+| `wallet_orders.go` | The list of all your orders |
+| `wallet_history.go` | History, results per coin and the value chart |
+| `wallet_alerts.go` | Price alerts |
+| `wallet_notices.go` | Messages when orders fill |
+
+### `watchtower`: the separate watchtower
+
+| File | What it does |
+| --- | --- |
+| `watchtower.go` | The program, and the wallet's side of it |
+| `watchtower_accounts.go` | Accounts: username and password |
+| `watchtower_backup.go` | Encrypted wallet backups |
+| `watchtower_twostep.go` | Two-step sign-in |
+| `watchtower_twostep_qr.go` | Its QR code |
+
+### `vault_`: vaults: what the wallet and the exchange sign together
+
+| File | What it does |
+| --- | --- |
+| `vault_btc.go` | Bitcoin and Litecoin vaults |
+| `vault_btc_musig.go` | MuSig2: settling with one combined signature |
+| `vault_btc_hidden.go` | Hidden-key vaults |
+| `vault_eth.go` | Vaults on the EVM chains |
+| `vault_eth_quantum.go` | Quantum-resistant vaults |
+| `vault_eth_quantum_keys.go` | Their one-time signatures |
+| `vault_swap.go` | Swaps between two vaults |
+| `vault_finish.go` | Trades that happen completely or not at all |
+
+### `chain_`: the networks
+
+| File | What it does |
+| --- | --- |
+| `chain_btc.go` | Talking to a Bitcoin or Litecoin node |
+| `chain_btc_config.go` | Settings per coin: exit window, fees, wording |
+| `chain_btc_fees.go` | Network fees and Speed up |
+| `chain_btc_signet.go` | Bitcoin's public test network |
+| `chain_btc_again.go` | Sending transactions again when a node forgot them |
+| `chain_evm.go` | The EVM chains: names, chain IDs, colours, starting Hardhat |
+| `chain_evm_keep.go` | Keeping the EVM test chains between runs |
+| `chain_evm_public.go` | The public EVM test networks, and what to do when their nodes are slow or silent |
+| `chain_evm_sign.go` | Signing EVM transactions, and their fees |
+| `chain_evm_quantum.go` | The contract for quantum-resistant vaults |
+
+### Folders
+
+| File | What it does |
+| --- | --- |
+| `web/index.html` | The wallet's page |
+| `web/boot.js` | The browser wallet's start screen |
+| `web/exchange.html` | The exchange's admin page |
+| `web/tower.html` | The watchtower's page |
+| `web/reserves.html` | The proof of reserves page |
+| `contract/` | The smart contracts: `CastleVault.sol`, `CastleVaultPQ.sol` (quantum-resistant), and their compiled code |
 
 ## Known limits
 
@@ -566,6 +664,6 @@ the exchange to lock 1 ETH and mine a block. Click **Add $10,000 test cash**, ch
   plain text, and it runs whatever wallet program the server sends when the page opens.
 - **Swaps are two signed states, not one transaction.** They are only as safe as the two
   vaults they touch, and there is no hash-locked atomic swap.
-- **Flat fees on Bitcoin and Litecoin**, and no fee bumping.
-- **Nothing is saved.** Restarting starts new chains.
+- **The one-program console is the simple version:** flat fees on Bitcoin and Litecoin, no fee
+  bumping, and nothing is saved (restarting starts new chains). The separate programs do all three.
 - **Solana is a design only**: see `../solana`.

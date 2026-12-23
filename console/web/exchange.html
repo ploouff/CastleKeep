@@ -186,7 +186,7 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const coin = (u, t) => (u / 1e8).toFixed(8).replace(/0+$/, "").replace(/\.$/, "") + " " + t;
 const usd = n => "$" + (Math.abs(n) < 100 ? n.toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2}) : Math.round(n).toLocaleString("en-US"));
-// Prices are millionths of a dollar per coin (price.go). money() writes one
+// Prices are millionths of a dollar per coin (base_price.go). money() writes one
 // with as many decimals as it has, at least two ("$47,589.02", "$0.06091").
 const PD = 1e6;
 const money = p => {
@@ -267,7 +267,7 @@ async function refresh() {
     // Everything in the same coin order as the chains above.
     const order = (s.Chains || []).map(c => c.ID), rank = id => { const i = order.indexOf(id); return i < 0 ? 99 : i; };
     s.Books = (s.Books || []).slice().sort((a, b) => rank(a.Chain) - rank(b.Chain));
-    const isOpen = v => v.Status === "open" || v.Status === "settling"; // closed ones say how: settled, claimed, published
+    const isOpen = v => v.Status === "open" || v.Status === "settling" || v.Status === "exiting"; // closed ones say how: settled, claimed, published
     s.Vaults = (s.Vaults || []).slice().sort((a, b) => isOpen(b) - isOpen(a) || rank(a.Chain) - rank(b.Chain));
     { // at a glance
       const vs = s.Vaults, open = vs.filter(isOpen).length;
@@ -315,7 +315,7 @@ async function refresh() {
       $("fundsTotal").textContent = (s.Chains || []).length
         ? `At the exchange's prices now: about ${usd(walletUSD)} in the exchange's wallets and ${usd(vaultUSD)} as its side of open vaults. These are test coins: they have no real value, whichever prices are used.` : "";
     }
-    // Prices: real-world (split_prices.go) or test prices set here.
+    // Prices: real-world (chart_prices.go) or test prices set here.
     const pr = s.Prices, live = {};
     $("pricesPanel").hidden = !pr;
     if (pr) {
@@ -365,7 +365,7 @@ async function refresh() {
     }
     if (mk) $("mkNext").textContent = pr && pr.On ? "Real-world prices are on, so the price step above isn't used: the orders follow each new real price."
       : mk.Step > 0 ? (mk.Next ? `Prices next move at about ${mk.Next}.` : "") : "Prices don't move by themselves (step 0): only when you set them or friends trade with each other.";
-    // Proof of reserves (split_reserves.go).
+    // Proof of reserves (exchange_reserves.go).
     const rv = s.Reserves;
     $("resPanel").hidden = !rv;
     if (rv) {
@@ -467,7 +467,7 @@ $("resChain").addEventListener("change", async e => {
 });
 refresh(); setInterval(refresh, 2000);
 
-// Server health and activity (split_health.go), every 15 seconds.
+// Server health and activity (exchange_health.go), every 15 seconds.
 const bytes = n => n >= 1 << 30 ? (n / (1 << 30)).toFixed(1) + " GB" : Math.round(n / (1 << 20)) + " MB";
 const longAgo = s => {
   s = Math.max(0, Math.round(s));
@@ -485,7 +485,7 @@ async function refreshHealth() {
   const w = warnings = h.Warnings || [];
   renderBar();
   $("warnings").innerHTML = w.length ? `<ul class="warnlist">${w.map(x => `<li>⚠ ${esc(x)}</li>`).join("")}</ul>` : `<p class="ok" style="margin:0">✓ Nothing looks wrong.</p>`;
-  // red when the warning above says so (split_health.go: disk under 1 GB, or under 5% and 5 GB; memory under 10%)
+  // red when the warning above says so (exchange_health.go: disk under 1 GB, or under 5% and 5 GB; memory under 10%)
   const meter = (free, total, low) => total ? `<div class="meter${low ? " low" : ""}" aria-hidden="true"><i style="width:${Math.min(100, (1 - free / total) * 100).toFixed(1)}%"></i></div>` : "";
   $("health").innerHTML = [
     `<div><b>Exchange program</b>Running for ${longAgo(now - h.Started)} (since ${esc(when(h.Started))}).${h.Version ? `<br>Version ${esc(h.Version)}${h.Built ? `, from ${esc(when(Date.parse(h.Built) / 1000))}` : ""}.` : ""}</div>`,
