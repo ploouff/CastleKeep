@@ -421,6 +421,7 @@ type tradeNote struct {
 	Order       int    `json:",omitempty"` // a fill's order
 	With        string `json:",omitempty"` // a swap's other coin
 	Late        bool   `json:",omitempty"` // the user was told it isn't finished, so tell them when it is
+	Buy         bool   `json:",omitempty"` // the trade of a one-step buy (wallet_buy.go)
 }
 
 // late: the wallet was started again since, so the user hears how it ended.
@@ -446,7 +447,9 @@ func (w *Wallet) tradeDone(chain string, n tradeNote) {
 	switch n.Kind {
 	case "now":
 		w.noteTrade(chain, n.Side, n.Price, n.Sats, "Trade now", "")
-		if n.Late {
+		if n.Buy {
+			w.buyDone(chain, n.Price, n.Sats)
+		} else if n.Late {
 			w.notify(chain, fmt.Sprintf("Your trade is finished: you %s %s at %s.", map[string]string{"buy": "bought", "sell": "sold"}[n.Side], fmtCoin(n.Sats, t), fmtPrice(n.Price)))
 		}
 	case "fill":
@@ -790,6 +793,7 @@ type wSplice struct {
 	sats         int64
 	late         bool
 	why          string
+	no           bool // the exchange refused it, the last time it was asked
 }
 
 type wSpliceRec struct {
@@ -877,8 +881,8 @@ func (w *Wallet) spliceFinish(wc *wChain, v *wVault) error {
 		w.spliceAdopt(wc, v, c)
 		return nil
 	}
-	c.why = err.Error()
-	if refused(err) {
+	c.why, c.no = err.Error(), refused(err)
+	if c.no {
 		return unfinishedErr{fmt.Sprintf("Adding buying capacity didn't go through. %s Ask for it again; until then nothing else can be signed on this vault, since the exchange could still use what your wallet signed. You can also settle or request an exit.", dot(err.Error())), err}
 	}
 	return unfinishedErr{fmt.Sprintf("The exchange's answer didn't arrive, so it isn't clear yet whether it's adding the buying capacity. Your wallet keeps asking. (%v)", err), err}

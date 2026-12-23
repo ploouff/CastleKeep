@@ -372,11 +372,21 @@ func (e *EthEngine) keyShown(addr string) bool {
 }
 
 func (e *EthEngine) balance(addr string) *big.Int {
-	s, err := e.callStr("eth_getBalance", addr, "latest")
+	b, err := e.balanceOf(addr)
 	if err != nil {
 		return big.NewInt(0)
 	}
-	return hexBig(s)
+	return b
+}
+
+// balanceOf is balance, for callers that must tell an empty address from a
+// node that doesn't answer.
+func (e *EthEngine) balanceOf(addr string) (*big.Int, error) {
+	s, err := e.callStr("eth_getBalance", addr, "latest")
+	if err != nil {
+		return nil, err
+	}
+	return hexBig(s), nil
 }
 
 func (e *EthEngine) ethCall(data string) ([]byte, error) { return e.ethCallTo(e.contract, data) }

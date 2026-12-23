@@ -84,6 +84,8 @@ type xEth struct {
 	delay      int64
 	price      int64
 	mode       string
+	spare      *int64 // what it can still add to vaults, as last looked up (spareLook)
+	spareAt    time.Time
 
 	q         *EthEngine           // the quantum-resistant contract (vault_eth_quantum.go)
 	pqPending map[string][]*pqBook // by account: books made for vaults not opened yet
@@ -550,6 +552,16 @@ type wEth struct {
 	setupNote string
 }
 
+// closing: the last vault's payout isn't in a block yet. (A public node may
+// not keep old receipts: the vault says it too.)
+func (we *wEth) closing(v *wEthVault) bool {
+	if v == nil || v.closed == "" || v.closeTx == "" || we.cv(v).receipt(v.closeTx) == 1 {
+		return false
+	}
+	cv, err := we.cv(v).readVaultID(v.id)
+	return err != nil || !cv.closed
+}
+
 type wEthVault struct {
 	id              *big.Int
 	pq              *pqSide // nil: a vault on CastleVault
@@ -641,11 +653,8 @@ func (w *Wallet) EthOpen(chain string, sats int64, pq bool) error {
 	if we.vault != nil && we.vault.closed == "" {
 		return userErr("You already have an open vault.")
 	}
-	if v := we.vault; v != nil && v.closeTx != "" && we.cv(v).receipt(v.closeTx) != 1 {
-		// (A public node may not keep old receipts: the vault says it too.)
-		if cv, err := we.cv(v).readVaultID(v.id); err != nil || !cv.closed {
-			return userErr("Your last vault is still closing: its payout needs a block first.")
-		}
+	if we.closing(we.vault) {
+		return userErr("Your last vault is still closing: its payout needs a block first.")
 	}
 	if we.c.public && !we.checked {
 		we.lastLook = time.Time{}
@@ -902,6 +911,11 @@ func (v *wEthVault) lockedNow() int64 {
 }
 
 func (w *Wallet) EthOrder(chain, side string, sats int64) error {
+	return w.ethOrderAt(chain, side, sats, 0)
+}
+
+// ethOrderAt is EthOrder for a one-step buy (wallet_buy.go) if most isn't 0.
+func (w *Wallet) ethOrderAt(chain, side string, sats, most int64) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	we, v, err := w.ethVault(chain)
@@ -925,7 +939,11 @@ func (w *Wallet) EthOrder(chain, side string, sats int64) error {
 	if side == "buy" {
 		want = v.latest().UserSats + sats
 	}
-	err = w.ethAgree(we, v, off, want, v.lockedNow(), tradeNote{Kind: "now", Side: side, Price: off.Price, Sats: sats})
+	if most > 0 && off.Price > most {
+		w.dropNow(we.id)
+		return overPrice{off.Price, most}
+	}
+	err = w.ethAgree(we, v, off, want, v.lockedNow(), tradeNote{Kind: "now", Side: side, Price: off.Price, Sats: sats, Buy: most > 0})
 	if err != nil {
 		w.dropNow(we.id) // (only an offer that wasn't signed)
 	}

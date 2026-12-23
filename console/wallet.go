@@ -110,10 +110,12 @@ type Wallet struct {
 	histOld map[string]hTotal // trades too old for hist, in short; saved
 	values  []hValue          // the account's value over time; saved
 
-	alerts     []wAlert     // price alerts (wallet_alerts.go); saved
-	alertsDone []wAlertDone // the last few that went off; saved
-	favs       []string     // favourite coins, kept at the top of Markets (chart_markets.go); saved
-	twoStepNew []byte       // two-step sign-in key being set up, until it is turned on (watchtower_twostep.go); not saved
+	alerts     []wAlert         // price alerts (wallet_alerts.go); saved
+	alertsDone []wAlertDone     // the last few that went off; saved
+	favs       []string         // favourite coins, kept at the top of Markets (chart_markets.go); saved
+	buyMu      sync.Mutex       // held while a one-step buy does a step (taken before mu)
+	buys       map[string]*wBuy // one-step buys by chain (wallet_buy.go); saved
+	twoStepNew []byte           // two-step sign-in key being set up, until it is turned on (watchtower_twostep.go); not saved
 }
 
 func NewWallet(exchangeURL string, cfgs map[string]UTXOConfig, rpc map[string]string) (*Wallet, error) {
@@ -429,6 +431,12 @@ func (wc *wChain) buildDeposit(script []byte, sats int64) (*wire.MsgTx, error) {
 // state is valid, before signing anything. It then hands over its secret for
 // the old state and checks the exchange's secret in return.
 func (w *Wallet) Order(chain, side string, sats int64) error {
+	return w.orderAt(chain, side, sats, 0)
+}
+
+// orderAt is Order for a one-step buy (wallet_buy.go) if most isn't 0: an
+// offer above that price is turned down.
+func (w *Wallet) orderAt(chain, side string, sats, most int64) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	_, v, err := w.openVault(chain)
@@ -453,7 +461,11 @@ func (w *Wallet) Order(chain, side string, sats int64) error {
 	if side == "buy" {
 		want = v.latest().UserSats + sats
 	}
-	err = w.utxoAgree(chain, v, off, want, tradeNote{Kind: "now", Side: side, Price: off.Price, Sats: sats})
+	if most > 0 && off.Price > most {
+		w.dropNow(chain)
+		return overPrice{off.Price, most}
+	}
+	err = w.utxoAgree(chain, v, off, want, tradeNote{Kind: "now", Side: side, Price: off.Price, Sats: sats, Buy: most > 0})
 	if err != nil {
 		w.dropNow(chain) // (only an offer that wasn't signed)
 	}
@@ -766,6 +778,11 @@ func (w *Wallet) finishSplice(wc *wChain, v *wVault) {
 // Tick is the user's watchtower and wallet upkeep. It runs after every block.
 func (w *Wallet) Tick() {
 	w.evmWarm()
+	w.tick()
+	w.buyTick() // wallet_buy.go
+}
+
+func (w *Wallet) tick() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for _, wc := range w.chains {

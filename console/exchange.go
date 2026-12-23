@@ -33,6 +33,8 @@ type xChain struct {
 	mode     string                 // honest, offline, malicious
 	lastScan time.Time              // signet: last look for coins sent to the exchange
 	spent    map[wire.OutPoint]bool // coins this exchange spent in transactions that may still be waiting for a block
+	spare    *int64                 // what it can still add to vaults, as last looked up (spareLook)
+	spareAt  time.Time
 }
 
 // spendable: the coin is unspent and not already spent by one of the
@@ -582,6 +584,38 @@ func (x *Exchange) maybeTamper(sig []byte) []byte {
 
 // ------------------------------------------------------------------ capacity (splice)
 
+// spareEvery is how often the exchange looks up what it can still add to
+// vaults on each coin, for the wallets' one-step buy (wallet_buy.go).
+var spareEvery = 15 * time.Second
+
+// spareLook does it for the coins whose turn it is (x.mu held).
+func (x *Exchange) spareLook(now time.Time) {
+	for _, xc := range x.chains {
+		if now.Sub(xc.spareAt) < spareEvery {
+			continue
+		}
+		xc.spareAt = now
+		promised, have := x.promisedCoins(nil), int64(-txFee)
+		for _, u := range xc.coins {
+			if xc.spendable(u.op) && !promised[u.op] {
+				have += u.amt
+			}
+		}
+		have = max(0, have)
+		xc.spare = &have
+	}
+	for _, xe := range x.evm {
+		if now.Sub(xe.spareAt) < spareEvery {
+			continue
+		}
+		xe.spareAt = now
+		if bal, err := xe.c.balanceOf(xe.addr); err == nil {
+			have := max(0, fromWei(bal)-starterGasRoom)
+			xe.spare = &have
+		}
+	}
+}
+
 func (x *Exchange) capacity(r CapacityReq) (CapacityOffer, error) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
@@ -777,6 +811,7 @@ func (x *Exchange) Tick() {
 	x.evmWarm()
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	x.spareLook(time.Now())
 	for _, xc := range x.chains {
 		x.scan(xc)
 		for _, tx := range xc.c.sendAgain() {

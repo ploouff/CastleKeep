@@ -11,7 +11,7 @@ Each part stands on its own: pick what you want to try.
 | About | Parts |
 | --- | --- |
 | **The basics** | [A. The automatic tests](#a-the-automatic-tests)<br>[B. The one-program console](#b-the-one-program-console)<br>[C. The separate programs](#c-the-separate-programs)<br>[E. Saving and restarting](#e-saving-and-restarting)<br>[L. The page itself](#l-the-page-itself) |
-| **Trading** | [D. The order book](#d-the-order-book-two-users)<br>[U. Stop orders: stop-loss and take-profit](#u-stop-orders-stop-loss-and-take-profit-separate-programs-and-browser-wallet)<br>[X. Trailing stops and linked orders](#x-trailing-stops-and-linked-orders-separate-programs-and-browser-wallet)<br>[AD. Orders that expire, and "fill now or cancel"](#ad-orders-that-expire-and-fill-now-or-cancel-separate-programs-and-browser-wallet)<br>[AE. Editing an open order](#ae-editing-an-open-order-separate-programs-and-browser-wallet)<br>[AM. All your orders](#am-all-your-orders-separate-programs-and-browser-wallet)<br>[Y. Messages when orders fill](#y-messages-when-orders-fill-separate-programs-and-browser-wallet) |
+| **Trading** | [D. The order book](#d-the-order-book-two-users)<br>[U. Stop orders: stop-loss and take-profit](#u-stop-orders-stop-loss-and-take-profit-separate-programs-and-browser-wallet)<br>[X. Trailing stops and linked orders](#x-trailing-stops-and-linked-orders-separate-programs-and-browser-wallet)<br>[AD. Orders that expire, and "fill now or cancel"](#ad-orders-that-expire-and-fill-now-or-cancel-separate-programs-and-browser-wallet)<br>[AE. Editing an open order](#ae-editing-an-open-order-separate-programs-and-browser-wallet)<br>[AM. All your orders](#am-all-your-orders-separate-programs-and-browser-wallet)<br>[AV. Buying in one step](#av-buying-in-one-step-separate-programs-and-browser-wallet)<br>[Y. Messages when orders fill](#y-messages-when-orders-fill-separate-programs-and-browser-wallet) |
 | **Prices and charts** | [S. Price charts and real-world prices](#s-price-charts-and-real-world-prices-separate-programs-and-browser-wallet)<br>[AS. Indicators on the price chart](#as-indicators-on-the-price-chart-wallet-page)<br>[AF. Depth chart](#af-depth-chart-wallet-page)<br>[AC. Markets and the 24-hour change](#ac-markets-and-the-24-hour-change-separate-programs-and-browser-wallet)<br>[AN. Favourites and sorting in Markets](#an-favourites-and-sorting-in-markets-separate-programs-and-browser-wallet)<br>[T. Price alerts](#t-price-alerts-wallet-page) |
 | **Your wallet and vaults** | [AO. Sending coins out](#ao-sending-coins-out-separate-programs-and-browser-wallet)<br>[V. History](#v-history-wallet-page)<br>[AA. Network fees](#aa-network-fees-bitcoin-and-litecoin-separate-programs)<br>[P. Hidden-key vaults](#p-hidden-key-vaults-bitcoin-and-litecoin-separate-programs)<br>[N. Quantum-resistant vaults](#n-quantum-resistant-vaults-evm-chains-separate-programs)<br>[I. MuSig2 settlements](#i-musig2-settlements-bitcoin-and-litecoin) |
 | **Accounts and backups** | [M. The browser wallet](#m-the-browser-wallet-just-a-link)<br>[Z. Accounts](#z-accounts-browser-wallet)<br>[AP. Two-step sign-in](#ap-two-step-sign-in-browser-wallet-with-an-account)<br>[Q. Encrypted backup on the server](#q-encrypted-backup-on-the-server-browser-wallet) |
@@ -145,7 +145,8 @@ go run . wallet -name bob -port 9301
 - Alice: `http://127.0.0.1:9300` · Bob: `http://127.0.0.1:9301` · admin: `http://127.0.0.1:9200`
 
 1. **Both lock coins.** On each page, Bitcoin tab: lock `1`, Mine 1 block.
-2. **Bob gets buying capacity.** On Bob's page: **Ask the exchange to lock BTC**, Mine 1 block
+2. **Bob gets buying capacity.** On Bob's page, in the vault card, open **Add the exchange's coins
+   yourself**: **Ask the exchange to lock BTC**, Mine 1 block
    twice. Click **Add $10,000 test cash** twice.
 3. **Alice sells.** On Alice's page, in the Order book panel: **Sell**, price `64000`,
    amount `0.3`, **Place sell order**. Both pages' book now shows 0.3 BTC at $64,000.
@@ -480,7 +481,7 @@ By hand:
    scripts listed there are the SegWit ones (IF ... CHECKSEQUENCEVERIFY ...).
 3. Open **What's exposed on the chain**: your wallet addresses say "Key hidden" and the vault
    says "Hash only".
-4. Sell a little. Open **Buy more than you sell** in the vault card, ask for `0.5` and mine
+4. Sell a little. Open **Add the exchange's coins yourself** in the vault card, ask for `0.5` and mine
    a block (the vault output moves to new keys), then buy some.
 5. Request an exit (two clicks), mine a block. With the exchange honest it publishes the
    latest state; your share arrives at a new address of your wallet after a block.
@@ -1060,6 +1061,27 @@ By hand, on the local test chains, with **Test tools** on:
 2. Set the exchange back to **Honest**: within a few seconds the vault opens by itself.
 3. On a public network whose node doesn't answer, the numbers stay as they last were, with a line
    under the block number saying so, until the node is back.
+
+## AV. Buying in one step (separate programs and browser wallet)
+
+Automatic tests, from `console`:
+```
+go test -run "TestBuy" -v
+```
+They buy on Bitcoin, Litecoin and Ethereum, on a network that makes its own blocks, with requests
+and answers lost and programs restarted at every step, and check what makes it wait or stop.
+
+By hand, on the local test chains, on a coin where you have no open vault:
+
+1. On **Trade**, **Buy** is chosen. Without cash the box says what it can cost. Press
+   **+ $10,000 test cash**: now it lists three steps with their costs.
+2. Type an amount and press **Buy**. A card shows the step it's at. Press its **Mine 1 block** twice:
+   the deposit goes in, then the exchange's coins, then it says what you bought and for how much.
+3. Buy again: your vault is open, so there are only two steps. **Settle** at the end, and mine.
+4. **Price limit:** with Test tools on and test prices (admin page, **Prices**), start a buy, then
+   raise the price above your limit and mine. It waits and says so. Lower the price: it buys.
+5. **Stop:** start a buy and press **Stop**. Nothing is bought, and your deposit is in your vault.
+6. **Restart:** start a buy, close the wallet's window, start it again and mine: it carries on.
 
 ## What a failure looks like
 
