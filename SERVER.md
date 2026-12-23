@@ -309,7 +309,7 @@ trade, settle. The page works on a phone too.
   passwords offline, so the same advice applies (a long password, and keep the server's
   files to yourself). New accounts count against the watchtower's limits like new backups.
   A wallet made before accounts existed keeps opening by itself as a "No account" wallet.
-  **Sign out**, at the top of every page (on a phone, in **Settings**), leaves it (it stays in that browser, under **No
+  **Sign out**, in the settings (the gear in the top corner), leaves it (it stays in that browser, under **No
   account**) so they can sign in to an account; **Make this wallet an account** on the
   **Account** page turns that same wallet into an account.
 - The name is only a label: two friends can both be "sam". Each wallet has its own keys.

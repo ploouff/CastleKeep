@@ -60,12 +60,12 @@ lock, confirm, trade, get your coins back), ticking each off; its buttons do the
 where it is. **Hide this guide** puts it away, and the link under the tabs brings it back.
 
 **Test tools.** The recipes below that make the exchange misbehave, change the price or
-cheat need **Test tools** switched on (in **Settings**, at the top right; the page remembers). With it off, those
+cheat need **Test tools** switched on (in the settings, the gear in the top right corner; the page remembers). With it off, those
 buttons are hidden, and the page says so if the exchange was left offline or malicious.
 
 **Buy new BTC.** On the Bitcoin tab: lock `1`, Mine 1 block. In the vault's "Buy more than
-you sell" box click **Ask the exchange to lock BTC**, Mine 1 block. Click **Add test
-funds**, at the top right, six times (0.8 BTC costs $52,000). In **Buy and sell** choose **Buy**, enter `0.8`,
+you sell" box click **Ask the exchange to lock BTC**, Mine 1 block. Click the
+wallet in the top right corner, then **Add test funds** six times (0.8 BTC costs $52,000). In **Buy and sell** choose **Buy**, enter `0.8`,
 **Sign and buy**. **Settle**, Mine 1 block. Your wallet goes up by about
 0.798 BTC.
 
@@ -147,7 +147,7 @@ go run . wallet -name bob -port 9301
 1. **Both lock coins.** On each page, Bitcoin tab: lock `1`, Mine 1 block.
 2. **Bob gets buying capacity.** On Bob's page, in the vault card, open **Add the exchange's coins
    yourself**: **Ask the exchange to lock BTC**, Mine 1 block
-   twice. Click **Add test funds** twice.
+   twice. Click **Add test funds** (in the wallet at the top right) twice.
 3. **Alice sells.** On Alice's page, in the Order book panel: **Sell**, price `64000`,
    amount `0.3`, **Place sell order**. Both pages' book now shows 0.3 BTC at $64,000.
 4. **Bob buys above her price.** On Bob's page: **Buy**, price `64500`, amount `0.2`,
@@ -383,7 +383,7 @@ On the wallet page (any of the ways above):
 4. Reload the page: the same wallet opens by itself, with the same vaults and coins.
 5. Open the same address in a second tab: it says the wallet is already open in another tab.
 6. On the **Account** page, under **Kept in this browser**: **Download a backup** saves
-   `castlekeep-wallet-<name>.json`. **Sign out**, at the top of every page (on a phone, in **Settings**), asks first, then
+   `castlekeep-wallet-<name>.json`. **Sign out**, there or in the settings (the gear in the top corner), asks first, then
    goes back to the start screen; the wallet stays in this browser, listed under **No
    account**.
 7. On the start screen, **Load a backup** with that file: it asks before replacing a wallet
@@ -762,7 +762,7 @@ By hand, with the browser wallet (`go run . web`, see M):
    was signed in on another device.
 5. **Forgot your password?** on the start screen: the username, the recovery code and a new
    password. The old password stops working.
-6. **Sign out** (at the top of every page; on a phone, in **Settings**) asks first; then the newest copy goes to the server, then the
+6. **Sign out** (in the settings, the gear in the top corner, or on the **Account** page) asks first; then the newest copy goes to the server, then the
    wallet is removed from this browser. **Sign in** brings it back.
 7. Five wrong passwords in a row make the account wait 1 minute, then 2, 4… before the next
    try. The watchtower's page shows how many accounts it keeps.
@@ -848,7 +848,7 @@ same in words. With an empty book it says nobody is waiting yet.
 
 ## AG. Light or dark colours
 
-In the wallet, **Settings** (top right) has **Colours**: **Auto** (follows the computer's or phone's
+In the wallet, the settings (the gear in the top corner) have **Colours**: **Auto** (follows the computer's or phone's
 setting), **Light** or **Dark**. The admin page and the watchtower's page have a button at the
 top that goes round the same three. It is kept in this browser; on a server, where all the pages share one
 address, one choice covers them all (and the proof of reserves page). The charts redraw in
@@ -973,7 +973,7 @@ account shows "on" under Two-step, with **Turn off** (a second click within 4 se
 
 No automatic test covers the page's layout; check it by hand.
 
-1. The menu under the title has **Home**, **Trade**, **Wallet**, **History** and
+1. The menu beside the name (on a phone, at the bottom) has **Home**, **Trade**, **Wallet**, **History** and
    **Account**, and marks the page you're on. Each page shows only its own parts:
    - Home: What's new, your coins and cash, Start here, Markets, All your orders.
    - Trade: the price chart, beside it a small vault card with Buy and sell (and swap) under
@@ -1074,7 +1074,7 @@ and answers lost and programs restarted at every step, and check what makes it w
 By hand, on the local test chains, on a coin where you have no open vault:
 
 1. On **Trade**, **Buy** is chosen. Without cash the box says what it can cost. Press
-   **Add test funds** at the top: now it lists three steps with their costs.
+   **Add test funds**: now it lists three steps with their costs.
 2. Type an amount and press **Buy**. A card shows the step it's at. Press its **Mine 1 block** twice:
    the deposit goes in, then the exchange's coins, then it says what you bought and for how much.
 3. Buy again: your vault is open, so there are only two steps. **Settle** at the end, and mine.
@@ -1087,15 +1087,16 @@ By hand, on the local test chains, on a coin where you have no open vault:
 
 No automatic test covers the page's layout; check it by hand.
 
-1. At the right end of the menu row: **Cash on the exchange** with your dollars, **Add test
-   funds** and **Settings**. On a computer the row stays at the top when you scroll; on a phone
-   they are in the top right corner, as **Cash**, **+** and a gear.
-2. **Add test funds** adds $10,000 of test dollars, on any page, and the amount goes up. On a shared
-   server it stops at $100,000 of cash.
-3. **Settings** has the colours, notifications (off here means messages only show on the page), the
+1. The bar with the name stays at the top when you scroll. In its right corner are two buttons: a
+   wallet with the dollars you have on the exchange, and a gear. Each drops down when you press
+   it; a click anywhere else, Esc or another page closes it, and only one is open at a time.
+2. The wallet: **Add test funds** adds $10,000 of test dollars and the amounts go up at once (on a
+   shared server it stops at $100,000 of cash). Under it, every coin with what it's worth; pick
+   one to go to its Wallet page.
+3. The gear: colours, notifications (off here means messages only show on the page), the
    getting-started guide and **Test tools**. In the browser wallet also a way to the **Account**
-   page, and **Sign out**. Close, Esc or a click beside it closes it. Everything in it is
-   remembered in this browser.
+   page, and **Sign out**. Everything in it is remembered in this browser.
+4. On **Trade**, choosing **Buy** shows your cash above the button, with **Add test funds** beside it.
 
 ## What a failure looks like
 
