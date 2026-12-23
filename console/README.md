@@ -87,6 +87,23 @@ the start.
   older state) stop working. The exchange can add more later with another splice. Its test
   wallet starts with 20 coins.
 
+**In one step.** In the separate programs and the browser wallet you don't have to do any of
+that by hand. On **Trade** choose **Buy** and type how much. If the vault doesn't hold enough of
+the exchange's coins, or you have no vault, the page lists what your wallet will do and what it
+costs, and one button does it:
+
+1. Lock a small deposit in a new vault (only if you have none open): the exchange's 0.2% fee plus
+   0.001 of the coin. It stays yours.
+2. Ask the exchange for the coins that are missing, and wait for the block.
+3. Buy, once everything is in place.
+
+You set the most you'll pay per coin (at first 1% above the price now): above it, the wallet
+waits. A card shows the step it's at, with a **Stop** button. The wallet keeps the buy in its
+file, so it carries on after a restart, for at most a day. An exit, a settlement or a problem
+with the vault ends it. The exchange still has to be there and willing: it can refuse at any step,
+and then nothing is bought. Your deposit stays in your vault, and you get it back as usual.
+(Quantum-resistant and hidden-key vaults: lock one yourself first, and Buy uses it.)
+
 If an exit happens and nobody publishes a state, each side simply gets back what it put
 in. Your watchtower publishes your latest state during the exit window, so the coins you
 bought still count. With the watchtower off, they go back to the exchange.
@@ -588,6 +605,7 @@ folder. A file ending in `_test.go` holds the tests for the file it's named afte
 | --- | --- |
 | `wallet.go` | Your wallet: your keys, checking everything the exchange sends, its own watchtower |
 | `wallet_addresses.go` | A new address for every payment |
+| `wallet_buy.go` | Buying in one step: lock, ask for the exchange's coins and buy, whatever is missing |
 | `wallet_send.go` | Sending coins out |
 | `wallet_orders.go` | The list of all your orders |
 | `wallet_history.go` | History, results per coin and the value chart |

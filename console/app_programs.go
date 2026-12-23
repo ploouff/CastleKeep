@@ -393,6 +393,7 @@ type InfoResp struct {
 	Mode  string
 	Live  bool   `json:",omitempty"` // the price follows the real market (chart_prices.go)
 	Note  string `json:",omitempty"` // what the price is
+	Spare *int64 `json:",omitempty"` // how much of the coin it can still lock in vaults (nil: it doesn't say)
 }
 
 type XVaultView struct {
@@ -445,13 +446,13 @@ func (x *Exchange) info(r InfoReq) (InfoResp, error) {
 	defer x.mu.Unlock()
 	note := x.priceNote(r.Chain, time.Now())
 	if xe := x.evm[r.Chain]; xe != nil {
-		return InfoResp{xe.price, xe.mode, x.feedLive(r.Chain), note}, nil
+		return InfoResp{xe.price, xe.mode, x.feedLive(r.Chain), note, xe.spare}, nil
 	}
 	xc, ok := x.chains[r.Chain]
 	if !ok {
 		return InfoResp{}, userErr("Unknown chain.")
 	}
-	return InfoResp{xc.price, xc.mode, x.feedLive(r.Chain), note}, nil
+	return InfoResp{xc.price, xc.mode, x.feedLive(r.Chain), note, xc.spare}, nil
 }
 
 func (x *Exchange) state(empty) (XStateResp, error) {
@@ -879,6 +880,7 @@ func walletHandler(w *Wallet, engines []Engine) http.Handler {
 	mux.HandleFunc("/api/favourites", favouritesAPI(w))    // chart_markets.go
 	mux.HandleFunc("/api/user", userAPI(w))                // watchtower_accounts.go
 	mux.HandleFunc("/api/send", sendAPI(w))                // wallet_send.go
+	mux.HandleFunc("/api/buy", buyAPI(w))                  // wallet_buy.go
 	return mux
 }
 
@@ -997,7 +999,7 @@ func (e *walletEngine) Do(r ActionReq) error {
 		err = userErr("In the separate programs the exchange's keys live in the exchange server, so the wallet can't make it try. The one-program console has this demo.")
 	default:
 		var handled bool
-		if ok, err, handled = w.bookAction(e.id, e.info.Ticker, r); !handled {
+		if ok, err, handled = w.buyAction(e.id, e.info.Ticker, r); !handled {
 			err = userErr("Unknown action.")
 		}
 	}
@@ -1014,6 +1016,7 @@ func (e *walletEngine) Do(r ActionReq) error {
 		w.NoteEvent(r.Action, e.id, r.Sats, 0)
 	case "settle", "exit", "claim":
 		w.NoteEvent(r.Action, e.id, before, 0)
+		w.buyOver(e.id, r.Action)
 	case "starter":
 		w.NoteEvent("starter", e.id, got, 0)
 	}
@@ -1047,6 +1050,7 @@ func (e *walletEngine) Snapshot() Snapshot {
 	e.w.mu.Lock()
 	defer e.w.mu.Unlock()
 	s.Tower, s.Unfinished = e.w.towerNote(e.id), e.w.unfinishedNote(e.id)
+	s.CanBuy, s.Buy = true, e.w.buyView(e.id)
 	wc := e.w.chains[e.id]
 	s.Height = wc.c.height()
 	s.Bumpable, s.FeeNote = len(wc.bumpable()), wc.c.feeNote()

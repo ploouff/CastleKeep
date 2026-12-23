@@ -810,6 +810,7 @@ type wSave struct {
 	Alerts        []wAlert          `json:",omitempty"` // price alerts (wallet_alerts.go)
 	AlertsDone    []wAlertDone      `json:",omitempty"`
 	Favourites    []string          `json:",omitempty"` // favourite coins in Markets (chart_markets.go)
+	Buys          map[string]*wBuy  `json:",omitempty"` // one-step buys (wallet_buy.go)
 }
 
 // SaveTo makes the wallet save itself to path after every change.
@@ -858,7 +859,7 @@ func (w *Wallet) save() {
 func (w *Wallet) record() wSave {
 	s := wSave{Version: saveVersion, Account: w.Account, Name: w.Name, WT: w.WT, Chains: map[string]wChainRec{}, Orders: []wOrder{},
 		PriceUnit: perDollar, History: w.hist, HistoryOld: w.histOld, Values: w.values, Alerts: w.alerts, AlertsDone: w.alertsDone,
-		Favourites: w.favs, Swap: w.swap, Asked: w.asked}
+		Favourites: w.favs, Swap: w.swap, Asked: w.asked, Buys: w.buys}
 	if w.tower != "" {
 		s.Tower = &wTowerRec{w.tower, w.towerToken}
 	}
@@ -1070,7 +1071,7 @@ func (w *Wallet) Load(path string) (bool, error) {
 	}
 	w.hist, w.histOld, w.values = s.History, s.HistoryOld, s.Values
 	w.alerts, w.alertsDone = s.Alerts, s.AlertsDone
-	w.favs = s.Favourites
+	w.favs, w.buys = s.Favourites, s.Buys
 	if len(w.hist) == 0 {
 		w.hist = oldTrades(s.Trades)
 	}

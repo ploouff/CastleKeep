@@ -192,6 +192,7 @@ This is a proof of concept, not a product.
 - [x] Litecoin and Ethereum support
 - [x] Old-state protection on Ethereum
 - [x] Buy new coins with exchange-locked capacity (Ethereum)
+- [x] Buy new coins in one step: the wallet locks, asks for the coins and buys by itself
 - [x] Revocation penalties on Bitcoin and Litecoin (test chains)
 - [x] One test account across all chains, and coin-to-coin swaps
 - [x] Two-way revocation and exchange-funded buying on Bitcoin and Litecoin

@@ -191,6 +191,8 @@ type Snapshot struct {
 	Starter     *StarterView `json:"starter,omitempty"`      // separate programs, public test networks: starter coins the server gives new wallets
 	CanSend     bool         `json:"canSend,omitempty"`      // separate programs: the wallet can send coins out (wallet_send.go)
 	Unfinished  string       `json:"unfinished,omitempty"`   // separate programs: the last step here waits for the exchange's answer (vault_finish.go)
+	CanBuy      bool         `json:"canBuy,omitempty"`       // separate programs: buying in one step (wallet_buy.go)
+	Buy         *BuyView     `json:"buy,omitempty"`          // the one that's going on, or how the last one ended
 }
 
 // StarterView: the server gives each new wallet Sats here once (exchange_starter.go).

@@ -164,7 +164,7 @@ func (e *walletEthEngine) Do(r ActionReq) error {
 		err = userErr("In the separate programs the exchange's keys live in the exchange server, so the wallet can't make it try. The one-program console has this demo.")
 	default:
 		var handled bool
-		if ok, err, handled = w.bookAction(e.id, e.info.Ticker, r); !handled {
+		if ok, err, handled = w.buyAction(e.id, e.info.Ticker, r); !handled {
 			err = userErr("Unknown action.")
 		}
 	}
@@ -181,6 +181,7 @@ func (e *walletEthEngine) Do(r ActionReq) error {
 		w.NoteEvent(r.Action, e.id, r.Sats, 0)
 	case "settle", "exit", "claim":
 		w.NoteEvent(r.Action, e.id, before, 0)
+		w.buyOver(e.id, r.Action)
 	case "starter":
 		w.NoteEvent("starter", e.id, got, 0)
 	}
@@ -238,6 +239,7 @@ func (e *walletEthEngine) Snapshot() (out Snapshot) {
 	e.w.mu.Lock()
 	defer e.w.mu.Unlock()
 	s.Tower, s.Unfinished = e.w.towerNote(e.id), e.w.unfinishedNote(e.id)
+	s.CanBuy, s.Buy = true, e.w.buyView(e.id)
 	we := e.w.evm[e.id]
 	c := we.c
 	for _, n := range []*EthEngine{we.c, we.q} {

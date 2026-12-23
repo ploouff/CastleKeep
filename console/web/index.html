@@ -182,6 +182,18 @@ details pre{background:var(--card);border:1px solid var(--rule-soft);border-radi
 .ex.hid{background:var(--pine-tint);color:var(--pine)}
 .sendbox label{display:block;margin-top:8px;color:var(--ink);font-weight:600;font-size:14px}
 .sendbox .hint.bad{color:var(--red);margin:8px 0 0}
+.buyplan{margin-top:10px;font-size:14px}
+.buyplan ol,.buycard ol{margin:6px 0 8px;padding:0;list-style:none;font-size:14px}
+.buyplan li,.buycard li{display:grid;grid-template-columns:20px minmax(0,1fr);gap:8px;padding:3px 0;align-items:start}
+.buyplan li .n,.buycard li .n{width:20px;height:20px;border-radius:50%;border:1px solid var(--rule);font-size:12px;line-height:18px;text-align:center;color:var(--steel)}
+.buyplan li small{display:block;color:var(--steel);font-size:13px}
+.buycard{margin:0 0 14px;padding:10px 12px;border:1px solid var(--pine);border-radius:8px;background:var(--card)}
+.buycard .top{display:flex;gap:10px;align-items:center;justify-content:space-between}
+.buycard li.done .n{background:var(--pine);border-color:var(--pine);color:var(--card)}
+.buycard li.done{color:var(--steel)}
+.buycard li.now{font-weight:600}
+.buycard li.now .n{border-color:var(--pine);color:var(--pine)}
+.buycard p{margin:4px 0 0;font-size:13px;color:var(--steel)}
 .sendq{margin-top:12px;padding:12px 14px;background:var(--card);border:1px dashed var(--pine);border-radius:8px}
 .sendq dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;margin:0;font-size:14px}
 .sendq dt{color:var(--steel)}
@@ -668,6 +680,7 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
     <p class="hint cashline">Cash on the exchange: <b id="tradeCash">–</b> <button class="btn mini" type="button" id="tradeCashAdd">+ $10,000 test cash</button></p>
     <hr class="divider">
     <div id="orderBox">
+    <div class="buycard" id="buyCard" role="status" aria-live="polite" hidden></div>
     <label>Trade now, at the exchange's price</label>
     <div class="seg" role="group" aria-label="Order side">
       <button aria-pressed="true" data-side="sell">Sell</button>
@@ -679,6 +692,14 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
       <button class="btn mini" type="button" data-max="orderAmt" title="The most you can trade now">Max</button>
     </div>
     <p class="hint" id="orderEst"></p>
+    <div class="buyplan" id="buyPlan" hidden>
+      <div id="buySteps"></div>
+      <div class="field">
+        <label for="buyMost" style="align-self:center;margin:0">Most you'll pay per <span id="buyMostUnit"></span></label>
+        <input id="buyMost" type="number" min="0" step="any" inputmode="decimal">
+      </div>
+      <p class="hint" id="buyMostNote"></p>
+    </div>
     <button class="btn primary block" id="order" style="margin-top:10px">Sign and sell</button>
     <p class="hint" id="orderHint"></p>
     <p class="small" id="bookLink" hidden style="margin:6px 0 0"><button class="link" type="button" id="toBook">Or set your own price in the order book, with other wallets</button></p>
@@ -1169,7 +1190,7 @@ function glossary(c) {
       ? "A helper that watches the chain for you. If the exchange publishes an old state, it uses that state's revocation secret to take the exchange's share. It runs inside your wallet, and can also run as its own program so it keeps watching while your wallet is closed."
       : "A helper that watches the contract for you during an exit and submits your newest state if an older one shows up."],
     rev ? ["Revocation secret", "When a newer state is signed, the exchange hands you a secret for the one it replaces. If it ever publishes that old state, the secret lets you take its share. You hand it yours too, so neither side can go back to an old state."] : null,
-    c.dualFund ? ["Buying capacity", `${t} the exchange locks into your vault, so you can buy more than you put in. It costs a 0.2% fee.`] : null,
+    c.dualFund ? ["Buying capacity", `${t} the exchange locks into your vault, so you can buy more than you put in. It costs a 0.2% fee.${S.canBuy ? " Buy asks for it by itself when it's needed." : ""}`] : null,
     ["Block", isPublic(c)
       ? "Transactions count once they're in a block. On this public test network blocks come by themselves."
       : "Transactions count once they're in a block. On these private test chains you make blocks yourself with the Mine buttons at the top."],
@@ -1320,7 +1341,7 @@ async function act(body) {
   return worked;
 }
 // Enter in an amount box presses its button.
-const enterFor = {sendAddr: "sendCheck", sendAmt: "sendCheck", lockAmt: "lock", orderAmt: "order", swapAmt: "swap", lpAmt: "lpBtn", lpPrice: "lpBtn", lpTrig: "lpBtn", lpTrail: "lpBtn", capAmt: "capBtn", alertPrice: "alertAdd"};
+const enterFor = {buyMost: "order", sendAddr: "sendCheck", sendAmt: "sendCheck", lockAmt: "lock", orderAmt: "order", swapAmt: "swap", lpAmt: "lpBtn", lpPrice: "lpBtn", lpTrig: "lpBtn", lpTrail: "lpBtn", capAmt: "capBtn", alertPrice: "alertAdd"};
 document.addEventListener("keydown", e => {
   const to = e.key === "Enter" && e.target && enterFor[e.target.id];
   const b = to && $(to);
@@ -1960,20 +1981,20 @@ function renderVault() {
 function capacityBlock(v, c) {
   if (!c.dualFund) return "";
   const eth = c.evm;
-  const info = v.exchDeposit > 0
+  const info = v.exchDeposit > 0 && !S.canBuy // (where Buy does this by itself, the card stays small)
     ? `<p class="hint" style="margin-top:10px">You put in <b>${coin(v.userDeposit)}</b> and the exchange has locked <b>${coin(v.exchDeposit)}</b> of buying capacity so far. You can buy up to <b>${coin(v.exchSats)}</b> more.</p>` : "";
   if (v.status !== "open") return info;
   // The box stays while the vault is open, so you can ask again (to fix a
   // too-small amount, or to buy more). Only one request waits for a block at a time.
-  const how = eth
+  const how = (S.canBuy ? `<b>Buy</b> does this for you. Do it here to have the coins ready for a limit order or a swap that buys ${esc(c.ticker)}. ` : "") + (eth
     ? `Ask the exchange to lock its own ${esc(c.ticker)} in your vault so you can buy from it. You can ask again later for more.`
-    : `Ask the exchange to add its own ${esc(c.ticker)} to your vault so you can buy from it. You both sign one transaction that moves the vault and the exchange's coins into a bigger vault. You can ask again later for more.`;
+    : `Ask the exchange to add its own ${esc(c.ticker)} to your vault so you can buy from it. You both sign one transaction that moves the vault and the exchange's coins into a bigger vault. You can ask again later for more.`);
   const wait = v.fundPending
     ? `<p class="hint" style="margin:8px 0 0;color:var(--ink)">The exchange's last deposit is waiting for a block. ${isPublic(c) ? "Once the next block comes" : "Mine one, and once it's in"}, the capacity is added and you can ask for more.</p>` : "";
   // Folded until you open it (or have used it): most first trades don't need it.
-  const open = capOpen ?? (v.exchDeposit > 0 || v.fundPending);
+  const open = capOpen ?? (!S.canBuy && (v.exchDeposit > 0 || v.fundPending));
   return info + `<details class="capbox" id="capBox" ${open ? "open" : ""}>
-      <summary>${v.exchDeposit > 0 || v.fundPending ? "Add more buying capacity" : "Buy more than you sell"}</summary>
+      <summary>${S.canBuy ? "Add the exchange's coins yourself" : v.exchDeposit > 0 || v.fundPending ? "Add more buying capacity" : "Buy more than you sell"}</summary>
       <p class="hint" style="margin:6px 0 8px">${how} Up to 5 ${esc(c.ticker)} per request. Fee: 0.2% of the amount, taken from your share.</p>
       <div class="field"><input id="capAmt" type="number" min="0.001" max="5" step="0.5" value="${esc(c.defaultLock)}" inputmode="decimal" aria-label="Buying capacity in ${esc(c.ticker)}">
       <button class="btn" id="capBtn" ${v.fundPending ? "disabled" : ""}>Ask the exchange to lock ${esc(c.ticker)}</button></div>${wait}
@@ -2181,7 +2202,10 @@ function render() {
   $("towerNote").hidden = !S.tower;
   $("towerNote").textContent = S.tower || "";
   const v = S.vault;
-  capInput("orderAmt", !v ? null : side === "sell" ? v.userSats : buyable(v.exchSats, S.cashCents));
+  // Without a vault there's nothing to sell, so the box starts on Buy.
+  if (S.canBuy && sideFor !== c.id) { sideFor = c.id; setSide(!v || v.closeTxid ? "buy" : "sell"); }
+  const steps = buyInSteps();
+  capInput("orderAmt", side === "buy" && S.canBuy ? (plan.q && plan.q.Chain === c.id && plan.q.Can > 0 ? plan.q.Can : null) : !v ? null : side === "sell" ? v.userSats : buyable(v.exchSats, S.cashCents));
   const amt = parseFloat($("orderAmt").value) || 0;
   $("orderEst").textContent = amt > 0 ? (side === "sell" ? `You'd receive about ${usd(amt * S.price / PD)}.` : `That would cost about ${usd(amt * S.price / PD)}.`) : "";
   $("order").textContent = side === "sell" ? "Sign and sell" : (c.dualFund ? "Sign and buy" : "Sign and buy back");
@@ -2191,8 +2215,9 @@ function render() {
     ? "You sign the new vault state with the order and the exchange signs it on the fill. A newer state always beats an older one."
     : "You sign the new vault state before the order is sent, so a filled trade can't be undone.");
   $("orderHint").classList.toggle("why", !!why);
+  renderBuy(steps);
   if (!busy) {
-    $("order").disabled = !!tradeWhy();
+    $("order").disabled = steps ? !buyReady() : !!tradeWhy();
     $("steal").disabled = !v || v.status === "closed" || v.status === "closing";
   }
   renderSwap();
@@ -2203,6 +2228,89 @@ function render() {
   renderStart();
   renderPages();
 }
+
+// ---- Buying in one step (separate wallet, wallet_buy.go). When the vault
+// doesn't hold enough of the exchange's coins (or there's no vault), the plan
+// under the amount says what the wallet will do and what it costs (/api/buy),
+// and the button starts it. S.buy is one that's going on, or how it ended.
+const plan = {key: "", q: null, at: 0, asked: 0, most: ""};
+let sideFor = "";
+function setSide(s) {
+  side = s;
+  document.querySelectorAll("[data-side]").forEach(x => x.setAttribute("aria-pressed", String(x.dataset.side === s)));
+}
+const orderSats = () => Math.round((parseFloat($("orderAmt").value) || 0) * 1e8);
+// Whether buying the amount typed takes more than one trade.
+function buyInSteps() {
+  if (!S.canBuy || side !== "buy") return false;
+  return !!tradeWhy() || orderSats() > S.vault.exchSats;
+}
+const buyGoing = () => !!S.buy && !S.buy.end;
+const planKey = () => [S.chain.id, orderSats(), $("buyMost").value].join("|");
+const buyReady = () => !!plan.q && !plan.q.Error && plan.key === planKey() && !buyGoing();
+// loadPlan asks what it takes: after typing stops, then every 5 seconds.
+async function loadPlan() {
+  if (!S || !S.ready || busy || document.hidden || !S.canBuy || side !== "buy" || buyGoing() || document.body.dataset.page !== "trade") return;
+  const key = planKey(), now = Date.now();
+  if (key === plan.key && now - plan.at < 5000 || now - plan.asked < 1500 && key === plan.asking) return;
+  plan.asked = now; plan.asking = key;
+  let q;
+  try {
+    q = await (await fetch("/api/buy", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({Chain: S.chain.id, Sats: orderSats(), Most: priceFrom("buyMost") || 0})})).json();
+  } catch (e) {
+    q = {Error: "Lost contact with the wallet. Is it still running?"};
+  }
+  if (!S || !S.ready || key !== planKey()) return; // something else was typed meanwhile
+  plan.key = key; plan.q = q; plan.at = Date.now();
+  if (!busy) render();
+}
+let planSoon = 0;
+function planChanged() { clearTimeout(planSoon); planSoon = setTimeout(loadPlan, 350); }
+setInterval(loadPlan, 1000);
+const blocksWait = (c, n) => !isPublic(c) ? `Needs ${n} block${n === 1 ? "" : "s"}: mine ${n === 1 ? "it" : "them"} with the buttons at the top.`
+  : c.signet ? `Takes ${n} block${n === 1 ? "" : "s"}, about ${n * 10} minutes. You can close this page: your wallet carries on when it's open.`
+  : `Takes ${n} block${n === 1 ? "" : "s"}: usually under a minute.`;
+function renderBuy(steps) {
+  const c = S.chain, t = esc(c.ticker), b = S.buy, going = buyGoing();
+  $("buyCard").hidden = !b;
+  if (b) setHTML("buyCard", `<div class="top"><b>${going ? "Buying " + coin(b.sats) : b.ok ? "Bought" : "Not bought"}</b>
+      <button class="btn mini" type="button" data-buy="stop">${going ? "Stop" : "OK"}</button></div>`
+    + (going ? `<ol>${b.steps.map((s, i) => `<li class="${s.state}"${s.state === "now" ? ' aria-current="step"' : ""}><span class="n">${s.state === "done" ? "✓" : i + 1}</span><span>${esc(s.text)}</span></li>`).join("")}</ol>
+      <p>${esc(b.why || (b.block ? (isPublic(c) ? "Waiting for the next block" + (c.signet ? " (about 10 minutes)" : "") + "." : "Waiting for a block.") : "Working on it."))}${b.block && !isPublic(c) && c.mineButtons.length ? ` <button class="btn mini" type="button" data-buy="mine">${esc(c.mineButtons[0].label)}</button>` : ""}</p>`
+      : `<p>${esc(b.end)}.</p>`));
+  // While one is going on, the box for the next one waits.
+  const wait = going && side === "buy";
+  ["orderEst", "orderHint", "order"].forEach(id => $(id).hidden = wait);
+  $("orderAmt").closest(".field").hidden = wait;
+  $("buyPlan").hidden = !steps || wait;
+  if (!steps || wait) return;
+  if (plan.chain !== c.id) { plan.chain = c.id; $("buyMost").value = ""; }
+  if (plan.key !== planKey()) planChanged();
+  const q = plan.q && plan.q.Chain === c.id ? plan.q : null, amt = orderSats();
+  $("buyMostUnit").textContent = c.ticker;
+  if (q && q.Most && !$("buyMost").value) $("buyMost").placeholder = priceIn(q.Most);
+  const hint = $("orderHint");
+  hint.classList.toggle("why", !!(q && q.Error));
+  const list = !q || q.Error || q.Sats !== amt ? [] : [
+    q.Lock && `Locks ${coin(q.Lock)} of yours in a vault<small>It stays yours: settle the vault to get it back.</small>`,
+    q.Add && `The exchange adds ${coin(q.Add)} of its own<small>Its fee is ${coin(q.Fee)}, from your share of the vault.</small>`,
+    `Buys ${coin(q.Sats)} for about ${dollarsOf(q.Cost)} of your cash`].filter(Boolean);
+  $("buySteps").hidden = !list.length;
+  if (list.length) setHTML("buySteps", `Your wallet does this for you:<ol>${list.map((s, i) => `<li><span class="n">${i + 1}</span><span>${s}</span></li>`).join("")}</ol>`);
+  $("buyMostNote").hidden = !list.length;
+  $("buyMostNote").textContent = !list.length ? "" : `If the price goes above that meanwhile, it waits until it's back. So it costs ${dollarsOf(q.CostMost)} at most.`;
+  $("order").textContent = amt > 0 ? `Buy ${coin(amt)}` : "Buy";
+  hint.textContent = !q ? "Working out what it takes…" : q.Error || (q.Blocks ? blocksWait(c, q.Blocks) : "");
+  if (q && q.NeedCoins) setHTML("orderHint", `${esc(q.Error)} <a href="#/wallet">Get some on the Wallet page</a>`);
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-buy]");
+  if (!b) return;
+  if (b.dataset.buy === "mine") { const m = S.chain.mineButtons[0]; return act({action: "mine", n: m.n || 0, secs: m.secs || 0}); }
+  act({action: "stopbuy"});
+});
+$("buyMost").addEventListener("input", () => { if (S && S.ready) render(); });
 
 // The order book panel: only the separate wallet program sends a book.
 let bside = "sell", lpChain = null, lpWhen = "now";
@@ -2902,6 +3010,10 @@ const signedDollars = c => (c > 0 ? "+" : c < 0 ? "−" : "") + dollarsOf(c);
 // (until they press Got it). The newest entry first; id goes up with each.
 // Someone opening the page for the first time sees none of it.
 const NEWS = [
+  {id: 9, when: "December 2026", items: [
+    "<b>Buying coins is one step now</b>: on the Trade page, choose Buy, type how much you want and press the button. You don't have to lock coins and ask for \"buying capacity\" first: your wallet does whatever is missing, and shows how far it is.",
+    "Before you press it you see each step and what it costs, and you set the most you'll pay. You can stop it at any time before the trade itself.",
+  ]},
   {id: 8, when: "December 2026", items: [
     "<b>Deposits on Ethereum and the other EVM networks open by themselves again</b>: a vault could stay on \"Deposit waiting for a block\" for good, although its block had come. Vaults that were stuck like that open now.",
     "If a vault can't open, its card says why, and <b>Request exit</b> works from there too.",
@@ -3559,7 +3671,11 @@ $("sendGo").onclick = async () => {
 };
 $("starter").onclick = () => act({action: "starter"});
 $("speedup").onclick = () => act({action: "speedup"});
-$("order").onclick = () => act({action: "order", side, sats: Math.round((parseFloat($("orderAmt").value) || 0) * 1e8)});
+$("order").onclick = async () => {
+  if (!buyInSteps()) return act({action: "order", side, sats: orderSats()});
+  if (!buyReady()) return;
+  if (await act({action: "buy", sats: plan.q.Sats, price: plan.q.Most})) { $("buyMost").value = ""; plan.key = ""; plan.q = null; render(); }
+};
 $("orderAmt").oninput = render;
 $("swap").onclick = () => act({action: "swap", to: $("swapTo").value, sats: Math.round((parseFloat($("swapAmt").value) || 0) * 1e8)});
 $("swapAmt").oninput = () => { if (S && S.ready) renderSwap(); };
@@ -3567,8 +3683,7 @@ $("swapTo").onchange = () => { if (S && S.ready) renderSwap(); };
 $("steal").onclick = () => act({action: "steal"});
 $("wt").onchange = e => act({action: "watchtower", on: e.target.checked});
 document.querySelectorAll("[data-side]").forEach(b => b.onclick = () => {
-  side = b.dataset.side;
-  document.querySelectorAll("[data-side]").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+  setSide(b.dataset.side);
   render();
 });
 document.querySelectorAll("#modes button").forEach(b => b.onclick = () => act({action: "mode", mode: b.dataset.mode}));

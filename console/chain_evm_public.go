@@ -238,6 +238,9 @@ func (x *Exchange) evmWarm() {
 		}
 		c := xe.c
 		reads = append(reads, func() { c.chainTime() })
+		if addr := xe.addr; time.Since(xe.spareAt) >= spareEvery {
+			reads = append(reads, func() { c.balance(addr) })
+		}
 		for _, v := range xe.vaults {
 			if !v.closed && len(v.states) > 0 {
 				reads = append(reads, xe.cv(v).vaultLook(v.id))
