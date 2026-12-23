@@ -94,17 +94,11 @@ body.nocoin .needcoin{display:none!important} /* the chosen coin isn't running (
 .dropbtn[aria-expanded=true] .chev{transform:rotate(180deg)}
 .drop{position:absolute;top:calc(100% + 8px);right:0;width:min(370px,calc(100vw - 24px));max-height:calc(100vh - 80px);max-height:calc(100dvh - 80px);overflow:auto;padding:14px 16px;border:1px solid var(--rule);border-radius:10px;background:var(--panel);color:var(--ink);box-shadow:0 12px 36px rgba(0,0,0,.28)}
 .drop h2{margin:0 0 8px;font:600 18px var(--display)}
-.drop .cash{display:flex;align-items:center;justify-content:space-between;gap:12px}
-.drop .cash b{display:block;font:600 27px/1.15 var(--display)}
-.drop .cash span{font-size:13px;color:var(--steel)}
-.drop .hint{margin:8px 0 10px}
-.wcoin{display:flex;align-items:center;gap:10px;width:100%;padding:7px 6px;border:0;border-top:1px solid var(--rule-soft);background:none;text-align:left;cursor:pointer}
-.wcoin:hover{background:var(--rule-soft)}
-.wcoin>span{flex:1 1 auto;min-width:0}
-.wcoin>span:last-child{text-align:right;flex:none}
-.wcoin small{display:block;font-size:12.5px;color:var(--steel)}
-.drop .total{display:flex;justify-content:space-between;padding:9px 6px 11px;border-top:1px solid var(--rule);font-weight:600}
-.drop .total b{color:var(--pine)}
+.drop.money{width:min(280px,calc(100vw - 24px))}
+.money span{font-size:13px;color:var(--steel)}
+.money b{display:block;margin:2px 0 12px;font:600 32px/1.1 var(--display)}
+.money .btn{padding:10px 13px;font-weight:600}
+.money .hint{margin:10px 0 0}
 @media (max-width:900px) and (min-width:681px){
   .topbar{gap:8px 12px;padding:0 16px}
   .topbar .pages a{padding-left:9px;padding-right:9px;font-size:15px}
@@ -591,15 +585,12 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
   <a href="#/account" data-page="account">Account</a>
 </nav>
 <div class="corner" id="corner">
-  <button class="btn dropbtn" type="button" id="walBtn" aria-expanded="false" aria-controls="walDrop" title="Your money: the dollars you have on the exchange, and your coins"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18.5 7V5.2A1.7 1.7 0 0 0 16.8 3.5H5A2 2 0 0 0 3 5.5v12.5A2.5 2.5 0 0 0 5.5 20.5H19a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2H5a2 2 0 0 1-2-1.5"/><circle cx="16.7" cy="13.7" r="1.2" fill="currentColor" stroke="none"/></svg><span class="vh">Your money: </span><b id="topCash">–</b><svg class="chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg></button>
+  <button class="btn dropbtn" type="button" id="walBtn" aria-expanded="false" aria-controls="walDrop" title="Your money on the exchange"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18.5 7V5.2A1.7 1.7 0 0 0 16.8 3.5H5A2 2 0 0 0 3 5.5v12.5A2.5 2.5 0 0 0 5.5 20.5H19a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2H5a2 2 0 0 1-2-1.5"/><circle cx="16.7" cy="13.7" r="1.2" fill="currentColor" stroke="none"/></svg><span class="vh">Your money on the exchange: </span><b id="topCash">–</b><svg class="chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg></button>
   <button class="btn dropbtn" type="button" id="setBtn" aria-expanded="false" aria-controls="setDrop" title="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3.4"/><circle cx="12" cy="12" r="7"/><path d="M12 1.8V5M12 19v3.2M1.8 12H5M19 12h3.2M4.8 4.8l2.3 2.3M16.9 16.9l2.3 2.3M4.8 19.2l2.3-2.3M16.9 7.1l2.3-2.3"/></svg><span class="vh">Settings</span><svg class="chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg></button>
-  <div class="drop" id="walDrop" role="group" aria-label="Your money" hidden>
-    <h2 id="walWho">Your money</h2>
-    <div class="cash"><div><span>Cash on the exchange</span><b id="walCash">–</b></div><button class="btn primary" type="button" id="topAdd" title="Adds $10,000 of test dollars. They have no value.">+ Add test funds</button></div>
-    <p class="hint">Test dollars, with no value: one balance for every coin. The exchange holds this money for you; the coins below can't move without your key.</p>
-    <div id="walCoins"></div>
-    <div class="total"><span>Total</span><b id="walTotal">–</b></div>
-    <button class="btn block" type="button" id="walOpen">Receive or send coins</button>
+  <div class="drop money" id="walDrop" role="group" aria-label="Your money on the exchange" hidden>
+    <span>Money on the exchange</span><b id="walCash">–</b>
+    <button class="btn primary block" type="button" id="topAdd" title="Adds $10,000 of test dollars. They have no value.">+ Add test funds</button>
+    <p class="hint">Test dollars, with no value.</p>
   </div>
   <div class="drop" id="setDrop" role="group" aria-label="Settings" hidden>
     <h2>Settings</h2>
@@ -1726,7 +1717,7 @@ pollReserves();
 let acctOpen = false;
 function renderAccount() {
   if (!A) return;
-  renderMoney();
+  $("topCash").textContent = $("walCash").textContent = usd(A.cashCents / 100); // the wallet button in the corner
   const cells = A.holdings.map(h => {
     const here = h.chain === cur ? ` aria-current="true"` : "";
     if (!h.ready) return `<button class="cell" data-goto="${esc(h.chain)}"${here} title="Go to ${esc(h.name)}"><div class="k">${coinIcon(h.chain, 14)} ${esc(h.name)}</div><div class="v muted">–</div><div class="d">starting or not installed</div></button>`;
@@ -1749,20 +1740,6 @@ function renderAccount() {
   $("acctMore").onclick = () => { acctOpen = !acctOpen; renderAccount(); };
   if (S && S.ready && !busy) renderSwap();
 }
-// renderMoney fills the wallet button in the corner and what drops down from it.
-function renderMoney() {
-  const on = A.holdings.filter(h => h.ready);
-  $("topCash").textContent = $("walCash").textContent = usd(A.cashCents / 100);
-  $("walTotal").textContent = on.some(h => h.price <= 0) ? "–" : usd(A.totalCents / 100);
-  setHTML("walCoins", on.map(h => `<button class="wcoin" type="button" data-goto="${esc(h.chain)}">${coinIcon(h.chain, 20)}
-    <span>${esc(h.name)}${h.vaultSats > 0 ? `<small>${esc(coinOf(h.vaultSats, "", 4))}in the vault</small>` : ""}</span>
-    <span>${esc(coinOf(h.walletSats + h.vaultSats, h.ticker, 4))}<small>${h.price > 0 ? usd(h.valueCents / 100) : "no price yet"}</small></span></button>`).join(""));
-}
-$("walCoins").addEventListener("click", e => {
-  const b = e.target.closest("[data-goto]");
-  if (b) { goChain(b.dataset.goto); goPage("wallet"); openDrop(""); }
-});
-$("walOpen").onclick = () => { goPage("wallet"); openDrop(""); };
 $("acct").addEventListener("click", e => {
   const b = e.target.closest("[data-goto]");
   if (b) { goChain(b.dataset.goto); goPage("wallet"); }
@@ -2397,7 +2374,6 @@ function renderBook() {
   $("bookPanel").hidden = !b;
   $("bookLink").hidden = !b;
   $("who").textContent = S.who ? `${S.who}'s wallet` : "";
-  $("walWho").textContent = S.who ? `${S.who}'s wallet` : "Your money";
   if (S.who) document.title = `Castlekeep: ${S.who}, ${c.name}`;
   if (!b) return;
   if (lpChain !== c.id) { lpChain = c.id; lpWhen = "now"; $("lpPrice").value = priceIn(b.Price || S.price); $("lpUnit").textContent = c.ticker; }
@@ -3115,7 +3091,7 @@ const signedDollars = c => (c > 0 ? "+" : c < 0 ? "−" : "") + dollarsOf(c);
 // Someone opening the page for the first time sees none of it.
 const NEWS = [
   {id: 10, when: "December 2026", items: [
-    "<b>The wallet in the top corner</b> shows the dollars you have on the exchange, on every page. Press it for <b>Add test funds</b> and all your coins.",
+    "<b>The wallet in the top corner</b> shows the dollars you have on the exchange, on every page. Press it to <b>Add test funds</b>.",
     "<b>The gear beside it</b> has the settings: colours, notifications, the getting-started guide and Test tools. <b>Sign out</b> is in there now too.",
   ]},
   {id: 9, when: "December 2026", items: [
