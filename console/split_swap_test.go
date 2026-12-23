@@ -182,7 +182,7 @@ func TestSplitSwap(t *testing.T) {
 		s.t = t
 		nb, ne := s.states("btc"), s.states("eth")
 		s.x.SetTamper()
-		s.refused(s.w.Swap("btc", "eth", 500_000), "doesn't check out")
+		s.refused(s.w.Swap("eth", "btc", 500_000), "doesn't check out")
 		if s.states("btc") != nb || s.states("eth") != ne {
 			t.Fatal("the wallet signed something after a bad signature")
 		}

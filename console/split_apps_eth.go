@@ -165,7 +165,7 @@ func (e *walletEthEngine) Do(r ActionReq) error {
 	}
 	h := e.w.evm[e.id].c.height()
 	if err != nil {
-		e.add(h, "bad", "Refused", err.Error(), "")
+		e.add(h, "bad", map[bool]string{true: "Not finished yet", false: "Refused"}[isUnfinished(err)], err.Error(), "")
 		return err
 	}
 	if ok != "" {
@@ -199,7 +199,7 @@ func (e *walletEthEngine) Snapshot() Snapshot {
 	s.CanSend = true
 	e.w.mu.Lock()
 	defer e.w.mu.Unlock()
-	s.Tower = e.w.towerNote(e.id)
+	s.Tower, s.Unfinished = e.w.towerNote(e.id), e.w.unfinishedNote(e.id)
 	we := e.w.evm[e.id]
 	c := we.c
 	s.Height = c.height()

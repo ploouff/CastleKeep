@@ -855,7 +855,7 @@ func (w *Wallet) reservesOwn() []*resOwn {
 	var out []*resOwn
 	for id, wc := range w.chains {
 		v := wc.vault
-		if v == nil || v.closed != "" || len(v.states) == 0 {
+		if v == nil || v.closed != "" || len(v.states) == 0 || len(v.splices) > 0 { // (with splices: not sure which vault output it is)
 			continue
 		}
 		g, amt := reserveOut(wc.c, v.gens)

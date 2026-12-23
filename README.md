@@ -203,7 +203,9 @@ This is a proof of concept, not a product.
 - [x] All your orders on every coin in one list, favourite coins and sorting in the markets list, and a "Reload" bar when the server or program has been updated
 - [x] Sending coins out of the wallet (with the fee shown first), and two-step sign-in for accounts with an authenticator app
 - [x] Separate pages instead of one long one: Home, Trade (with a small vault card), Wallet, History and Account, with a menu at the top (at the bottom on a phone)
-- [x] For the server's operator: one command to update (`update.sh`), server health and activity on the admin page, and the accounts on the watchtower's page (unlock, delete)
+- [x] Trades that happen completely or not at all: if an answer gets lost or a program stops half way, the wallet and the exchange finish the trade (or drop it) by themselves
+- [x] Indicators on the price chart: moving averages, Bollinger bands and RSI, each with a line saying what it shows
+- [x] For the server's operator: one command to update (`update.sh`), server health and activity on the admin page, and the accounts on the watchtower's page (unlock, delete), both split into pages with a menu
 - [x] Save the exchange, wallets and test chains between runs
 - [ ] Compile and test the Solana program
 - [x] Polygon, Base, BNB Chain and Avalanche (the Ethereum contract on local test chains)

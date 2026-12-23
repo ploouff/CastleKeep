@@ -905,8 +905,20 @@ func (w *Wallet) towerUpdate() TowerUpdate {
 				continue
 			}
 			tg := &TowerGen{ExitTxid: g.exitTx.TxHash().String(), LatestIndex: l.Index}
+			if v.towerOver && gi == len(v.gens)-1 {
+				tg.LatestIndex++ // in place of an offered state the wallet is dropping (dropUTXO)
+			}
 			if l.UserSats > g.userDep && !l.revoked && l.exchSigU != nil {
 				tg.Latest = txHex(v.userCopy(g, l))
+			}
+			tv.Gens = append(tv.Gens, tg)
+		}
+		// Splices the exchange may send at any time: what follows from their
+		// new vault output, in case the wallet isn't running then.
+		for _, c := range v.splices {
+			tg := &TowerGen{ExitTxid: c.gen.exitTx.TxHash().String(), LatestIndex: c.st.Index}
+			if c.st.UserSats > c.gen.userDep {
+				tg.Latest = txHex(v.userCopy(c.gen, c.st))
 			}
 			tv.Gens = append(tv.Gens, tg)
 		}
@@ -941,7 +953,7 @@ func (w *Wallet) towerPrint() string {
 					revoked++
 				}
 			}
-			fmt.Fprintf(&b, "%s/%s/%d/%d/%d/%s/%s;", id, v.id, len(v.gens), len(v.states), revoked, v.closed, v.sweepKind)
+			fmt.Fprintf(&b, "%s/%s/%d/%d/%d/%s/%s/%d;", id, v.id, len(v.gens), len(v.states), revoked, v.closed, v.sweepKind, len(v.splices))
 		}
 	}
 	for _, id := range sortedKeys(w.evm) {
@@ -993,7 +1005,7 @@ func (w *Wallet) towerBefore(v *wVault, st *pstate) error {
 	if w.tower == "" {
 		return nil
 	}
-	v.states = append(v.states, st)
+	v.states, v.towerOffer = append(v.states, st), true
 	defer func() { v.states = v.states[:len(v.states)-1] }()
 	return w.towerSend(true)
 }

@@ -218,13 +218,18 @@ from that line). Keep the token to yourself: with it, anyone can switch the exch
 offline or malicious and change prices. The watchtower's page works the same way
 (`journalctl -u castlekeep-watchtower | grep token`, then `/tower/?token=...`).
 
-**Server health** at the top of the admin page lists anything that looks wrong in red: the
+Both have a menu: the admin page has **Overview**, **Funds**, **Prices**, **Vaults** and
+**Orders**, the watchtower's page **Overview**, **Accounts** and **Wallets**. (A bookmark with
+the token still works, and can point at one page: `/exchange/?token=...#/funds`.)
+
+**Server health** on the admin page's **Overview** lists anything that looks wrong in red: the
 disk nearly full, memory low, a node not answering, a public network with no new block for a
 while (an hour on signet, 15 minutes on the EVM test networks), no daily copy for two days,
-or real-world prices not coming. Below that: how long the exchange has run, its version, disk
+or real-world prices not coming. A red dot in the menu and a line under it say so on the other
+pages too. Below the list: how long the exchange has run, its version, disk
 and memory free, and each network's newest block. **Activity** shows how many wallets used
 the exchange in the last 7 days, the trades per day and how much was traded. The
-watchtower's page lists the **Accounts** (username, last copy, which device is signed in):
+watchtower's **Accounts** page lists them (username, last copy, which device is signed in):
 **Unlock** one that's waiting after too many wrong passwords, or **Delete** one for good.
 The **Two-step** column says which accounts use two-step sign-in; **Turn off** there is for a
 friend who lost both their phone and their recovery code (make sure it's really them).
@@ -234,7 +239,7 @@ friend who lost both their phone and their recovery code (make sure it's really 
 quotes around it. Only the exchange program contacts those sites, with no account or key and
 nothing about your friends; their wallets never do. The coins and cash on the server stay
 test-only and worth nothing. To set prices by hand instead, press **Test prices** in the admin
-page's **Prices** panel. The price charts are kept in `candles.json` next to the exchange's
+page's **Prices**. The price charts are kept in `candles.json` next to the exchange's
 file.
 
 ## 7. Give the exchange and watchtower test coins
@@ -254,7 +259,7 @@ address on each EVM network, to pay gas if it ever has to step in:
 
 **Starter coins (optional).** So friends don't have to hunt for a faucet, the exchange can
 give each new wallet a little of its own test coins, once on each network. It's off until
-you turn it on: on your admin page, in the **Starter coins** box, type an amount for a
+you turn it on: on your admin page, under **Funds**, in the **Starter coins** box, type an amount for a
 network (for example 0.001 on signet) and press **Save**. 0 turns it off again. Friends then
 see a **Get starter coins** button. Limits: once per wallet on each network, at most 3
 wallets from one internet connection a day, and the number of wallets a day you set in the
@@ -266,8 +271,8 @@ exchange writes down what it owes every wallet and records a digest of it in a t
 from its Sepolia address to itself, so that address pays a small fee each time (it skips the
 record, and says so, while the address holds less than 0.001 ETH). Anyone can see the totals at
 `https://castlekeep.example.com/exchange/reserves`, and each friend's wallet checks that it is
-counted (on the **Account** page, under **Proof of reserves**). The admin page's **Proof of
-reserves** panel turns it off, picks the chain the record goes on (or none), and takes a
+counted (on the **Account** page, under **Proof of reserves**). The **Proof of
+reserves** box on the admin page, under **Funds**, turns it off, picks the chain the record goes on (or none), and takes a
 snapshot now.
 
 ## 8. What your friends do
@@ -392,6 +397,13 @@ updated" bar: from then on, pages your friends have open notice each later updat
 themselves (within five minutes, or when they switch back to the tab) and offer **Reload now**.
 Pages opened before this update don't have it yet, so this one time they need reloading by hand.
 
+**The update that made trades finish by themselves** (and added chart indicators and pages on
+the admin and watchtower pages) needs nothing done by hand, and everything saved carries over.
+Friends using the browser wallet get it with **Reload now**. A wallet run with
+`go run . wallet` from an older copy can still exit and settle, but is refused, with a message to
+update (`git pull`), when it asks the exchange to lock coins, or buys an EVM coin in a swap or on
+the order book.
+
 ## Daily copies of the exchange's and watchtower's files
 
 Once a day the exchange and the watchtower each copy their saved file into a `backups` folder
@@ -402,7 +414,7 @@ beside it, named after the day, and keep the newest 14:
 /home/castlekeep/castlekeep-data/testnets/backups/watchtower-2026-12-08.json
 ```
 
-The admin page (and the watchtower's page) shows the newest copy under the status. A file
+The **Overview** of the admin page (and of the watchtower's page) shows the newest copy. A file
 with a password stays protected in its copy. The copies are on the same disk as the files, so
 they help when a file is damaged or changed by mistake, not when the server itself is lost.
 To keep copies somewhere else, run this now and then **on your PC** in Command Prompt (it

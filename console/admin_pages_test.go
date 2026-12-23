@@ -1,0 +1,63 @@
+package main
+
+import (
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// The exchange's admin page and the watchtower's page show one page at a time
+// (body's data-page, from the address: #/funds). TestAdminPages checks that
+// every panel is on a page of the menu, that each page hides the others'
+// panels, and that no page is empty: a panel without data-on would show on all
+// of them, and one with a mistyped name on none.
+func TestAdminPages(t *testing.T) {
+	for _, file := range []string{"web/exchange.html", "web/tower.html"} {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		html := string(raw)
+		m := regexp.MustCompile(`const PAGES = \[([^\]]*)\]`).FindStringSubmatch(html)
+		if m == nil {
+			t.Fatalf("%s: no list of pages", file)
+		}
+		panels := map[string]int{}
+		for _, p := range strings.Split(m[1], ",") {
+			p = strings.Trim(p, ` "`)
+			panels[p] = 0
+			if !strings.Contains(html, `<a href="#/`+p+`" data-page="`+p+`">`) {
+				t.Errorf("%s: the menu has no link to %q", file, p)
+			}
+			if !strings.Contains(html, `body[data-page=`+p+`] [data-on]:not([data-on=`+p+`])`) {
+				t.Errorf("%s: page %q doesn't hide the other pages' panels", file, p)
+			}
+		}
+		on := regexp.MustCompile(`data-on="([^"]*)"`)
+		sections := regexp.MustCompile(`<section [^>]*>`).FindAllString(html, -1)
+		if len(sections) < 4 {
+			t.Fatalf("%s: found only %d panels", file, len(sections))
+		}
+		for _, s := range sections {
+			name := on.FindStringSubmatch(s)
+			if name == nil {
+				t.Errorf("%s: a panel without data-on: %s", file, s)
+			} else if _, ok := panels[name[1]]; !ok {
+				t.Errorf("%s: a panel on an unknown page: %s", file, s)
+			} else {
+				panels[name[1]]++
+			}
+		}
+		for p, n := range panels {
+			if n == 0 {
+				t.Errorf("%s: page %q has no panels", file, p)
+			}
+		}
+		// The menu's links keep the address's token (?token=...) only because
+		// they change nothing but its end.
+		if strings.Contains(html, `href="?`) || strings.Contains(html, `href="/`) {
+			t.Errorf("%s: a link that would drop the token from the address", file)
+		}
+	}
+}

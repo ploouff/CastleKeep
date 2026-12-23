@@ -63,13 +63,14 @@ type PlaceReq struct {
 	Account, Chain, VaultID, Side string
 	Price                         int64 // millionths of a dollar per coin (price.go)
 	Sats                          int64
-	PriceUnit                     int64 // perDollar; 0 from a wallet made when prices were whole dollars, which is refused
-	Trigger                       int64 `json:",omitempty"` // a stop order: waits until the coin's price reaches this (same unit); 0 = an ordinary order
-	Above                         bool  `json:",omitempty"` // with Trigger: when the price rises to it; else when it falls to it
-	Trail                         int64 `json:",omitempty"` // a trailing stop: the trigger follows the price at this distance, in hundredths of a percent; Trigger and Price are where it starts
-	Link                          int   `json:",omitempty"` // link with this order of yours: once one starts or fills, the other is cancelled
-	Until                         int64 `json:",omitempty"` // good until this time (Unix seconds): then what's left is cancelled; 0 = until cancelled
-	FillNow                       bool  `json:",omitempty"` // match what it can now and cancel the rest straight away
+	PriceUnit                     int64  // perDollar; 0 from a wallet made when prices were whole dollars, which is refused
+	Trigger                       int64  `json:",omitempty"` // a stop order: waits until the coin's price reaches this (same unit); 0 = an ordinary order
+	Above                         bool   `json:",omitempty"` // with Trigger: when the price rises to it; else when it falls to it
+	Trail                         int64  `json:",omitempty"` // a trailing stop: the trigger follows the price at this distance, in hundredths of a percent; Trigger and Price are where it starts
+	Link                          int    `json:",omitempty"` // link with this order of yours: once one starts or fills, the other is cancelled
+	Until                         int64  `json:",omitempty"` // good until this time (Unix seconds): then what's left is cancelled; 0 = until cancelled
+	FillNow                       bool   `json:",omitempty"` // match what it can now and cancel the rest straight away
+	Ref                           string `json:",omitempty"` // the wallet's own name for it: the same request again places nothing new (split_finish.go)
 }
 type PlaceResp struct {
 	OrderID int
@@ -98,6 +99,7 @@ type BookOrderView struct {
 	Trail             int64  `json:",omitempty"` // a trailing stop: how far the trigger follows the price, hundredths of a percent
 	Link              int    `json:",omitempty"` // the order it's linked with
 	Until             int64  `json:",omitempty"` // good until this time (Unix seconds)
+	Ref               string `json:",omitempty"` // the wallet's own name for it (PlaceReq.Ref)
 }
 type BookResp struct {
 	Bids, Asks []BookLevel
@@ -112,6 +114,7 @@ type BookResp struct {
 type FillReq struct {
 	Account, Chain string
 	UHash          []byte // Bitcoin/Litecoin: hash of the wallet's secret for the new state
+	Proto          int    `json:",omitempty"` // safeProto (split_finish.go)
 }
 type FillOffer struct {
 	OrderID int
@@ -138,6 +141,7 @@ type bookOrder struct {
 	t0, p0                int64  // a trailing stop's starting trigger and limit (its limit moves in proportion)
 	link                  int    // the order it's linked with; 0 = none
 	until                 int64  // good until this time (Unix seconds); 0 = until cancelled
+	ref                   string // the wallet's own name for it (PlaceReq.Ref)
 }
 
 // Orders that expire: how far ahead "good until" may be.
@@ -287,7 +291,11 @@ func (x *Exchange) vaultShares(chain, vault, account string) (user, exch int64, 
 			return 0, 0, err
 		}
 		l := v.latest()
-		return l.UserSats, l.ExchSats, nil
+		user, exch = l.UserSats, l.ExchSats
+		if p := v.pend; p != nil && p.kind == "order" && p.leg == nil { // what a trade being signed takes isn't free
+			user, exch = min(user, p.st.UserSats), min(exch, p.st.ExchSats)
+		}
+		return user, exch, nil
 	}
 	v, xc, err := x.vault(vault)
 	if err != nil {
@@ -303,7 +311,11 @@ func (x *Exchange) vaultShares(chain, vault, account string) (user, exch int64, 
 		return 0, 0, err
 	}
 	l := v.latest()
-	return l.UserSats, l.ExchSats, nil
+	user, exch = l.UserSats, l.ExchSats
+	if p := v.pend; p != nil && p.kind == "order" && p.leg == nil {
+		user, exch = min(user, p.st.UserSats), min(exch, p.st.ExchSats)
+	}
+	return user, exch, nil
 }
 
 // reserved: what open and waiting orders and unsigned fills already need
@@ -343,6 +355,16 @@ func (x *Exchange) cashReserved(account string) (cents int64) {
 func (x *Exchange) place(r PlaceReq) (PlaceResp, error) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	if r.Ref != "" {
+		if len(r.Ref) > 64 {
+			return PlaceResp{}, userErr("Bad order reference.")
+		}
+		for _, o := range x.bookFor(r.Chain).orders {
+			if o.ref == r.Ref && o.account == r.Account && !o.house {
+				return PlaceResp{OrderID: o.id, Matched: o.sats - o.left}, x.saveNow() // already placed: the wallet didn't get the answer
+			}
+		}
+	}
 	if r.PriceUnit != perDollar {
 		return PlaceResp{}, userErr("This wallet is older than the exchange, which now has prices with up to six decimals. Update the wallet (git pull) and place the order again.")
 	}
@@ -444,13 +466,13 @@ func (x *Exchange) place(r PlaceReq) (PlaceResp, error) {
 		if free := exch - b.reserved(r.VaultID, "buy") + pSats; r.Sats > free {
 			return PlaceResp{}, userErr("The exchange's side of your vault has %s free, so you can buy at most that. Ask the exchange to lock more buying capacity.", fmtCoin(free, ticker))
 		}
-		if cost, free := orderCost(r.Sats, r.Price), x.cash[r.Account]-x.cashReserved(r.Account)+pCost; cost > free {
+		if cost, free := orderCost(r.Sats, r.Price), x.cash[r.Account]-x.cashReserved(r.Account)-x.cashHeld(r.Account, "", false)+pCost; cost > free {
 			return PlaceResp{}, userErr("That order needs %s and you have %s of cash free.", fmtUSD(cost), fmtUSD(free))
 		}
 	}
 	b.seq++
 	o := &bookOrder{id: x.nextOrderID(), account: r.Account, chain: r.Chain, vault: r.VaultID, side: r.Side,
-		price: r.Price, sats: r.Sats, left: r.Sats, seq: b.seq, status: "open", trigger: r.Trigger, above: r.Above, until: r.Until}
+		price: r.Price, sats: r.Sats, left: r.Sats, seq: b.seq, status: "open", trigger: r.Trigger, above: r.Above, until: r.Until, ref: r.Ref}
 	if r.Trail != 0 {
 		o.trail, o.t0, o.p0 = r.Trail, r.Trigger, r.Price
 	}
@@ -640,7 +662,7 @@ func (x *Exchange) bookView(r BookReq) (BookResp, error) {
 			}
 		}
 		if !o.house && o.account == r.Account && r.Account != "" {
-			out.Mine = append(out.Mine, BookOrderView{o.id, o.side, o.status, o.price, o.sats, o.left, o.note, o.trigger, o.above, o.trail, o.link, o.until})
+			out.Mine = append(out.Mine, BookOrderView{o.id, o.side, o.status, o.price, o.sats, o.left, o.note, o.trigger, o.above, o.trail, o.link, o.until, o.ref})
 		}
 	}
 	for _, l := range levels["buy"] {
@@ -668,13 +690,25 @@ func (x *Exchange) nextFill(r FillReq) (FillOffer, error) {
 		cost := orderCost(l.sats, l.price)
 		verb := map[string]string{"buy": "Bought", "sell": "Sold"}[l.side]
 		label := fmt.Sprintf("%s %s at %s (order book)", verb, fmtCoin(l.sats, ticker), fmtPrice(l.price))
-		leg := l
+		if l.side == "buy" {
+			if r.Proto < safeProto && isEVM(r.Chain) {
+				return FillOffer{}, userErr(oldWallet) // it expects the exchange to sign before it does
+			}
+			// Before anything is signed: once it is, the trade must go through.
+			if err := x.canPay(r.Account, vaultKey(r.Chain, l.order.vault), cost); err != nil {
+				return FillOffer{}, err
+			}
+		}
 		off, set, err := x.swapLeg(SwapLeg{Chain: r.Chain, VaultID: l.order.vault, UHash: r.UHash}, r.Account, l.side, l.sats, cost, label,
-			"fill-"+l.side, func() { leg.done = true })
+			"fill-"+l.side, l)
 		if err != nil {
 			return FillOffer{}, err
 		}
-		set()
+		set(true)
+		if err := x.saveNow(); err != nil {
+			set(false)
+			return FillOffer{}, err
+		}
 		return FillOffer{OrderID: l.order.id, Side: l.side, Price: l.price, Sats: l.sats, Leg: &off}, nil
 	}
 	return FillOffer{}, nil
@@ -761,12 +795,21 @@ func (w *Wallet) Place(chain string, s OrderSpec) (int, error) {
 	}
 	var r PlaceResp
 	req := PlaceReq{Account: w.Account, Chain: chain, VaultID: id, Side: s.Side, Price: s.Price, Sats: s.Sats, PriceUnit: perDollar,
-		Trigger: s.Trigger, Above: s.Above, Trail: s.Trail, Link: s.Link, Until: s.Until, FillNow: s.FillNow}
-	if err := w.call("/v1/book/place", req, &r); err != nil {
+		Trigger: s.Trigger, Above: s.Above, Trail: s.Trail, Link: s.Link, Until: s.Until, FillNow: s.FillNow, Ref: newToken()[:24]}
+	// Written down first, under a name of our own: without an answer the
+	// wallet looks for it in the book later (checkAsked, split_finish.go).
+	w.asked = append(w.asked, wAsked{req.Ref, chain, s, time.Now().Unix()})
+	if err := w.saveNow(); err != nil {
+		w.forgetAsked(req.Ref)
 		return 0, err
 	}
-	if w.orders == nil {
-		w.orders = map[int]*wOrder{}
+	err = askTwice(func() error { return w.call("/v1/book/place", req, &r) })
+	if lost(err) {
+		return 0, unfinishedErr{fmt.Sprintf("The exchange's answer didn't arrive, so it isn't clear yet whether your order was placed. Your wallet looks for it and tells you within about a minute. (%v)", err), err}
+	}
+	w.forgetAsked(req.Ref)
+	if err != nil {
+		return 0, err
 	}
 	seen := "open"
 	switch {
@@ -775,11 +818,7 @@ func (w *Wallet) Place(chain string, s OrderSpec) (int, error) {
 	case s.FillNow && r.Matched < s.Sats:
 		seen = "cancelled" // the rest was cancelled straight away: the page says so, no message needed
 	}
-	w.orders[r.OrderID] = &wOrder{ID: r.OrderID, Chain: chain, Side: s.Side, Price: s.Price, Sats: s.Sats, Left: s.Sats,
-		Trigger: s.Trigger, Above: s.Above, Trail: s.Trail, Link: s.Link, Until: s.Until, Seen: seen}
-	if p := w.orders[s.Link]; p != nil && s.Link != 0 {
-		p.Link = r.OrderID
-	}
+	w.addOrder(r.OrderID, chain, s, seen)
 	w.placing = true
 	defer func() { w.placing = false }()
 	return r.OrderID, w.signFills(chain)
@@ -851,7 +890,7 @@ func (w *Wallet) Replace(chain string, id int, price, sats, trigger int64) (newI
 		return 0, 0, err
 	}
 	newID, err = w.Place(chain, OrderSpec{Side: m.Side, Price: price, Sats: sats, Trigger: trigger, Above: m.Above, Until: until})
-	if newID != 0 || err == nil {
+	if newID != 0 || err == nil || isUnfinished(err) { // (unfinished: it may well be in the book, so nothing is put back)
 		return newID, 0, err
 	}
 	back, err2 := w.Place(chain, OrderSpec{Side: m.Side, Price: m.Price, Sats: m.Left, Trigger: m.Trigger, Above: m.Above, Until: until})
@@ -868,55 +907,65 @@ func (w *Wallet) Book(chain string) (BookResp, error) {
 	return r, err
 }
 
-// signFills signs every fill waiting on a chain, after checking each one
-// against the order it belongs to. (w.mu held.)
+// signFills finishes what's unfinished on a chain, then signs every fill
+// waiting there, after checking each one against the order it belongs to.
+// (w.mu held.)
 func (w *Wallet) signFills(chain string) error {
+	if err := w.finishFirst(chain); err != nil {
+		return err
+	}
 	for i := 0; i < 50; i++ {
-		var us, uh []byte
+		var uh []byte
 		var before int64
+		var offered *bool
 		if isEVM(chain) {
-			_, v, err := w.ethVault(chain)
+			we, v, err := w.ethVault(chain)
 			if err != nil || len(v.states) == 0 || v.exchFault != "" {
 				return nil
 			}
-			before = v.latest().UserSats
+			if v.offered { // a trade that was never finished: its cash is free again
+				if err := w.dropOffer(we.id, v.key(), nil); err != nil {
+					return err
+				}
+			}
+			before, offered = v.latest().UserSats, &v.offered
 		} else {
 			_, v, err := w.openVault(chain)
 			if err != nil || v.exchFault != "" {
 				return nil
 			}
-			before = v.latest().UserSats
-			us, uh = newSecret()
+			if uh, err = w.nextHash(chain, v); err != nil {
+				return err
+			}
+			before, offered = v.latest().UserSats, &v.offered
 		}
 		var f FillOffer
-		if err := w.call("/v1/fills/next", FillReq{w.Account, chain, uh}, &f); err != nil {
+		if err := w.ask(offered, "/v1/fills/next", FillReq{Account: w.Account, Chain: chain, UHash: uh, Proto: safeProto}, &f); err != nil {
 			return err
 		}
 		if f.Leg == nil {
+			*offered = false
 			return nil
+		}
+		if w.orders[f.OrderID] == nil && len(w.asked) > 0 {
+			w.checkAsked(time.Now()) // it may be one the wallet didn't hear back about
 		}
 		o := w.orders[f.OrderID]
 		ok := o != nil && o.Chain == chain && o.Side == f.Side && f.Sats > 0 && f.Sats <= o.Left &&
 			((f.Side == "sell" && f.Price >= o.Price) || (f.Side == "buy" && f.Price <= o.Price))
 		if !ok {
+			w.dropNow(chain)
 			return userErr("The exchange offered a fill that doesn't match any order of yours. Not signing it.")
 		}
 		want := before - f.Sats
 		if f.Side == "buy" {
 			want = before + f.Sats
 		}
-		if isEVM(chain) && f.Side == "buy" {
-			we, v, _ := w.ethVault(chain)
-			if f.Leg.Eth == nil || !we.exchSigOK(v, "castlekeep-state", f.Leg.Eth.Nonce, want, f.Leg.EthExchSig) {
-				return userErr("The exchange's signature on a fill doesn't check out. Not signing it.")
-			}
-		}
-		if err := w.swapAgree(chain, *f.Leg, want, us, uh); err != nil {
+		// (The order's rest, the history and the message follow once it's finished: tradeDone.)
+		if err := w.swapAgree(chain, *f.Leg, want, tradeNote{Kind: "fill", Side: f.Side, Price: f.Price, Sats: f.Sats, Order: o.ID}); err != nil {
+			w.dropNow(chain) // (only an offer that wasn't signed)
 			return err
 		}
-		o.Left -= f.Sats
-		w.noteTrade(chain, f.Side, f.Price, f.Sats, fmt.Sprintf("order #%d", o.ID), "")
-		w.noteFill(o, f) // split_notices.go
 	}
 	return nil
 }
