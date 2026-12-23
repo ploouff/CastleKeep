@@ -176,6 +176,12 @@ type CommitResp struct {
 	CashCents   int64
 }
 
+// DropReq gives up on an offer the wallet won't finish (split_finish.go).
+type DropReq struct {
+	Chain, VaultID string
+	USecret        []byte `json:",omitempty"` // Bitcoin/Litecoin: the wallet's secret for the offered state, so its copy of it is worthless
+}
+
 // Settling. On a MuSig2 vault (musig.go) the wallet sends a fresh public nonce
 // and the exchange answers with its own and its partial signature; older
 // vaults use the exchange's script-path signature (ExchSig).
@@ -196,14 +202,19 @@ type CapacityReq struct {
 	Sats      int64
 	UHash     []byte
 	UserNonce []byte `json:",omitempty"` // MuSig2 vaults: for the splice's key-path signature
+	Proto     int    `json:",omitempty"` // safeProto (split_finish.go)
 }
+
+// CapacityOffer has the exchange's signatures on everything that would follow
+// the splice, but not the ones that send it: those it adds itself once the
+// wallet has signed (CapacityCommitReq).
 type CapacityOffer struct {
-	SpliceTx                             string // exchange's wallet inputs already signed
-	Prevouts                             []spliceIn
-	SpliceSig, ExitSig, RefundSig, RHash []byte
-	ExchSigU                             []byte
-	State                                StateOffer
-	SpliceNonce, SplicePartial           []byte `json:",omitempty"` // MuSig2 vaults, instead of SpliceSig
+	SpliceTx                  string // without signatures
+	Prevouts                  []spliceIn
+	ExitSig, RefundSig, RHash []byte
+	ExchSigU                  []byte
+	State                     StateOffer
+	SpliceNonce               []byte `json:",omitempty"` // MuSig2 vaults: the exchange's public nonce for the splice
 }
 type CapacityCommitReq struct {
 	VaultID                                 string
@@ -287,7 +298,7 @@ func callHeaders(who string, client *http.Client, base, path string, req, resp a
 	}
 	r, err := client.Do(hr)
 	if err != nil {
-		return userErr("Couldn't reach %s: %v", who, err)
+		return lostErr{userErr("Couldn't reach %s: %v", who, err)}
 	}
 	defer r.Body.Close()
 	if r.StatusCode != http.StatusOK {
@@ -296,13 +307,13 @@ func callHeaders(who string, client *http.Client, base, path string, req, resp a
 		if e.Error == "" {
 			e.Error = r.Status
 		}
-		return userErr("%s said: %s", strings.ToUpper(who[:1])+who[1:], e.Error)
+		return saidErr{r.StatusCode, userErr("%s said: %s", strings.ToUpper(who[:1])+who[1:], e.Error)}
 	}
 	if resp == nil {
 		return nil
 	}
 	if err := json.NewDecoder(r.Body).Decode(resp); err != nil {
-		return fmt.Errorf("couldn't read %s's answer: %w", who, err)
+		return lostErr{fmt.Errorf("couldn't read %s's answer: %w", who, err)}
 	}
 	return nil
 }

@@ -6,23 +6,25 @@ package main
 // transaction and not a hash-locked atomic swap.
 //
 // Order of signatures:
-//  1. The exchange prepares both new states at once and signs the state for
-//     the coin you buy first (on Bitcoin/Litecoin its signature on your copy,
-//     on Ethereum its state signature). It takes the price of what you buy
-//     from your cash balance straight away, so if your wallet never signs
-//     the selling side, you have simply bought with cash. (Your balance can
-//     go below zero for that moment.)
-//  2. Your wallet checks both splits and the prices, and that the exchange's
-//     signature on the buying side is valid, before signing anything.
-//  3. It completes the buying side, then signs the selling side. The money
-//     from the sale goes back to your cash balance when that is signed.
+//  1. The exchange prepares both new states at once. No money moves yet.
+//  2. Your wallet checks both splits and the prices, then completes the buying
+//     side like any trade: on Bitcoin/Litecoin it checks the exchange's
+//     signature on your copy before signing; on an EVM chain it signs first
+//     and has the exchange's signature before it goes on. That takes the
+//     price of what you buy from your cash balance, so if your wallet never
+//     signs the selling side, you have simply bought with cash. (Your balance
+//     can go below zero for that moment.)
+//  3. Then it signs the selling side, which brings the money back.
 //
 // So you never give up the coin you sell without already holding the coin
-// you buy. Test networks only. Not audited.
+// you buy. If the exchange's answer gets lost on the way, the wallet keeps
+// what's left to do and carries on by itself (split_finish.go). Test networks
+// only. Not audited.
 
 import (
 	"fmt"
 	"strings"
+	"time"
 )
 
 type SwapLeg struct {
@@ -33,6 +35,7 @@ type SwapReq struct {
 	Account  string
 	From, To SwapLeg
 	Sats     int64
+	Proto    int `json:",omitempty"` // safeProto (split_finish.go)
 	// The prices the wallet expects (from /v1/info, millionths of a dollar).
 	// If either has moved since, the exchange refuses before preparing
 	// anything (swapMoved) and the wallet asks again. 0 = a wallet made when
@@ -40,9 +43,8 @@ type SwapReq struct {
 	PriceFrom, PriceTo int64
 }
 type SwapOfferLeg struct {
-	UTXO       *StateOffer
-	Eth        *EthStateOffer
-	EthExchSig []byte // Ethereum buying side: the exchange signs first
+	UTXO *StateOffer
+	Eth  *EthStateOffer
 }
 type SwapResp struct {
 	Sell, Buy          SwapOfferLeg
@@ -67,11 +69,11 @@ func (x *Exchange) priceOf(chain string) (int64, string, error) {
 	return xc.price, xc.cfg.Info.Ticker, nil
 }
 
-// swapLeg prepares one side of a swap and its pending record (x.mu held).
-// The record is only stored once both sides are ready.
-// pendSide is how the commit treats cash ("swap-buy", "fill-sell", ...); done runs
-// after the wallet signs.
-func (x *Exchange) swapLeg(l SwapLeg, account, side string, sats, cost int64, label, pendSide string, done func()) (SwapOfferLeg, func(), error) {
+// swapLeg prepares one side of a swap, or an order book fill, and its pending
+// record (x.mu held). The record is only stored once both sides are ready
+// (set(true); set(false) takes it back). pendSide is how the commit treats
+// cash ("swap-buy", "fill-sell", ...); fill is ticked off with the trade.
+func (x *Exchange) swapLeg(l SwapLeg, account, side string, sats, cost int64, label, pendSide string, fill *fillLeg) (SwapOfferLeg, func(on bool), error) {
 	if isEVM(l.Chain) {
 		xe, v, err := x.ethVault(l.Chain, l.VaultID)
 		if err != nil {
@@ -95,15 +97,11 @@ func (x *Exchange) swapLeg(l SwapLeg, account, side string, sats, cost int64, la
 		}
 		st := &ethState{Index: len(v.states), Label: label, UserSats: user, ExchSats: exch}
 		off := SwapOfferLeg{Eth: &EthStateOffer{l.VaultID, st.Index, label, user, exch, 0}}
-		if side == "buy" {
-			sig, err := x.ethSign(xe, v, "castlekeep-state", st.Index, user)
-			if err != nil {
-				return SwapOfferLeg{}, nil, err
+		return off, func(on bool) {
+			if v.pend = nil; on {
+				v.pend = &xEthPend{kind: "order", side: pendSide, cost: cost, st: st, leg: fill}
 			}
-			st.exchSig = sig // ethCommit sends this one rather than signing again
-			off.EthExchSig = x.maybeTamper(sig)
-		}
-		return off, func() { v.pend = &xEthPend{kind: "order", side: pendSide, cost: cost, st: st, done: done} }, nil
+		}, nil
 	}
 	v, xc, err := x.vault(l.VaultID)
 	if err != nil {
@@ -116,6 +114,9 @@ func (x *Exchange) swapLeg(l SwapLeg, account, side string, sats, cost int64, la
 		return SwapOfferLeg{}, nil, userErr("A settlement was signed for that vault, so it can't trade any more.")
 	}
 	if err := x.tradable(v, xc); err != nil {
+		return SwapOfferLeg{}, nil, err
+	}
+	if err := v.freeToOffer(); err != nil {
 		return SwapOfferLeg{}, nil, err
 	}
 	last := v.latest()
@@ -142,7 +143,11 @@ func (x *Exchange) swapLeg(l SwapLeg, account, side string, sats, cost int64, la
 		sig = x.maybeTamper(sig)
 	}
 	off := SwapOfferLeg{UTXO: &StateOffer{Index: st.Index, Label: label, UserSats: user, ExchSats: exch, RHash: rh, ExchSigU: sig}}
-	return off, func() { v.pend = &xPending{kind: "order", side: pendSide, cost: cost, st: st, done: done} }, nil
+	return off, func(on bool) {
+		if v.pend = nil; on {
+			v.pend = &xPending{kind: "order", side: pendSide, sats: sats, cost: cost, at: time.Now(), st: st, leg: fill}
+		}
+	}, nil
 }
 
 func (x *Exchange) swap(r SwapReq) (SwapResp, error) {
@@ -171,6 +176,9 @@ func (x *Exchange) swap(r SwapReq) (SwapResp, error) {
 	if r.PriceFrom != pf || r.PriceTo != pt {
 		return SwapResp{}, userErr(swapMoved)
 	}
+	if r.Proto < safeProto && isEVM(r.To.Chain) {
+		return SwapResp{}, userErr(oldWallet) // it expects the exchange to sign the buying side before it does
+	}
 	proceeds := orderCost(r.Sats, pf)
 	got := coinsFor(proceeds, pt)
 	if got <= 0 {
@@ -179,7 +187,7 @@ func (x *Exchange) swap(r SwapReq) (SwapResp, error) {
 	cost := orderCost(got, pt)
 	sellLabel := fmt.Sprintf("Swapped %s for %s (sold at %s)", fmtCoin(r.Sats, tf), fmtCoin(got, tt), fmtPrice(pf))
 	buyLabel := fmt.Sprintf("Swapped %s for %s (bought at %s)", fmtCoin(r.Sats, tf), fmtCoin(got, tt), fmtPrice(pt))
-	buy, setBuy, err := x.swapLeg(r.To, r.Account, "buy", got, 0, buyLabel, "swap-buy", nil)
+	buy, setBuy, err := x.swapLeg(r.To, r.Account, "buy", got, cost, buyLabel, "swap-buy", nil)
 	if err != nil {
 		return SwapResp{}, userErr("Can't buy %s: %s", fmtCoin(got, tt), strings.TrimSuffix(err.Error(), "."))
 	}
@@ -187,11 +195,14 @@ func (x *Exchange) swap(r SwapReq) (SwapResp, error) {
 	if err != nil {
 		return SwapResp{}, err
 	}
-	setBuy()
-	setSell()
-	// The buying side is signed: take its price from cash now. The sale's
-	// money comes back when the wallet signs the selling side.
-	x.cashMove(r.Account, -cost)
+	setBuy(true)
+	setSell(true)
+	if err := x.saveNow(); err != nil { // the exchange's signatures only leave once they're on record
+		setBuy(false)
+		setSell(false)
+		return SwapResp{}, err
+	}
+	// Each side's cash moves when that side is finished (commit, ethCommit).
 	return SwapResp{Sell: sell, Buy: buy, Got: got, Proceeds: proceeds, PriceFrom: pf, PriceTo: pt}, nil
 }
 
@@ -204,16 +215,21 @@ func (w *Wallet) Swap(from, to string, sats int64) error {
 	if from == to {
 		return userErr("Pick two different coins to swap.")
 	}
+	for _, c := range []string{from, to} {
+		if err := w.finishFirst(c); err != nil {
+			return err
+		}
+	}
 	// Each side waits for the watchtower (see utxoAgree), so make sure it can
 	// be reached before starting: a swap stopped halfway is one side only.
 	if err := w.towerSend(true); err != nil {
 		return userErr("Your watchtower couldn't be reached, so the swap wasn't started. Start it again and retry. (%v)", err)
 	}
-	// Each side: its vault id, and for Bitcoin/Litecoin a fresh secret.
+	// Each side: its vault id, and for Bitcoin/Litecoin its next secret's hash.
 	type side struct {
-		leg    SwapLeg
-		us     []byte
-		before int64 // our share now
+		leg     SwapLeg
+		before  int64 // our share now
+		offered *bool
 	}
 	prep := func(chain string) (side, error) {
 		if isEVM(chain) {
@@ -224,7 +240,7 @@ func (w *Wallet) Swap(from, to string, sats int64) error {
 			if len(v.states) == 0 || v.exchFault != "" || v.capPending {
 				return side{}, userErr("Your %s vault isn't ready to trade.", we.ticker)
 			}
-			return side{leg: SwapLeg{Chain: chain, VaultID: v.key()}, before: v.latest().UserSats}, nil
+			return side{leg: SwapLeg{Chain: chain, VaultID: v.key()}, before: v.latest().UserSats, offered: &v.offered}, nil
 		}
 		_, v, err := w.openVault(chain)
 		if err != nil {
@@ -233,8 +249,8 @@ func (w *Wallet) Swap(from, to string, sats int64) error {
 		if v.exchFault != "" {
 			return side{}, userErr("Not trading: %s", v.exchFault)
 		}
-		us, uh := newSecret()
-		return side{leg: SwapLeg{Chain: chain, VaultID: v.id, UHash: uh}, us: us, before: v.latest().UserSats}, nil
+		uh, err := w.nextHash(chain, v)
+		return side{leg: SwapLeg{Chain: chain, VaultID: v.id, UHash: uh}, before: v.latest().UserSats, offered: &v.offered}, err
 	}
 	sf, err := prep(from)
 	if err != nil {
@@ -257,7 +273,9 @@ func (w *Wallet) Swap(from, to string, sats int64) error {
 			}
 			prices[i] = info.Price
 		}
-		err := w.call("/v1/swap", SwapReq{w.Account, sf.leg, st.leg, sats, prices[0], prices[1]}, &r)
+		*sf.offered = true
+		err := w.ask(st.offered, "/v1/swap", SwapReq{Account: w.Account, From: sf.leg, To: st.leg, Sats: sats, Proto: safeProto, PriceFrom: prices[0], PriceTo: prices[1]}, &r)
+		*sf.offered = *st.offered
 		if err == nil {
 			break
 		}
@@ -270,39 +288,56 @@ func (w *Wallet) Swap(from, to string, sats int64) error {
 	if r.PriceFrom != prices[0] || r.PriceTo != prices[1] || r.Proceeds != proceeds || r.Got != coinsFor(proceeds, prices[1]) {
 		return userErr("The exchange's swap doesn't match its own prices. Refusing.")
 	}
-	// Check the exchange's signature on the buying side before signing anything.
-	if isEVM(to) {
-		we, v, _ := w.ethVault(to)
-		if r.Buy.Eth == nil || r.Buy.Eth.UserSats != st.before+r.Got ||
-			!we.exchSigOK(v, "castlekeep-state", r.Buy.Eth.Nonce, r.Buy.Eth.UserSats, r.Buy.EthExchSig) {
-			return userErr("The exchange's signature on the coin you'd buy doesn't check out. Nothing was signed.")
-		}
-	} else if r.Buy.UTXO == nil {
+	if (isEVM(to) && r.Buy.Eth == nil) || (!isEVM(to) && r.Buy.UTXO == nil) {
 		return userErr("The exchange's swap is missing the buying side.")
 	}
 	if (isEVM(from) && r.Sell.Eth == nil) || (!isEVM(from) && r.Sell.UTXO == nil) {
 		return userErr("The exchange's swap is missing the selling side.")
 	}
-	// Buying side first (utxoAgree checks the exchange's signature before
-	// signing), then the selling side.
-	if err := w.swapAgree(to, r.Buy, st.before+r.Got, st.us, st.leg.UHash); err != nil {
+	// The buying side first, then the selling side. What's left to do is kept
+	// (and saved along with the first signature), so a swap that stops in the
+	// middle carries on (split_finish.go).
+	w.swap = &wSwap{From: from, To: to, Sats: sats, Got: r.Got, PriceFrom: prices[0], PriceTo: prices[1], Sell: r.Sell, Want: sf.before - sats}
+	err = w.swapAgree(to, r.Buy, st.before+r.Got, tradeNote{Kind: "swap-buy", Side: "buy", Price: prices[1], Sats: r.Got, With: from})
+	if isUnfinished(err) {
+		w.swap.Late = true
 		return err
 	}
-	w.noteTrade(to, "buy", prices[1], r.Got, "swap", from)
-	if err := w.swapAgree(from, r.Sell, sf.before-sats, sf.us, sf.leg.UHash); err != nil {
+	if err != nil {
+		w.swap = nil // nothing was bought, so nothing is sold
+		w.dropNow(to)
+		w.dropNow(from)
 		return err
 	}
-	w.noteTrade(from, "sell", prices[0], sats, "swap", to)
-	return nil
+	return w.swapSell()
 }
 
-func (w *Wallet) swapAgree(chain string, off SwapOfferLeg, want int64, us, uh []byte) error {
+// swapAgree finishes one side of a swap, or an order book fill.
+func (w *Wallet) swapAgree(chain string, off SwapOfferLeg, want int64, note tradeNote) error {
 	if isEVM(chain) {
-		we, v, _ := w.ethVault(chain)
-		return w.ethAgree(we, v, *off.Eth, want, w.ethAmount(we, v))
+		we, v, err := w.ethVault(chain)
+		if err != nil {
+			return err
+		}
+		if v.exchFault != "" {
+			return userErr("Not trading: %s", v.exchFault)
+		}
+		if off.Eth == nil {
+			return userErr("The exchange's offer is missing the new state.")
+		}
+		return w.ethAgree(we, v, *off.Eth, want, w.ethAmount(we, v), note)
 	}
-	_, v, _ := w.openVault(chain)
-	return w.utxoAgree(v, *off.UTXO, want, us, uh)
+	_, v, err := w.openVault(chain)
+	if err != nil {
+		return err
+	}
+	if v.exchFault != "" {
+		return userErr("Not trading: %s", v.exchFault)
+	}
+	if off.UTXO == nil {
+		return userErr("The exchange's offer is missing the new state.")
+	}
+	return w.utxoAgree(chain, v, *off.UTXO, want, note)
 }
 
 // swapMoved is the exchange's answer when a price moved between the wallet's

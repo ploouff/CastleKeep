@@ -21,10 +21,11 @@
 <style>
 :root{--paper:#E8ECF0;--panel:#F6F8F9;--ink:#17212B;--steel:#55636F;--rule:#C3CCD5;--pine:#2D5D4C;--red:#A3322A;--amber:#AD7210;
   --display:"Bahnschrift","DIN Alternate","Roboto Condensed","Arial Narrow",sans-serif;--body:"Segoe UI",system-ui,Arial,sans-serif;--mono:"Cascadia Mono",Consolas,monospace}
-:root{--card:#fff;--sel-bg:#17212B;--sel-ink:#fff;color-scheme:light}
-:root[data-theme=dark]{color-scheme:dark;--paper:#11171D;--panel:#182028;--ink:#E3E8ED;--steel:#9BA8B4;--rule:#34414D;--pine:#5BAA8C;--red:#E26F64;--amber:#D69D3E;--card:#1F2830;--sel-bg:#E3E8ED;--sel-ink:#11171D}
-a{color:#93AFD0}
+:root{--link:#3E5878;--card:#fff;--sel-bg:#17212B;--sel-ink:#fff;color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark;--link:#93AFD0;--paper:#11171D;--panel:#182028;--ink:#E3E8ED;--steel:#9BA8B4;--rule:#34414D;--pine:#5BAA8C;--red:#E26F64;--amber:#D69D3E;--card:#1F2830;--sel-bg:#E3E8ED;--sel-ink:#11171D}
+a{color:var(--link)}
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 html{background:var(--paper)}
 body{margin:0;font:15px/1.5 var(--body);color:var(--ink);font-variant-numeric:tabular-nums}
 header{padding:18px 28px;border-bottom:1px solid var(--rule);background:var(--panel)}
@@ -61,11 +62,41 @@ th{color:var(--steel);font-weight:600;font-size:13px}
 .meter{height:6px;border-radius:3px;background:var(--rule);margin-top:4px;overflow:hidden}
 .meter i{display:block;height:100%;background:var(--pine);border-radius:3px}
 .meter.low i{background:var(--red)}
-.warnlist{margin:0;padding-left:20px}
+.warnlist{margin:0;padding:0;list-style:none}
 .warnlist li{color:var(--red);margin:2px 0}
 .dbar{display:inline-block;height:8px;border-radius:2px;background:var(--pine);vertical-align:middle;margin-right:6px}
-/* phones: narrower edges; a wide table scrolls inside its panel */
-@media (max-width:680px){header{padding:14px 14px;overflow-wrap:anywhere}main{padding:14px;gap:14px}.panel{padding:14px 12px;overflow-x:auto}input,select{font-size:16px}}
+/* Pages: the menu picks one (body's data-page, from the address: #/funds).
+   Anything with data-on shows only on that page. */
+body[data-page=overview] [data-on]:not([data-on=overview]),
+body[data-page=funds] [data-on]:not([data-on=funds]),
+body[data-page=prices] [data-on]:not([data-on=prices]),
+body[data-page=vaults] [data-on]:not([data-on=vaults]),
+body[data-page=orders] [data-on]:not([data-on=orders]){display:none!important}
+.pages{display:flex;gap:4px;padding:0 28px;background:var(--panel);border-bottom:1px solid var(--rule);position:sticky;top:0;z-index:12}
+.pages a{padding:11px 16px 12px;font:600 16px var(--display);letter-spacing:.02em;color:var(--steel);text-decoration:none;border-bottom:3px solid transparent;margin-bottom:-1px;white-space:nowrap}
+.pages a:hover{color:var(--ink)}
+.pages a[aria-current=page]{color:var(--ink);border-bottom-color:var(--pine)}
+.pages .mark{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--red);margin-left:6px;vertical-align:2px}
+.bar{padding:9px 28px;border-bottom:1px solid var(--rule);background:var(--panel);font-size:14px}
+.bar p{margin:0} .bar p+p{margin-top:3px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr));gap:12px}
+.tile{display:block;border:1px solid var(--rule);border-radius:8px;background:var(--card);padding:10px 14px;color:inherit;text-decoration:none}
+a.tile:hover{border-color:var(--steel)}
+.tile b{display:block;font:600 22px/1.25 var(--display)}
+.tile span{color:var(--steel);font-size:13px}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.empty{margin:0}
+/* phones: narrower edges; a wide table scrolls inside its panel; the menu sits at the bottom */
+@media (max-width:680px){header{padding:14px 14px;overflow-wrap:anywhere}main{padding:14px;gap:14px}.panel{padding:14px 12px;overflow-x:auto}input,select{font-size:16px}
+  body{padding-bottom:calc(58px + env(safe-area-inset-bottom))}
+  .bar{padding:9px 14px}
+  .tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .pages{position:fixed;top:auto;bottom:0;left:0;right:0;padding:6px 6px calc(6px + env(safe-area-inset-bottom));border-bottom:0;border-top:1px solid var(--rule);gap:2px}
+  .pages a{flex:1 1 0;min-width:0;text-align:center;padding:10px 2px;font-size:14px;border-bottom:0;margin:0;border-radius:8px}
+  .pages a[aria-current=page]{background:var(--rule)}
+  .pages a{position:relative} .pages .mark{position:absolute;top:5px;right:6px;margin:0}
+}
+@media (pointer:coarse){.btn{min-height:40px}.btn.sm{min-height:32px}}
 </style>
 </head>
 <body>
@@ -73,41 +104,53 @@ th{color:var(--steel);font-weight:600;font-size:13px}
   <button class="btn sm" type="button" id="themeBtn" style="float:right;margin:0 0 6px 12px"></button>
   <h1>Castlekeep exchange</h1>
   <p>Admin page of the exchange server. It holds only the exchange's keys; users' wallets hold theirs. Test networks only.</p>
-  <p class="summary" id="summary"></p>
-  <p id="daily" style="margin:4px 0 0;font-size:13px"></p>
 </header>
+<nav class="pages" id="pages" aria-label="Pages">
+  <a href="#/overview" data-page="overview">Overview<span class="mark" id="healthMark" hidden></span></a>
+  <a href="#/funds" data-page="funds">Funds</a>
+  <a href="#/prices" data-page="prices">Prices</a>
+  <a href="#/vaults" data-page="vaults">Vaults</a>
+  <a href="#/orders" data-page="orders">Orders</a>
+</nav>
+<div class="bar" id="bar" role="status" hidden><p class="err" id="err" hidden></p><p class="err" id="barWarn" hidden></p><p class="warn" id="barModes" hidden></p></div>
 <main>
-  <section class="panel" id="healthPanel" hidden><h2>Server health</h2>
+  <section class="panel" data-on="overview"><h2>At a glance</h2>
+    <div class="tiles" id="glance"></div>
+    <p class="muted" id="daily" style="margin:10px 0 0;overflow-wrap:anywhere"></p>
+  </section>
+  <section class="panel" id="healthPanel" data-on="overview" hidden><h2>Server health</h2>
     <div id="warnings" role="status"></div>
     <div class="facts" id="health"></div>
     <div class="scroll"><table style="margin-top:12px"><thead><tr><th>Network</th><th>Newest block</th><th>New blocks</th></tr></thead><tbody id="heights"></tbody></table></div>
     <p class="muted" id="healthNote" style="margin:8px 0 0"></p>
   </section>
-  <section class="panel" id="statsPanel" hidden><h2>Activity</h2>
+  <section class="panel" id="statsPanel" data-on="overview" hidden><h2>Activity</h2>
     <p id="statsSum" style="margin:0"></p>
     <div class="scroll"><table style="margin-top:10px"><thead><tr><th>Day (UTC)</th><th>Trades</th><th>Traded</th><th>Wallets</th><th>By coin</th></tr></thead><tbody id="statsDays"></tbody></table></div>
     <p class="muted" style="margin:8px 0 0">Wallets: different wallets that talked to the exchange that day (kept for the last 8 days). Trades count each match between a wallet and someone else (another wallet or the exchange's own quotes), each Trade now and each side of a swap.</p>
   </section>
-  <section class="panel"><h2>Funds</h2>
+  <section class="panel" data-on="funds"><h2>Funds</h2>
     <p class="muted">How much of each test coin the exchange holds. Its wallet pays for people buying, for starter coins and, on the EVM networks, for gas. Its side of open vaults comes back to it when they close. New coins show up a few minutes after they're sent.</p>
     <div class="scroll"><table><thead><tr><th>Network</th><th>Exchange's wallet</th><th>Its side of open vaults</th><th>Starter coins</th><th>Status</th><th>Address</th></tr></thead><tbody id="funds"></tbody></table></div>
     <p class="muted" id="fundsTotal" style="margin:8px 0 0"></p>
   </section>
-  <section class="panel" id="pricesPanel" hidden><h2>Prices</h2>
+  <section class="panel" id="pricesPanel" data-on="prices" hidden><h2>Prices</h2>
     <p class="muted" id="pricesIntro"></p>
     <div class="row" role="group" aria-label="Which prices the exchange uses">
       <button class="btn" data-feed="on" aria-pressed="false">Real-world prices</button>
       <button class="btn" data-feed="off" aria-pressed="false">Test prices</button></div>
     <div class="scroll"><table style="margin-top:10px"><thead><tr><th>Coin</th><th>Price</th><th>Last answer</th><th>Note</th></tr></thead><tbody id="priceRows"></tbody></table></div>
   </section>
-  <section class="panel"><h2>Chains</h2><div class="chains" id="chains"></div><p class="err" id="err"></p></section>
-  <section class="panel" id="starterPanel" hidden><h2>Starter coins</h2>
+  <section class="panel" data-on="prices"><h2>Each coin</h2>
+    <p class="muted" style="margin:0 0 12px">Set a price by hand (only while <b>Test prices</b> is on above: a live price follows the real market), or make the exchange misbehave on one coin to see how the wallets' vaults protect them. <b>Offline</b>: it stops answering for that coin. <b>Malicious</b>: it won't settle, and publishes an old state when a wallet exits.</p>
+    <div class="chains" id="chains"></div></section>
+  <section class="panel" id="starterPanel" data-on="funds" hidden><h2>Starter coins</h2>
     <p class="muted" id="starterIntro"></p>
     <div class="row"><label for="starterDay">Wallets a day on each network</label><input type="number" min="1" id="starterDay">
       <button class="btn" data-starterday="1">Save</button></div>
     <table style="margin-top:10px"><thead><tr><th>Network</th><th>Each new wallet gets</th><th>Given today</th><th>In all</th></tr></thead><tbody id="starterRows"></tbody></table>
   </section>
-  <section class="panel" id="makerPanel" hidden><h2>Market maker</h2>
+  <section class="panel" id="makerPanel" data-on="prices" hidden><h2>Market maker</h2>
     <p class="muted">The exchange keeps its own buy and sell orders on every order book, a little below and above the price, so friends always have someone to trade with. A friend's order that reaches one fills against the exchange: one state change in that friend's own vault, like "Trade now", so it needs no extra coins (buying is still limited by the exchange's side of their vault). At the same price friends' orders fill first. With real-world prices the orders move with each new price, and a coin whose price source has gone quiet for 5 minutes gets none. With test prices, once a minute each price moves by a random step (prices have up to six decimals, so a coin at a few cents moves too), and the orders move with it.</p>
     <div class="row"><button class="btn" id="mkOn" aria-pressed="false">On</button>
       <label for="mkLevels">Distance from the price (%)</label><input id="mkLevels" style="width:140px" placeholder="0.5, 1, 2">
@@ -117,7 +160,7 @@ th{color:var(--steel);font-weight:600;font-size:13px}
     <div class="row" id="mkCoins"></div>
     <p class="muted" id="mkNext" style="margin:6px 0 0"></p>
   </section>
-  <section class="panel" id="resPanel" hidden><h2>Proof of reserves</h2>
+  <section class="panel" id="resPanel" data-on="funds" hidden><h2>Proof of reserves</h2>
     <p class="muted">Once an hour, if anything changed, the exchange writes down what it owes every wallet (its cash, and its side of each open vault), shows the totals on a public page, and records a digest of them in a transaction from its own address to itself. Each wallet checks by itself that it is counted with the right amounts. Each record costs a small fee on that chain, paid from the exchange's address there.</p>
     <div class="row"><button class="btn" id="resOn" aria-pressed="false">On</button>
       <label for="resChain">Record on</label><select id="resChain"></select>
@@ -125,13 +168,17 @@ th{color:var(--steel);font-weight:600;font-size:13px}
       <a href="reserves" target="_blank" rel="noopener">Open the public page</a></div>
     <p class="muted" id="resLast" style="margin:6px 0 0"></p>
   </section>
-  <section class="panel"><h2>Vaults</h2>
+  <section class="panel" data-on="vaults"><h2>Vaults</h2>
     <p class="muted">Every vault a wallet has opened with this exchange, as the exchange sees it.</p>
-    <table><thead><tr><th>Vault</th><th>Account</th><th>Chain</th><th>Status</th><th>User's side</th><th>Exchange's side</th><th>States</th><th>Latest events</th></tr></thead><tbody id="vaults"></tbody></table>
+    <div class="row" role="group" aria-label="Which vaults to list" style="margin-bottom:10px">
+      <button class="btn" data-vaults="open" aria-pressed="true">Open</button>
+      <button class="btn" data-vaults="closed" aria-pressed="false">Closed</button></div>
+    <div class="scroll"><table><thead><tr><th>Vault</th><th>Account</th><th>Chain</th><th>Status</th><th>User's side</th><th>Exchange's side</th><th>States</th><th>Latest events</th></tr></thead><tbody id="vaults"></tbody></table></div>
   </section>
-  <section class="panel"><h2>Order books</h2>
+  <section class="panel" data-on="orders"><h2>Order books</h2>
     <p class="muted">Open limit orders from every wallet, and recent trades. The exchange sits in the middle of every trade: each side is a new state in that user's own vault, which their wallet signs.</p>
-    <div class="chains" id="books"></div>
+    <div class="row" role="group" aria-label="Which coin's order book" id="bookTabs" style="margin-bottom:14px"></div>
+    <div id="books"></div>
   </section>
 </main>
 <script>
@@ -170,6 +217,42 @@ async function post(path, body) {
   if (!r.ok) { const e = new Error(j.Error || r.statusText); e.answered = true; throw e; }
   return j;
 }
+// ---- pages: the end of the address says which one is open (#/funds), so Back,
+// a reload and a bookmark keep the place (and the token before it).
+const PAGES = ["overview", "funds", "prices", "vaults", "orders"];
+let pageNow = "";
+function showPage() {
+  const p = (location.hash.match(/^#\/(\w+)$/) || [])[1], page = PAGES.includes(p) ? p : "overview";
+  document.body.dataset.page = page;
+  for (const a of document.querySelectorAll("#pages a"))
+    if (a.dataset.page === page) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+  renderBar();
+  if (page !== pageNow) scrollTo(0, 0);
+  pageNow = page;
+}
+addEventListener("hashchange", showPage);
+// The bar under the menu, on every page: lost contact, what looks wrong on the
+// server, and coins the exchange is set to misbehave on.
+const setHTML = (id, html) => { const el = $(id); if (el.dataset.h !== html) { el.innerHTML = html; el.dataset.h = html; } }; // only when it changed, so a redraw doesn't swallow a click
+let lost = "", said = "", warnings = [], odd = [];
+function renderBar() {
+  const line = (id, html) => { setHTML(id, html); $(id).hidden = !html; return !!html; };
+  const n = warnings.length;
+  $("healthMark").hidden = !n;
+  $("healthMark").innerHTML = n ? `<span class="vh">(something looks wrong)</span>` : "";
+  const some = [line("err", esc(lost || said)),
+    line("barWarn", n && document.body.dataset.page !== "overview" ? `⚠ ${n === 1 ? esc(warnings[0]) : `${n} things look wrong on the server.`} <a href="#/overview">Server health</a>` : ""),
+    line("barModes", odd.length ? `Test setting: ${esc(odd.join(", "))}.${document.body.dataset.page === "prices" ? "" : ` <a href="#/prices">Change it</a>`}` : "")];
+  $("bar").hidden = !some.some(Boolean);
+}
+let sayUntil = 0;
+function say(msg) { // what a button couldn't do, for 8 seconds
+  said = msg; clearTimeout(sayUntil); sayUntil = setTimeout(() => { said = ""; renderBar(); }, 8000);
+  renderBar();
+}
+let vaultsShown = "open"; // the Vaults page's list: open or closed ones
+let bookShown = "";       // the coin whose order book is shown
+showPage();
 let editing = false;
 let maker = null; // the market maker's setting, as last shown
 let reserves = null; // the proof of reserves setting, as last shown
@@ -178,7 +261,7 @@ let copied = "", copiedAt = 0; // the address last copied, to say so on its butt
 async function refresh() {
   try {
     const s = await post("/v1/state");
-    $("err").textContent = "";
+    lost = "";
     $("daily").textContent = s.Daily || "";
     byChain =Object.fromEntries((s.Chains || []).map(c => [c.ID, c]));
     // Everything in the same coin order as the chains above.
@@ -192,17 +275,26 @@ async function refresh() {
       const orders = s.Books.reduce((n, b) => n + (b.Orders || []).filter(o => !o.House && o.Status === "open").length, 0);
       const waiting = s.Books.reduce((n, b) => n + (b.Orders || []).filter(o => o.Status === "waiting").length, 0);
       const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
-      const odd = (s.Chains || []).filter(c => c.Mode !== "honest").map(c => `${c.Name || c.Ticker} is ${c.Mode}`);
-      $("summary").textContent = `${plural(accts, "account")} with vaults · ${plural(open, "vault")} open, ${vs.length - open} closed · ${plural(orders, "open order")}`
-        + (waiting ? `, ${plural(waiting, "stop order")} waiting` : "")
-        + (odd.length ? ` · Test setting: ${odd.join(", ")}` : "");
+      odd = (s.Chains || []).filter(c => c.Mode !== "honest").map(c => `${c.Name || c.Ticker} is ${c.Mode}`);
+      renderBar();
+      const setup = (s.Chains || []).filter(c => c.Note).length;
+      setHTML("glance", [
+        ["vaults", open, open === 1 ? "open vault" : "open vaults", `${vs.length - open} closed, from ${plural(accts, "wallet")} in all`],
+        ["orders", orders, orders === 1 ? "open order" : "open orders", waiting ? `and ${plural(waiting, "stop order")} waiting` : "from friends' wallets"],
+        ["prices", s.Prices && s.Prices.On ? "Real-world" : "Test", "prices", s.Maker && s.Maker.On ? "market maker on" : "market maker off"],
+        ["funds", `${(s.Chains || []).length - setup} of ${(s.Chains || []).length}`, "networks ready", setup ? "see Funds for the rest" : "to trade on"],
+      ].map(([page, big, what, more]) => `<a class="tile" href="#/${page}"><b>${esc(big)}</b>${what}<br><span>${more}</span></a>`).join(""));
+      for (const b of document.querySelectorAll("[data-vaults]")) {
+        b.setAttribute("aria-pressed", String(b.dataset.vaults === vaultsShown));
+        b.textContent = b.dataset.vaults === "open" ? `Open (${open})` : `Closed (${vs.length - open})`;
+      }
     }
     { // funds on each network, in one table
       const inVaults = {}, nVaults = {};
       for (const v of s.Vaults) if (isOpen(v)) { inVaults[v.Chain] = (inVaults[v.Chain] || 0) + v.ExchSats; nVaults[v.Chain] = (nVaults[v.Chain] || 0) + 1; }
       const starter = s.Starter ? Object.fromEntries((s.Starter.Chains || []).map(c => [c.ID, c.Sats])) : null;
       let walletUSD = 0, vaultUSD = 0;
-      $("funds").innerHTML = (s.Chains || []).map(c => {
+      setHTML("funds", (s.Chains || []).map(c => {
         const t = c.Ticker, iv = inVaults[c.ID] || 0, n = nVaults[c.ID] || 0;
         walletUSD += c.Wallet / 1e8 * c.Price / PD; vaultUSD += iv / 1e8 * c.Price / PD;
         let st = `<span class="muted">Not offered here</span>`;
@@ -219,9 +311,9 @@ async function refresh() {
         return `<tr><td style="white-space:nowrap">${label(c.ID)}</td><td class="amt">${esc(coin(c.Wallet, t))}</td>
           <td>${n ? `${esc(coin(iv, t))}<div class="muted">in ${n} vault${n === 1 ? "" : "s"}</div>` : `<span class="muted">None open</span>`}</td>
           <td>${st}</td><td>${status}</td><td>${addr}</td></tr>`;
-      }).join("") || `<tr><td colspan="6" class="muted">No chains yet.</td></tr>`;
+      }).join("") || `<tr><td colspan="6" class="muted">No chains yet.</td></tr>`);
       $("fundsTotal").textContent = (s.Chains || []).length
-        ? `At the prices below: about ${usd(walletUSD)} in the exchange's wallets and ${usd(vaultUSD)} as its side of open vaults. These are test coins: they have no real value, whichever prices are used.` : "";
+        ? `At the exchange's prices now: about ${usd(walletUSD)} in the exchange's wallets and ${usd(vaultUSD)} as its side of open vaults. These are test coins: they have no real value, whichever prices are used.` : "";
     }
     // Prices: real-world (split_prices.go) or test prices set here.
     const pr = s.Prices, live = {};
@@ -229,31 +321,28 @@ async function refresh() {
     if (pr) {
       feedOn = pr.On;
       for (const c of pr.Coins || []) live[c.Chain] = c.Live;
-      $("pricesIntro").textContent = `With real-world prices the exchange asks ${pr.Sources || "a public price source"} for each coin's price in US dollars every 10 seconds, its market maker quotes around it, and the charts on the wallet page fill in the real history. Only the exchange asks: wallets never contact those sites. Friends' trades with each other don't move a real-world price. With test prices you set each price by hand under Chains, and the market maker can move them at random. Either way the coins and cash here are test-only and worth nothing.`;
+      $("pricesIntro").textContent = `With real-world prices the exchange asks ${pr.Sources || "a public price source"} for each coin's price in US dollars every 10 seconds, its market maker quotes around it, and the charts on the wallet page fill in the real history. Only the exchange asks: wallets never contact those sites. Friends' trades with each other don't move a real-world price. With test prices you set each price by hand under Each coin, and the market maker can move them at random. Either way the coins and cash here are test-only and worth nothing.`;
       for (const b of document.querySelectorAll("[data-feed]")) b.setAttribute("aria-pressed", String((b.dataset.feed === "on") === pr.On));
       $("priceRows").innerHTML = (pr.Coins || []).map(c => `<tr><td style="white-space:nowrap">${label(c.Chain)}</td>
         <td class="amt">${esc(money(c.Price))}${c.Live ? ` <span class="ok">live</span>` : ""}</td>
         <td>${c.Age ? `${esc(c.Source || "")} ${esc(c.Age)}` : `<span class="muted">${pr.On ? "Not yet" : "Not asked"}</span>`}${c.Err ? `<div class="warn">${esc(c.Err)}</div>` : ""}</td>
         <td class="muted">${esc(c.Note)}</td></tr>`).join("") || `<tr><td colspan="4" class="muted">No coins yet.</td></tr>`;
     }
-    if (!editing) $("chains").innerHTML = (s.Chains || []).map(c => `
+    if (!editing) setHTML("chains", (s.Chains || []).map(c => `
       <div>
-        <div style="font:600 17px var(--display)">${coinIcon(c, 20)} ${esc(c.Name || c.Ticker)}</div>
-        <div class="muted">${esc(c.Ticker)} · exchange wallet ${esc(coin(c.Wallet, c.Ticker))}</div>
-        ${c.Address ? `<div class="muted">Public test network: send test coins (from a faucet) to the exchange's wallet at <span class="mono" style="user-select:all;word-break:break-all">${esc(c.Address)}</span></div>` : ""}
-        ${c.Note ? `<div class="muted" style="margin-top:4px">${esc(c.Note)}</div>` : ""}
+        <div style="font:600 17px var(--display)">${coinIcon(c, 20)} ${esc(c.Name || c.Ticker)} <span class="muted">${esc(c.Ticker)}</span></div>
         <div class="big">${esc(money(c.Price))}</div>
-        ${live[c.ID] ? `<div class="muted">Follows the real market. To set it by hand, switch to test prices above.</div>`
+        ${live[c.ID] ? `<div class="ok" style="font-size:13.5px">live</div>`
           : `<div class="row"><input type="number" min="0.000001" step="any" placeholder="New price ($)" data-price="${esc(c.ID)}" aria-label="New ${esc(c.Ticker)} price in dollars">
           <button class="btn" data-setprice="${esc(c.ID)}">Set price</button></div>`}
         <div class="row" role="group" aria-label="${esc(c.Ticker)} exchange behaviour">${Object.keys(modes).map(m =>
           `<button class="btn" data-chain="${esc(c.ID)}" data-mode="${m}" aria-pressed="${c.Mode === m}">${modes[m]}</button>`).join("")}</div>
-      </div>`).join("");
+      </div>`).join(""));
     // Starter coins (public test networks): the setting and what was given.
     const st = s.Starter;
     $("starterPanel").hidden = !st;
     if (st && !editing) {
-      $("starterIntro").textContent = `New wallets can ask for a small amount of test coins, once on each network, paid from the exchange's wallet above. An amount of 0 is off, which is how it starts. Limits: once per wallet on each network, at most ${st.PerAddress} wallets from one internet connection a day, and the number of wallets a day you set here. Keep enough in the exchange's wallet for people buying coins too.`;
+      $("starterIntro").textContent = `New wallets can ask for a small amount of test coins, once on each network, paid from the exchange's wallet on that network. An amount of 0 is off, which is how it starts. Limits: once per wallet on each network, at most ${st.PerAddress} wallets from one internet connection a day, and the number of wallets a day you set here. Keep enough in the exchange's wallet for people buying coins too.`;
       $("starterDay").value = st.PerDay;
       $("starterRows").innerHTML = st.Chains.map(c => `<tr><td>${label(c.ID)}</td>
         <td><div class="row" style="margin:0"><input type="number" min="0" step="any" data-starteramt="${esc(c.ID)}" value="${c.Sats / 1e8}" aria-label="Starter coins on ${esc(c.Name)}, in ${esc(c.Ticker)}"> ${esc(c.Ticker)}
@@ -294,35 +383,41 @@ async function refresh() {
         : `Snapshot #${l.N}, ${esc(new Date(l.Time).toLocaleString())}: ${l.Accounts} account${l.Accounts === 1 ? "" : "s"}, ${usd(l.Sums[0] / 100)} of cash owed. ${rec}`)
         + (rv.Next ? ` Next look: ${esc(rv.Next)}.` : "");
     }
-    $("vaults").innerHTML = (s.Vaults || []).map(v => {
+    $("vaults").innerHTML = s.Vaults.filter(v => isOpen(v) === (vaultsShown === "open")).map(v => {
       const t = tick(v.Chain);
       return `<tr><td class="mono">${esc(v.ID.slice(0, 8))}</td><td class="mono">${esc(v.Account)}</td><td>${label(v.Chain)}</td><td>${esc(v.Status)}</td>
         <td>${esc(coin(v.UserSats, t))}</td><td>${esc(coin(v.ExchSats, t))}</td><td>${v.States}</td>
         <td><ul class="ev">${(v.Events || []).slice(-3).map(e => `<li>${esc(e)}</li>`).join("")}</ul></td></tr>`;
-    }).join("") || `<tr><td colspan="8" class="muted">No vaults yet. Open one from a wallet.</td></tr>`;
-    $("books").innerHTML = (s.Books || []).map(b => {
+    }).join("") || `<tr><td colspan="8" class="muted">${vaultsShown === "open" ? "No open vaults. One opens when a wallet locks coins." : "No closed vaults yet."}</td></tr>`;
+    // One coin's order book at a time; to start with, one with friends' orders.
+    const friends = b => (b.Orders || []).filter(o => !o.House && (o.Status === "open" || o.Status === "waiting")).length;
+    if (!s.Books.some(b => b.Chain === bookShown)) bookShown = (s.Books.find(friends) || s.Books[0] || {}).Chain || "";
+    setHTML("bookTabs", s.Books.map(b => `<button class="btn" data-book="${esc(b.Chain)}" aria-pressed="${b.Chain === bookShown}">${label(b.Chain)}${friends(b) ? ` (${friends(b)})` : ""}</button>`).join(""));
+    $("books").innerHTML = s.Books.filter(b => b.Chain === bookShown).map(b => {
       const t = tick(b.Chain);
-      const orders = (b.Orders || []).map(o => `<tr><td>${o.House ? "" : o.ID}</td><td class="${o.House ? "muted" : "mono"}">${o.House ? "exchange (market maker)" : esc(o.Account)}</td><td>${esc(o.Side)}${o.Status === "waiting" ? `<br><span class="muted">${o.Trail ? `trailing stop (${+(o.Trail / 100).toFixed(2)}%)` : "stop"}: waits until the price ${o.Above ? "rises" : "falls"} to ${esc(money(o.Trigger))}</span>` : ""}${o.Link ? `<br><span class="muted">linked with #${o.Link}</span>` : ""}${o.Until ? `<br><span class="muted">good until ${esc(new Date(o.Until * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}))}</span>` : ""}</td><td>${esc(money(o.Price))}</td><td>${esc(coin(o.Left, ""))}of ${esc(coin(o.Sats, t))}</td></tr>`).join("")
+      const orders = (b.Orders || []).map(o => `<tr><td>${o.House ? "" : o.ID}</td><td class="${o.House ? "muted" : "mono"}">${o.House ? "exchange (market maker)" : esc(o.Account)}</td><td>${esc(o.Side)}${o.Status === "waiting" ? `<br><span class="muted">${o.Trail ? `trailing stop (${+(o.Trail / 100).toFixed(2)}%)` : "stop"}: waits until the price ${o.Above ? "rises" : "falls"} to ${esc(money(o.Trigger))}</span>` : ""}${o.Link ? `<br><span class="muted">linked with #${o.Link}</span>` : ""}${o.Until ? `<br><span class="muted">good until ${esc(new Date(o.Until * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}))}</span>` : ""}</td><td>${esc(money(o.Price))}</td><td>${o.Left === o.Sats ? "" : `${esc(coin(o.Left, ""))}of `}${esc(coin(o.Sats, t))}</td></tr>`).join("")
         || `<tr><td colspan="5" class="muted">No open orders.</td></tr>`;
       const trades = (b.Trades || []).slice(-8).reverse().map(x => `<tr><td>${esc(x.Time)}</td><td>${esc(money(x.Price))}</td><td>${esc(coin(x.Sats, t))}</td></tr>`).join("")
         || `<tr><td colspan="3" class="muted">No trades yet.</td></tr>`;
-      return `<div><div class="big">${label(b.Chain)}</div>
-        ${b.Unsigned ? `<p class="muted">${b.Unsigned} fill(s) waiting for a wallet's signature.</p>` : ""}
-        <table><thead><tr><th>#</th><th>Account</th><th>Side</th><th>Price</th><th>Left</th></tr></thead><tbody>${orders}</tbody></table>
-        <table style="margin-top:10px"><thead><tr><th>Trade time</th><th>Price</th><th>Amount</th></tr></thead><tbody>${trades}</tbody></table></div>`;
+      return `<div class="chains" style="align-items:start">${b.Unsigned ? `<p class="muted">${b.Unsigned} fill(s) waiting for a wallet's signature.</p>` : ""}
+        <div class="scroll"><table><thead><tr><th>#</th><th>Account</th><th>Side</th><th>Price</th><th>Left</th></tr></thead><tbody>${orders}</tbody></table></div>
+        <div class="scroll"><table><thead><tr><th>Trade time</th><th>Price</th><th>Amount</th></tr></thead><tbody>${trades}</tbody></table></div></div>`;
     }).join("") || `<p class="muted">No orders yet. Place one from a wallet page.</p>`;
   } catch (e) {
-    $("err").textContent = !e.answered ? "Lost contact with the exchange server: " + e.message
+    lost = !e.answered ? "Lost contact with the exchange server: " + e.message
       : e.message + (adminToken ? "" : " Open this page with the address the exchange printed when it started (it ends in ?token=…).");
+    renderBar();
   }
 }
 document.addEventListener("click", async e => {
   const b = e.target.closest("button");
   if (!b) return;
+  if (b.dataset.vaults) vaultsShown = b.dataset.vaults;
+  if (b.dataset.book) bookShown = b.dataset.book;
   try {
     if (b.dataset.copy) {
       try { await navigator.clipboard.writeText(b.dataset.copy); copied = b.dataset.copy; copiedAt = Date.now(); }
-      catch { $("err").textContent = "The browser didn't allow copying here: select the address and copy it instead."; return; }
+      catch { say("The browser didn't allow copying here: select the address and copy it instead."); return; }
     }
     if (b.dataset.mode) await post("/v1/admin", {Chain: b.dataset.chain, Mode: b.dataset.mode});
     if (b.dataset.setprice) {
@@ -351,7 +446,7 @@ document.addEventListener("click", async e => {
       const n = parseInt($("starterDay").value, 10);
       if (n > 0) await post("/v1/admin/starter", {PerDay: n});
     }
-  } catch (err) { $("err").textContent = err.message; }
+  } catch (err) { say(err.message); }
   editing = false; refresh();
 });
 // Enter in a price box sets the price.
@@ -367,7 +462,7 @@ document.addEventListener("keydown", e => {
 document.addEventListener("focusin", e => { if (e.target.matches("input")) editing = true; });
 document.addEventListener("focusout", e => { if (e.target.matches("input")) setTimeout(() => editing = false, 300); });
 $("resChain").addEventListener("change", async e => {
-  try { await post("/v1/admin/reserves", {Chain: e.target.value}); } catch (err) { $("err").textContent = err.message; }
+  try { await post("/v1/admin/reserves", {Chain: e.target.value}); } catch (err) { say(err.message); }
   e.target.blur(); refresh();
 });
 refresh(); setInterval(refresh, 2000);
@@ -387,7 +482,8 @@ async function refreshHealth() {
   try { h = await post("/v1/admin/health"); } catch (e) { return; } // an older exchange, or not reachable: the other panels say so
   const now = Date.now() / 1000;
   $("healthPanel").hidden = $("statsPanel").hidden = false;
-  const w = h.Warnings || [];
+  const w = warnings = h.Warnings || [];
+  renderBar();
   $("warnings").innerHTML = w.length ? `<ul class="warnlist">${w.map(x => `<li>⚠ ${esc(x)}</li>`).join("")}</ul>` : `<p class="ok" style="margin:0">✓ Nothing looks wrong.</p>`;
   // red when the warning above says so (split_health.go: disk under 1 GB, or under 5% and 5 GB; memory under 10%)
   const meter = (free, total, low) => total ? `<div class="meter${low ? " low" : ""}" aria-hidden="true"><i style="width:${Math.min(100, (1 - free / total) * 100).toFixed(1)}%"></i></div>` : "";

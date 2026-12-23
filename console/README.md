@@ -532,6 +532,7 @@ the exchange to lock 1 ETH and mine a block. Click **Add $10,000 test cash**, ch
 | `web/index.html` | The interface |
 | `split_core.go`, `split_net.go` | Separate programs: the vault built from public keys only, and the messages between them |
 | `split_exchange.go`, `split_wallet.go` | The exchange server and your wallet as separate programs |
+| `split_finish.go` | Trades that happen completely or not at all, also when an answer is lost or a program stops half way |
 | `split_apps.go`, `web/exchange.html` | The `chains`, `exchange` and `wallet` commands, and the exchange's admin page |
 | `split_eth.go`, `split_apps_eth.go` | The EVM chains in the separate programs |
 | `split_swap.go` | Swaps in the separate programs |

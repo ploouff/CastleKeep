@@ -316,7 +316,7 @@ func runSplit(t *testing.T, chain string, hidden bool) {
 		}
 		// A bad wallet signature: the exchange refuses the commit.
 		v := s.vault()
-		_, uh := newSecret()
+		us, uh := newSecret()
 		var off StateOffer
 		s.ok(call(s.w.base, "/v1/order", OrderReq{v.id, "sell", 10_000_000, uh}, &off))
 		err := call(s.w.base, "/v1/order/commit", CommitReq{v.id, off.Index, make([]byte, 64), v.latest().uSecret}, nil)
@@ -325,6 +325,14 @@ func runSplit(t *testing.T, chain string, hidden bool) {
 		sig := v.def.statePath(v.gen()).sign(v.latest().etx, v.key) // a valid signature, wrong state
 		err = call(s.w.base, "/v1/order/commit", CommitReq{v.id, off.Index, sig, make([]byte, 32)}, nil)
 		s.refused(err, "doesn't check out")
+		// The exchange signed the user's copy of that offer, so it makes no
+		// other until the secret for it is handed over.
+		_, uh2 := newSecret()
+		again := func() error { return call(s.w.base, "/v1/order", OrderReq{v.id, "sell", 10_000_000, uh2}, &off) }
+		s.refused(again(), "neither finished nor dropped")
+		s.ok(call(s.w.base, "/v1/order/drop", DropReq{chain, v.id, make([]byte, 32)}, nil)) // not its secret: nothing changes
+		s.refused(again(), "neither finished nor dropped")
+		s.ok(call(s.w.base, "/v1/order/drop", DropReq{chain, v.id, us}, nil))
 		// The wallet still trades normally afterwards.
 		s.ok(s.w.Order(chain, "sell", 10_000_000))
 	})

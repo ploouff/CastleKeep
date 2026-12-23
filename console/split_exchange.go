@@ -8,11 +8,11 @@ package main
 // Test networks only. Not audited.
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
 
@@ -84,14 +84,20 @@ type xVault struct {
 	closed      string // "settled", "claimed", "published"
 	sweepKind   string
 	events      []string
+
+	// offers the wallet gave up on (split_finish.go): the exchange had signed
+	// the user's copy, so the wallet handed over its secret for each. Kept
+	// with the secret in case one is published after all.
+	dropped []*pstate
 }
 
 type xPending struct {
-	done      func() // run once the wallet's signature arrives (order book fills)
-	kind      string // "order" or "splice"
+	leg       *fillLeg // the order book fill it's for, if any: done once the trade is recorded
+	kind      string   // "order" or "splice"
 	side      string
 	sats      int64
 	cost      int64
+	at        time.Time
 	st        *pstate
 	gen       *vgen
 	splice    *wire.MsgTx
@@ -138,8 +144,10 @@ type Exchange struct {
 	health   healthState          // the admin page's health panel (split_health.go)
 	feed     feedCfg              // real-world prices (split_prices.go); the setting saved
 	swapHook func()               // tests: runs at the start of each swap (x.mu held)
-	candles  map[string]candleSet // price history per coin (split_prices.go); saved in candles.json
-	histFrom map[string]int64     // per coin: the price source has no history before this (saved with the candles)
+
+	countHook func()               // tests: runs whenever a trade is counted (x.mu held)
+	candles   map[string]candleSet // price history per coin (split_prices.go); saved in candles.json
+	histFrom  map[string]int64     // per coin: the price source has no history before this (saved with the candles)
 }
 
 // NewExchange connects to each chain's node. rpc maps chain id to the
@@ -175,6 +183,7 @@ func (x *Exchange) Handler() http.Handler {
 	m.Handle("/v1/open/finish", authed(x, x.openFinish))
 	m.Handle("/v1/order", authed(x, x.order))
 	m.Handle("/v1/order/commit", authed(x, x.commit))
+	m.Handle("/v1/order/drop", authed(x, x.drop)) // split_finish.go
 	m.Handle("/v1/settle", authed(x, x.settle))
 	m.Handle("/v1/capacity", authed(x, x.capacity))
 	m.Handle("/v1/capacity/commit", authed(x, x.capacityCommit))
@@ -384,6 +393,9 @@ func (x *Exchange) order(r OrderReq) (StateOffer, error) {
 	if err := x.tradable(v, xc); err != nil {
 		return StateOffer{}, err
 	}
+	if err := v.freeToOffer(); err != nil {
+		return StateOffer{}, err
+	}
 	l := v.latest()
 	if r.Sats <= 0 {
 		return StateOffer{}, userErr("Enter an amount above zero.")
@@ -400,8 +412,8 @@ func (x *Exchange) order(r OrderReq) (StateOffer, error) {
 		if r.Sats > l.ExchSats {
 			return StateOffer{}, userErr("The exchange's side of the vault holds %s, so that's the most you can buy. Ask for more buying capacity to buy more.", fmtCoin(l.ExchSats, xc.cfg.Info.Ticker))
 		}
-		if cost > x.cash[v.account] {
-			return StateOffer{}, userErr("That costs %s and you have %s in cash.", fmtUSD(cost), fmtUSD(x.cash[v.account]))
+		if err := x.canPay(v.account, vaultKey(v.chain, v.id), cost); err != nil {
+			return StateOffer{}, err
 		}
 		user, exch = l.UserSats+r.Sats, l.ExchSats-r.Sats
 		label = fmt.Sprintf("Bought %s at %s", fmtCoin(r.Sats, xc.cfg.Info.Ticker), fmtPrice(xc.price))
@@ -416,16 +428,29 @@ func (x *Exchange) order(r OrderReq) (StateOffer, error) {
 	}
 	st.rSecret = rs
 	st.exchSigU = v.def.statePath(g).sign(st.utx, v.key)
-	v.pend = &xPending{kind: "order", side: r.Side, sats: r.Sats, cost: cost, st: st}
+	v.pend = &xPending{kind: "order", side: r.Side, sats: r.Sats, cost: cost, at: time.Now(), st: st}
+	if err := x.saveNow(); err != nil { // the exchange's signature only leaves once it's on record
+		v.pend = nil
+		return StateOffer{}, err
+	}
 	return StateOffer{Index: st.Index, Label: label, UserSats: user, ExchSats: exch, RHash: rh, ExchSigU: x.maybeTamper(st.exchSigU), Price: xc.price}, nil
 }
 
+// commit finishes a trade: the wallet's signature on the exchange's copy and
+// its secret for the old state arrive, and the exchange answers with its own.
+// Everything that can be refused is checked first; then the coins and the
+// cash change together, and the file is saved before the answer leaves. A
+// wallet that didn't get the answer sends the same commit again and gets the
+// same answer (split_finish.go).
 func (x *Exchange) commit(r CommitReq) (CommitResp, error) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	v, _, err := x.vault(r.VaultID)
+	v, xc, err := x.vault(r.VaultID)
 	if err != nil {
 		return CommitResp{}, err
+	}
+	if n := len(v.states); n >= 2 && r.Index == n-1 && v.states[n-2].Gen == v.states[n-1].Gen && secretMatches(r.USecretPrev, v.states[n-2].uHash) {
+		return x.committed(v, v.states[n-2], r) // already recorded: the answer again
 	}
 	p := v.pend
 	if p == nil || p.kind != "order" || p.st.Index != r.Index {
@@ -438,26 +463,17 @@ func (x *Exchange) commit(r CommitReq) (CommitResp, error) {
 	if !secretMatches(r.USecretPrev, prev.uHash) {
 		return CommitResp{}, userErr("That isn't your secret for state #%d.", prev.Index)
 	}
-	if p.side == "buy" || p.side == "fill-buy" {
-		if p.cost > x.cash[v.account] {
-			return CommitResp{}, userErr("Not enough cash any more.")
-		}
-		x.cashMove(v.account, -p.cost)
-	} else {
-		x.cashMove(v.account, p.cost)
+	// The coins must still be able to follow: not on a vault that was settled
+	// or has closed since the offer (watch looks at the chain now).
+	if v.settling {
+		return CommitResp{}, userErr("A settlement was signed for this vault before the trade was finished, so the trade didn't happen.")
 	}
-	if !strings.HasPrefix(p.side, "fill-") { // (a fill from the book was counted when it matched)
-		x.candleTrade(v.chain, p.st.UserSats-prev.UserSats)
+	if x.watch(v, xc); v.closed != "" {
+		return CommitResp{}, userErr("The vault closed before the trade was finished, so the trade didn't happen.")
 	}
-	p.st.userSigE = r.UserSigE
-	prev.uSecret, prev.revoked = r.USecretPrev, true
-	v.states = append(v.states, p.st)
-	v.pend = nil
-	if p.done != nil {
-		p.done()
-	}
-	v.log("State #%d signed: %s", p.st.Index, p.st.Label)
-	return CommitResp{RSecretPrev: prev.rSecret, CashCents: x.cash[v.account]}, nil
+	// (The cash was set aside when the offer was made: canPay.)
+	x.recordTrade(v, p)
+	return x.committed(v, prev, r)
 }
 
 func (x *Exchange) settle(r SettleReq) (SettleResp, error) {
@@ -572,10 +588,16 @@ func (x *Exchange) capacity(r CapacityReq) (CapacityOffer, error) {
 	if err != nil {
 		return CapacityOffer{}, err
 	}
+	if r.Proto < safeProto {
+		return CapacityOffer{}, userErr(oldWallet)
+	}
 	if v.settling {
 		return CapacityOffer{}, userErr("A settlement was signed for this vault, so it can't trade any more.")
 	}
 	if err := x.tradable(v, xc); err != nil {
+		return CapacityOffer{}, err
+	}
+	if err := v.freeToOffer(); err != nil {
 		return CapacityOffer{}, err
 	}
 	if r.Sats < 100_000 || r.Sats > 5*unit {
@@ -588,11 +610,12 @@ func (x *Exchange) capacity(r CapacityReq) (CapacityOffer, error) {
 	}
 	var ins []spliceIn
 	var in int64
+	promised := x.promisedCoins(v)
 	for _, u := range xc.coins {
 		if in >= r.Sats+txFee {
 			break
 		}
-		if xc.spendable(u.op) {
+		if xc.spendable(u.op) && !promised[u.op] {
 			ins = append(ins, spliceIn{u.op, u.amt, xc.pay})
 			in += u.amt
 		}
@@ -620,8 +643,14 @@ func (x *Exchange) capacity(r CapacityReq) (CapacityOffer, error) {
 	ng.exitSigX = v.def.vaultPath(ng).sign(ng.exitTx, v.key)
 	ng.refundSigX = v.def.refundPath(ng).sign(ng.refundTx, v.key)
 	st.exchSigU = v.def.statePath(ng).sign(st.utx, v.key)
-	p := &xPending{kind: "splice", sats: r.Sats, st: st, gen: ng, splice: tx, fetch: fetch}
-	off := CapacityOffer{SpliceTx: txHex(tx), ExitSig: ng.exitSigX,
+	p := &xPending{kind: "splice", sats: r.Sats, at: time.Now(), st: st, gen: ng, splice: tx, fetch: fetch}
+	// The exchange's signatures that would send the splice stay here until the
+	// wallet has signed everything: an offer nobody finishes is worth nothing.
+	bare := tx.Copy()
+	for _, in := range bare.TxIn {
+		in.Witness = nil
+	}
+	off := CapacityOffer{SpliceTx: txHex(bare), ExitSig: ng.exitSigX,
 		RefundSig: ng.refundSigX, RHash: rh, ExchSigU: x.maybeTamper(st.exchSigU),
 		State: StateOffer{Index: st.Index, Label: label, UserSats: st.UserSats, ExchSats: st.ExchSats, RHash: rh, ExchSigU: st.exchSigU}}
 	if v.def.musig {
@@ -640,10 +669,9 @@ func (x *Exchange) capacity(r CapacityReq) (CapacityOffer, error) {
 			return CapacityOffer{}, userErr("Couldn't make the MuSig2 signature: %v", err)
 		}
 		p.ks, p.xPartial, p.userNonce, p.exchNonce = ks, ps, r.UserNonce, n.pub()
-		off.SpliceNonce, off.SplicePartial = n.pub(), encodePartial(ps)
+		off.SpliceNonce = n.pub()
 	} else {
 		p.spliceSig = v.def.vaultPath(g).signIn(tx, 0, fetch, v.key)
-		off.SpliceSig = p.spliceSig
 	}
 	v.pend = p
 	off.Prevouts = append([]spliceIn{{g.vaultOut, g.vaultAmt, v.def.vaultScript(g.num)}}, ins...)
@@ -656,6 +684,9 @@ func (x *Exchange) capacityCommit(r CapacityCommitReq) (empty, error) {
 	v, xc, err := x.vault(r.VaultID)
 	if err != nil {
 		return empty{}, err
+	}
+	if v.spliceTx != nil && len(r.UserSigE) > 0 && bytes.Equal(v.latest().userSigE, r.UserSigE) {
+		return empty{}, x.saveNow() // already sent: the wallet didn't get the answer
 	}
 	p := v.pend
 	if p == nil || p.kind != "splice" {
@@ -683,10 +714,10 @@ func (x *Exchange) capacityCommit(r CapacityCommitReq) (empty, error) {
 	}
 	tx := p.splice.Copy()
 	tx.TxIn[0].Witness = witness
-	if err := xc.c.send(tx); err != nil {
-		return empty{}, err
-	}
-	xc.markSpent(tx)
+	// On record, and saved, before it's sent: a program that stops right after
+	// sending mustn't forget it (Tick sends it again if it isn't on the chain).
+	// If it can't be sent, everything is put back.
+	gens, states, was, wasDone, coins := v.gens, v.states, v.spliceTx, v.spliceFinished, xc.coins
 	ng.exitSigU, ng.refundSigU, st.userSigE = r.ExitSig, r.RefundSig, r.UserSigE
 	v.gens = append(v.gens, ng)
 	v.states = append(v.states, st)
@@ -694,6 +725,16 @@ func (x *Exchange) capacityCommit(r CapacityCommitReq) (empty, error) {
 	if len(tx.TxOut) > 1 {
 		xc.coins = append(xc.coins, utxo{wire.OutPoint{Hash: tx.TxHash(), Index: 1}, tx.TxOut[1].Value, xc.pay})
 	}
+	err = x.saveNow()
+	if err == nil {
+		err = xc.c.send(tx)
+	}
+	if err != nil {
+		v.gens, v.states, v.spliceTx, v.spliceFinished, xc.coins, v.pend = gens, states, was, wasDone, coins, p
+		x.save()
+		return empty{}, err
+	}
+	xc.markSpent(tx)
 	v.log("Splice sent: the exchange added %s", fmtCoin(p.sats, xc.cfg.Info.Ticker))
 	return empty{}, nil
 }
@@ -707,18 +748,24 @@ func (x *Exchange) capacityFinish(r CapacityFinishReq) (CommitResp, error) {
 	if err != nil {
 		return CommitResp{}, err
 	}
-	if v.spliceTx == nil || v.spliceFinished {
+	prev := lastOfGen(v.states, len(v.gens)-2)
+	if v.spliceTx == nil || prev == nil {
 		return CommitResp{}, userErr("There's no splice to finish.")
 	}
 	if xc.c.confs(v.spliceTx) == 0 {
 		return CommitResp{}, userErr("The splice hasn't confirmed yet.")
 	}
-	prev := v.states[len(v.states)-2]
 	if !secretMatches(r.USecretPrev, prev.uHash) {
 		return CommitResp{}, userErr("That isn't your secret for state #%d.", prev.Index)
 	}
-	prev.uSecret, prev.revoked = r.USecretPrev, true
-	v.spliceFinished = true
+	if !v.spliceFinished { // (else the wallet didn't get the answer: here it is again)
+		prev.uSecret, prev.revoked = r.USecretPrev, true
+		v.spliceFinished = true
+		v.dropped = nil // they spend the exit of the old vault output, which is gone
+	}
+	if err := x.saveNow(); err != nil {
+		return CommitResp{}, err
+	}
 	return CommitResp{RSecretPrev: prev.rSecret, CashCents: x.cash[v.account]}, nil
 }
 
@@ -734,7 +781,11 @@ func (x *Exchange) Tick() {
 	}
 	for _, v := range x.vaults {
 		if v.opened && len(v.gens) > 0 {
-			x.watch(v, x.chains[v.chain])
+			xc := x.chains[v.chain]
+			if v.spliceTx != nil && !v.spliceFinished && v.closed == "" && !xc.c.isSeen(v.spliceTx) {
+				xc.c.send(v.spliceTx) // the program stopped before sending it, or the node forgot it
+			}
+			x.watch(v, xc)
 		}
 	}
 	x.ethTick()
@@ -751,6 +802,11 @@ func (x *Exchange) Tick() {
 
 func (x *Exchange) watch(v *xVault, xc *xChain) {
 	c := xc.c
+	defer func() {
+		if v.closed != "" {
+			v.pend = nil // an offer nobody can finish any more
+		}
+	}()
 	if v.closed == "" {
 		if c.isSeen(v.settleTx) {
 			v.closed = "settled"
@@ -764,6 +820,7 @@ func (x *Exchange) watch(v *xVault, xc *xChain) {
 				v.closed = "claimed"
 				return
 			}
+			x.watchOffers(v, gi, c) // states the exchange signed but the wallet never finished (split_finish.go)
 			for _, s := range v.states {
 				if s.Gen != gi {
 					continue

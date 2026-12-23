@@ -104,7 +104,7 @@ try to steal", which explains why it isn't available there (the exchange's keys 
 your wallet).
 
 On the admin page, switch a coin between Honest, Offline and Malicious, then request an exit
-from your wallet and mine: the admin page's Vaults table shows what the exchange did, and
+from your wallet and mine: the admin page's **Vaults** shows what the exchange did, and
 your wallet shows what your watchtower did. Change a price there: the wallet's price and swap
 estimate follow it.
 
@@ -141,7 +141,7 @@ go run . wallet -name bob -port 9301
 5. **Cancel.** On Alice's page, **Cancel** next to her order. The book is empty again.
 6. **Refused orders** (red message): selling more than your vault holds, buying with no
    buying capacity, or buying with too little cash.
-7. The admin page's **Order books** section lists every open order by account
+7. The admin page's **Orders** page lists every open order by account, one coin at a time
    (`alice-…`, `bob-…`) and the recent trades.
 8. **The exchange's own orders (market maker).** The exchange program turns this on unless its
    admin page's **Market maker** panel saved something else. Every book also shows orders
@@ -425,7 +425,7 @@ there too, for trying only):
    set CASTLEKEEP_STARTER_LOCAL=1
    go run . start
    ```
-2. Open the exchange's admin page (`http://127.0.0.1:9200`). The **Starter coins** box lists
+2. Open the exchange's admin page (`http://127.0.0.1:9200/#/funds`). The **Starter coins** box lists
    every network as Off. Type `0.01` for Bitcoin and press **Save**: it says On.
 3. In the wallet, the **Wallet** page (Bitcoin) now has a **Get 0.01 BTC of starter
    coins** button. Press it: the wallet shows 0.01 BTC waiting for a block, and the button
@@ -528,7 +528,7 @@ cash or a vault), and the last 24 are saved.
 By hand (with `go run . start`):
 
 1. In a wallet, lock some coins and add some test cash. On the exchange's admin page
-   (`http://127.0.0.1:9200`), **Proof of reserves**: press **Take a snapshot now**. The line
+   (`http://127.0.0.1:9200/#/funds`), **Proof of reserves**: press **Take a snapshot now**. The line
    below says the snapshot number, the accounts and the cash owed, and "Record: waiting for a
    block".
 2. Mine a block on the Ethereum tab. The admin page then says "Record: in a block".
@@ -636,7 +636,7 @@ test cash) and **Test prices** on the admin page (so you can move the price your
    that); amount `0.2`. The button says **Place stop-loss**. Press it.
 2. Your orders shows it with a **stop-loss** tag and "Waiting outside the book until the price
    falls to …", with **Cancel**. The book itself doesn't show it. On the price chart a dashed
-   amber line marks the trigger. The admin page's **Order books** lists it as a stop order.
+   amber line marks the trigger. The admin page's **Orders** lists it as a stop order.
 3. On Bob's page, place a buy a little under Alice's trigger (and over her limit price).
 4. On the admin page, set the price just under Alice's trigger. Alice's order starts ("Started
    at … when the price fell to …"), meets Bob's bid at Bob's price, and both wallets sign.
@@ -847,7 +847,7 @@ Automatic test: `go test -run TestHealth -v` (the counts per day, wallets this w
 them, warnings for an unreachable node, a public network with no new blocks, an old daily
 copy).
 
-By hand, at the top of the exchange's admin page:
+By hand, on the **Overview** of the exchange's admin page:
 
 - **Server health**: a list of warnings in red, or "Nothing looks wrong". How long the
   exchange has been running and which version (on a server built with `update.sh`), disk and
@@ -859,13 +859,14 @@ By hand, at the top of the exchange's admin page:
   weeks with the trades per coin.
 
 To see a warning: stop the chains program while the exchange runs; within 15 seconds the
-panel says it can't reach the nodes.
+panel says it can't reach the nodes, **Overview** in the menu gets a red dot, and the other
+pages say so in a line under the menu.
 
 ## AJ. Accounts on the watchtower's page
 
 Automatic test: `go test -run TestAccounts -v` (the list, unlock, delete).
 
-The watchtower's page (`/tower/?token=…` on a server) has an **Accounts** panel: each
+The watchtower's page (`/tower/?token=…` on a server) has **Accounts** in its menu: each
 username, when it was made, its newest copy and size, whether it's signed in and on which
 device, and wrong passwords in a row. **Unlock** clears the wait after too many wrong
 passwords. **Delete** (press twice within 4 seconds) removes the account and its copy for
@@ -974,6 +975,53 @@ No automatic test covers the page's layout; check it by hand.
    Activity list shows the transaction beside it.
 6. In the one-program console (`go run .`) there is no History or Account page, and with no
    price chart the vault card and Buy and sell are side by side.
+
+## AR. Trades that get interrupted (separate programs and browser wallet)
+
+A trade now happens completely or not at all. Automatic tests, from `console`:
+```
+go test -run TestFinish -v
+```
+They lose requests and answers between the wallet and the exchange at every step, and stop and
+reload either program in between, then check that coins, cash and states agree on both sides:
+selling and buying (`Trades`), swaps (`Swaps`), order book fills (`Fills`), buying capacity
+(`Capacity`), one-time keys (`Quantum`), an exit in the middle of a trade (`Exit`), an offer the
+wallet drops (`Dropped`), what the separate watchtower holds then (`Tower`), and a stop right
+around a vault's deposit (`Deposit`).
+
+By hand: the moment is too short to hit by clicking. If it does happen, the page says **Not
+finished yet**, Buy and sell say why they wait, and a message comes when the wallet has finished
+the trade by itself, also after closing and opening it again. You can always exit meanwhile.
+What this doesn't change: until the exchange answers, only the exchange knows whether it
+recorded the trade, so a dishonest one could stay silent; then you exit.
+
+## AS. Indicators on the price chart (wallet page)
+
+Automatic test: `go test -run TestChartIndicators -v` (averages, bands and RSI against known
+answers; it needs Node and is skipped without it).
+
+By hand, on **Trade**, above the chart:
+
+1. **Average 20**, **Average 50**, **Bollinger bands** and **RSI** are off at first. Press each: its
+   line (or the RSI strip under the chart) appears, with its value above the chart and a sentence
+   on what it shows below it. The page remembers which are on.
+2. Move the mouse over the chart or the RSI strip: the values are the ones at that candle. Drag
+   either to look back in time. On a phone, tap a candle.
+3. With few candles, a line starts only where there are enough of them (20 or 50; 15 for RSI).
+
+## AT. Pages on the admin and watchtower pages
+
+Automatic test: `go test -run TestAdminPages -v` (every panel is on a page of the menu, and no
+page is empty). By hand:
+
+1. The admin page's menu: **Overview** (at a glance, Server health, Activity), **Funds** (coins
+   and addresses, Starter coins, Proof of reserves), **Prices** (real-world or test prices, each
+   coin's price and behaviour, Market maker), **Vaults** (open or closed) and **Orders** (one coin
+   at a time). The watchtower's: **Overview**, **Accounts**, **Wallets** (press one to open it).
+2. Set a coin to **Offline** under Prices: every page then says so under the menu, with a link back.
+3. Type a wrong value in **Market maker** (a distance of 900%) and **Save**: the reason shows under
+   the menu for a few seconds.
+4. Reload and the Back button keep the page you were on. On a phone the menu is at the bottom.
 
 ## What a failure looks like
 

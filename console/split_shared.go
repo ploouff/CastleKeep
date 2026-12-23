@@ -287,6 +287,8 @@ func (x *Exchange) authorize(acct string, req any) error {
 		return vault(r.VaultID)
 	case CommitReq:
 		return vault(r.VaultID)
+	case DropReq:
+		return leg(r.Chain, r.VaultID)
 	case SettleReq:
 		return vault(r.VaultID)
 	case CapacityReq:

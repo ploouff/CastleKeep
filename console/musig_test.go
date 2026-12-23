@@ -199,12 +199,16 @@ func runMuSig2Split(t *testing.T, chain string) {
 		s.ok(err)
 		_, uh := newSecret()
 		var off CapacityOffer
-		s.ok(call(s.w.base, "/v1/capacity", CapacityReq{VaultID: s.vault().id, Sats: oneCoin, UHash: uh, UserNonce: n.pub()}, &off))
-		if len(off.SpliceNonce) != musig2.PubNonceSize || len(off.SplicePartial) != 32 {
-			t.Fatalf("offer: nonce %d bytes, partial %d bytes", len(off.SpliceNonce), len(off.SplicePartial))
+		s.ok(call(s.w.base, "/v1/capacity", CapacityReq{VaultID: s.vault().id, Sats: oneCoin, UHash: uh, UserNonce: n.pub(), Proto: safeProto}, &off))
+		if len(off.SpliceNonce) != musig2.PubNonceSize {
+			t.Fatalf("offer: nonce %d bytes", len(off.SpliceNonce))
+		}
+		// Nor does the wallet get what would send the splice before it has signed.
+		if tx, err := parseTxHex(off.SpliceTx); err != nil || tx.HasWitness() {
+			t.Fatal("the offer's splice already has signatures")
 		}
 		data, _ := json.Marshal(s.x.record())
-		for _, b := range [][]byte{off.SpliceNonce, off.SplicePartial, n.pub()} {
+		for _, b := range [][]byte{off.SpliceNonce, encodePartial(s.x.vaults[s.vault().id].pend.xPartial), n.pub()} {
 			if bytes.Contains(data, []byte(base64.StdEncoding.EncodeToString(b))) {
 				t.Fatal("the exchange's saved data holds a nonce or partial signature")
 			}

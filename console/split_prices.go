@@ -243,7 +243,17 @@ func (x *Exchange) candlesFor(chain string) candleSet {
 }
 
 // candleTrade counts a trade of sats on chain in its candles (x.mu held).
+//
+// It only counts: whatever goes wrong here must not stop the trade it's for.
 func (x *Exchange) candleTrade(chain string, sats int64) {
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Printf("Couldn't count a trade on %s for the chart and the admin page: %v\n", chain, r)
+		}
+	}()
+	if x.countHook != nil {
+		x.countHook()
+	}
 	if sats < 0 {
 		sats = -sats
 	}

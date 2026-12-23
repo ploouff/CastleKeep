@@ -6,9 +6,10 @@ package main
 // rebuilt from them on load, exactly as they were built the first time.
 //
 // The files hold private keys and revocation secrets in plain JSON. That is
-// fine for test coins only. Anything half-done when a program stopped (an
-// order waiting for the second signature, a splice not yet sent) is dropped;
-// the other side simply asks again. Test networks only. Not audited.
+// fine for test coins only. A trade that was half-done when a program stopped
+// is saved too, and is finished when it starts again (split_finish.go). Only
+// a splice the exchange hasn't sent yet is dropped, since its signing nonces
+// are never saved. Test networks only. Not audited.
 
 import (
 	"bytes"
@@ -123,13 +124,38 @@ func saveVault(d *vaultDef, gens []*vgen, states []*pstate) vaultRec {
 		r.Def.Hidden, r.Def.UserChain, r.Def.ExchChain, r.Def.UserAnchor, r.Def.UserSweep = true, d.ucRaw, d.xcRaw, d.userAnchor, d.userSweep
 	}
 	for _, g := range gens {
-		r.Gens = append(r.Gens, genRec{g.vaultOut, g.vaultAmt, g.userDep, g.exchDep, g.exitSigU, g.exitSigX, g.refundSigU, g.refundSigX})
+		r.Gens = append(r.Gens, genRecOf(g))
 	}
 	for _, s := range states {
-		r.States = append(r.States, stateRec{s.Index, s.Gen, s.Label, s.UserSats, s.ExchSats,
-			s.rHash, s.uHash, s.userSigE, s.exchSigU, s.rSecret, s.uSecret, s.revoked})
+		r.States = append(r.States, stateRecOf(s))
 	}
 	return r
+}
+
+func stateRecOf(s *pstate) stateRec {
+	return stateRec{s.Index, s.Gen, s.Label, s.UserSats, s.ExchSats,
+		s.rHash, s.uHash, s.userSigE, s.exchSigU, s.rSecret, s.uSecret, s.revoked}
+}
+
+// loadState rebuilds one state of generation g.
+func (d *vaultDef) loadState(g *vgen, sr stateRec) (*pstate, error) {
+	s, err := d.buildState(g, sr.Index, sr.Gen, sr.Label, sr.UserSats, sr.ExchSats, sr.RHash, sr.UHash)
+	if err != nil {
+		return nil, err
+	}
+	s.userSigE, s.exchSigU, s.rSecret, s.uSecret, s.revoked = sr.UserSigE, sr.ExchSigU, sr.RSecret, sr.USecret, sr.Revoked
+	return s, nil
+}
+
+func genRecOf(g *vgen) genRec {
+	return genRec{g.vaultOut, g.vaultAmt, g.userDep, g.exchDep, g.exitSigU, g.exitSigX, g.refundSigU, g.refundSigX}
+}
+
+// loadGen rebuilds generation number i.
+func (d *vaultDef) loadGen(i int, gr genRec) *vgen {
+	g := d.buildGen(i, gr.Out, gr.Amt, gr.UserDep, gr.ExchDep)
+	g.exitSigU, g.exitSigX, g.refundSigU, g.refundSigX = gr.ExitSigU, gr.ExitSigX, gr.RefundSigU, gr.RefundSigX
+	return g
 }
 
 // load rebuilds the vault definition, its generations and states.
@@ -152,20 +178,17 @@ func (r vaultRec) load() (*vaultDef, []*vgen, []*pstate, error) {
 	}
 	var gens []*vgen
 	for i, gr := range r.Gens {
-		g := d.buildGen(i, gr.Out, gr.Amt, gr.UserDep, gr.ExchDep)
-		g.exitSigU, g.exitSigX, g.refundSigU, g.refundSigX = gr.ExitSigU, gr.ExitSigX, gr.RefundSigU, gr.RefundSigX
-		gens = append(gens, g)
+		gens = append(gens, d.loadGen(i, gr))
 	}
 	var states []*pstate
 	for _, sr := range r.States {
 		if sr.Gen < 0 || sr.Gen >= len(gens) {
 			return nil, nil, nil, errors.New("a saved state points at a missing generation")
 		}
-		s, err := d.buildState(gens[sr.Gen], sr.Index, sr.Gen, sr.Label, sr.UserSats, sr.ExchSats, sr.RHash, sr.UHash)
+		s, err := d.loadState(gens[sr.Gen], sr)
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		s.userSigE, s.exchSigU, s.rSecret, s.uSecret, s.revoked = sr.UserSigE, sr.ExchSigU, sr.RSecret, sr.USecret, sr.Revoked
 		states = append(states, s)
 	}
 	return d, gens, states, nil
@@ -198,15 +221,23 @@ type ethStateRec struct {
 func ethStateRecs(ss []*ethState) []ethStateRec {
 	out := []ethStateRec{}
 	for _, s := range ss {
-		out = append(out, ethStateRec{s.Index, s.Label, s.UserSats, s.ExchSats, s.Height, s.userSig, s.exchSig})
+		out = append(out, ethStateRecOf(s))
 	}
 	return out
+}
+
+func ethStateRecOf(s *ethState) ethStateRec {
+	return ethStateRec{s.Index, s.Label, s.UserSats, s.ExchSats, s.Height, s.userSig, s.exchSig}
+}
+
+func (r ethStateRec) load() *ethState {
+	return &ethState{Index: r.Index, Label: r.Label, UserSats: r.UserSats, ExchSats: r.ExchSats, Height: r.Height, userSig: r.UserSig, exchSig: r.ExchSig}
 }
 
 func ethStatesLoad(rs []ethStateRec) []*ethState {
 	var out []*ethState
 	for _, r := range rs {
-		out = append(out, &ethState{Index: r.Index, Label: r.Label, UserSats: r.UserSats, ExchSats: r.ExchSats, Height: r.Height, userSig: r.UserSig, exchSig: r.ExchSig})
+		out = append(out, r.load())
 	}
 	return out
 }
@@ -275,6 +306,8 @@ type xVaultRec struct {
 	PublishedBy        string
 	Closed, SweepKind  string
 	Events             []string
+	Pend               *xPendRec  `json:",omitempty"` // a trade waiting for the wallet's signature (split_finish.go)
+	Dropped            []stateRec `json:",omitempty"` // offers the wallet gave up on
 }
 
 type xEthRec struct {
@@ -339,6 +372,7 @@ type xEthVaultRec struct {
 	ExchPend          string
 	Closed            bool
 	Events            []string
+	Pend              *xEthPendRec `json:",omitempty"` // a state waiting for the wallet's signature (split_finish.go)
 }
 
 type orderRec struct {
@@ -356,6 +390,7 @@ type orderRec struct {
 	P0                    int64  `json:",omitempty"`
 	Link                  int    `json:",omitempty"` // a linked order
 	Until                 int64  `json:",omitempty"` // good until this time
+	Ref                   string `json:",omitempty"` // the wallet's own name for it
 }
 
 type legRec struct {
@@ -444,7 +479,7 @@ func (x *Exchange) record() xSave {
 		s.Vaults = append(s.Vaults, xVaultRec{ID: v.id, Account: v.account, Chain: v.chain, Key: keyRec(v.key),
 			Vault: saveVault(v.def, v.gens, v.states), Opened: v.opened, SpliceTx: txRec(v.spliceTx), SpliceFinished: v.spliceFinished,
 			SettleTx: txRec(v.settleTx), Settling: v.settling, Published: stateIndex(v.states, v.published), PublishedBy: v.publishedBy,
-			Closed: v.closed, SweepKind: v.sweepKind, Events: v.events})
+			Closed: v.closed, SweepKind: v.sweepKind, Events: v.events, Pend: x.pendRecord(v), Dropped: droppedRecs(v.dropped)})
 	}
 	// Chains that aren't running this time go back into the file as they were
 	// loaded, so their keys, coins and vaults are there when they run again.
@@ -459,7 +494,7 @@ func (x *Exchange) record() xSave {
 		er := &xEthRec{Key: keyRec(xe.key), Contract: xe.c.contract, PQContract: xe.q.contract, Price: xe.price, Mode: xe.mode}
 		for _, v := range xe.vaults {
 			er.Vaults = append(er.Vaults, xEthVaultRec{ethVaultKey(v.pq != nil, v.id), v.account, v.user, pqSideRecOf(v.pq), ethStateRecs(v.states), v.fundTx, v.fundAmt,
-				v.settling, v.exchLast, v.exchPend, v.closed, v.events})
+				v.settling, v.exchLast, v.exchPend, v.closed, v.events, x.ethPendRecord(xe.id, v)})
 		}
 		sortBy(er.Vaults, func(v xEthVaultRec) string { return fmt.Sprintf("%021s", v.ID) })
 		for acct, books := range xe.pqPending {
@@ -492,7 +527,7 @@ func (x *Exchange) record() xSave {
 			if o.house {
 				continue // the exchange's own quotes are made again from the setting
 			}
-			br.Orders = append(br.Orders, orderRec{o.id, o.account, o.chain, o.vault, o.side, o.price, o.sats, o.left, o.seq, o.status, o.note, o.trigger, o.above, o.trail, o.t0, o.p0, o.link, o.until})
+			br.Orders = append(br.Orders, orderRec{o.id, o.account, o.chain, o.vault, o.side, o.price, o.sats, o.left, o.seq, o.status, o.note, o.trigger, o.above, o.trail, o.t0, o.p0, o.link, o.until, o.ref})
 		}
 		for _, l := range b.legs {
 			br.Legs = append(br.Legs, legRec{l.order.id, l.side, l.price, l.sats, l.done})
@@ -559,7 +594,9 @@ func (x *Exchange) Load(path string) (bool, error) {
 		}
 		xc.key, xc.pay, xc.coins, xc.price, xc.mode = k, walletScript(k), utxoLoad(cr.Coins), cr.Price, cr.Mode
 	}
+	var fills []func(map[string][]*fillLeg) // half-done trades for a fill, once the order books are loaded
 	for _, vr := range s.Vaults {
+		vr := vr
 		if _, ok := x.chains[vr.Chain]; !ok {
 			continue
 		}
@@ -579,6 +616,12 @@ func (x *Exchange) Load(path string) (bool, error) {
 		}
 		if v.settleTx, err = txLoad(vr.SettleTx); err != nil {
 			return false, err
+		}
+		if err := v.loadOffers(vr.Pend, vr.Dropped); err != nil {
+			return false, fmt.Errorf("vault %s: %v", vr.ID, err)
+		}
+		if vr.Pend != nil && vr.Pend.Leg > 0 {
+			fills = append(fills, func(legs map[string][]*fillLeg) { v.pend.leg = legAt(legs[v.chain], vr.Pend.Leg) })
 		}
 		x.vaults[v.id] = v
 	}
@@ -612,9 +655,14 @@ func (x *Exchange) Load(path string) (bool, error) {
 				left++
 				continue
 			}
-			xe.vaults[vr.ID] = &xEthVault{id: id, pq: vr.PQ.load(), account: vr.Account, user: vr.User, states: ethStatesLoad(vr.States),
+			v := &xEthVault{id: id, pq: vr.PQ.load(), account: vr.Account, user: vr.User, states: ethStatesLoad(vr.States),
 				fundTx: vr.FundTx, fundAmt: vr.FundAmt, settling: vr.Settling, exchLast: vr.ExchLast, exchPend: vr.ExchPend,
-				closed: vr.Closed, events: vr.Events}
+				closed: vr.Closed, events: vr.Events, pend: vr.Pend.load()}
+			if vr.Pend != nil && vr.Pend.Leg > 0 {
+				chain, leg := chain, vr.Pend.Leg
+				fills = append(fills, func(legs map[string][]*fillLeg) { v.pend.leg = legAt(legs[chain], leg) })
+			}
+			xe.vaults[vr.ID] = v
 		}
 		if left > 0 {
 			fmt.Printf("The %s contract changed (a restarted test node, or a new version of the contract), so the vaults saved on the old one are left out.\n", evmName(chain))
@@ -629,22 +677,29 @@ func (x *Exchange) Load(path string) (bool, error) {
 		}
 	}
 	x.books = map[string]*book{}
+	legs := map[string][]*fillLeg{} // as they were numbered in the file
 	for chain, br := range s.Books {
 		b := &book{trades: br.Trades, seq: br.Seq}
 		byID := map[int]*bookOrder{}
 		for _, o := range br.Orders {
 			bo := &bookOrder{id: o.ID, account: o.Account, chain: o.Chain, vault: o.Vault, side: o.Side,
 				price: o.Price, sats: o.Sats, left: o.Left, seq: o.Seq, status: o.Status, note: o.Note, trigger: o.Trigger, above: o.Above,
-				trail: o.Trail, t0: o.T0, p0: o.P0, link: o.Link, until: o.Until}
+				trail: o.Trail, t0: o.T0, p0: o.P0, link: o.Link, until: o.Until, ref: o.Ref}
 			byID[o.ID] = bo
 			b.orders = append(b.orders, bo)
 		}
 		for _, l := range br.Legs {
+			var leg *fillLeg
 			if o := byID[l.Order]; o != nil {
-				b.legs = append(b.legs, &fillLeg{order: o, side: l.Side, price: l.Price, sats: l.Sats, done: l.Done})
+				leg = &fillLeg{order: o, side: l.Side, price: l.Price, sats: l.Sats, done: l.Done}
+				b.legs = append(b.legs, leg)
 			}
+			legs[chain] = append(legs[chain], leg)
 		}
 		x.books[chain] = b
+	}
+	for _, set := range fills {
+		set(legs)
 	}
 	x.orderSeq = s.OrderSeq
 	for a, k := range s.Accounts {
@@ -683,6 +738,9 @@ type wVaultRec struct {
 	Closed         string
 	SweepKind      string
 	Events         []string
+	Next           []byte       `json:",omitempty"` // unfinished steps (split_finish.go)
+	Wait           *tradeNote   `json:",omitempty"`
+	Splices        []wSpliceRec `json:",omitempty"`
 }
 
 type wChainRec struct {
@@ -709,6 +767,8 @@ type wEthVaultRec struct {
 	UserPend        string
 	ExchFault       string
 	Events          []string
+	Wait            *ethWait `json:",omitempty"` // unfinished steps (split_finish.go)
+	CapUnsure       bool     `json:",omitempty"`
 }
 
 type wEthRec struct {
@@ -727,6 +787,8 @@ type wSave struct {
 	EVM           map[string]*wEthRec // eth, pol, base, bnb, avax
 	Eth           *wEthRec            // files saved before the other EVM chains: Ethereum only
 	Orders        []wOrder
+	Swap          *wSwap            `json:",omitempty"` // unfinished steps (split_finish.go)
+	Asked         []wAsked          `json:",omitempty"`
 	Tower         *wTowerRec        `json:",omitempty"` // a separate watchtower in use (split_tower.go)
 	AcctKey       keyHex            `json:",omitempty"` // signs requests to the exchange (split_shared.go)
 	Server        string            `json:",omitempty"` // a shared server it uses (-server, split_server.go)
@@ -787,7 +849,7 @@ func (w *Wallet) save() {
 func (w *Wallet) record() wSave {
 	s := wSave{Version: saveVersion, Account: w.Account, Name: w.Name, WT: w.WT, Chains: map[string]wChainRec{}, Orders: []wOrder{},
 		PriceUnit: perDollar, History: w.hist, HistoryOld: w.histOld, Values: w.values, Alerts: w.alerts, AlertsDone: w.alertsDone,
-		Favourites: w.favs}
+		Favourites: w.favs, Swap: w.swap, Asked: w.asked}
 	if w.tower != "" {
 		s.Tower = &wTowerRec{w.tower, w.towerToken}
 	}
@@ -803,7 +865,8 @@ func (w *Wallet) record() wSave {
 			cr.Vault = &wVaultRec{ID: v.id, Key: keyRec(v.key), Vault: saveVault(v.def, v.gens, v.states), Fund: txRec(v.fund),
 				SpliceTx: txRec(v.spliceTx), SpliceFinished: v.spliceFinished, ExchFault: v.exchFault, ExitSent: v.exitSent,
 				SettleTx: txRec(v.settleTx), CloseTx: txRec(v.closeTx), Published: stateIndex(v.states, v.published),
-				PublishedBy: v.publishedBy, Closed: v.closed, SweepKind: v.sweepKind, Events: v.Events}
+				PublishedBy: v.publishedBy, Closed: v.closed, SweepKind: v.sweepKind, Events: v.Events,
+				Next: v.next, Wait: v.wait, Splices: spliceRecs(v.splices)}
 		}
 		s.Chains[id] = cr
 	}
@@ -811,7 +874,7 @@ func (w *Wallet) record() wSave {
 		er := &wEthRec{Key: keyRec(we.key), Contract: we.c.contract, PQContract: we.q.contract, ExchAddr: we.exchAddr}
 		if v := we.vault; v != nil {
 			er.Vault = &wEthVaultRec{v.key(), pqSideRecOf(v.pq), ethStateRecs(v.states), v.openTx, v.exitTx, v.closeTx, v.closed,
-				v.capPending, v.capSats, v.userLast, v.userPend, v.exchFault, v.Events}
+				v.capPending, v.capSats, v.userLast, v.userPend, v.exchFault, v.Events, v.wait, v.capUnsure}
 		}
 		if s.EVM == nil {
 			s.EVM = map[string]*wEthRec{}
@@ -926,7 +989,11 @@ func (w *Wallet) Load(path string) (bool, error) {
 		}
 		v := &wVault{id: vr.ID, key: vk, def: def, gens: gens, states: states, spliceFinished: vr.SpliceFinished,
 			exchFault: vr.ExchFault, exitSent: vr.ExitSent, published: stateAt(states, vr.Published),
-			publishedBy: vr.PublishedBy, closed: vr.Closed, sweepKind: vr.SweepKind, Events: vr.Events}
+			publishedBy: vr.PublishedBy, closed: vr.Closed, sweepKind: vr.SweepKind, Events: vr.Events,
+			next: vr.Next, offered: len(vr.Next) > 0, towerOffer: len(vr.Next) > 0, wait: vr.Wait.late()}
+		if err := v.loadSplices(vr.Splices); err != nil {
+			return false, fmt.Errorf("your %s vault: %v", id, err)
+		}
 		for _, p := range []struct {
 			s  string
 			tx **wire.MsgTx
@@ -963,11 +1030,19 @@ func (w *Wallet) Load(path string) (bool, error) {
 			if ok && same {
 				we.vault = &wEthVault{id: id, pq: vr.PQ.load(), states: ethStatesLoad(vr.States), openTx: vr.OpenTx, exitTx: vr.ExitTx,
 					closeTx: vr.CloseTx, closed: vr.Closed, capPending: vr.CapPending, capSats: vr.CapSats,
-					userLast: vr.UserLast, userPend: vr.UserPend, exchFault: vr.ExchFault, Events: vr.Events}
+					userLast: vr.UserLast, userPend: vr.UserPend, exchFault: vr.ExchFault, Events: vr.Events,
+					offered: true, wait: vr.Wait, capUnsure: vr.CapUnsure}
+				if vr.Wait != nil {
+					vr.Wait.Note.late()
+				}
 			} else if ok {
 				fmt.Printf("The %s contract changed (a restarted test node, or a new version of the contract), so your vault saved on the old one is left out.\n", evmName(chain))
 			}
 		}
+	}
+	w.swap, w.asked = s.Swap, s.Asked
+	if w.swap != nil {
+		w.swap.Late = true
 	}
 	w.orders = map[int]*wOrder{}
 	for _, o := range s.Orders {

@@ -21,10 +21,11 @@
 <style>
 :root{--paper:#E8ECF0;--panel:#F6F8F9;--ink:#17212B;--steel:#55636F;--rule:#C3CCD5;--pine:#2D5D4C;--red:#A3322A;
   --display:"Bahnschrift","DIN Alternate","Roboto Condensed","Arial Narrow",sans-serif;--body:"Segoe UI",system-ui,Arial,sans-serif;--mono:"Cascadia Mono",Consolas,monospace}
-:root{--card:#fff;--sel-bg:#17212B;--sel-ink:#fff;color-scheme:light}
-:root[data-theme=dark]{color-scheme:dark;--paper:#11171D;--panel:#182028;--ink:#E3E8ED;--steel:#9BA8B4;--rule:#34414D;--pine:#5BAA8C;--red:#E26F64;--amber:#D69D3E;--card:#1F2830;--sel-bg:#E3E8ED;--sel-ink:#11171D}
-a{color:#93AFD0}
+:root{--link:#3E5878;--card:#fff;--sel-bg:#17212B;--sel-ink:#fff;color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark;--link:#93AFD0;--paper:#11171D;--panel:#182028;--ink:#E3E8ED;--steel:#9BA8B4;--rule:#34414D;--pine:#5BAA8C;--red:#E26F64;--amber:#D69D3E;--card:#1F2830;--sel-bg:#E3E8ED;--sel-ink:#11171D}
+a{color:var(--link)}
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 html{background:var(--paper)}
 body{margin:0;font:15px/1.5 var(--body);color:var(--ink);font-variant-numeric:tabular-nums}
 header{padding:18px 28px;border-bottom:1px solid var(--rule);background:var(--panel)}
@@ -44,8 +45,40 @@ button{font:inherit;font-size:13px;color:inherit;background:var(--card);border:1
 button.danger{color:var(--red);border-color:var(--red)}
 button:disabled{opacity:.6;cursor:default}
 td.acts{white-space:nowrap}
-/* phones: narrower edges; a wide table scrolls inside its panel */
-@media (max-width:680px){header{padding:14px 14px;overflow-wrap:anywhere}main{padding:14px;gap:14px}.panel{padding:14px 12px;overflow-x:auto}input,select{font-size:16px}}
+/* Pages: the menu picks one (body's data-page, from the address:
+   #/accounts). Anything with data-on shows only on that page. */
+body[data-page=overview] [data-on]:not([data-on=overview]),
+body[data-page=accounts] [data-on]:not([data-on=accounts]),
+body[data-page=wallets] [data-on]:not([data-on=wallets]){display:none!important}
+.pages{display:flex;gap:4px;padding:0 28px;background:var(--panel);border-bottom:1px solid var(--rule);position:sticky;top:0;z-index:12}
+.pages a{padding:11px 16px 12px;font:600 16px var(--display);letter-spacing:.02em;color:var(--steel);text-decoration:none;border-bottom:3px solid transparent;margin-bottom:-1px;white-space:nowrap}
+.pages a:hover{color:var(--ink)}
+.pages a[aria-current=page]{color:var(--ink);border-bottom-color:var(--pine)}
+.bar{padding:9px 28px;border-bottom:1px solid var(--rule);background:var(--panel);font-size:14px;margin:0}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr));gap:12px}
+.tile{display:block;border:1px solid var(--rule);border-radius:8px;background:var(--card);padding:10px 14px;color:inherit;text-decoration:none}
+a.tile:hover{border-color:var(--steel)}
+.tile b{display:block;font:600 22px/1.25 var(--display)}
+.tile span{color:var(--steel);font-size:13px}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:10px 22px;margin-top:14px}
+.facts>div{min-width:0;overflow-wrap:anywhere}
+.facts b{display:block;font:600 13px var(--body);color:var(--steel)}
+.scroll{overflow-x:auto}
+#wallets{display:grid;gap:10px}
+#wallets details{border:1px solid var(--rule);border-radius:8px;background:var(--card);padding:0 14px}
+#wallets summary{cursor:pointer;padding:11px 0;font:600 16px var(--display)}
+#wallets summary span{font:13.5px var(--body);color:var(--steel);margin-left:8px}
+#wallets details[open]{padding-bottom:12px}
+/* phones: narrower edges; a wide table scrolls inside its panel; the menu sits at the bottom */
+@media (max-width:680px){header{padding:14px 14px;overflow-wrap:anywhere}main{padding:14px;gap:14px}.panel{padding:14px 12px;overflow-x:auto}input,select{font-size:16px}
+  body{padding-bottom:calc(58px + env(safe-area-inset-bottom))}
+  .bar{padding:9px 14px}
+  .tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .pages{position:fixed;top:auto;bottom:0;left:0;right:0;padding:6px 6px calc(6px + env(safe-area-inset-bottom));border-bottom:0;border-top:1px solid var(--rule);gap:2px}
+  .pages a{flex:1 1 0;min-width:0;text-align:center;padding:10px 2px;font-size:14px;border-bottom:0;margin:0;border-radius:8px}
+  .pages a[aria-current=page]{background:var(--rule)}
+}
+@media (pointer:coarse){button{min-height:36px}}
 </style>
 </head>
 <body>
@@ -56,31 +89,63 @@ td.acts{white-space:nowrap}
   transactions each wallet signed in advance, which can only pay that wallet, and on the EVM chains each
   wallet's newest state signed by both sides. Test networks only.</p>
 </header>
+<nav class="pages" id="pages" aria-label="Pages">
+  <a href="#/overview" data-page="overview">Overview</a>
+  <a href="#/accounts" data-page="accounts">Accounts</a>
+  <a href="#/wallets" data-page="wallets">Wallets</a>
+</nav>
+<p class="bar err" id="err" role="status" hidden></p>
 <main>
-  <section class="panel"><h2>Status</h2><p id="status" class="muted">Loading…</p><p class="err" id="err"></p></section>
-  <section class="panel" id="acctPanel" hidden><h2>Accounts</h2>
+  <section class="panel" data-on="overview"><h2>At a glance</h2>
+    <div class="tiles" id="glance"><p class="muted">Loading…</p></div>
+    <div class="facts" id="facts"></div>
+  </section>
+  <section class="panel" data-on="overview"><h2>What it did lately</h2>
+    <div class="scroll"><table><thead><tr><th>When (server's time)</th><th>Wallet</th><th>What</th></tr></thead><tbody id="recent"></tbody></table></div>
+  </section>
+  <section class="panel" id="acctPanel" data-on="accounts"><h2>Accounts</h2>
     <p class="muted">Friends who signed up with a username and password. Their wallets are kept here locked with
     their passwords, which this server never sees. <b>Unlock</b> lets an account that's waiting after wrong tries be
     tried again at once. <b>Delete</b> removes the account and the server's copy of its wallet, and frees the
     username: it can't be undone. The wallet stays in the browser it's signed in on (it can still be downloaded
     there), but nobody can sign in to it any more. <b>Turn off</b> under Two-step lets a friend who lost both their
     phone and their recovery code sign in with only the password again; make sure it's really them first.</p>
-    <table><thead><tr><th>Username</th><th>Made (UTC)</th><th>Newest copy (UTC)</th><th>Signed in on</th><th>Wrong tries</th><th>Two-step</th><th></th></tr></thead><tbody id="accts"></tbody></table>
+    <div class="scroll"><table><thead><tr><th>Username</th><th>Made (UTC)</th><th>Newest copy (UTC)</th><th>Signed in on</th><th>Wrong tries</th><th>Two-step</th><th></th></tr></thead><tbody id="accts"></tbody></table></div>
     <p class="err" id="acctErr"></p>
   </section>
-  <div id="wallets"></div>
+  <section class="panel" data-on="wallets"><h2>Wallets</h2>
+    <p class="muted" style="margin:0 0 12px">Every wallet that uses this watchtower. Open one to see its vaults and what the watchtower did for it.</p>
+    <div id="wallets"></div>
+  </section>
 </main>
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const names = {btc: "Bitcoin", ltc: "Litecoin", eth: "Ethereum", pol: "Polygon", base: "Base", bnb: "BNB Chain", avax: "Avalanche"};
 const token = () => new URLSearchParams(location.search).get("token") || "";
+// ---- pages: the end of the address says which one is open (#/accounts), so
+// Back, a reload and a bookmark keep the place (and the token before it).
+const PAGES = ["overview", "accounts", "wallets"];
+let pageNow = "";
+function showPage() {
+  const p = (location.hash.match(/^#\/(\w+)$/) || [])[1], page = PAGES.includes(p) ? p : "overview";
+  document.body.dataset.page = page;
+  for (const a of document.querySelectorAll("#pages a"))
+    if (a.dataset.page === page) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+  if (page !== pageNow) scrollTo(0, 0);
+  pageNow = page;
+}
+addEventListener("hashchange", showPage);
+showPage();
+const setHTML = (id, html) => { const el = $(id); if (el.dataset.h !== html) { el.innerHTML = html; el.dataset.h = html; } }; // only when it changed
+const say = msg => { $("err").textContent = msg; $("err").hidden = !msg; };
+const openWallets = new Set(); // the ones opened on the Wallets page
+document.addEventListener("toggle", e => { const w = e.target.dataset && e.target.dataset.w; if (w) openWallets[e.target.open ? "add" : "delete"](w); }, true);
 // Delete and turning two-step sign-in off take a second click within 4 s
 // (armed = the username, which, and until when).
 let armed = {user: "", op: "", until: 0};
 const isArmed = (user, op) => armed.user === user && armed.op === op && armed.until > Date.now();
 function renderAccounts(list) {
-  $("acctPanel").hidden = !list.length;
   const now = Date.now() / 1000;
   const kb = n => n < 1024 ? n + " bytes" : Math.round(n / 1024) + " KB";
   const html = list.map(a => {
@@ -91,8 +156,8 @@ function renderAccounts(list) {
     return `<tr><td><b>${esc(a.User)}</b></td><td>${esc(a.Created)}</td><td>${a.LastCopy ? `${esc(a.LastCopy)} <span class="muted">(${kb(a.Size)})</span>` : `<span class="muted">none</span>`}</td>
       <td>${a.SignedIn ? `${esc(a.Device || "a device")}, since ${esc(a.Since)}` : `<span class="muted">signed out</span>`}</td><td>${tries}</td><td>${two}</td>
       <td class="acts">${a.Fails || waiting ? `<button data-op="unlock" data-user="${esc(a.User)}">Unlock</button>` : ""}<button class="danger" data-op="delete" data-user="${esc(a.User)}">${sure ? "Click again to delete" : "Delete"}</button></td></tr>`;
-  }).join("");
-  if ($("accts").dataset.h !== html) { $("accts").innerHTML = html; $("accts").dataset.h = html; }
+  }).join("") || `<tr><td colspan="7" class="muted">Nobody has made an account yet.</td></tr>`;
+  setHTML("accts", html);
 }
 let lastAccounts = [];
 $("accts").addEventListener("click", async e => {
@@ -120,7 +185,7 @@ async function load() {
     const r = await fetch("v1/tower/view", {method: "POST", headers: {"X-Castlekeep-Admin": token()}, body: "{}"});
     const v = await r.json();
     if (!r.ok) { const e = new Error(v.Error || r.statusText); e.answered = true; throw e; }
-    $("err").textContent = "";
+    say("");
     lastAccounts = v.AccountList || [];
     renderAccounts(lastAccounts);
     const ago = v.LastCheck ? Math.max(0, Math.round(Date.now() / 1000 - v.LastCheck)) + " s ago" : "not yet";
@@ -130,23 +195,34 @@ async function load() {
     ws.forEach(w => w.Vaults = (w.Vaults || []).slice().sort((a, b) => (a.Status === "Finished") - (b.Status === "Finished") || rank(a.Chain) - rank(b.Chain)));
     const watched = ws.reduce((n, w) => n + w.Vaults.filter(x => x.Status !== "Finished").length, 0);
     const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
-    $("status").innerHTML = `<b>${plural(ws.length, "wallet")}, ${plural(watched, "vault")} being watched.</b><br>`
-      + `Chains: ${esc((v.Chains || []).map(c => names[c] || c).join(", ") || "none")}. Last look at the chains: ${ago}.`
-      + (v.Backups ? `<br>${plural(v.Backups, "encrypted wallet backup")} kept here. It can't read them: each is locked with its wallet's password.` : "")
-      + (v.Accounts ? `<br>Accounts (a name and password): ${v.Accounts}. Their wallets are among those backups. Passwords aren't kept here, only a check value made from each.` : "")
-      + (v.Daily ? `<br>${esc(v.Daily)}` : "")
-      + (v.FeeAddr ? `<br>Its fee address on the EVM chains (its own test coins, only for gas): <span class="mono">${esc(v.FeeAddr)}</span>` : "");
-    $("wallets").innerHTML = ws.length ? ws.map(w => `<section class="panel"><h2>Wallet ${esc(w.Name || "(no name)")}</h2>
-      <p class="muted">Account <span class="mono">${esc(w.Account)}</span></p>
-      <table><thead><tr><th>Chain</th><th>Vault</th><th>What it holds</th></tr></thead><tbody>
+    const locked = lastAccounts.filter(a => a.WaitUntil > Date.now() / 1000).length;
+    setHTML("glance", [
+      ["wallets", watched, watched === 1 ? "vault watched" : "vaults watched", `for ${plural(ws.length, "wallet")}`],
+      ["accounts", v.Accounts || 0, v.Accounts === 1 ? "account" : "accounts", locked ? `${locked} waiting after wrong tries` : "with a username and password"],
+      ["", v.Backups || 0, v.Backups === 1 ? "wallet backup" : "wallet backups", "locked: it can't read them"],
+    ].map(([page, big, what, more]) => `<${page ? `a href="#/${page}"` : "div"} class="tile"><b>${big}</b>${what}<br><span>${more}</span></${page ? "a" : "div"}>`).join(""));
+    setHTML("facts", [
+      ["Chains", esc((v.Chains || []).map(c => names[c] || c).join(", ") || "none")],
+      ["Last look at the chains", ago],
+      ["Daily copies", esc(v.Daily)],
+      ["Its fee address on the EVM chains", v.FeeAddr ? `<span class="mono">${esc(v.FeeAddr)}</span><br><span class="muted">Its own test coins, only for gas.</span>` : ""],
+      ["Backups and passwords", v.Backups ? "Each backup is locked with its wallet's password. Passwords aren't kept here, only a check value made from each." : ""],
+    ].filter(([, text]) => text).map(([k, text]) => `<div><b>${k}</b>${text}</div>`).join(""));
+    // Each event starts with its time ("2026-12-23 14:05  ..."): the newest of every wallet's.
+    const recent = ws.flatMap(w => (w.Events || []).map((e, i) => ({at: e.slice(0, 16), text: e.slice(16).trim(), who: w.Name || w.Account, i}))).sort((a, b) => b.at.localeCompare(a.at) || b.i - a.i).slice(0, 15);
+    setHTML("recent", recent.map(e => `<tr><td style="white-space:nowrap">${esc(e.at)}</td><td>${esc(e.who)}</td><td>${esc(e.text)}</td></tr>`).join("")
+      || `<tr><td colspan="3" class="muted">Nothing yet: it only acts when a wallet's vault needs it.</td></tr>`);
+    setHTML("wallets", ws.length ? ws.map(w => `<details data-w="${esc(w.Account)}"${openWallets.has(w.Account) ? " open" : ""}><summary>${esc(w.Name || "(no name)")}<span>${(n => n ? `${plural(n, "vault")} watched` : "nothing to watch now")(w.Vaults.filter(x => x.Status !== "Finished").length)}</span></summary>
+      <p class="muted" style="margin:0 0 8px">Account <span class="mono">${esc(w.Account)}</span></p>
+      <div class="scroll"><table><thead><tr><th>Chain</th><th>Vault</th><th>What it holds</th></tr></thead><tbody>
       ${(w.Vaults || []).map(x => `<tr><td>${esc(names[x.Chain] || x.Chain)}</td><td class="mono">${esc(x.ID)}</td><td>${esc(x.Status)}</td></tr>`).join("") || `<tr><td colspan="3" class="muted">No vaults yet.</td></tr>`}
-      </tbody></table>
-      <ul class="ev">${(w.Events || []).slice(-12).reverse().map(e => `<li>${esc(e)}</li>`).join("")}</ul></section>`).join("")
-      : `<section class="panel"><p class="muted">No wallet uses this watchtower yet. Start one with <span class="mono">go run . wallet -name alice -watchtower ${esc((location.origin + location.pathname).replace(/\/$/, ""))}</span>.</p></section>`;
+      </tbody></table></div>
+      <ul class="ev">${(w.Events || []).slice(-12).reverse().map(e => `<li>${esc(e)}</li>`).join("")}</ul></details>`).join("")
+      : `<p class="muted">No wallet uses this watchtower yet. Start one with <span class="mono">go run . wallet -name alice -watchtower ${esc((location.origin + location.pathname).replace(/\/$/, ""))}</span>.</p>`);
   } catch (e) {
     const token = new URLSearchParams(location.search).get("token");
-    $("err").textContent = !e.answered ? "Can't reach the watchtower: " + e.message
-      : e.message + (token ? "" : " Open this page with the address the watchtower printed when it started (it ends in ?token=…).");
+    say(!e.answered ? "Can't reach the watchtower: " + e.message
+      : e.message + (token ? "" : " Open this page with the address the watchtower printed when it started (it ends in ?token=…)."));
   }
 }
 load();

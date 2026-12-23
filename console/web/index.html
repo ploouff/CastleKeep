@@ -27,6 +27,7 @@
   --body:"Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;
   --mono:"Cascadia Mono",Consolas,"SF Mono",ui-monospace,monospace;
   --card:#fff; --vault-bg:#FBFCFC; --bad-bg:#FCF6F5; --amber-ink:#7a4f08; --over:#b4442c;
+  --avg-a:#2a78d6; --avg-b:#c04a9e; /* lines on the price chart (checked for colour blindness, also beside the candles) */
   --pine-btn:#2D5D4C; --pine-hover:#244c3e; --sel-bg:#17212B; --sel-ink:#fff; --toast-bg:#17212B; --toast-ink:#fff; --red-strong:#A3322A;
   color-scheme:light;
 }
@@ -37,6 +38,7 @@
   --pine:#5BAA8C; --pine-tint:#1E372E; --slate:#93AFD0; --slate-tint:#223140;
   --amber:#D69D3E; --amber-tint:#3A2D16; --red:#E26F64; --red-tint:#3C2220;
   --card:#1F2830; --vault-bg:#1B242C; --bad-bg:#2D1E1D; --amber-ink:#E3BC6E; --over:#E26F64;
+  --avg-a:#4f95ee; --avg-b:#f59ad0;
   --pine-btn:#2F6E57; --pine-hover:#38806A; --sel-bg:#E3E8ED; --sel-ink:#11171D; --toast-bg:#E3E8ED; --toast-ink:#11171D;
 }
 a{color:var(--slate)}
@@ -312,6 +314,17 @@ details pre{background:var(--card);border:1px solid var(--rule-soft);border-radi
 .chartwrap.depthwrap{height:170px;touch-action:auto}
 .charttip{position:absolute;pointer-events:none;background:var(--card);border:1px solid var(--rule);border-radius:6px;padding:6px 9px;font-size:12.5px;line-height:1.45;box-shadow:0 2px 8px rgba(0,0,0,.12);white-space:nowrap}
 #chartLatest{margin-left:8px}
+.indrow{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin-top:10px;font-size:13px}
+.indrow .lead{color:var(--steel);margin-right:2px}
+.indrow button{border:1px solid var(--rule);border-radius:999px;background:var(--card);padding:4px 12px;font-size:13px;cursor:pointer}
+.indrow button[aria-pressed="true"]{background:var(--sel-bg);color:var(--sel-ink);border-color:var(--sel-bg)}
+.indline{display:flex;flex-wrap:wrap;gap:3px 16px;margin:8px 0 0;font-size:13px;color:var(--steel)}
+.indline b{color:var(--ink);font-weight:600}
+.indline i{display:inline-block;width:16px;height:3px;border-radius:2px;margin-right:6px;vertical-align:3px;background:var(--c)}
+.indline i.band{height:11px;vertical-align:-1px;opacity:.45}
+.chartwrap.rsiwrap{height:96px;margin-top:6px}
+.rsihead{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;margin-top:12px;font-size:13px;color:var(--steel)}
+.rsihead h3{font:600 14.5px var(--display);margin:0;color:var(--ink)}
 @media (max-width:700px){.chartwrap{height:260px}}
 
 /* bottom */
@@ -598,10 +611,23 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
     </div>
   </div>
   <p class="hint" id="chartNote" style="margin:6px 0 0"></p>
+  <div class="indrow" role="group" aria-label="Indicators on the chart" id="indBtns">
+    <span class="lead" aria-hidden="true">Indicators</span>
+    <button type="button" data-ind="a20" aria-pressed="false" title="The average closing price of the last 20 candles">Average 20</button>
+    <button type="button" data-ind="a50" aria-pressed="false" title="The average closing price of the last 50 candles">Average 50</button>
+    <button type="button" data-ind="bb" aria-pressed="false" title="A band around the average of the last 20 candles, wider when the price moves more">Bollinger bands</button>
+    <button type="button" data-ind="rsi" aria-pressed="false" title="How strongly the price has been rising or falling lately, from 0 to 100">RSI</button>
+  </div>
+  <p class="indline" id="indLine" hidden></p>
   <div class="chartwrap">
     <canvas id="chart" tabindex="0" role="img" aria-label="Price chart"></canvas>
     <div class="charttip" id="chartTip" hidden></div>
   </div>
+  <div id="rsiBox" hidden>
+    <div class="rsihead"><h3 id="r-h">RSI</h3><span id="rsiNow"></span></div>
+    <div class="chartwrap rsiwrap"><canvas id="rsi" role="img" aria-labelledby="r-h" aria-describedby="rsiNow"></canvas></div>
+  </div>
+  <p class="small muted" id="indWhat" style="margin:8px 0 0" hidden></p>
   <p class="small muted" style="margin:8px 0 0">Each candle is one stretch of time: its body runs from the first price to the last (green if it went up, red if down), the thin line from the highest to the lowest. Bars at the bottom: how much was traded on this exchange. ▲ your buys, ▼ your sells; dashed amber lines: your stop orders' triggers. Drag the chart (or use the arrow keys) to look further back; All fits everything in.<button class="link" type="button" id="chartLatest" hidden>Back to now</button></p>
   <div class="depthhead"><h3 id="d-h">Depth</h3>
     <span class="legend"><span><i class="sw bid" aria-hidden="true"></i>Bids: buyers waiting (added up from the middle, leftward)</span><span><i class="sw ask" aria-hidden="true"></i>Asks: sellers waiting (rightward)</span></span></div>
@@ -1703,7 +1729,7 @@ function tradeWhy() {
   if (!v || v.closeTxid) return `Lock some ${c.ticker} in your vault first: you trade from it.`;
   if (v.status === "funding") return `Your deposit needs a block first: ${isPublic(c) ? blockWait(c) : "mine one with the buttons at the top"}.`;
   if (v.status !== "open") return "Trading has stopped on this vault while it's being exited.";
-  return "";
+  return S.unfinished || ""; // the wallet is still waiting for the exchange's answer to the last step
 }
 // The most you can buy: what the exchange's side holds, and what your cash pays for.
 const buyable = (exchSats, cashCents) => Math.min(exchSats, S.price > 0 ? Math.max(0, cashCents) / 100 / (S.price / PD) * 1e8 : 0);
@@ -2430,6 +2456,7 @@ const ivWords = {"1m": "one-minute", "15m": "15-minute", "1h": "one-hour", "1d":
 const chart = {
   iv: (() => { try { const v = localStorage.getItem("ck-chart-iv"); return ["1m", "15m", "1h", "1d", "1w", "1mo", "all"].includes(v) ? v : "15m"; } catch (e) { return "15m"; } })(),
   chain: null, shown: null, real: null, candles: [], mine: [], note: "", ok: false,
+  ind: new Set((() => { try { return (localStorage.getItem("ck-chart-ind") || "").split(",").filter(k => ["a20", "a50", "bb", "rsi"].includes(k)); } catch (e) { return []; } })()),
   off: 0, hover: -1, drag: null, timer: null, geo: null
 };
 function mergeCandles(list) {
@@ -2463,6 +2490,39 @@ async function pollChart() {
   }
   chart.timer = setTimeout(pollChart, every(2500));
 }
+// indicators:start (TestChartIndicators runs these with known answers)
+// Each takes the closing prices, oldest first, and gives one value per candle:
+// null until there are enough candles before it.
+const sma = (p, n) => { let s = 0; return p.map((v, i) => { s += v - (i >= n ? p[i - n] : 0); return i >= n - 1 ? s / n : null; }); };
+// Bollinger bands: k standard deviations below and above the average of n.
+const bands = (p, n, k) => sma(p, n).map((m, i) => {
+  if (m === null) return null;
+  let s = 0;
+  for (let j = i - n + 1; j <= i; j++) s += (p[j] - m) ** 2;
+  const d = k * Math.sqrt(s / n);
+  return [m - d, m + d];
+});
+// RSI as its author, Wilder, worked it out: the average rise as a share of
+// the average rise and fall together, each average moving 1/n towards the newest.
+const rsi = (p, n) => {
+  let up = 0, down = 0;
+  return p.map((v, i) => {
+    if (!i) return null;
+    const d = v - p[i - 1], u = Math.max(d, 0), f = Math.max(-d, 0);
+    if (i <= n) { up += u / n; down += f / n; } else { up = (up * (n - 1) + u) / n; down = (down * (n - 1) + f) / n; }
+    return i < n ? null : up + down === 0 ? 50 : 100 * up / (up + down);
+  });
+};
+// indicators:end
+const indWhat = {
+  a20: "<b>Average 20</b>: the average closing price of the last 20 candles, which smooths out the jumps.",
+  a50: "<b>Average 50</b>: the average closing price of the last 50 candles. It turns slowly, so it shows the longer trend.",
+  bb: "<b>Bollinger bands</b>: wide when the price has been jumping around, narrow when it's been calm (two standard deviations either side of the average of the last 20 candles).",
+  rsi: "<b>RSI</b>: rises against falls over about the last 14 candles, from 0 to 100. Above 70 the price has risen fast, below 30 it has fallen fast."
+};
+const rsiWords = v => v >= 70 ? "high: the price has been rising fast" : v <= 30 ? "low: the price has been falling fast" : "neither high nor low";
+// An average as a price, with no more figures than the prices beside it.
+const about = v => { const step = Math.min(1e4, Math.max(1, 10 ** (Math.floor(Math.log10(v || 1)) - 4))); return money(Math.round(v / step) * step); };
 // Round grid lines: steps of 1, 2 or 5 times a power of ten (in price units).
 function niceTicks(lo, hi, count) {
   const raw = (hi - lo) / count, mag = Math.pow(10, Math.floor(Math.log10(raw)));
@@ -2487,6 +2547,11 @@ function drawChart() {
   $("chartNote").textContent = chart.note;
   document.querySelectorAll("[data-iv]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.iv === chart.iv)));
   $("chartLatest").hidden = chart.off === 0;
+  const on = k => chart.ind.has(k);
+  document.querySelectorAll("[data-ind]").forEach(b => b.setAttribute("aria-pressed", String(on(b.dataset.ind))));
+  $("rsiBox").hidden = !on("rsi") || !chart.candles.length;
+  setHTML("indWhat", Object.keys(indWhat).filter(on).map(k => indWhat[k]).join(" ") + " They only sum up past prices; none of them says what comes next.");
+  $("indWhat").hidden = $("indLine").hidden = true;
   const cv = $("chart"), box = cv.parentElement, dpr = window.devicePixelRatio || 1;
   const W = box.clientWidth, H = box.clientHeight;
   if (!W || !H) return;
@@ -2511,6 +2576,12 @@ function drawChart() {
   const end = cs.length - chart.off, start = Math.max(0, end - n), vis = cs.slice(start, end);
   let hi = -Infinity, lo = Infinity, vmax = 0;
   vis.forEach(c => { hi = Math.max(hi, c[2]); lo = Math.min(lo, c[3]); vmax = Math.max(vmax, c[5]); });
+  // Indicators, from every candle there is; the part on screen counts for the scale.
+  const closes = cs.map(c => c[4]);
+  const a20 = on("a20") ? sma(closes, 20) : null, a50 = on("a50") ? sma(closes, 50) : null, bb = on("bb") ? bands(closes, 20, 2) : null;
+  for (let i = start; i < end; i++) {
+    [a20 && a20[i], a50 && a50[i], ...(bb && bb[i] || [])].forEach(v => { if (v) { hi = Math.max(hi, v); lo = Math.min(lo, v); } });
+  }
   const pad = (hi - lo) * 0.08 || hi * 0.005 || 1;
   hi += pad; lo = Math.max(0, lo - pad);
   const y = p => 6 + (hi - p) / (hi - lo) * (plotH - 6);
@@ -2543,6 +2614,32 @@ function drawChart() {
     const top = y(Math.max(c[1], c[4])), bot = y(Math.min(c[1], c[4]));
     g.fillRect(Math.round(xx - cw * 0.35), top, Math.max(1, Math.round(cw * 0.7)), Math.max(1, bot - top));
   });
+  // Indicator lines, over the candles.
+  const avgA = col("--avg-a"), avgB = col("--avg-b");
+  const path = (vals, from, to, step, first) => {
+    let open = !first;
+    for (let i = from; i !== to; i += step) {
+      const v = vals(i);
+      if (v === null || v === undefined) { if (first) open = false; continue; }
+      if (open) g.lineTo(x(i - start), y(v)); else { g.moveTo(x(i - start), y(v)); open = true; }
+    }
+  };
+  g.lineJoin = "round";
+  if (bb) {
+    const known = bb.findIndex(b => b), from = known < 0 ? end : Math.max(start, known);
+    if (from < end) {
+      g.beginPath(); path(i => bb[i][1], from, end, 1, true); path(i => bb[i][0], end - 1, from - 1, -1, false); g.closePath();
+      g.globalAlpha = 0.1; g.fillStyle = avgA; g.fill();
+      g.globalAlpha = 0.75; g.strokeStyle = avgA; g.lineWidth = 1;
+      [1, 0].forEach(k => { g.beginPath(); path(i => bb[i][k], from, end, 1, true); g.stroke(); });
+      g.globalAlpha = 1;
+    }
+  }
+  [[a20, avgA], [a50, avgB]].forEach(([vals, c]) => {
+    if (!vals) return;
+    g.strokeStyle = c; g.lineWidth = 2; g.beginPath(); path(i => vals[i], start, end, 1, true); g.stroke();
+  });
+  g.lineWidth = 1;
   // Your own trades.
   const at = new Map(vis.map((c, i) => [c[0], i]));
   chart.mine.forEach(t => {
@@ -2588,26 +2685,67 @@ function drawChart() {
     tip.style.left = Math.max(0, xx + 12 + tw > plotW ? xx - 12 - tw : xx + 12) + "px";
     tip.style.top = Math.max(0, Math.min(y(hc[2]) - th / 2, H - th - 4)) + "px";
   } else tip.hidden = true;
+  // What each indicator says at the candle under the pointer, or the newest one shown.
+  const pick = hc ? start + chart.hover : end - 1, few = n => `needs ${n} candles`;
+  const says = [];
+  if (a20) says.push([`<i style="--c:var(--avg-a)"></i>`, "Average 20", a20[pick] === null ? few(20) : about(a20[pick])]);
+  if (a50) says.push([`<i style="--c:var(--avg-b)"></i>`, "Average 50", a50[pick] === null ? few(50) : about(a50[pick])]);
+  if (bb) says.push([`<i class="band" style="--c:var(--avg-a)"></i>`, "Bollinger bands", bb[pick] ? `${about(Math.max(0, bb[pick][0]))} to ${about(bb[pick][1])}` : few(20)]);
+  $("indLine").innerHTML = says.map(([mark, name, val]) => `<span>${mark}${name} <b>${val}</b></span>`).join("");
+  $("indLine").hidden = !says.length;
+  $("indWhat").hidden = !chart.ind.size;
+  if (on("rsi")) drawRSI(rsi(closes, 14), start, end, pick, {W, axisW, plotW, x, hover: hc ? chart.hover : -1, slate, steel, grid, card, font: g.font});
   const lastC = cs[cs.length - 1];
   cv.setAttribute("aria-label", `${tk} price chart, ${ivWords[real] || ""} candles${fit ? ", all of the history" : ""}. Last price ${money(lastC[4])}; ` +
-    `highest shown ${money(Math.max(...vis.map(c => c[2])))}, lowest ${money(Math.min(...vis.map(c => c[3])))}.`);
+    `highest shown ${money(Math.max(...vis.map(c => c[2])))}, lowest ${money(Math.min(...vis.map(c => c[3])))}.` + says.map(([, name, val]) => ` ${name}: ${val}.`).join(""));
+}
+// RSI in its own strip under the chart, on the same candles: its scale is 0 to 100, not dollars.
+function drawRSI(vals, start, end, pick, o) {
+  const cv = $("rsi"), box = cv.parentElement, dpr = window.devicePixelRatio || 1, W = o.W, H = box.clientHeight;
+  const now = vals[pick];
+  $("rsiNow").textContent = now === null ? "It needs 15 candles." : `${Math.round(now)}, ${rsiWords(Math.round(now))}`;
+  if (!H) return;
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  const g = cv.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H); g.font = o.font;
+  const y = v => 5 + (100 - v) / 100 * (H - 10);
+  g.globalAlpha = 0.07; g.fillStyle = o.slate; g.fillRect(0, y(70), o.plotW, y(30) - y(70)); g.globalAlpha = 1;
+  g.textBaseline = "middle"; g.textAlign = "left";
+  [70, 30].forEach(v => {
+    const yy = Math.round(y(v)) + 0.5;
+    g.strokeStyle = o.steel; g.globalAlpha = 0.6; g.setLineDash([4, 4]); g.beginPath(); g.moveTo(0, yy); g.lineTo(o.plotW, yy); g.stroke(); g.setLineDash([]); g.globalAlpha = 1;
+    g.fillStyle = o.steel; g.fillText(String(v), o.plotW + 6, yy);
+  });
+  g.strokeStyle = o.slate; g.lineWidth = 2; g.lineJoin = "round"; g.beginPath();
+  for (let i = start, open = false; i < end; i++) {
+    if (vals[i] === null) continue;
+    if (open) g.lineTo(o.x(i - start), y(vals[i])); else { g.moveTo(o.x(i - start), y(vals[i])); open = true; }
+  }
+  g.stroke(); g.lineWidth = 1;
+  if (o.hover >= 0) {
+    const xx = Math.round(o.x(o.hover)) + 0.5;
+    g.strokeStyle = o.steel; g.setLineDash([2, 3]); g.beginPath(); g.moveTo(xx, 0); g.lineTo(xx, H); g.stroke(); g.setLineDash([]);
+    if (now !== null) { g.beginPath(); g.arc(xx, y(now), 4, 0, 7); g.fillStyle = o.slate; g.strokeStyle = o.card; g.lineWidth = 2; g.fill(); g.stroke(); g.lineWidth = 1; }
+  }
 }
 // Which shown candle is at pointer x (or -1).
 const chartIndex = mx => { const g = chart.geo; if (!g) return -1; const i = Math.floor((mx - g.left) / g.cw); return i >= 0 && i < g.vis.length && mx < g.plotW ? i : -1; };
-$("chart").addEventListener("pointermove", e => {
+for (const cv of [$("chart"), $("rsi")]) {
+cv.addEventListener("pointermove", e => {
   const r = e.currentTarget.getBoundingClientRect(), mx = e.clientX - r.left;
   if (chart.drag) { chart.off = Math.max(0, chart.drag.off + Math.round((mx - chart.drag.x) / (chart.geo ? chart.geo.cw : 8))); chart.hover = -1; }
   else chart.hover = chartIndex(mx);
   drawChart();
 });
-$("chart").addEventListener("pointerdown", e => {
+cv.addEventListener("pointerdown", e => {
   const r = e.currentTarget.getBoundingClientRect(), mx = e.clientX - r.left;
   chart.drag = {x: mx, off: chart.off};
   e.currentTarget.setPointerCapture(e.pointerId);
   if (e.pointerType !== "mouse") { chart.hover = chartIndex(mx); drawChart(); } // a tap shows that candle
 });
-$("chart").addEventListener("pointerup", () => { chart.drag = null; });
-$("chart").addEventListener("pointerleave", e => { if (!chart.drag && e.pointerType === "mouse") { chart.hover = -1; drawChart(); } });
+cv.addEventListener("pointerup", () => { chart.drag = null; });
+cv.addEventListener("pointerleave", e => { if (!chart.drag && e.pointerType === "mouse") { chart.hover = -1; drawChart(); } });
+}
 $("chart").addEventListener("keydown", e => {
   const step = e.shiftKey ? 20 : 5;
   if (e.key === "ArrowLeft") chart.off += step;
@@ -2623,6 +2761,13 @@ $("chartIvs").addEventListener("click", e => {
   chart.iv = b.dataset.iv;
   try { localStorage.setItem("ck-chart-iv", chart.iv); } catch (err) {}
   pollChart();
+});
+$("indBtns").addEventListener("click", e => {
+  const b = e.target.closest("[data-ind]");
+  if (!b) return;
+  if (!chart.ind.delete(b.dataset.ind)) chart.ind.add(b.dataset.ind);
+  try { localStorage.setItem("ck-chart-ind", [...chart.ind].join(",")); } catch (err) {}
+  drawChart();
 });
 window.addEventListener("resize", () => { drawChart(); drawDepth(true); });
 // The light/dark button (ckTheme is the script at the top of the page).
@@ -2751,6 +2896,10 @@ const signedDollars = c => (c > 0 ? "+" : c < 0 ? "−" : "") + dollarsOf(c);
 // (until they press Got it). The newest entry first; id goes up with each.
 // Someone opening the page for the first time sees none of it.
 const NEWS = [
+  {id: 7, when: "December 2026", items: [
+    "<b>Indicators on the price chart</b>: switch on moving averages, Bollinger bands and RSI above the chart. Each one says what it shows.",
+    "<b>Trades that get interrupted finish by themselves</b>: if the exchange's answer gets lost, or a program stops half way, your wallet asks again until the trade is done, and tells you. Until then it says so next to the buttons.",
+  ]},
   {id: 6, when: "December 2026", items: [
     "<b>Your vault is on the Trade page now</b>: a small card above Buy and sell, with Settle, Request exit and the exit clock when you need it.",
     "The rest of it (states you've signed, scripts, what's exposed, your watchtower) is folded under <b>Vault details</b> at the bottom of Trade, next to <b>Activity and transactions</b>.",

@@ -997,7 +997,7 @@ func (e *walletEngine) Do(r ActionReq) error {
 	}
 	h := e.height()
 	if err != nil {
-		e.add(h, "bad", "Refused", err.Error(), "")
+		e.add(h, "bad", map[bool]string{true: "Not finished yet", false: "Refused"}[isUnfinished(err)], err.Error(), "")
 		return err
 	}
 	if ok != "" {
@@ -1040,7 +1040,7 @@ func (e *walletEngine) Snapshot() Snapshot {
 	}
 	e.w.mu.Lock()
 	defer e.w.mu.Unlock()
-	s.Tower = e.w.towerNote(e.id)
+	s.Tower, s.Unfinished = e.w.towerNote(e.id), e.w.unfinishedNote(e.id)
 	wc := e.w.chains[e.id]
 	s.Height = wc.c.height()
 	s.Bumpable, s.FeeNote = len(wc.bumpable()), wc.c.feeNote()

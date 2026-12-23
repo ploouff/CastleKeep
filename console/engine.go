@@ -188,6 +188,7 @@ type Snapshot struct {
 	TaprootSats int64        `json:"taprootSats,omitempty"`  // separate wallet: coins at its first, Taproot, address (wallet_hd.go)
 	Starter     *StarterView `json:"starter,omitempty"`      // separate programs, public test networks: starter coins the server gives new wallets
 	CanSend     bool         `json:"canSend,omitempty"`      // separate programs: the wallet can send coins out (split_send.go)
+	Unfinished  string       `json:"unfinished,omitempty"`   // separate programs: the last step here waits for the exchange's answer (split_finish.go)
 }
 
 // StarterView: the server gives each new wallet Sats here once (split_starter.go).
