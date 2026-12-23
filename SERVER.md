@@ -309,7 +309,7 @@ trade, settle. The page works on a phone too.
   passwords offline, so the same advice applies (a long password, and keep the server's
   files to yourself). New accounts count against the watchtower's limits like new backups.
   A wallet made before accounts existed keeps opening by itself as a "No account" wallet.
-  **Sign out**, at the top of every page, leaves it (it stays in that browser, under **No
+  **Sign out**, at the top of every page (on a phone, in **Settings**), leaves it (it stays in that browser, under **No
   account**) so they can sign in to an account; **Make this wallet an account** on the
   **Account** page turns that same wallet into an account.
 - The name is only a label: two friends can both be "sam". Each wallet has its own keys.
@@ -509,7 +509,7 @@ The same goes for a first setup: `journalctl -u castlekeep-web` shows why a buil
   | New accounts (or watchtower wallets) from one address | 5 a day |
   | Bitcoin vaults per account that aren't closed | 10 (vaults that were never finished make room by themselves) |
   | Open orders per account | 50 |
-  | "Add test cash" | stops at $100,000 of cash |
+  | "Add test funds" | stops at $100,000 of cash |
   | What the watchtower keeps per wallet | 200 vaults, 16 MB of signed transactions |
   | Calls from outside to the Bitcoin node at once | 16 (others wait up to 10 seconds) |
   | Size of one request to the exchange | 256 KB |

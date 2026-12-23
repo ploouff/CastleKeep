@@ -15,7 +15,7 @@ Each part stands on its own: pick what you want to try.
 | **Prices and charts** | [S. Price charts and real-world prices](#s-price-charts-and-real-world-prices-separate-programs-and-browser-wallet)<br>[AS. Indicators on the price chart](#as-indicators-on-the-price-chart-wallet-page)<br>[AF. Depth chart](#af-depth-chart-wallet-page)<br>[AC. Markets and the 24-hour change](#ac-markets-and-the-24-hour-change-separate-programs-and-browser-wallet)<br>[AN. Favourites and sorting in Markets](#an-favourites-and-sorting-in-markets-separate-programs-and-browser-wallet)<br>[T. Price alerts](#t-price-alerts-wallet-page) |
 | **Your wallet and vaults** | [AO. Sending coins out](#ao-sending-coins-out-separate-programs-and-browser-wallet)<br>[V. History](#v-history-wallet-page)<br>[AA. Network fees](#aa-network-fees-bitcoin-and-litecoin-separate-programs)<br>[P. Hidden-key vaults](#p-hidden-key-vaults-bitcoin-and-litecoin-separate-programs)<br>[N. Quantum-resistant vaults](#n-quantum-resistant-vaults-evm-chains-separate-programs)<br>[I. MuSig2 settlements](#i-musig2-settlements-bitcoin-and-litecoin) |
 | **Accounts and backups** | [M. The browser wallet](#m-the-browser-wallet-just-a-link)<br>[Z. Accounts](#z-accounts-browser-wallet)<br>[AP. Two-step sign-in](#ap-two-step-sign-in-browser-wallet-with-an-account)<br>[Q. Encrypted backup on the server](#q-encrypted-backup-on-the-server-browser-wallet) |
-| **The page** | [AQ. Pages](#aq-pages-every-version-of-the-wallet)<br>[AB. On a phone](#ab-on-a-phone)<br>[AG. Light or dark colours](#ag-light-or-dark-colours)<br>[AH. What's new](#ah-whats-new-wallet-page)<br>[AL. "Castlekeep was updated" bar](#al-castlekeep-was-updated-bar-wallet-page) |
+| **The page** | [AQ. Pages](#aq-pages-every-version-of-the-wallet)<br>[AB. On a phone](#ab-on-a-phone)<br>[AG. Light or dark colours](#ag-light-or-dark-colours)<br>[AW. Your dollars and Settings](#aw-your-dollars-and-settings-every-version-of-the-wallet)<br>[AH. What's new](#ah-whats-new-wallet-page)<br>[AL. "Castlekeep was updated" bar](#al-castlekeep-was-updated-bar-wallet-page) |
 | **Networks** | [G. The other EVM chains](#g-the-other-evm-chains-polygon-base-bnb-chain-avalanche)<br>[F. Bitcoin signet](#f-bitcoin-signet-public-test-network)<br>[H. Public EVM test networks](#h-public-evm-test-networks-sepolia-amoy-base-sepolia-bnb-chain-testnet-fuji)<br>[O. Starter coins](#o-starter-coins-public-test-networks) |
 | **When something goes wrong** | [J. The separate watchtower](#j-the-separate-watchtower-while-your-wallet-is-closed)<br>[AR. Trades that get interrupted](#ar-trades-that-get-interrupted-separate-programs-and-browser-wallet)<br>[AU. Deposits, and networks that don't answer](#au-deposits-and-networks-that-dont-answer-separate-programs-and-browser-wallet) |
 | **A server and its admin pages** | [K. Shared mode](#k-shared-mode-a-server-friends-use)<br>[AI. Server health and activity](#ai-server-health-and-activity-admin-page)<br>[AJ. Accounts on the watchtower's page](#aj-accounts-on-the-watchtowers-page)<br>[AT. Pages on the admin and watchtower pages](#at-pages-on-the-admin-and-watchtower-pages)<br>[R. Proof of reserves](#r-proof-of-reserves-separate-programs-and-browser-wallet)<br>[W. Daily copies of the exchange's and watchtower's files](#w-daily-copies-of-the-exchanges-and-watchtowers-files)<br>[AK. Updating a server with one command](#ak-updating-a-server-with-one-command) |
@@ -60,12 +60,12 @@ lock, confirm, trade, get your coins back), ticking each off; its buttons do the
 where it is. **Hide this guide** puts it away, and the link under the tabs brings it back.
 
 **Test tools.** The recipes below that make the exchange misbehave, change the price or
-cheat need **Test tools** switched on (at the top, next to the Mine buttons; the page remembers). With it off, those
+cheat need **Test tools** switched on (in **Settings**, at the top right; the page remembers). With it off, those
 buttons are hidden, and the page says so if the exchange was left offline or malicious.
 
 **Buy new BTC.** On the Bitcoin tab: lock `1`, Mine 1 block. In the vault's "Buy more than
-you sell" box click **Ask the exchange to lock BTC**, Mine 1 block. Click **Add $10,000 test
-cash** six times (0.8 BTC costs $52,000). In **Buy and sell** choose **Buy**, enter `0.8`,
+you sell" box click **Ask the exchange to lock BTC**, Mine 1 block. Click **Add test
+funds**, at the top right, six times (0.8 BTC costs $52,000). In **Buy and sell** choose **Buy**, enter `0.8`,
 **Sign and buy**. **Settle**, Mine 1 block. Your wallet goes up by about
 0.798 BTC.
 
@@ -147,7 +147,7 @@ go run . wallet -name bob -port 9301
 1. **Both lock coins.** On each page, Bitcoin tab: lock `1`, Mine 1 block.
 2. **Bob gets buying capacity.** On Bob's page, in the vault card, open **Add the exchange's coins
    yourself**: **Ask the exchange to lock BTC**, Mine 1 block
-   twice. Click **Add $10,000 test cash** twice.
+   twice. Click **Add test funds** twice.
 3. **Alice sells.** On Alice's page, in the Order book panel: **Sell**, price `64000`,
    amount `0.3`, **Place sell order**. Both pages' book now shows 0.3 BTC at $64,000.
 4. **Bob buys above her price.** On Bob's page: **Buy**, price `64500`, amount `0.2`,
@@ -315,7 +315,7 @@ By hand:
 - A shared watchtower's page needs the token.
 - `go test -run "Limit|AddrOf|GatewayNodeCalls" -v` checks the limits: requests a second
   from one address and one account (429 Too Many Requests), new accounts a day from one
-  address and in all, vaults (unfinished ones make room), open orders, the "Add test cash"
+  address and in all, vaults (unfinished ones make room), open orders, the "Add test funds"
   ceiling, request size, what the watchtower keeps per wallet, and calls to the node at once.
   Requests from the server itself aren't counted, and without `-shared` nothing is limited.
   `TestWalletPageReads` checks the wallet reuses the page's reads for 2 seconds and asks
@@ -383,7 +383,7 @@ On the wallet page (any of the ways above):
 4. Reload the page: the same wallet opens by itself, with the same vaults and coins.
 5. Open the same address in a second tab: it says the wallet is already open in another tab.
 6. On the **Account** page, under **Kept in this browser**: **Download a backup** saves
-   `castlekeep-wallet-<name>.json`. **Sign out**, at the top of every page, asks first, then
+   `castlekeep-wallet-<name>.json`. **Sign out**, at the top of every page (on a phone, in **Settings**), asks first, then
    goes back to the start screen; the wallet stays in this browser, listed under **No
    account**.
 7. On the start screen, **Load a backup** with that file: it asks before replacing a wallet
@@ -762,7 +762,7 @@ By hand, with the browser wallet (`go run . web`, see M):
    was signed in on another device.
 5. **Forgot your password?** on the start screen: the username, the recovery code and a new
    password. The old password stops working.
-6. **Sign out** (at the top of every page) asks first; then the newest copy goes to the server, then the
+6. **Sign out** (at the top of every page; on a phone, in **Settings**) asks first; then the newest copy goes to the server, then the
    wallet is removed from this browser. **Sign in** brings it back.
 7. Five wrong passwords in a row make the account wait 1 minute, then 2, 4… before the next
    try. The watchtower's page shows how many accounts it keeps.
@@ -848,9 +848,9 @@ same in words. With an empty book it says nobody is waiting yet.
 
 ## AG. Light or dark colours
 
-The button at the top of the wallet (beside **Test tools**; on a phone, on the **Home** page) cycles **◐ Auto** (follows the computer's
-setting, as before) → **☀ Light** → **☾ Dark**. The admin page and the watchtower's page
-have the same button. It is kept in this browser; on a server, where all the pages share one
+In the wallet, **Settings** (top right) has **Colours**: **Auto** (follows the computer's or phone's
+setting), **Light** or **Dark**. The admin page and the watchtower's page have a button at the
+top that goes round the same three. It is kept in this browser; on a server, where all the pages share one
 address, one choice covers them all (and the proof of reserves page). The charts redraw in
 the new colours straight away.
 
@@ -1074,7 +1074,7 @@ and answers lost and programs restarted at every step, and check what makes it w
 By hand, on the local test chains, on a coin where you have no open vault:
 
 1. On **Trade**, **Buy** is chosen. Without cash the box says what it can cost. Press
-   **+ $10,000 test cash**: now it lists three steps with their costs.
+   **Add test funds** at the top: now it lists three steps with their costs.
 2. Type an amount and press **Buy**. A card shows the step it's at. Press its **Mine 1 block** twice:
    the deposit goes in, then the exchange's coins, then it says what you bought and for how much.
 3. Buy again: your vault is open, so there are only two steps. **Settle** at the end, and mine.
@@ -1082,6 +1082,20 @@ By hand, on the local test chains, on a coin where you have no open vault:
    raise the price above your limit and mine. It waits and says so. Lower the price: it buys.
 5. **Stop:** start a buy and press **Stop**. Nothing is bought, and your deposit is in your vault.
 6. **Restart:** start a buy, close the wallet's window, start it again and mine: it carries on.
+
+## AW. Your dollars and Settings (every version of the wallet)
+
+No automatic test covers the page's layout; check it by hand.
+
+1. At the right end of the menu row: **Cash on the exchange** with your dollars, **Add test
+   funds** and **Settings**. On a computer the row stays at the top when you scroll; on a phone
+   they are in the top right corner, as **Cash**, **+** and a gear.
+2. **Add test funds** adds $10,000 of test dollars, on any page, and the amount goes up. On a shared
+   server it stops at $100,000 of cash.
+3. **Settings** has the colours, notifications (off here means messages only show on the page), the
+   getting-started guide and **Test tools**. In the browser wallet also a way to the **Account**
+   page, and **Sign out**. Close, Esc or a click beside it closes it. Everything in it is
+   remembered in this browser.
 
 ## What a failure looks like
 
