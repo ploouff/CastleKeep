@@ -1020,7 +1020,7 @@ const coin = (u, dp = 8) => {
 };
 // Dollars: whole ones, or with cents under $100.
 const usd = n => "$" + (Math.abs(n) < 100 ? n.toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2}) : Math.round(n).toLocaleString("en-US"));
-// Prices are millionths of a dollar per coin (price.go). money() writes one
+// Prices are millionths of a dollar per coin (base_price.go). money() writes one
 // with as many decimals as it has, at least two ("$47,589.02", "$0.06091").
 const PD = 1e6;
 const money = p => {
@@ -1032,7 +1032,7 @@ const money = p => {
 // A price as dollars for an input box ("47589.02"), and what's typed in one as a price.
 const priceIn = p => (p / PD).toFixed(6).replace(/0+$/, "").replace(/\.$/, "");
 const priceFrom = id => Math.round((parseFloat($(id).value) || 0) * PD);
-// roundPrice as in price.go: about five significant digits, at most a cent.
+// roundPrice as in base_price.go: about five significant digits, at most a cent.
 const roundPrice = p => { let t = 1; for (let q = p; q >= 100000; q = Math.floor(q / 10)) t *= 10; t = Math.min(t, PD / 100); return Math.max(t, Math.round(p / t) * t); };
 const coinOf = (u, t, dp = 8) => {
   let s = (u / 1e8).toFixed(dp);
@@ -1204,8 +1204,8 @@ function startSteps() {
      text: "Moving it then needs your key and the exchange's, so neither of you can take it alone. You can always get it back, even without the exchange."
        + (S.walletSats === 0 && S.walletPending > 0 ? " Your coins are on their way: they need a block first." : ""),
      btn: lockBtn},
-    {done: !!v && v.status !== "funding", title: "Wait for the deposit to confirm",
-     text: pub ? `It counts once it's in a block: ${blockWait(c)}.` : "On a private test chain you make the next block yourself.",
+    {done: !!v && !["funding", "agreeing"].includes(v.status), title: "Wait for the deposit to confirm",
+     text: v && v.status === "agreeing" ? esc(v.waiting) : pub ? `It counts once it's in a block: ${blockWait(c)}.` : "On a private test chain you make the next block yourself.",
      btn: mine1 ? ["mine", mine1.label] : null},
     {done: !!v && ((v.states || []).length > 1 || closedV || ["exit_pending", "exit_window", "ready"].includes(v.status)), title: "Make a trade",
      text: `Sell some ${t} for test dollars on the Trade page. ` + (c.evm
@@ -1354,7 +1354,7 @@ function lost(failed) {
   if (back) checkVersion(true);
 }
 // A newer version: the page came with its version (ck-version) and asks
-// /version (split_version.go) every few minutes, when the tab is shown again
+// /version (app_version.go) every few minutes, when the tab is shown again
 // and after reconnecting. Another answer means the server or program has been
 // updated since, and a reload gets the new page.
 const myVersion = (document.querySelector('meta[name="ck-version"]') || {}).content || "";
@@ -1397,7 +1397,7 @@ async function pollAccount() {
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { poll(); pollAccount(); pollChart(); pollHistory(); pollMarkets(); pollOrders(); } });
 
-// The browser wallet's backup on the server's watchtower (split_backup.go).
+// The browser wallet's backup on the server's watchtower (watchtower_backup.go).
 let bk = null, bkTimer = null, bkMode = "on"; // bkMode: what the password form does ("on" or "change")
 async function backupCall(body) {
   const r = await fetch("/api/backup", body ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : undefined);
@@ -1447,7 +1447,7 @@ $("bkOff").onclick = async () => {
 document.addEventListener("keydown", e => { if (e.key === "Escape" && bkMode === "change") { bkMode = "on"; renderBackup(); } });
 if (window.castlekeepBrowser) pollBackup();
 
-// The account a browser wallet belongs to (split_accounts.go): its state from
+// The account a browser wallet belongs to (watchtower_accounts.go): its state from
 // /api/user, changing the password, a new recovery code. Signing out is
 // boot.js's (askOut: an account's wallet is removed from this browser, one
 // without an account stays in it).
@@ -1481,7 +1481,7 @@ function renderUser() {
     : `Signed in. Last copy on the server: ${me.Last || "being sent"}${me.Waiting ? " (a newer one is on its way)" : ""}.`;
   renderTwo();
 }
-// Two-step sign-in (split_twostep.go): set up with a QR code, turned on once
+// Two-step sign-in (watchtower_twostep.go): set up with a QR code, turned on once
 // a code from the app checks out; turned off with the password.
 let twoMode = ""; // "", "setup" or "off"
 function renderTwo() {
@@ -1605,7 +1605,7 @@ $("acctMakeForm").onsubmit = async e => {
 if (window.castlekeepBrowser) pollUser();
 
 // Proof of reserves: the wallet's own check of the exchange's latest snapshot
-// (split_reserves.go). Only the separate wallet programs answer /api/reserves.
+// (exchange_reserves.go). Only the separate wallet programs answer /api/reserves.
 let res = null, resTimer = null, resAsked = false;
 async function reservesCall(post) {
   const r = await fetch("/api/reserves", post ? {method: "POST"} : undefined);
@@ -1727,7 +1727,8 @@ function tradeWhy() {
   const v = S.vault, c = S.chain;
   if (S.exchangeDown) return "The exchange isn't answering, so trading waits until it's back.";
   if (!v || v.closeTxid) return `Lock some ${c.ticker} in your vault first: you trade from it.`;
-  if (v.status === "funding") return `Your deposit needs a block first: ${isPublic(c) ? blockWait(c) : "mine one with the buttons at the top"}.`;
+  if (v.status === "agreeing") return v.waiting;
+  if (v.status === "funding") return `${moreComing(v) ? "The exchange's deposit" : "Your deposit"} needs a block first: ${isPublic(c) ? blockWait(c) : "mine one with the buttons at the top"}.`;
   if (v.status !== "open") return "Trading has stopped on this vault while it's being exited.";
   return S.unfinished || ""; // the wallet is still waiting for the exchange's answer to the last step
 }
@@ -1764,10 +1765,14 @@ function renderTabs() {
   if (hadFocus) { const t = el.querySelector(`[data-chain="${cur}"]`); if (t) t.focus(); }
 }
 
+// The vault is open and only the exchange's extra coins are waiting for a block.
+const moreComing = v => v.status === "funding" && v.fundPending && (v.states || []).length > 0;
+
 function statusInfo(v) {
   const claim = S.chain.claimLabel.toLowerCase();
   switch (v.status) {
-    case "funding": return ["wait", "Deposit waiting for a block"];
+    case "funding": return ["wait", moreComing(v) ? "Buying capacity waiting for a block" : "Deposit waiting for a block"];
+    case "agreeing": return ["wait", "Deposit in, opening the vault"];
     case "open": return ["open", "Open for trading"];
     case "exit_pending": return ["wait", "Exit request waiting for a block"];
     case "exit_window": return ["wait", "Exit window running"];
@@ -1907,7 +1912,7 @@ function renderVault() {
   keepTyping(el, `
     <div class="vault-head">${title}<span class="status ${cls}">${label}</span></div>
     ${closed && closeNotes[v.closeKind] ? `<p class="small" style="margin:8px 0 0;color:var(--slate)">${closeNotes[v.closeKind]}${sweepNote ? " " + esc(sweepNote) : ""}</p>` : ""}
-    ${v.closeTxid ? lockForm(c, `This vault is ${v.status === "closed" ? "closed" : "closing"}. Lock ${esc(c.ticker)} to open a new one`) : `
+    ${v.status === "closing" && c.evm && S.who ? `<p class="hint">This vault is closing. Once its payout is in a block you can lock ${esc(c.ticker)} again.</p>` : v.closeTxid ? lockForm(c, `This vault is ${v.status === "closed" ? "closed" : "closing"}. Lock ${esc(c.ticker)} to open a new one`) : `
     <div class="bar" role="img" aria-label="Yours ${coin(v.userSats)}, ${exchLabel.toLowerCase()} ${coin(v.exchSats)}" title="Who owns what now: the latest split you both signed">
       <i class="you" style="width:${youPct}%"></i><i class="buy" style="width:${buyPct}%"></i>
     </div>
@@ -1925,9 +1930,10 @@ function renderVault() {
       ${v.exitSent ? `<button class="btn ${v.clockReady ? "primary" : ""}" id="claim" ${canClaim ? "" : "disabled"}>${esc(c.claimLabel)}</button>
       ${rev ? `<button class="btn danger tt" id="cheat" data-confirm="Click again: you may lose your share" ${canClaim ? "" : "disabled"} title="Test tool: publish your copy of an older state that paid you more">Publish an older state yourself</button>` : ""}`
       : `<button class="btn primary" id="settle" ${v.status === "open" ? "" : "disabled"} title="You both sign, and your share goes back to your wallet">Settle</button>
-      <button class="btn amber" id="exit" data-confirm="Click again to exit" ${v.status === "open" ? "" : "disabled"} title="Get out without the exchange, after a waiting period">Request exit</button>`}
+      <button class="btn amber" id="exit" data-confirm="Click again to exit" ${v.status === "open" || S.who && (v.status === "agreeing" || moreComing(v)) ? "" : "disabled"} title="Get out without the exchange, after a waiting period">Request exit</button>`}
     </div>
-    <p class="hint">${v.status === "funding" ? (isPublic(c) ? "Waiting for the next block to confirm your deposit (or the exchange's) before trading." : "Mine a block to confirm your deposit before trading.") :
+    <p class="hint">${v.status === "agreeing" ? esc(v.waiting) + (v.exitSent ? "" : " If it stays like this, request an exit: your whole deposit comes back after the exit window.") :
+      v.status === "funding" ? `${isPublic(c) ? "Waiting for the next block to confirm" : "Mine a block to confirm"} ${moreComing(v) ? "the exchange's deposit" : "your deposit"} before trading.` :
       v.status === "open" ? "Settle brings your share back to your wallet. If the exchange doesn't answer, request an exit instead." : ""} <button class="link" type="button" data-more>Vault details</button></p>
     ${capacityBlock(v, c)}`);
   // The rest, folded at the bottom of the page.
@@ -1999,7 +2005,7 @@ function exposure(c, v) {
       ? "The contract holds the coins and pays out only with signatures from your key and the exchange's, or by its own rules after the exit window."
       : "No coins are in a vault on this chain right now.");
   } else if (S.hiddenReady) {
-    // The separate wallet: a new SegWit address for every use (wallet_hd.go).
+    // The separate wallet: a new SegWit address for every use (wallet_addresses.go).
     const tap = S.taprootSats || 0;
     if (tap > 0) item("Your wallet's first address", "Key visible", "seen", `${coin(tap)} sit at the Taproot address this wallet started with. A Taproot address holds a public key, not a hash of one. Locking or spending them moves them behind a hash.`);
     item(tap > 0 ? "Your other wallet addresses" : "Your wallet addresses", "Key hidden", "hid", "The wallet uses a new address each time it receives coins or gets change. Such an address is a hash of its key: the key appears only when coins are spent from it, and the wallet spends every coin at that address together, so none stays behind.");
@@ -2125,7 +2131,7 @@ function render() {
   }
   renderStatic();
   $("height").textContent = "Block " + S.height.toLocaleString("en-US");
-  $("mempool").textContent = (S.chainTime ? S.chainTime + ". " : "") + (S.mempool ? `${S.mempool} waiting for a block` : "Nothing waiting for a block") + (c.signet ? ". Blocks come by themselves, about every 10 minutes" : c.public ? `. Blocks come by themselves, about every ${Math.round(c.blockMinutes * 60)} seconds` : "");
+  $("mempool").textContent = (S.chainTime ? S.chainTime + ". " : "") + (S.nodeDown ? S.nodeDown : S.who && c.evm ? (S.mempool ? `${S.mempool} of yours waiting for a block` : "Nothing of yours is waiting for a block") : S.mempool ? `${S.mempool} waiting for a block` : "Nothing waiting for a block") + (c.signet ? ". Blocks come by themselves, about every 10 minutes" : c.public ? `. Blocks come by themselves, about every ${Math.round(c.blockMinutes * 60)} seconds` : "");
   $("wallet").textContent = coin(S.walletSats);
   $("walletPending").textContent = S.walletPending ? `Plus ${coin(S.walletPending)} waiting for a block` : (c.evm ? "Gas fees come out of this, as on the real network." : "");
   // On a private chain you just mine a block, so speeding up is a test tool there.
@@ -2149,7 +2155,7 @@ function render() {
   $("starterNote").hidden = !(sv && !sv.got && sv.note);
   $("starterNote").textContent = sv && !sv.got && sv.note ? sv.note : "";
   $("price").textContent = S.exchangeDown ? "–" : money(S.price);
-  // Real-world or test prices (separate programs, split_prices.go).
+  // Real-world or test prices (separate programs, chart_prices.go).
   $("tradeCash").textContent = usd(S.cashCents / 100);
   $("priceNote").hidden = !S.priceNote || !!S.exchangeDown;
   $("priceNote").textContent = S.priceNote || "";
@@ -2879,7 +2885,7 @@ $("depth").addEventListener("pointerleave", e => { if (e.pointerType === "mouse"
 
 // ------------------------------------------------------------------ history
 // The wallet's history, trading result and value over time from /api/history
-// (split_history.go; separate programs only: the one-program console has
+// (wallet_history.go; separate programs only: the one-program console has
 // none, and the panel stays hidden). Asked for every 10 seconds and after
 // each action.
 const hist = {
@@ -2896,6 +2902,10 @@ const signedDollars = c => (c > 0 ? "+" : c < 0 ? "−" : "") + dollarsOf(c);
 // (until they press Got it). The newest entry first; id goes up with each.
 // Someone opening the page for the first time sees none of it.
 const NEWS = [
+  {id: 8, when: "December 2026", items: [
+    "<b>Deposits on Ethereum and the other EVM networks open by themselves again</b>: a vault could stay on \"Deposit waiting for a block\" for good, although its block had come. Vaults that were stuck like that open now.",
+    "If a vault can't open, its card says why, and <b>Request exit</b> works from there too.",
+  ]},
   {id: 7, when: "December 2026", items: [
     "<b>Indicators on the price chart</b>: switch on moving averages, Bollinger bands and RSI above the chart. Each one says what it shows.",
     "<b>Trades that get interrupted finish by themselves</b>: if the exchange's answer gets lost, or a program stops half way, your wallet asks again until the trade is done, and tells you. Until then it says so next to the buttons.",
@@ -2948,10 +2958,10 @@ function renderNews() {
 }
 renderNews();
 
-// Markets: every coin's last 24 hours (/api/markets, split_markets.go), for
+// Markets: every coin's last 24 hours (/api/markets, chart_markets.go), for
 // the markets list and the 24-hour change in the account bar. Not in the
 // one-program console, which has no price history.
-// Favourite coins (kept in the wallet: /api/favourites, split_markets.go) come
+// Favourite coins (kept in the wallet: /api/favourites, chart_markets.go) come
 // first; a column's name sorts by it (remembered in this browser, ck-mkt-sort).
 const mkt = {data: null, timer: 0, favs: []};
 let mktSort = (() => { try { return JSON.parse(localStorage.getItem("ck-mkt-sort")) || null; } catch (e) { return null; } })() || {by: "", desc: false};
@@ -3067,7 +3077,7 @@ $("mktTable").addEventListener("click", e => {
 });
 
 // All your orders: the open and waiting ones on every coin (/api/orders,
-// split_orders.go). Cancel works from here; Edit opens the order's edit row
+// wallet_orders.go). Cancel works from here; Edit opens the order's edit row
 // in its coin's order book. Not in the one-program console (no order book).
 const ords = {data: null, timer: 0};
 async function pollOrders() {
@@ -3279,7 +3289,7 @@ $("histCsv").onclick = () => {
 window.addEventListener("resize", () => drawValues());
 
 // ------------------------------------------------------------------ price alerts
-// Kept in the wallet's own file (/api/alerts, split_alerts.go), so they go
+// Kept in the wallet's own file (/api/alerts, wallet_alerts.go), so they go
 // with it to another device or a backup; in the one-program console, which
 // has no such file, in this browser (localStorage "ck-alerts", the last few
 // that went off in "ck-alerts-done"). Alerts an older page kept in the
@@ -3481,7 +3491,7 @@ $("tradeCashAdd").onclick = () => act({action: "cash"});
 $("setPrice").onclick = () => { const v = priceFrom("priceInput"); if (v > 0) act({action: "price", price: v}); };
 $("priceInput").onkeydown = e => { if (e.key === "Enter") $("setPrice").click(); };
 $("faucet").onclick = () => act({action: "faucet"});
-// Sending coins out (separate wallet, split_send.go): Check asks /api/send
+// Sending coins out (separate wallet, wallet_send.go): Check asks /api/send
 // what it would cost, then Send sends it. Max asks for everything the wallet
 // can send; the exact amount is then worked out when it goes.
 const snd = {chain: "", all: false, quote: null};

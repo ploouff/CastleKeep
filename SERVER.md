@@ -20,6 +20,15 @@ instead, step 8.) Everything they send the exchange is signed by their wallet.
                               └──────────────────────────────────────────────┘
 ```
 
+## Contents
+
+- **Setting one up for the first time:** [What you need](#what-you-need), then steps
+  [1. Log in to the server](#1-log-in-to-the-server), [2. Install the tools](#2-install-the-tools), [3. Get Castlekeep and the Bitcoin node](#3-get-castlekeep-and-the-bitcoin-node),
+  [4. Run the four programs as services](#4-run-the-four-programs-as-services), [5. HTTPS in front (Caddy)](#5-https-in-front-caddy), [6. Your admin page](#6-your-admin-page),
+  [7. Give the exchange and watchtower test coins](#7-give-the-exchange-and-watchtower-test-coins), [8. What your friends do](#8-what-your-friends-do)
+- **Already running:** [Updating](#updating), [Daily copies and putting one back](#daily-copies-of-the-exchanges-and-watchtowers-files)
+- **Good to know:** [What shared mode does, and what it doesn't](#what-shared-mode-does-and-what-it-doesnt)
+
 ## What you need
 
 - **A small rented server** (a "VPS") running **Ubuntu 24.04**: 2 GB of memory and 40 GB of

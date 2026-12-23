@@ -4,6 +4,24 @@ Test networks only. Nothing here uses real coins, and the code has not been audi
 
 All commands are for PowerShell or Command Prompt on Windows, run from the folders shown.
 
+## Contents
+
+Each part stands on its own: pick what you want to try.
+
+| About | Parts |
+| --- | --- |
+| **The basics** | [A. The automatic tests](#a-the-automatic-tests)<br>[B. The one-program console](#b-the-one-program-console)<br>[C. The separate programs](#c-the-separate-programs)<br>[E. Saving and restarting](#e-saving-and-restarting)<br>[L. The page itself](#l-the-page-itself) |
+| **Trading** | [D. The order book](#d-the-order-book-two-users)<br>[U. Stop orders: stop-loss and take-profit](#u-stop-orders-stop-loss-and-take-profit-separate-programs-and-browser-wallet)<br>[X. Trailing stops and linked orders](#x-trailing-stops-and-linked-orders-separate-programs-and-browser-wallet)<br>[AD. Orders that expire, and "fill now or cancel"](#ad-orders-that-expire-and-fill-now-or-cancel-separate-programs-and-browser-wallet)<br>[AE. Editing an open order](#ae-editing-an-open-order-separate-programs-and-browser-wallet)<br>[AM. All your orders](#am-all-your-orders-separate-programs-and-browser-wallet)<br>[Y. Messages when orders fill](#y-messages-when-orders-fill-separate-programs-and-browser-wallet) |
+| **Prices and charts** | [S. Price charts and real-world prices](#s-price-charts-and-real-world-prices-separate-programs-and-browser-wallet)<br>[AS. Indicators on the price chart](#as-indicators-on-the-price-chart-wallet-page)<br>[AF. Depth chart](#af-depth-chart-wallet-page)<br>[AC. Markets and the 24-hour change](#ac-markets-and-the-24-hour-change-separate-programs-and-browser-wallet)<br>[AN. Favourites and sorting in Markets](#an-favourites-and-sorting-in-markets-separate-programs-and-browser-wallet)<br>[T. Price alerts](#t-price-alerts-wallet-page) |
+| **Your wallet and vaults** | [AO. Sending coins out](#ao-sending-coins-out-separate-programs-and-browser-wallet)<br>[V. History](#v-history-wallet-page)<br>[AA. Network fees](#aa-network-fees-bitcoin-and-litecoin-separate-programs)<br>[P. Hidden-key vaults](#p-hidden-key-vaults-bitcoin-and-litecoin-separate-programs)<br>[N. Quantum-resistant vaults](#n-quantum-resistant-vaults-evm-chains-separate-programs)<br>[I. MuSig2 settlements](#i-musig2-settlements-bitcoin-and-litecoin) |
+| **Accounts and backups** | [M. The browser wallet](#m-the-browser-wallet-just-a-link)<br>[Z. Accounts](#z-accounts-browser-wallet)<br>[AP. Two-step sign-in](#ap-two-step-sign-in-browser-wallet-with-an-account)<br>[Q. Encrypted backup on the server](#q-encrypted-backup-on-the-server-browser-wallet) |
+| **The page** | [AQ. Pages](#aq-pages-every-version-of-the-wallet)<br>[AB. On a phone](#ab-on-a-phone)<br>[AG. Light or dark colours](#ag-light-or-dark-colours)<br>[AH. What's new](#ah-whats-new-wallet-page)<br>[AL. "Castlekeep was updated" bar](#al-castlekeep-was-updated-bar-wallet-page) |
+| **Networks** | [G. The other EVM chains](#g-the-other-evm-chains-polygon-base-bnb-chain-avalanche)<br>[F. Bitcoin signet](#f-bitcoin-signet-public-test-network)<br>[H. Public EVM test networks](#h-public-evm-test-networks-sepolia-amoy-base-sepolia-bnb-chain-testnet-fuji)<br>[O. Starter coins](#o-starter-coins-public-test-networks) |
+| **When something goes wrong** | [J. The separate watchtower](#j-the-separate-watchtower-while-your-wallet-is-closed)<br>[AR. Trades that get interrupted](#ar-trades-that-get-interrupted-separate-programs-and-browser-wallet)<br>[AU. Deposits, and networks that don't answer](#au-deposits-and-networks-that-dont-answer-separate-programs-and-browser-wallet) |
+| **A server and its admin pages** | [K. Shared mode](#k-shared-mode-a-server-friends-use)<br>[AI. Server health and activity](#ai-server-health-and-activity-admin-page)<br>[AJ. Accounts on the watchtower's page](#aj-accounts-on-the-watchtowers-page)<br>[AT. Pages on the admin and watchtower pages](#at-pages-on-the-admin-and-watchtower-pages)<br>[R. Proof of reserves](#r-proof-of-reserves-separate-programs-and-browser-wallet)<br>[W. Daily copies of the exchange's and watchtower's files](#w-daily-copies-of-the-exchanges-and-watchtowers-files)<br>[AK. Updating a server with one command](#ak-updating-a-server-with-one-command) |
+
+At the end: [What a failure looks like](#what-a-failure-looks-like).
+
 ## A. The automatic tests
 
 1. Hardhat must be installed in `%USERPROFILE%\castlekeep-eth` (see `console\README.md`). The
@@ -15,7 +33,7 @@ All commands are for PowerShell or Command Prompt on Windows, run from the folde
    cd console
    go test -v -timeout 30m
    ```
-3. It takes under a minute. The last lines should say `PASS` and `ok castlekeep-console`.
+3. It takes about five minutes. The last lines should say `PASS` and `ok castlekeep-console`.
    Every `--- PASS` line is one scenario; a `--- FAIL` line is followed by what was expected
    and what happened.
 
@@ -1022,6 +1040,26 @@ page is empty). By hand:
 3. Type a wrong value in **Market maker** (a distance of 900%) and **Save**: the reason shows under
    the menu for a few seconds.
 4. Reload and the Back button keep the page you were on. On a phone the menu is at the bottom.
+
+## AU. Deposits, and networks that don't answer (separate programs and browser wallet)
+
+On a public test network a vault should open within a block or two of locking (about 12 seconds
+each on Sepolia). Automatic tests, from `console`:
+```
+go test -run "TestDeposit|TestLiveSite|TestNodeSilent|TestSentAgain|TestWatchtowersTryAgain|TestEVMFailed" -v
+```
+They play a node that's a moment behind or doesn't answer, an exchange that's away when the
+deposit arrives, transactions that fail or get lost, vaults an older version left stuck, and a
+whole vault life on a network that makes its own blocks (`TestLiveSite`).
+
+By hand, on the local test chains, with **Test tools** on:
+
+1. On an EVM coin with no open vault, set the exchange to **Offline**, lock some coins and mine a
+   block. The vault card says **Deposit in, opening the vault** and why it's waiting, and
+   **Request exit** works from there.
+2. Set the exchange back to **Honest**: within a few seconds the vault opens by itself.
+3. On a public network whose node doesn't answer, the numbers stay as they last were, with a line
+   under the block number saying so, until the node is back.
 
 ## What a failure looks like
 
