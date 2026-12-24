@@ -73,6 +73,25 @@ Each vault is protected by its own chain's rules, exactly as for a normal trade.
 What you can swap into follows the buying rules below: any coin you sold from that vault,
 plus whatever buying capacity the exchange has locked there.
 
+### Dollars in a vault
+
+Cash at the exchange is a number in its books: if it disappears, so does the cash. In the separate
+programs and the browser wallet you can keep dollars in a vault instead. **Trade > Dollars**:
+
+- **Move in** takes cash and puts the same amount of dollars in your vault. The exchange puts its own
+  dollars in first, then you both sign them over to you and the cash is taken in the same step.
+- **Move out** turns them into cash at the exchange again, at once.
+- On any coin, **Pay with** or **Get paid in: Dollar vault** buys from it or sells into it. That's one
+  new split in each of the two vaults, like a swap, and none of your cash is touched.
+- **Settle** or **Request exit** brings them to your own wallet, as with any coin.
+
+The dollars are a test token (`TestDollar`) on Ethereum's network: on a server that's the Sepolia test
+network. Its vault has its own contract, `contract/CastleVaultUSD.sol`, with the same rules as the
+Ethereum one. The existing contracts and vaults haven't changed. Anyone can make more of the token, so
+it's worth nothing. Moving dollars has no fee besides Ethereum's gas, amounts are whole cents, at most
+$100,000 at a time, and limit orders use your cash, not the vault's dollars. You can't send them to
+another address from the wallet yet.
+
 ### Buying new coins (all chains)
 
 Without help you can only buy back what you sold, because the vault only holds your coins.
@@ -634,6 +653,7 @@ folder. A file ending in `_test.go` holds the tests for the file it's named afte
 | `exchange_book.go` | The order book: limit, stop, trailing and linked orders |
 | `exchange_book_pairs.go` | Which of two matched wallets signs first, and undoing a match that one of them doesn't sign |
 | `exchange_maker.go` | The exchange's own quotes in the book |
+| `exchange_announce.go` | The operator's message at the top of every wallet's page |
 | `exchange_list.go` | Several exchanges: an exchange's name and file, and the chains program's list of who is running |
 | `exchange_starter.go` | Starter coins for new wallets on the public test networks |
 | `exchange_reserves.go` | Proof of reserves |
@@ -652,6 +672,7 @@ folder. A file ending in `_test.go` holds the tests for the file it's named afte
 | --- | --- |
 | `wallet.go` | Your wallet: your keys, checking everything the exchange sends, its own watchtower |
 | `wallet_addresses.go` | A new address for every payment |
+| `wallet_pin.go` | The browser wallet's PIN lock |
 | `wallet_buy.go` | Buying in one step: lock, ask for the exchange's coins and buy, whatever is missing |
 | `wallet_exchanges.go` | One wallet at several exchanges: finding them, comparing their prices, carrying on when one is gone |
 | `wallet_send.go` | Sending coins out |
@@ -683,6 +704,7 @@ folder. A file ending in `_test.go` holds the tests for the file it's named afte
 | `vault_eth_quantum.go` | Quantum-resistant vaults |
 | `vault_eth_quantum_keys.go` | Their one-time signatures |
 | `vault_swap.go` | Swaps between two vaults |
+| `vault_dollars.go` | Dollars in a vault: moving them in and out, buying and selling with them |
 | `vault_finish.go` | Trades that happen completely or not at all |
 
 ### `chain_`: the networks
@@ -700,6 +722,7 @@ folder. A file ending in `_test.go` holds the tests for the file it's named afte
 | `chain_evm_public.go` | The public EVM test networks, and what to do when their nodes are slow or silent |
 | `chain_evm_sign.go` | Signing EVM transactions, and their fees |
 | `chain_evm_quantum.go` | The contract for quantum-resistant vaults |
+| `chain_evm_dollars.go` | The contract for dollar vaults, and the exchange's test dollars |
 
 ### `hunt_`: the bug hunt
 
@@ -723,7 +746,7 @@ folder. A file ending in `_test.go` holds the tests for the file it's named afte
 | `web/exchange.html` | The exchange's admin page |
 | `web/tower.html` | The watchtower's page |
 | `web/reserves.html` | The proof of reserves page |
-| `contract/` | The smart contracts: `CastleVault.sol`, `CastleVaultPQ.sol` (quantum-resistant), and their compiled code |
+| `contract/` | The smart contracts: `CastleVault.sol`, `CastleVaultPQ.sol` (quantum-resistant), `CastleVaultUSD.sol` (dollars, with the test token), and their compiled code |
 
 ## Known limits
 
@@ -741,9 +764,11 @@ folder. A file ending in `_test.go` holds the tests for the file it's named afte
   chains program puts the new code on its kept local chains at the next start, and the
   exchange and wallets drop vaults saved on the old contract (test coins only). Settle EVM
   vaults before updating. On the public test networks the exchange puts the new code up itself.
-- **The cash side is custodial**, as on any exchange. One cash balance is shared by all coins.
+- **The cash side is custodial**, as on any exchange. One cash balance is shared by all coins. Dollars
+  you move into a vault aren't: the exchange can't move them alone.
 - **The browser wallet trusts the server's code.** Its keys are in the browser's storage in
-  plain text, and it runs whatever wallet program the server sends when the page opens.
+  plain text unless you set a PIN (a short PIN can be guessed by someone who copies that storage),
+  and it runs whatever wallet program the server sends when the page opens.
 - **Swaps are two signed states, not one transaction.** They are only as safe as the two
   vaults they touch, and there is no hash-locked atomic swap. The buying side is signed first, so
   you never give up a coin before you hold the other. The other side of that: an altered wallet

@@ -112,6 +112,61 @@ async function accounts(out) {
     await W().resume("tom-acct", origin, p);
     out.user = (await api("GET", "/api/user")).user.User;
     out.walletSats = (await state()).walletSats;
+  } else if (phase === "acct-pin") {
+    // The PIN lock: set, locked and unlocked while running.
+    await W().resume("tom-acct", origin, p);
+    try { await W().pin("lock"); } catch (e) { out.noPin = e.message; }
+    await W().pin("set", "", "kitchen7");
+    out.on = (await W().pin("state")).on;
+    const raw = store["castlekeep:accounts/wallet-tom-acct.json"];
+    out.sealed = raw.includes('"sealed"') && !raw.includes("AcctKey");
+    out.accounts = await W().accounts();
+    await W().pin("lock");
+    for (const [k, f] of Object.entries({api: () => state(), backup: () => W().backup(), signOut: () => W().signOut(), remove: () => W().deleteAccount(PASS, "", true),
+      set: () => W().pin("off", ""), restore: () => W().restore("{}", true)})) {
+      try { await f(); out["locked-" + k] = "went through"; } catch (e) { out["locked-" + k] = e.message; }
+    }
+    try { await W().pin("unlock", "kitchen8"); } catch (e) { out.wrong = e.message; }
+    await W().pin("unlock", "kitchen7");
+    out.walletSats = (await state()).walletSats;
+    out.backupPlain = (await W().backup()).text.includes("AcctKey");
+    await synced();
+  } else if (phase === "acct-pin-open") {
+    try { await W().resume("tom-acct", origin, p); } catch (e) { out.asks = e.message; }
+    try { await W().resume("tom-acct", origin, p, "kitchen8"); } catch (e) { out.wrong = e.message; }
+    await W().resume("tom-acct", origin, p, "kitchen7");
+    out.walletSats = (await state()).walletSats;
+    out.on = (await W().pin("state")).on;
+  } else if (phase === "acct-pin-lost") {
+    // The PIN is forgotten: the password opens it, and the PIN is off.
+    const r = await W().signIn("tom-acct", PASS, origin, "Test M", p);
+    out.pinOff = r.pinOff;
+    out.on = (await W().pin("state")).on;
+    out.walletSats = (await state()).walletSats;
+    out.stored = Object.keys(store).filter(k => k.includes("wallet-")).join(",");
+  } else if (phase === "acct-delete") {
+    await W().resume("tom-acct", origin, p);
+    await W().pin("set", "", "kitchen7");
+    try { await W().deleteAccount(PASS + "?", "", false); } catch (e) { out.wrong = e.message; }
+    const cash = async () => { await new Promise(r => setTimeout(r, 2500)); return (await api("GET", "/api/account")).cashCents; };
+    out.cash = await cash();
+    out.name = (await W().deleteAccount(PASS, "", false)).name;
+    out.cashAfter = await cash();
+    out.user = (await api("GET", "/api/user")).user.User;
+    out.walletSats = (await state()).walletSats;
+    out.accounts = await W().accounts();
+    out.wallets = await W().wallets();
+    out.free = await W().accountFree("tom-acct", origin);
+  } else if (phase === "acct-delete-again") {
+    out.wallets = await W().wallets();
+    await W().start("Tom-Acct", origin, p, "kitchen7");
+    out.walletSats = (await state()).walletSats;
+    // An account of its own again, then everything goes.
+    await W().makeAccount("Tom-Acct", PASS, origin, "Test M");
+    await synced();
+    await W().deleteAccount(PASS, "", true);
+    out.left = Object.keys(store).filter(k => k.includes("wallet-") && !k.includes("-old-")).join(",");
+    try { await state(); } catch (e) { out.after = e.message; }
   } else if (phase === "acct-out") {
     try { await W().signIn("Sara", PASS, origin, "Test C", p); } catch (e) { out.oldPassword = e.message; }
     const r = await W().recover("SARA", extra.toLowerCase(), PASS3, origin, "Test C", p);
@@ -429,6 +484,44 @@ func TestBrowserWallet(t *testing.T) {
 	again2 := run("acct-make-again", "storage")
 	if again2["user"] != "Tom-Acct" || made["walletSats"] == nil || again2["walletSats"] != made["walletSats"] {
 		t.Fatalf("opening the new account's wallet: %v", again2)
+	}
+
+	// The PIN lock (wallet_pin.go) on that account's wallet.
+	pin := run("acct-pin", "storage")
+	if !strings.Contains(asString(pin["noPin"]), "Set a PIN first") || pin["on"] != true || pin["sealed"] != true || fmtList(pin["accounts"]) != "Tom-Acct" {
+		t.Fatalf("setting a PIN: %v", pin)
+	}
+	for _, k := range []string{"api", "backup", "signOut", "remove", "set", "restore"} {
+		if !strings.HasPrefix(asString(pin["locked-"+k]), pinAsk) {
+			t.Fatalf("%s while locked: %v", k, pin["locked-"+k])
+		}
+	}
+	if !strings.Contains(asString(pin["wrong"]), "Wrong PIN") || pin["walletSats"] != made["walletSats"] || pin["backupPlain"] != true {
+		t.Fatalf("unlocking: %v", pin)
+	}
+	open := run("acct-pin-open", "storage")
+	if !strings.HasPrefix(asString(open["asks"]), pinAsk) || !strings.Contains(asString(open["wrong"]), "Wrong PIN") || open["walletSats"] != made["walletSats"] || open["on"] != true {
+		t.Fatalf("opening with the PIN: %v", open)
+	}
+	lost := run("acct-pin-lost", "storage")
+	if lost["pinOff"] != true || lost["on"] != false || lost["walletSats"] != made["walletSats"] || strings.Contains(asString(lost["stored"]), "-old-") {
+		t.Fatalf("signing in without the PIN: %v", lost)
+	}
+	// Delete my account: the wallet stays here without one, then goes too.
+	del := run("acct-delete", "storage")
+	if !strings.Contains(asString(del["wrong"]), "Wrong password") || del["name"] != "Tom-Acct" || del["user"] != "" || del["free"] != true ||
+		del["cash"].(float64) <= 0 || del["cashAfter"] != del["cash"] ||
+		del["walletSats"] != made["walletSats"] || fmtList(del["accounts"]) != "" || fmtList(del["wallets"]) != "Tom-Acct" {
+		t.Fatalf("deleting the account: %v", del)
+	}
+	gone := run("acct-delete-again", "storage")
+	if fmtList(gone["wallets"]) != "Tom-Acct" || gone["walletSats"] != made["walletSats"] || gone["left"] != "" || asString(gone["after"]) == "" {
+		t.Fatalf("deleting the account and the wallet: %v", gone)
+	}
+	tw.mu.Lock()
+	defer tw.mu.Unlock()
+	if tw.accounts["tom-acct"] != nil {
+		t.Fatal("the account is still there")
 	}
 }
 

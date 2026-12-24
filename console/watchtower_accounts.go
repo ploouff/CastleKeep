@@ -236,6 +236,13 @@ type AcctChangeReq struct {
 }
 type AcctSignOutReq struct{ User, Session string }
 
+// AcctDeleteReq deletes the account and the watchtower's copy of its wallet.
+// It needs what signing in needs, from the signed-in device.
+type AcctDeleteReq struct {
+	User, Session, Auth string
+	Code                string `json:",omitempty"` // two-step sign-in's
+}
+
 // ------------------------------------------------------------------ the watchtower's side
 
 // accountRec is one account the watchtower keeps (saved in its file).
@@ -507,6 +514,25 @@ func (t *Tower) acctSignOut(r AcctSignOutReq) (empty, error) {
 	return empty{}, nil
 }
 
+func (t *Tower) acctDelete(r AcctDeleteReq) (empty, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	a, key, err := t.accountOf(r.User)
+	if err != nil {
+		return empty{}, err
+	}
+	if !a.sessionOK(r.Session) {
+		return empty{}, a.elsewhere()
+	}
+	if _, err := t.signInAuth(a, AcctSignInReq{Auth: r.Auth, Code: r.Code}); err != nil {
+		return empty{}, err
+	}
+	delete(t.backups, a.Backup)
+	delete(t.accounts, key)
+	t.save()
+	return empty{}, nil
+}
+
 // ------------------------------------------------------------------ the operator's page
 
 // TowerAccountView is one account on the watchtower's page (tower.html).
@@ -596,6 +622,7 @@ func (t *Tower) accountHandlers(m *http.ServeMux) {
 	m.Handle("/v1/account/session", handle(t.acctSession))
 	m.Handle("/v1/account/change", handle(t.acctChange))
 	m.Handle("/v1/account/signout", handle(t.acctSignOut))
+	m.Handle("/v1/account/delete", handle(t.acctDelete))
 	m.Handle("/v1/account/twostep", handle(t.acctTwoStep)) // watchtower_twostep.go
 }
 
@@ -913,6 +940,65 @@ func (w *Wallet) AccountSignOut() error {
 	if err := backupCall(url, "/v1/account/signout", AcctSignOutReq{user, session}, nil); err != nil {
 		goOn()
 		return err
+	}
+	return nil
+}
+
+// AccountDelete deletes the wallet's account and the copy of the wallet the
+// watchtower keeps under it. The wallet itself carries on without an account:
+// its keys, coins and vaults are only on this device from then on.
+func (w *Wallet) AccountDelete(password, code string) error {
+	user, session, url, _, err := w.acctSession()
+	if err != nil {
+		return err
+	}
+	pk, err := passwordKeys(user, password)
+	if err != nil {
+		return userErr("That isn't your password.")
+	}
+	w.mu.Lock()
+	b := w.backup
+	w.mu.Unlock()
+	b.line.Lock() // no copy is on its way while it's deleted
+	err = backupCall(url, "/v1/account/delete", AcctDeleteReq{User: user, Session: session, Auth: pk.Auth, Code: code}, nil)
+	b.line.Unlock()
+	if err != nil {
+		if strings.Contains(err.Error(), "no account called") { // a lost answer: it's deleted
+			err = nil
+		} else {
+			return err
+		}
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.backup == b {
+		w.backup = nil
+		w.save()
+	}
+	return nil
+}
+
+// nothingOpen refuses while there's a vault to look after or a trade to
+// finish at any exchange: removing the wallet then would lose the coins in it.
+func (w *Wallet) nothingOpen() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, e := range w.allHeld() {
+		for id, wc := range e.chains {
+			for _, v := range wc.vaults() {
+				if v.closed == "" || !v.over() {
+					return userErr("Your %s vault still has coins in it or on their way out. Settle it first and wait until it says Closed, or keep the wallet.", chainName(id))
+				}
+			}
+		}
+		for id, we := range e.evm {
+			if v := we.vault; v != nil && v.closed == "" {
+				return userErr("Your %s vault is still open. Settle it first and wait until it says Closed, or keep the wallet.", chainName(id))
+			}
+		}
+		if e.swap != nil || len(e.asked) > 0 {
+			return userErr("A trade isn't finished yet. Try again in a moment.")
+		}
 	}
 	return nil
 }

@@ -419,6 +419,14 @@ carries over: your exchange is called North from now on. A second one is
 hunt ([TESTING.md, AY](TESTING.md#ay-the-bug-hunt-separate-programs)). Some of them keep a stranger
 from stopping the watchtower or taking coins from the exchange, so don't put this update off.
 
+**The update that added dollars in a vault** (with the PIN lock, messages to every wallet and the
+clean look) needs nothing done by hand, and everything saved carries over. On its first start the
+exchange puts one more contract on Sepolia, for the dollars, and makes itself test dollars. That takes
+a little Sepolia ETH from its address: if there isn't enough, **Funds** on the admin page says so, everything else
+works as before, and it tries again by itself once more arrives. Until it's done, friends don't see the
+**Dollars** tab. A friend needs a little Sepolia ETH in their own wallet to open a dollar vault, for the gas.
+A second exchange now takes [one command](#a-second-exchange-on-the-same-server-optional).
+
 ## Daily copies of the exchange's and watchtower's files
 
 Once a day the exchange and the watchtower each copy their saved file into a `backups` folder
@@ -458,46 +466,30 @@ file can't be used at all.
 
 ### A second exchange on the same server (optional)
 
-Your friends' wallets can use several exchanges and compare their prices. A second one needs a
-service, a line in Caddy, and faucet coins of its own (step 7 again, for its own addresses).
-Without this, nothing changes: a server with one exchange looks as it always did.
+Your friends' wallets can use several exchanges and compare their prices, and keep working at one
+while the other is down. Without this, nothing changes: a server with one exchange looks as it
+always did. Update the server first (above), then as root:
 
-1. The service:
+```
+sh /home/castlekeep/CastleKeep/add-exchange.sh South
+```
 
-   ```
-   cat > /etc/systemd/system/castlekeep-exchange-south.service <<'EOF'
-   [Unit]
-   Description=Castlekeep exchange South (shared)
-   After=castlekeep-chains.service
+It makes a service for the new exchange (`castlekeep-exchange-south`, port 9201), adds
+`/x/south/` to `/etc/caddy/Caddyfile` after the block for `/exchange/*` (the old file stays beside it as
+`Caddyfile.before-south`), starts it, and prints its admin link, which has a token of its own. The
+first exchange isn't restarted. Running it again only does what's missing and prints the link again.
 
-   [Service]
-   User=castlekeep
-   WorkingDirectory=/home/castlekeep/CastleKeep/console
-   ExecStart=/home/castlekeep/CastleKeep/console/castlekeep exchange -name South -port 9201 -shared -no-browser
-   Restart=on-failure
-
-   [Install]
-   WantedBy=multi-user.target
-   EOF
-   systemctl daemon-reload
-   systemctl enable --now castlekeep-exchange-south
-   ```
-2. In `/etc/caddy/Caddyfile`, after the block for `/exchange/*`, add these lines, then
-   `systemctl reload caddy`:
-
-   ```
-   	redir /x/south /x/south/
-   	handle_path /x/south/* {
-   		reverse_proxy 127.0.0.1:9201
-   	}
-   ```
-3. Its admin page is `https://castlekeep.example.com/x/south/?token=...`, with a token of its own:
-   `journalctl -u castlekeep-exchange-south | grep token`.
-4. Send faucet coins to its addresses (the **Funds** page there lists them). It uses the contract
-   the first exchange already put on each network.
+Then it needs test coins of its own: open its admin page, choose **Funds**, and send faucet coins to
+the address of each network you want it on (step 7 again, for its own addresses). Signet and Sepolia
+are enough to start with. It uses the contracts the first exchange already put on each network.
 
 Wallets find it within a minute. `update.sh` restarts it too. Its file is `exchange-south.json`,
-with daily copies named `exchange-south-...`.
+with daily copies named `exchange-south-...`. Each exchange needs about 100 MB of memory: on a 2 GB
+server, add the swap file described below if you haven't.
+
+To remove it, settle the vaults at it first (its file holds its keys), then
+`systemctl disable --now castlekeep-exchange-south`, delete
+`/etc/systemd/system/castlekeep-exchange-south.service`, and take its lines out of the Caddyfile.
 
 ### Adding the browser wallet to a server you set up before
 

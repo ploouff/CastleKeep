@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -33,7 +34,7 @@ func (x *Exchange) ethAdminView(out *XStateResp) {
 }
 
 func (x *Exchange) evmAdminView(xe *xEth, out *XStateResp) {
-	cv := XChainView{ID: xe.id, Ticker: xe.ticker, Mode: xe.mode, Price: xe.price, Wallet: fromWei(xe.c.balance(xe.addr)),
+	cv := XChainView{ID: xe.id, Ticker: xe.ticker, Mode: xe.mode, Price: xe.price, Wallet: xe.c.coins(xe.addr),
 		Name: evmName(xe.id), Color: evmColor(xe.id), Badge: evmBadge(xe.id), Note: xe.setupNote}
 	if xe.c.public {
 		c, _ := evmByID(xe.id)
@@ -96,6 +97,10 @@ func (e *walletEthEngine) Do(r ActionReq) error {
 			ok = sendText(q, e.info.Ticker, map[bool]string{true: "It confirms in a few seconds.", false: "Mine a block to confirm it."}[e.info.Public])
 		}
 	case "faucet":
+		if e.id == usdID {
+			err = userErr("Dollars come from your money on the exchange: move some in.")
+			break
+		}
 		if e.info.Public {
 			if bal := w.EthBalance(e.id); bal > 0 {
 				ok = "Your address holds " + fmtCoin(bal, e.info.Ticker)
@@ -112,7 +117,7 @@ func (e *walletEthEngine) Do(r ActionReq) error {
 			err = userErr("Blocks come by themselves on this network; there's nothing to mine.")
 			break
 		}
-		if err = call(e.chains, "/mine", MineReq{Chain: e.id, N: r.N, Secs: r.Secs}, nil); err == nil {
+		if err = call(e.chains, "/mine", MineReq{Chain: strings.Replace(e.id, usdID, "eth", 1), N: r.N, Secs: r.Secs}, nil); err == nil {
 			w.tickExchanges()
 			w.Tick()
 			ok = "Moved the " + e.info.Name + " test chain forward"
@@ -126,7 +131,13 @@ func (e *walletEthEngine) Do(r ActionReq) error {
 			ok = "Locked " + fmtCoin(r.Sats, e.info.Ticker) + kind + ". " + e.nextBlock() + "; your wallet then agrees state #0 with the exchange"
 		}
 	case "order":
-		if err = w.EthOrder(e.id, r.Side, r.Sats); err == nil {
+		if r.Side == "sell" && r.To == usdID {
+			ok, err = w.SellToDollars(e.id, r.Sats)
+		} else if e.id == usdID {
+			if err = w.EthOrder(e.id, r.Side, r.Sats); err == nil {
+				ok = map[string]string{"buy": "Moved " + fmtCoin(r.Sats, "USD") + " into your vault", "sell": "Moved " + fmtCoin(r.Sats, "USD") + " to the exchange"}[r.Side]
+			}
+		} else if err = w.EthOrder(e.id, r.Side, r.Sats); err == nil {
 			ok = "Order filled: " + r.Side + " " + fmtCoin(r.Sats, e.info.Ticker) + ". Both signatures checked"
 		}
 	case "settle":
@@ -207,7 +218,7 @@ func (e *walletEthEngine) warm() {
 	}
 	reads := []func(){
 		func() { we.c.chainTime() },
-		func() { we.c.balance(we.addr) },
+		func() { we.c.coinsOf(we.addr) },
 		func() { we.c.keyShown(we.addr) },
 	}
 	e.w.mu.Lock()
@@ -232,8 +243,10 @@ func (e *walletEthEngine) Snapshot() (out Snapshot) {
 		s.CashCents = cr.CashCents
 	}
 	s.Who, s.Book = e.w.Name, e.w.bookSnapshot(e.id)
-	s.Starter = e.w.starterView(e.id, e.info.Public)
-	s.CanSend = true
+	if e.id != usdID {
+		s.Starter = e.w.starterView(e.id, e.info.Public)
+		s.CanSend = true
+	}
 	e.w.mu.Lock()
 	defer e.w.mu.Unlock()
 	s.Tower, s.Unfinished = e.w.towerNote(e.id), e.w.unfinishedNote(e.id)
@@ -242,9 +255,9 @@ func (e *walletEthEngine) Snapshot() (out Snapshot) {
 	c := we.c
 	for _, n := range []*EthEngine{we.c, we.q} {
 		n := n
-		n.cache.forPage(true)
+		n.reads().forPage(true)
 		defer func() {
-			if at := n.cache.forPage(false); !at.IsZero() && out.NodeDown == "" {
+			if at := n.reads().forPage(false); !at.IsZero() && out.NodeDown == "" {
 				out.NodeDown = nodeDown(e.info.Name, time.Since(at))
 			}
 		}()
@@ -252,7 +265,7 @@ func (e *walletEthEngine) Snapshot() (out Snapshot) {
 	s.Height = c.height()
 	now := c.chainTime()
 	s.ChainTime = time.Unix(now, 0).UTC().Format("2 Jan 15:04 UTC")
-	s.WalletSats = fromWei(c.balance(we.addr))
+	s.WalletSats = c.coins(we.addr)
 	shown := c.keyShown(we.addr)
 	s.KeyShown = &shown
 	s.PQReady = we.pqReady()

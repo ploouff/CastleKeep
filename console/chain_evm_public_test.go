@@ -145,7 +145,7 @@ func newPublicEnv(t *testing.T, exitSecs int64) *publicEnv {
 	}
 	cm := http.NewServeMux()
 	cm.Handle("/chains", handle(func(empty) ([]ChainStatus, error) { return []ChainStatus{p.status()}, nil }))
-	cm.Handle("/contract", handle(func(r ContractReq) (empty, error) { return empty{}, p.register(r.Address, r.PQ) }))
+	cm.Handle("/contract", handle(func(r ContractReq) (empty, error) { return empty{}, p.register(r.contracts()) }))
 	chains := httptest.NewServer(cm)
 	t.Cleanup(chains.Close)
 
@@ -216,8 +216,9 @@ func TestPublicEVMNetwork(t *testing.T) {
 	// The exchange gets faucet coins and deploys the contract itself.
 	s.faucet(s.xe.addr, oneCoin)
 	s.faucet(s.we.addr, oneCoin)
-	// Then the quantum-resistant one (vault_eth_quantum.go).
-	for i := 0; s.we.c.contract == "" || !s.we.checked || !s.we.qChecked; i++ {
+	// Then the quantum-resistant one (vault_eth_quantum.go) and the one for
+	// dollars (chain_evm_dollars.go).
+	for i := 0; s.we.c.contract == "" || !s.we.checked || !s.we.qChecked || !s.w.evm[usdID].checked; i++ {
 		if i > 20 {
 			t.Fatalf("no contracts: exchange %q, wallet %q", s.xe.setupNote, s.we.setupNote)
 		}
@@ -236,11 +237,14 @@ func TestPublicEVMNetwork(t *testing.T) {
 		t.Fatalf("admin page's funds once the contracts are up (some of the coin paid for them): %+v", r)
 	}
 	// The chains program refuses an address without the right code.
-	if err := s.p.register(s.we.addr, ""); err == nil {
+	if err := s.p.register(evmContracts{Main: s.we.addr}); err == nil {
 		t.Fatal("an address with no contract was accepted")
 	}
-	if err := s.p.register(s.xe.c.contract, s.xe.c.contract); err == nil {
+	if err := s.p.register(evmContracts{Main: s.xe.c.contract, PQ: s.xe.c.contract}); err == nil {
 		t.Fatal("CastleVault was accepted as the quantum-resistant contract")
+	}
+	if err := s.p.register(evmContracts{Main: s.xe.c.contract, USD: s.xe.c.contract}); err == nil {
+		t.Fatal("CastleVault was accepted as the dollar contract")
 	}
 
 	// Lock, trade, top up twice, settle: every transaction signed locally.

@@ -46,6 +46,8 @@ var (
 type wBuy struct {
 	Sats, Most int64  // how much to buy, and the most to pay per coin
 	Lock       int64  `json:",omitempty"` // the deposit for a new vault; 0: one was open
+	New        bool   `json:",omitempty"` // a new vault, also with nothing to put in (dollars)
+	With       string `json:",omitempty"` // "usd": paid from the dollar vault, not with cash (vault_dollars.go)
 	Add        int64  `json:",omitempty"` // what the exchange has to add; 0: its side held enough
 	Locked     bool   `json:",omitempty"` // the deposit has been asked for
 	Asks       int    `json:",omitempty"` // how often the exchange's coins have been asked for
@@ -62,8 +64,12 @@ type wBuy struct {
 	quiet bool // the button that started it is still waiting, and says how it ends
 }
 
+// opens: it needs a new vault.
+func (b *wBuy) opens() bool { return b.Lock > 0 || b.New }
+
 // BuyView is a one-step buy for the page.
 type BuyView struct {
+	With  string    `json:"with,omitempty"`
 	Sats  int64     `json:"sats"`
 	Most  int64     `json:"most"`
 	Steps []BuyStep `json:"steps"`
@@ -83,6 +89,7 @@ type BuyStep struct {
 type BuyReq struct {
 	Chain      string
 	Sats, Most int64
+	With       string // "usd": pay from the dollar vault; "": with cash
 }
 
 // BuyQuote is what it takes: the page shows it before anything happens.
@@ -92,6 +99,7 @@ type BuyQuote struct {
 	Price, Most    int64
 	Cost, CostMost int64 // cents, at the price now and at the most
 	Lock           int64 // the deposit for a new vault
+	New            bool  `json:",omitempty"` // it opens one
 	Add, Fee       int64 // the exchange's coins, and its fee
 	Blocks         int   // how many blocks it waits for
 	Can            int64 // the most that can be bought like this now
@@ -137,7 +145,7 @@ func (o *buyVault) free() int64 { return max(0, o.exch-o.hold.Buy) }
 func (w *Wallet) buyLook(chain string) buyVault {
 	o := w.buyLookVault(chain)
 	var b BookResp
-	if o.open && w.look("/v1/book", BookReq{chain, w.Account}, &b) == nil && b.Hold != nil {
+	if o.open && chain != usdID && w.look("/v1/book", BookReq{chain, w.Account}, &b) == nil && b.Hold != nil {
 		o.hold = *b.Hold
 	}
 	return o
@@ -232,9 +240,20 @@ func (w *Wallet) buyPlan(r BuyReq) (BuyQuote, *wBuy, error) {
 	if err := w.look("/v1/cashbalance", CashReq{w.Account}, &cash); err != nil {
 		return q, nil, err
 	}
+	if r.With != "" && r.With != usdID || r.With == r.Chain {
+		return q, nil, userErr("Pay with cash, or with the dollars in your vault.")
+	}
+	if err := wholeCents(r.Chain, r.Sats); err != nil {
+		return q, nil, err
+	}
 	q.Price = info.Price
 	if q.Price <= 0 {
 		return q, nil, userErr("There's no price for this coin yet.")
+	}
+	if r.Chain == usdID {
+		if q.Most = q.Price; q.Price != perDollar {
+			return q, nil, userErr("The exchange has another price for a dollar than a dollar. Refusing.")
+		}
 	}
 	if q.Most == 0 {
 		q.Most = roundPrice(q.Price + q.Price/100)
@@ -246,34 +265,48 @@ func (w *Wallet) buyPlan(r BuyReq) (BuyQuote, *wBuy, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	t := w.tickerOf(r.Chain)
+	if w.evm[r.Chain] == nil && w.chains[r.Chain] == nil {
+		return q, nil, userErr("This wallet has no %s.", chainName(r.Chain))
+	}
 	o := w.buyLook(r.Chain)
 	// The most it can be: what the exchange can still add, and what the cash pays for.
-	adds := int64(buyAddMost)
+	least, most := addRange(r.Chain)
+	adds := most
 	if info.Spare != nil {
 		adds = min(adds, *info.Spare)
 	}
-	if adds < buyAddLeast {
+	if adds < least {
 		adds = 0
 	}
-	if o.open && o.why == "" && o.user > 0 { // its fee comes out of your share
+	if r.Chain != usdID && o.open && o.why == "" && o.user > 0 { // its fee comes out of your share
 		adds = min(adds, max(0, o.user-o.hold.Sell)*10_000/capacityFeeBps)
 	}
 	has := o.free() + o.pending
 	free := max(0, cash.CashCents-cash.Hold)
+	cant := "" // why the dollar vault can't pay now
+	if r.With != "" {
+		from := w.buyLookVault(r.With)
+		free = from.user / usdCent
+		cant, _ = from.payFrom()
+	}
 	q.Can = min(has+adds, coinsFor(free, q.Most))
 
-	b := &wBuy{Sats: r.Sats, Most: q.Most, At: "buy"}
+	b := &wBuy{Sats: r.Sats, Most: q.Most, At: "buy", With: r.With}
 	if r.Sats > has {
-		b.Add = max(r.Sats-has, buyAddLeast)
-		q.Add, q.Fee, b.At = b.Add, capacityFee(b.Add), "add"
+		b.Add = max(r.Sats-has, least)
+		q.Add, q.Fee, b.At = b.Add, addFee(r.Chain, b.Add), "add"
 		q.Blocks++
 	}
 	if o.pending > 0 {
 		q.Blocks, b.At = q.Blocks+1, "add"
 	}
 	if !o.open {
-		b.Lock = buyDeposit(q.Fee)
-		q.Lock, b.At = b.Lock, "lock"
+		b.New = true
+		if b.Lock = buyDeposit(q.Fee); r.Chain == usdID {
+			we := w.evm[usdID]
+			b.Lock = we.c.coins(we.addr) / usdCent * usdCent // the dollars in the wallet come along
+		}
+		q.Lock, q.New, b.At = b.Lock, true, "lock"
 		q.Blocks++
 	} else if o.block && o.pending == 0 || o.why != "" {
 		q.Blocks++
@@ -282,6 +315,8 @@ func (w *Wallet) buyPlan(r BuyReq) (BuyQuote, *wBuy, error) {
 		q.Cost, q.CostMost = orderCost(r.Sats, q.Price), orderCost(r.Sats, q.Most)
 	}
 	switch {
+	case r.Sats <= 0 && r.Chain == usdID:
+		return q, nil, userErr("Type how much to move.")
 	case r.Sats <= 0:
 		return q, nil, userErr("Type how much to buy.")
 	case info.Mode == "offline":
@@ -292,8 +327,10 @@ func (w *Wallet) buyPlan(r BuyReq) (BuyQuote, *wBuy, error) {
 		return q, nil, userErr("You can buy again once this vault is closed: %s.", o.leaving)
 	case o.closing:
 		return q, nil, userErr("Your last vault is still closing: its payout needs a block first.")
-	case b.Add > buyAddMost:
-		return q, nil, userErr("The exchange adds at most %s at a time, so that's too much at once. Buy at most %s now, and more after that.", fmtCoin(buyAddMost, t), fmtCoin(max(0, q.Can), t))
+	case cant != "":
+		return q, nil, userErr("%s", cant)
+	case b.Add > most:
+		return q, nil, userErr("The exchange adds at most %s at a time, so that's too much at once. Buy at most %s now, and more after that.", fmtCoin(most, t), fmtCoin(max(0, q.Can), t))
 	case info.Spare != nil && b.Add > *info.Spare:
 		if has+adds == 0 {
 			return q, nil, userErr("The exchange has no %s to sell right now.", t)
@@ -305,6 +342,16 @@ func (w *Wallet) buyPlan(r BuyReq) (BuyQuote, *wBuy, error) {
 		return q, nil, userErr("The exchange's fee (%s) comes out of your share of the vault, and that's %s. Buy less, or settle this vault first: the next buy opens a new one.", fmtCoin(q.Fee, t), fmtCoin(o.user, t))
 	case q.Most < q.Price:
 		return q, nil, overPrice{q.Price, q.Most}
+	case r.With != "" && q.CostMost > free:
+		q.NeedCash = true
+		return q, nil, userErr("That can cost up to %s, and your vault has %s of dollars. Move more in, or buy less.", fmtCash(q.CostMost), fmtCash(free))
+	case r.With != "": // (the cash doesn't matter)
+	case r.Chain == usdID && q.CostMost > free && cash.Hold > 0:
+		q.NeedCash = true
+		return q, nil, userErr("You have %s free on the exchange: your orders in the order book set %s aside.", fmtCash(free), fmtCash(cash.Hold))
+	case r.Chain == usdID && q.CostMost > free:
+		q.NeedCash = true
+		return q, nil, userErr("You have %s on the exchange.", fmtCash(free))
 	case q.CostMost > free && cash.Hold > 0:
 		q.NeedCash = true
 		return q, nil, userErr("That can cost up to %s, and you have %s of cash free: your orders in the order book set %s aside. Cancel one, add cash or buy less.", fmtCash(q.CostMost), fmtCash(free), fmtCash(cash.Hold))
@@ -312,7 +359,7 @@ func (w *Wallet) buyPlan(r BuyReq) (BuyQuote, *wBuy, error) {
 		q.NeedCash = true
 		return q, nil, userErr("That can cost up to %s, and you have %s of cash on the exchange. Add cash or buy less.", fmtCash(q.CostMost), fmtCash(cash.CashCents))
 	}
-	if b.Lock > 0 {
+	if b.opens() {
 		if err := w.buyCoins(r.Chain, b.Lock); err != nil {
 			q.NeedCoins = true
 			return q, nil, err
@@ -324,6 +371,9 @@ func (w *Wallet) buyPlan(r BuyReq) (BuyQuote, *wBuy, error) {
 // buyCoins checks that the wallet can pay a new vault's deposit (w.mu held).
 func (w *Wallet) buyCoins(chain string, lock int64) error {
 	t := w.tickerOf(chain)
+	if chain == usdID {
+		return w.usdGas(w.evm[chain])
+	}
 	if we := w.evm[chain]; we != nil {
 		_, maxFee, err := we.c.feeCaps()
 		if err != nil {
@@ -374,18 +424,26 @@ func (w *Wallet) buyCoins(chain string, lock int64) error {
 // Buy starts a one-step buy and does its first step. The rest happens in
 // buyTick. If the first step is refused, nothing has happened.
 func (w *Wallet) Buy(chain string, sats, most int64) (string, error) {
+	return w.BuyWith(BuyReq{Chain: chain, Sats: sats, Most: most})
+}
+
+func (w *Wallet) BuyWith(r BuyReq) (string, error) {
+	chain, sats := r.Chain, r.Sats
 	w.buyMu.Lock()
 	defer w.buyMu.Unlock()
 	w.mu.Lock()
 	running := w.buys[chain] != nil && w.buys[chain].End == ""
 	w.mu.Unlock()
 	if running {
+		if chain == usdID {
+			return "", userErr("Your last move is still going. Wait for it, or stop it first.")
+		}
 		return "", userErr("Your last buy on this coin is still going. Wait for it, or stop it first.")
 	}
 	if sats <= 0 {
-		return "", userErr("Type how much to buy.")
+		return "", userErr("Type how much to %s.", map[bool]string{true: "move", false: "buy"}[chain == usdID])
 	}
-	_, b, err := w.buyPlan(BuyReq{chain, sats, most})
+	_, b, err := w.buyPlan(r)
 	if err != nil {
 		return "", err
 	}
@@ -414,6 +472,8 @@ func (w *Wallet) Buy(chain string, sats, most int64) (string, error) {
 		delete(w.buys, chain) // it needed nothing else, so there's nothing left to show
 		w.save()
 		return b.End, nil
+	case chain == usdID:
+		return fmt.Sprintf("Moving %s into your vault. The rest happens by itself", fmtCoin(sats, t)), nil
 	case b.Lock > 0:
 		return fmt.Sprintf("Buying %s: locked %s in a vault. The rest happens by itself", fmtCoin(sats, t), fmtCoin(b.Lock, t)), nil
 	}
@@ -437,6 +497,9 @@ func (w *Wallet) StopBuy(chain string) (string, error) {
 	w.save()
 	if b.End != "" {
 		return "", nil
+	}
+	if chain == usdID {
+		return "Stopped. Your money is still on the exchange", nil
 	}
 	if b.Locked {
 		return "Stopped. Nothing was bought. Your deposit is in your vault: settle to get it back", nil
@@ -470,11 +533,19 @@ func (w *Wallet) buyStopped(chain, why string) {
 	if w.buys[chain] == nil {
 		return
 	}
+	if chain == usdID {
+		w.buyEnd(chain, fmt.Sprintf("Moving %s into your vault stopped: %s. The money is still on the exchange", fmtCoin(w.buys[chain].Sats, "USD"), why), false)
+		return
+	}
 	w.buyEnd(chain, fmt.Sprintf("Buying %s stopped: %s. Nothing was bought", fmtCoin(w.buys[chain].Sats, w.tickerOf(chain)), why), false)
 }
 
 // buyDone: the trade is finished (called by tradeDone, w.mu held).
 func (w *Wallet) buyDone(chain string, price, sats int64) {
+	if chain == usdID {
+		w.buyEnd(chain, "Moved "+fmtCoin(sats, "USD")+" into your vault", true)
+		return
+	}
 	w.buyEnd(chain, fmt.Sprintf("Bought %s at %s, for %s", fmtCoin(sats, w.tickerOf(chain)), fmtPrice(price), fmtCash(orderCost(sats, price))), true)
 }
 
@@ -537,7 +608,8 @@ func (w *Wallet) buyPick(chain string, b *wBuy) (string, error) {
 		b.Locked = true
 	case "add":
 		o := w.buyLook(chain)
-		b.Add, b.Total = max(b.Sats-o.free(), buyAddLeast), o.user+o.exch
+		least, _ := addRange(chain)
+		b.Add, b.Total = max(b.Sats-o.free(), least), o.user+o.exch
 		b.Asks++
 	}
 	b.At = do
@@ -560,7 +632,9 @@ func (w *Wallet) buyStep(chain string, b *wBuy) error {
 			err = w.Open(chain, b.Lock)
 		}
 		if err == nil || isUnfinished(err) {
-			w.NoteEvent("lock", chain, b.Lock, 0)
+			if b.Lock > 0 {
+				w.NoteEvent("lock", chain, b.Lock, 0)
+			}
 			w.buySay(b, "", true)
 		}
 		return err
@@ -572,7 +646,9 @@ func (w *Wallet) buyStep(chain string, b *wBuy) error {
 			err = w.Capacity(chain, b.Add)
 		}
 		if err == nil {
-			w.NoteEvent("capacity", chain, b.Add, 0)
+			if chain != usdID {
+				w.NoteEvent("capacity", chain, b.Add, 0)
+			}
 			w.buySay(b, "", true)
 		} else if !isUnfinished(err) {
 			w.mu.Lock()
@@ -584,6 +660,9 @@ func (w *Wallet) buyStep(chain string, b *wBuy) error {
 	var info InfoResp // looked at first, so a price that's too high doesn't ask for an offer each time
 	if err := w.look("/v1/info", InfoReq{chain}, &info); err == nil && info.Price > b.Most {
 		return overPrice{info.Price, b.Most}
+	}
+	if b.With != "" {
+		return w.swapFor(b.With, chain, 0, b.Sats, b.Most)
 	}
 	if evm {
 		return w.ethOrderAt(chain, "buy", b.Sats, b.Most)
@@ -606,9 +685,9 @@ func (w *Wallet) buyNext(chain string, b *wBuy) string {
 	o := w.buyLook(chain)
 	inFlight := w.buyInFlight(chain)
 	switch {
-	case !o.open && b.Lock > 0 && !b.Locked:
+	case !o.open && b.opens() && !b.Locked:
 		return "lock"
-	case !o.open && b.Lock > 0 && w.noVault(chain):
+	case !o.open && b.opens() && w.noVault(chain):
 		w.buyStopped(chain, "the deposit for the vault didn't go through")
 		return ""
 	case !o.open:
@@ -636,6 +715,17 @@ func (w *Wallet) buyNext(chain string, b *wBuy) string {
 		return ""
 	}
 	if o.free() >= b.Sats {
+		if b.With != "" && !inFlight {
+			from := w.buyLookVault(b.With)
+			switch why, busy := from.payFrom(); {
+			case busy:
+				b.Why = why
+				return ""
+			case why != "":
+				w.buyStopped(chain, "your dollar vault can't pay for it any more")
+				return ""
+			}
+		}
 		return "buy"
 	}
 	switch {
@@ -666,7 +756,7 @@ func (w *Wallet) buyView(chain string) *BuyView {
 		return nil
 	}
 	t := w.tickerOf(chain)
-	out := &BuyView{Sats: b.Sats, Most: b.Most, Why: b.Why, Block: b.Block, End: b.End, OK: b.OK, Until: b.Until}
+	out := &BuyView{With: b.With, Sats: b.Sats, Most: b.Most, Why: b.Why, Block: b.Block, End: b.End, OK: b.OK, Until: b.Until}
 	order := map[string]int{"lock": 0, "add": 1, "buy": 2}
 	step := func(at, text string) {
 		state := "next"
@@ -676,6 +766,18 @@ func (w *Wallet) buyView(chain string) *BuyView {
 			state = "now"
 		}
 		out.Steps = append(out.Steps, BuyStep{text, state})
+	}
+	if chain == usdID {
+		if b.Lock > 0 {
+			step("lock", "Open a vault with the "+fmtCoin(b.Lock, t)+" in your wallet")
+		} else if b.New {
+			step("lock", "Open a vault")
+		}
+		if b.Add > 0 {
+			step("add", "The exchange puts "+fmtCoin(b.Add, t)+" in")
+		}
+		step("buy", "Both sign it over to you")
+		return out
 	}
 	if b.Lock > 0 {
 		step("lock", "Lock "+fmtCoin(b.Lock, t)+" in a new vault")
@@ -692,7 +794,7 @@ func (w *Wallet) buyView(chain string) *BuyView {
 func (w *Wallet) buyAction(chain, ticker string, r ActionReq) (string, error, bool) {
 	switch r.Action {
 	case "buy":
-		ok, err := w.Buy(chain, r.Sats, r.Price)
+		ok, err := w.BuyWith(BuyReq{Chain: chain, Sats: r.Sats, Most: r.Price, With: r.With})
 		return ok, err, true
 	case "stopbuy":
 		ok, err := w.StopBuy(chain)

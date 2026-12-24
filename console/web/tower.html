@@ -121,7 +121,7 @@ a.tile:hover{border-color:var(--steel)}
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const names = {btc: "Bitcoin", ltc: "Litecoin", eth: "Ethereum", pol: "Polygon", base: "Base", bnb: "BNB Chain", avax: "Avalanche"};
+const names = {btc: "Bitcoin", ltc: "Litecoin", eth: "Ethereum", pol: "Polygon", base: "Base", bnb: "BNB Chain", avax: "Avalanche", usd: "Dollars"};
 const token = () => new URLSearchParams(location.search).get("token") || "";
 // ---- pages: the end of the address says which one is open (#/accounts), so
 // Back, a reload and a bookmark keep the place (and the token before it).

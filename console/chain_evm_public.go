@@ -143,6 +143,15 @@ type cached struct {
 	val json.RawMessage
 }
 
+// reads is the cache this engine uses: its own, or that of the engine it
+// shares a node with (pqLight, usdLight), so neither asks what the other knows.
+func (e *EthEngine) reads() *rpcCache {
+	if e.shared != nil {
+		return e.shared
+	}
+	return &e.cache
+}
+
 // How long reads are kept, and how often the setup steps run (tests shorten them).
 var (
 	cacheFor   = 4 * time.Second
@@ -239,7 +248,7 @@ func (x *Exchange) evmWarm() {
 		c := xe.c
 		reads = append(reads, func() { c.chainTime() })
 		if addr := xe.addr; time.Since(xe.spareAt) >= spareEvery {
-			reads = append(reads, func() { c.balance(addr) })
+			reads = append(reads, func() { c.coinsOf(addr) })
 		}
 		for _, v := range xe.vaults {
 			if !v.closed && len(v.states) > 0 {
@@ -336,7 +345,8 @@ func (c *rpcCache) setFinal(on bool, hash string, r int) {
 // codeOK reports whether addr holds exactly the CastleVault code built into
 // this program (the code a deployment leaves on the chain is part of the
 // compiled .bin).
-func (e *EthEngine) codeOK(addr string) bool { return e.codeIs(addr, castleVaultBin) }
+// (CastleVaultUSD's for the engine that's for dollars.)
+func (e *EthEngine) codeOK(addr string) bool { return e.codeIs(addr, e.vaultBin()) }
 
 // deploy sends a contract (bin: castleVaultBin or castleVaultPQBin) from addr
 // (signed here). It returns the transaction hash.
@@ -383,6 +393,7 @@ type publicEVM struct {
 	progress   string
 	contract   string
 	pqContract string
+	usd        string // CastleVaultUSD (Ethereum only)
 }
 
 func startPublicEVM(c evmChain, url string, delay int64, file string) *publicEVM {
@@ -402,6 +413,9 @@ func (p *publicEVM) check() {
 			}
 			if saved := keptPQContract(p.file); saved != "" && p.light().pqCodeOK(saved) {
 				p.pqContract = saved
+			}
+			if saved := keptUSDContract(p.file); saved != "" && p.c.ID == "eth" && p.light().codeIs(saved, castleVaultUSDBin) {
+				p.usd = saved
 			}
 			p.mu.Unlock()
 			fmt.Printf("%s: connected (%s).\n", p.c.netName(), p.url)
@@ -428,15 +442,16 @@ func (p *publicEVM) status() ChainStatus {
 	defer p.mu.Unlock()
 	cs := ChainStatus{ID: p.c.ID, RPC: p.url, Progress: p.progress, Ready: p.ready, Network: "public"}
 	if p.ready {
-		cs.Eth = &EthEndpoint{URL: p.url, Contract: p.contract, PQContract: p.pqContract, ChainID: fmt.Sprint(p.c.ChainID), ExitDelay: p.delay,
+		cs.Eth = &EthEndpoint{URL: p.url, Contract: p.contract, PQContract: p.pqContract, USDContract: p.usd, ChainID: fmt.Sprint(p.c.ChainID), ExitDelay: p.delay,
 			SignLocally: true, Public: true}
 	}
 	return cs
 }
 
 // register keeps the contract addresses the exchange reports, after checking
-// the code there. (pq: CastleVaultPQ, "" if the exchange has none yet.)
-func (p *publicEVM) register(addr, pq string) error {
+// the code there. (at.PQ, at.USD: "" if the exchange has none yet.)
+func (p *publicEVM) register(at evmContracts) error {
+	addr, pq, usd := at.Main, at.PQ, at.USD
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if !p.ready {
@@ -460,8 +475,15 @@ func (p *publicEVM) register(addr, pq string) error {
 		p.pqContract, changed = pq, true
 		fmt.Printf("%s: CastleVaultPQ (quantum-resistant) contract at %s\n", p.c.netName(), pq)
 	}
+	if usd != "" && !strings.EqualFold(usd, p.usd) {
+		if p.c.ID != "eth" || !p.light().codeIs(usd, castleVaultUSDBin) {
+			return userErr("There's no CastleVaultUSD contract (this version's code) at %s on %s.", usd, p.c.Network)
+		}
+		p.usd, changed = usd, true
+		fmt.Printf("%s: CastleVaultUSD (dollars) contract at %s\n", p.c.netName(), usd)
+	}
 	if changed {
-		if err := saveContract(p.file, p.contract, p.pqContract); err != nil {
+		if err := saveContract(p.file, evmContracts{p.contract, p.pqContract, p.usd}); err != nil {
 			fmt.Println("Couldn't save the contract address:", err)
 		}
 	}
@@ -472,31 +494,45 @@ func (p *publicEVM) register(addr, pq string) error {
 type ContractReq struct {
 	Chain, Address string
 	PQ             string `json:",omitempty"` // CastleVaultPQ
+	USD            string `json:",omitempty"` // CastleVaultUSD
 }
+
+func (r ContractReq) contracts() evmContracts { return evmContracts{r.Address, r.PQ, r.USD} }
 
 // ------------------------------------------------------------------ the exchange
 
 // evmSetup puts the contracts on a public network once the exchange's
-// address has test coins (CastleVault first, then CastleVaultPQ), and tells
-// the chains program where they are (x.mu held).
+// address has test coins (CastleVault first, then CastleVaultPQ and, on
+// Ethereum, CastleVaultUSD), and tells the chains program where they are
+// (x.mu held).
 func (x *Exchange) evmSetup(xe *xEth) {
 	if !xe.c.public {
 		return
 	}
-	if xe.c.contract != "" {
-		if have := xe.c.contract + "/" + xe.q.contract; xe.announced != have && xe.announce != nil && time.Since(xe.lastTry) >= 2*setupEvery {
+	have := evmContracts{Main: xe.c.contract, PQ: xe.q.contract}
+	usd := x.evm[usdID]
+	if xe.id != "eth" {
+		usd = nil
+	}
+	if usd != nil {
+		have.USD = usd.c.contract
+	}
+	if have.Main != "" {
+		if xe.announced != have && xe.announce != nil && time.Since(xe.lastTry) >= 2*setupEvery {
 			xe.lastTry = time.Now()
-			if err := xe.announce(xe.c.contract, xe.q.contract); err == nil {
+			if err := xe.announce(have); err == nil {
 				xe.announced = have
 			}
 		}
-		if xe.q.contract != "" {
+		if have.PQ != "" && (usd == nil || have.USD != "") {
 			return
 		}
 	}
 	// The contract to put on the network next.
 	c, bin, name := xe.c, castleVaultBin, "CastleVault"
-	if xe.c.contract != "" {
+	if have.PQ != "" && have.Main != "" {
+		c, bin, name = usd.c, castleVaultUSDBin, "CastleVaultUSD (dollars)"
+	} else if have.Main != "" {
 		c, bin, name = xe.q, castleVaultPQBin, "CastleVaultPQ (quantum-resistant)"
 	}
 	if time.Since(xe.lastTry) < setupEvery {
@@ -521,9 +557,12 @@ func (x *Exchange) evmSetup(xe *xEth) {
 	}
 	if xe.lookup != nil {
 		// One contract for all the exchanges: use the one another exchange put there.
-		addr, pq := xe.lookup()
+		at := xe.lookup()
+		addr := at.Main
 		if c == xe.q {
-			addr = pq
+			addr = at.PQ
+		} else if c.dollars {
+			addr = at.USD
 		}
 		if addr != "" && c.codeIs(addr, bin) {
 			c.contract, xe.setupNote, xe.lastTry = addr, "", time.Time{}
@@ -553,6 +592,10 @@ func (x *Exchange) evmSetup(xe *xEth) {
 
 // evmSetup finds and checks the contracts on a public network (w.mu held).
 func (w *Wallet) evmSetup(we *wEth) {
+	if we.id == usdID {
+		w.usdSetup(we)
+		return
+	}
 	if !we.c.public || (we.checked && we.qChecked) {
 		return
 	}
@@ -562,12 +605,12 @@ func (w *Wallet) evmSetup(we *wEth) {
 	we.lastLook = time.Now()
 	addr, pq := we.c.contract, we.q.contract
 	if (addr == "" || pq == "") && we.lookup != nil {
-		a, p := we.lookup()
+		at := we.lookup()
 		if addr == "" {
-			addr = a
+			addr = at.Main
 		}
 		if pq == "" {
-			pq = p
+			pq = at.PQ
 		}
 	}
 	if !we.qChecked && pq != "" {
@@ -592,27 +635,26 @@ func (w *Wallet) evmSetup(we *wEth) {
 	we.c.contract, we.checked, we.setupNote = addr, true, ""
 }
 
-// lookupContract asks the chains program for a network's contract addresses
-// (CastleVault and CastleVaultPQ).
-func lookupContract(chains, id string) func() (string, string) {
-	return func() (string, string) {
+// lookupContract asks the chains program for a network's contract addresses.
+func lookupContract(chains, id string) func() evmContracts {
+	return func() evmContracts {
 		var st []ChainStatus
 		if call(chains, "/chains", empty{}, &st) != nil {
-			return "", ""
+			return evmContracts{}
 		}
 		for _, c := range st {
 			if c.ID == id && c.Eth != nil {
-				return c.Eth.Contract, c.Eth.PQContract
+				return evmContracts{c.Eth.Contract, c.Eth.PQContract, c.Eth.USDContract}
 			}
 		}
-		return "", ""
+		return evmContracts{}
 	}
 }
 
 // announceContract tells the chains program where the exchange put the contracts.
-func announceContract(chains, id string) func(string, string) error {
-	return func(addr, pq string) error {
-		return call(chains, "/contract", ContractReq{id, addr, pq}, nil)
+func announceContract(chains, id string) func(evmContracts) error {
+	return func(at evmContracts) error {
+		return call(chains, "/contract", ContractReq{id, at.Main, at.PQ, at.USD}, nil)
 	}
 }
 

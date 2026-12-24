@@ -299,6 +299,9 @@ func (w *Wallet) ethSend(r SendReq, send bool) (SendQuote, error) {
 	if we == nil {
 		return SendQuote{}, userErr("Unknown chain.")
 	}
+	if we.id == usdID {
+		return SendQuote{}, userErr("Dollars can't be sent out of the wallet yet. Move them into a vault to use them.")
+	}
 	t, name := we.ticker, r.Chain
 	if c, ok := evmByID(r.Chain); ok {
 		name = c.Name

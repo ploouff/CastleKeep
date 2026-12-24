@@ -129,8 +129,9 @@ type Exchange struct {
 	// saving (app_save.go)
 	file, saveErr string
 	lastSaved     []byte
-	seal          *sealKey // password for the file (app_save_password.go); nil: plain text
-	kept          xSave    // saved chains this run doesn't use, written back unchanged
+	notice        *Announcement // the operator's message to the wallets (exchange_announce.go); saved
+	seal          *sealKey      // password for the file (app_save_password.go); nil: plain text
+	kept          xSave         // saved chains this run doesn't use, written back unchanged
 
 	// shared mode (app_shared.go): other people's wallets over the internet
 	shared     bool
@@ -227,6 +228,8 @@ func (x *Exchange) Handler() http.Handler {
 	m.Handle(aboutPath, handle(func(empty) (AboutResp, error) { return x.About(), nil })) // exchange_list.go
 	m.Handle(candlesPath, handle(x.candlesView))
 	m.Handle(marketsPath, handle(x.markets))
+	m.Handle(announcePath, handle(x.announced)) // exchange_announce.go
+	m.Handle("/v1/admin/announce", adminOnly(x.adminOK, handle(x.announceSet)))
 	m.HandleFunc(reservesPath, func(w http.ResponseWriter, r *http.Request) { writeJSON(w, x.Reserves()) }) // public: anyone may look
 	m.Handle(reservesProof, authed(x, x.reservesProofFor))
 	m.Handle("/v1/state", adminOnly(x.adminOK, handle(x.state)))
@@ -622,9 +625,15 @@ func (x *Exchange) spareLook(now time.Time) {
 			continue
 		}
 		xe.spareAt = now
-		if bal, err := xe.c.balanceOf(xe.addr); err == nil {
-			have := max(0, fromWei(bal)-starterGasRoom)
+		if bal, err := xe.c.coinsOf(xe.addr); err == nil {
+			have := fromWei(bal)
+			if xe.id != usdID { // (their gas is Ethereum's)
+				have = max(0, have-starterGasRoom)
+			}
 			xe.spare = &have
+			if xe.id == usdID && !xe.stocked {
+				xe.spare = nil // it's making some (usdStock)
+			}
 		}
 	}
 }

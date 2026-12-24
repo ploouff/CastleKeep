@@ -95,12 +95,14 @@ type xEth struct {
 	ownersAt  map[bool]int64       // the next vault number to look at, by contract (true: quantum-resistant)
 
 	// public test networks (chain_evm_public.go)
-	announce  func(addr, pq string) error // tells the chains program where the contracts are
-	lookup    func() (string, string)     // asks it: another exchange may have put them there already
-	announced string                      // what it last told it
+	announce  func(evmContracts) error // tells the chains program where the contracts are
+	lookup    func() evmContracts      // asks it: another exchange may have put them there already
+	announced evmContracts             // what it last told it
 	deployTx  string
 	lastTry   time.Time
 	setupNote string
+	stocked   bool // dollars: it has some, and the contract may take them (usdStock)
+	wanted    bool // dollars: a wallet asked about them
 }
 
 type xEthVault struct {
@@ -161,6 +163,9 @@ func (x *Exchange) AttachEVM(chain string, ep EthEndpoint, price int64) string {
 	xe.c.sender = xe.addr
 	xe.q = pqLight(xe.c)
 	x.evm[chain] = xe
+	if chain == "eth" {
+		x.attachUSD(xe, ep) // chain_evm_dollars.go
+	}
 	return xe.addr
 }
 
@@ -243,7 +248,7 @@ func (x *Exchange) ethOpen(r EthOpenReq) (EthStateOffer, error) {
 		}
 	}
 	cv, err := c.readVaultID(id)
-	if err != nil || cv.amount == 0 {
+	if err != nil || cv.amount == 0 && !(c.dollars && hexBig(cv.user).Sign() > 0) { // (a dollar vault can start empty)
 		return EthStateOffer{}, userErr("That vault isn't on the chain yet.")
 	}
 	if !strings.EqualFold(cv.exchange, xe.addr) || cv.exitDelay != xe.delay || cv.closed || cv.exitStart != 0 {
@@ -329,9 +334,15 @@ func (x *Exchange) ethOrder(r EthOrderReq) (EthStateOffer, error) {
 		return EthStateOffer{}, userErr("Enter an amount above zero.")
 	}
 	l := v.latest()
+	if err := wholeCents(xe.id, r.Sats); err != nil {
+		return EthStateOffer{}, err
+	}
 	cost := orderCost(r.Sats, xe.price)
 	user, exch := l.UserSats-r.Sats, l.ExchSats+r.Sats
 	label := fmt.Sprintf("Sold %s at %s", fmtCoin(r.Sats, xe.ticker), fmtPrice(xe.price))
+	if xe.id == usdID {
+		label = "Moved " + fmtCoin(r.Sats, xe.ticker) + " to the exchange"
+	}
 	switch r.Side {
 	case "sell":
 		if r.Sats > l.UserSats {
@@ -352,6 +363,9 @@ func (x *Exchange) ethOrder(r EthOrderReq) (EthStateOffer, error) {
 		}
 		user, exch = l.UserSats+r.Sats, l.ExchSats-r.Sats
 		label = fmt.Sprintf("Bought %s at %s", fmtCoin(r.Sats, xe.ticker), fmtPrice(xe.price))
+		if xe.id == usdID {
+			label = "Moved " + fmtCoin(r.Sats, xe.ticker) + " into the vault"
+		}
 	default:
 		return EthStateOffer{}, userErr("Unknown order side.")
 	}
@@ -420,14 +434,22 @@ func (x *Exchange) ethCapacity(r EthCapacityReq) (empty, error) {
 	if err := x.ethTradable(xe, v); err != nil {
 		return empty{}, err
 	}
-	if r.Sats < 100_000 || r.Sats > 5*unit {
-		return empty{}, userErr("Ask for between 0.001 and 5 ETH.")
+	if least, most := addRange(xe.id); r.Sats < least || r.Sats > most {
+		return empty{}, userErr("Ask for between %s and %s.", fmtCoin(least, xe.ticker), fmtCoin(most, xe.ticker))
 	}
-	if capacityFee(r.Sats) > v.latest().UserSats {
+	fee := addFee(xe.id, r.Sats)
+	if fee > v.latest().UserSats {
 		return empty{}, userErr("The fee is more than your share of the vault.")
 	}
-	if x.freeToTrade(xe.id, r.VaultID, "sell", capacityFee(r.Sats), v.latest().UserSats, "") != nil {
+	if x.freeToTrade(xe.id, r.VaultID, "sell", fee, v.latest().UserSats, "") != nil {
 		return empty{}, userErr(feeHeld)
+	}
+	value, data := toWei(r.Sats), calldata("fund(uint256)", wordInt(v.id))
+	if xe.id == usdID {
+		if !xe.stocked {
+			return empty{}, userErr("The exchange is getting its test dollars ready. That takes a block or two.")
+		}
+		value, data = nil, calldata("fund(uint256,uint256)", wordInt(v.id), wordInt(toWei(r.Sats)))
 	}
 	info := &TxInfo{Label: "Exchange locks buying capacity"}
 	tx, amt, pend := v.fundTx, v.fundAmt, v.pend
@@ -435,7 +457,7 @@ func (x *Exchange) ethCapacity(r EthCapacityReq) (empty, error) {
 		v.fundTx, v.fundAmt, v.pend = hash, r.Sats, &xEthPend{kind: "fund"}
 		return x.saveNow()
 	}
-	if _, err := xe.cv(v).send(xe.addr, toWei(r.Sats), calldata("fund(uint256)", wordInt(v.id)), info, "fund sent", "fund refused"); err != nil {
+	if _, err := xe.cv(v).send(xe.addr, value, data, info, "fund sent", "fund refused"); err != nil {
 		v.fundTx, v.fundAmt, v.pend = tx, amt, pend
 		x.save()
 		return empty{}, userErr("The contract refused the exchange's deposit: %s", revertReason(err))
@@ -467,8 +489,11 @@ func (x *Exchange) ethCapacityOffer(r EthOpenReq) (EthStateOffer, error) {
 		return EthStateOffer{}, userErr(capacityWaits)
 	}
 	l := v.latest()
-	fee := capacityFee(v.fundAmt)
+	fee := addFee(xe.id, v.fundAmt)
 	label := fmt.Sprintf("Exchange locked %s (fee %s)", fmtCoin(v.fundAmt, xe.ticker), fmtCoin(fee, xe.ticker))
+	if fee == 0 {
+		label = "Exchange locked " + fmtCoin(v.fundAmt, xe.ticker)
+	}
 	st := &ethState{Index: len(v.states), Label: label, UserSats: l.UserSats - fee, ExchSats: l.ExchSats + v.fundAmt + fee}
 	v.pend = &xEthPend{kind: "capacity", st: st}
 	return EthStateOffer{r.VaultID, st.Index, label, st.UserSats, st.ExchSats, 0}, nil
@@ -514,8 +539,12 @@ func (x *Exchange) ethTick() {
 }
 
 func (x *Exchange) evmTick(xe *xEth) {
-	x.evmSetup(xe)
-	xe.c.sendAgain()
+	if xe.id == usdID {
+		x.usdStock(xe)
+	} else {
+		x.evmSetup(xe)
+		xe.c.sendAgain()
+	}
 	now := xe.c.chainTime()
 	for _, v := range xe.vaults {
 		if v.closed || len(v.states) == 0 {
@@ -581,9 +610,9 @@ type evmPurse struct {
 	q *EthEngine // the quantum-resistant contract (vault_eth_quantum.go)
 
 	// public test networks (chain_evm_public.go)
-	lookup    func() (string, string) // asks the chains program for the contract addresses
-	checked   bool                    // the contract's code is this version's CastleVault
-	qChecked  bool                    // and the quantum-resistant one's is CastleVaultPQ
+	lookup    func() evmContracts // asks the chains program for the contract addresses
+	checked   bool                // the contract's code is this version's CastleVault
+	qChecked  bool                // and the quantum-resistant one's is CastleVaultPQ
 	lastLook  time.Time
 	setupNote string
 }
@@ -650,6 +679,9 @@ func (w *Wallet) AttachEVM(chain string, ep EthEndpoint) string {
 	we.c.sender = we.addr
 	we.q = pqLight(we.c)
 	w.evm[chain] = we
+	if chain == "eth" {
+		w.attachUSD(we, ep) // chain_evm_dollars.go
+	}
 	return we.addr
 }
 
@@ -731,8 +763,15 @@ func (w *Wallet) EthOpen(chain string, sats int64, pq bool) error {
 	id := new(big.Int).SetBytes(b[:32])
 	before := we.vault
 	v := &wEthVault{looks: looks{sure: true}, id: id, userLast: -1}
-	_, err = we.c.send(we.addr, toWei(sats), calldata("open(address,uint64)", wordAddr(info.ExchAddr), wordU(we.delay)),
-		&TxInfo{Label: "Lock ETH", before: w.openSaved(we, v)}, "sent", "refused")
+	value, data := toWei(sats), calldata("open(address,uint64)", wordAddr(info.ExchAddr), wordU(we.delay))
+	if we.c.dollars {
+		value = nil
+		if data, err = we.c.openUSD(we.key, info.ExchAddr, we.delay, sats); err != nil {
+			return userErr("Couldn't read the contract.")
+		}
+	}
+	_, err = we.c.send(we.addr, value, data,
+		&TxInfo{Label: "Lock " + we.ticker, before: w.openSaved(we, v)}, "sent", "refused")
 	if err != nil {
 		we.vault = before
 		w.save()
@@ -741,7 +780,11 @@ func (w *Wallet) EthOpen(chain string, sats int64, pq bool) error {
 		}
 		return userErr("The contract refused the deposit: %s", revertReason(err))
 	}
-	we.vault.log("Locked %s into vault #%s. %s", fmtCoin(sats, we.ticker), id, we.c.confirms())
+	if sats > 0 {
+		we.vault.log("Locked %s into vault #%s. %s", fmtCoin(sats, we.ticker), id, we.c.confirms())
+	} else {
+		we.vault.log("Opened vault #%s. %s", id, we.c.confirms())
+	}
 	w.save()
 	return nil
 }
@@ -1110,7 +1153,7 @@ func (w *Wallet) ethCapacityAgree(we *wEth, v *wEthVault) {
 	if err != nil || cv.amount != l.UserSats+l.ExchSats+v.capSats {
 		return
 	}
-	w.ethAgree(we, v, off, l.UserSats-capacityFee(v.capSats), cv.amount, tradeNote{Kind: "capacity"}) // (then capPending is off: tradeDone)
+	w.ethAgree(we, v, off, l.UserSats-addFee(we.id, v.capSats), cv.amount, tradeNote{Kind: "capacity"}) // (then capPending is off: tradeDone)
 }
 
 // EthSettle signs the settle message for the latest state, gets the
@@ -1203,7 +1246,7 @@ func (w *Wallet) ethTick() {
 
 func (w *Wallet) evmTick(we *wEth) {
 	w.evmSetup(we)
-	if w.main == nil { // the address is the same at every exchange
+	if w.main == nil && we.id != usdID { // the address is the same at every exchange, and for dollars
 		we.c.sendAgain()
 	}
 	w.ethFind(we) // wallet_catchup.go
@@ -1274,7 +1317,7 @@ func (w *Wallet) EthBalance(chain string) int64 {
 	if we == nil {
 		return 0
 	}
-	return fromWei(we.c.balance(we.addr))
+	return we.c.coins(we.addr)
 }
 
 // EthAddress is the wallet's address on an EVM chain (where to send it coins).

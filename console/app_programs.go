@@ -179,7 +179,7 @@ func runChains(args []string) {
 				ec := evmConfig(c, "", "", *ethRPC)
 				ec.ExitDelay = delay
 				ethFile := filepath.Join(*data, "eth.json")
-				ec.Contract, ec.PQ, ec.PQContract = keptContract(ethFile), true, keptPQContract(ethFile)
+				ec.Contract, ec.PQ, ec.PQContract, ec.USDContract = keptContract(ethFile), true, keptPQContract(ethFile), keptUSDContract(ethFile)
 				ee := NewEthEngine(ec)
 				ee.Start()
 				go rememberContract(ee, ethFile)
@@ -201,7 +201,7 @@ func runChains(args []string) {
 			ec := evmConfig(c, "", "", k.URL)
 			ec.ExitDelay = delay
 			cf := filepath.Join(*data, "evm-"+c.ID+".json")
-			ec.Contract, ec.PQ, ec.PQContract = keptContract(cf), true, keptPQContract(cf)
+			ec.Contract, ec.PQ, ec.PQContract, ec.USDContract = keptContract(cf), true, keptPQContract(cf), keptUSDContract(cf)
 			k.Eng = NewEthEngine(ec)
 			k.Eng.Start()
 			go rememberContract(k.Eng, cf)
@@ -264,7 +264,7 @@ func runChains(args []string) {
 		if !ok {
 			return empty{}, userErr("%s isn't a public test network here.", r.Chain)
 		}
-		return empty{}, p.register(r.Address, r.PQ)
+		return empty{}, p.register(r.contracts())
 	})))
 	m.Handle("/faucet", localOnly(*shared, handle(func(r FaucetReq) (FaucetResp, error) {
 		if p, ok := publics[r.Chain]; ok {
@@ -446,6 +446,7 @@ type XStateResp struct {
 	Reserves *XReservesView `json:",omitempty"` // proof of reserves (exchange_reserves.go)
 	Prices   *XPricesView   `json:",omitempty"` // real-world or test prices (chart_prices.go)
 	Daily    string         `json:",omitempty"` // its daily copies (app_save_daily.go)
+	Announce *Announcement  `json:",omitempty"` // its message to the wallets (exchange_announce.go)
 }
 
 func (x *Exchange) info(r InfoReq) (InfoResp, error) {
@@ -453,6 +454,7 @@ func (x *Exchange) info(r InfoReq) (InfoResp, error) {
 	defer x.mu.Unlock()
 	note := x.priceNote(r.Chain, time.Now())
 	if xe := x.evm[r.Chain]; xe != nil {
+		xe.wanted = true
 		return InfoResp{xe.price, xe.mode, x.feedLive(r.Chain), note, xe.spare}, nil
 	}
 	xc, ok := x.chains[r.Chain]
@@ -503,6 +505,7 @@ func (x *Exchange) state(empty) (XStateResp, error) {
 	out.Reserves = &rv
 	out.Prices = x.pricesView(time.Now())
 	out.Daily = x.daily.view(x.file)
+	out.Announce = x.notice
 	sort.Slice(out.Vaults, func(i, j int) bool { return out.Vaults[i].ID < out.Vaults[j].ID })
 	return out, nil
 }
@@ -578,6 +581,9 @@ func runExchange(args []string) {
 		call(*chains, "/mine", MineReq{Chain: id, N: 1}, nil)
 	}
 	for id, xe := range x.evm {
+		if id == usdID {
+			continue // on Ethereum's network, at the same address
+		}
 		if xe.c.public {
 			c, _ := evmByID(id)
 			fmt.Printf("%s: send test %s to the exchange's address %s (from a faucet for %s). It puts the contract on %s by itself once they arrive.\n",
@@ -900,6 +906,11 @@ func walletEngines(w *Wallet, cfgs map[string]UTXOConfig, eps map[string]*EthEnd
 		}
 		engines = append(engines, ee)
 	}
+	for _, e := range engines {
+		if ee, ok := e.(*walletEthEngine); ok && ee.id == "eth" && w.evm[usdID] != nil {
+			engines = append(engines, &walletEthEngine{w: w, id: usdID, info: usdInfo(ee.info), chains: chains}) // vault_dollars.go
+		}
+	}
 	return engines
 }
 
@@ -944,6 +955,7 @@ func pageMux(w *Wallet, engines []Engine) http.Handler {
 	mux.HandleFunc("/api/user", userAPI(f))                // watchtower_accounts.go
 	mux.HandleFunc("/api/send", sendAPI(w))                // wallet_send.go
 	mux.HandleFunc("/api/buy", buyAPI(w))                  // wallet_buy.go
+	mux.HandleFunc("/api/announce", announceAPI(w))        // exchange_announce.go
 	return mux
 }
 
@@ -1020,7 +1032,9 @@ func (e *walletEngine) Do(r ActionReq) error {
 			ok = "Locked " + fmtCoin(r.Sats, e.info.Ticker) + ". The exchange signed the exit request and pay-back before the deposit was sent"
 		}
 	case "order":
-		if err = w.Order(e.id, r.Side, r.Sats); err == nil {
+		if r.Side == "sell" && r.To == usdID {
+			ok, err = w.SellToDollars(e.id, r.Sats)
+		} else if err = w.Order(e.id, r.Side, r.Sats); err == nil {
 			ok = "Order filled: " + r.Side + " " + fmtCoin(r.Sats, e.info.Ticker) + ". Signatures and secrets checked"
 		}
 	case "settle":
@@ -1246,7 +1260,7 @@ func rememberContract(ee *EthEngine, file string) {
 		time.Sleep(time.Second)
 	}
 	ep := ee.Endpoint()
-	if err := saveContract(file, ep.Contract, ep.PQContract); err != nil {
+	if err := saveContract(file, evmContracts{ep.Contract, ep.PQContract, ep.USDContract}); err != nil {
 		fmt.Println("Couldn't save the contract address:", err)
 	}
 }

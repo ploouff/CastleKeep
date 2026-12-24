@@ -129,7 +129,7 @@ func (e *EthEngine) sendSigned(tx map[string]string, key *btcec.PrivateKey, befo
 		e.out.drop(t.hash)
 		return "", err
 	}
-	e.cache.forget() // what this program reads next should include it
+	e.reads().forget() // what this program reads next should include it
 	return hash, nil
 }
 

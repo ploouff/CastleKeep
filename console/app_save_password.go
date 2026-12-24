@@ -15,6 +15,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -37,6 +38,8 @@ const (
 // sealKey is a password and the key derived from it for one salt.
 type sealKey struct {
 	pass, salt, key []byte
+	pin             *pinSeal // the browser wallet's PIN (wallet_pin.go); nil: a password
+	spareFor        []byte   // the account's wallet key pin.Spare is locked with
 }
 
 type sealedFile struct {
@@ -46,6 +49,7 @@ type sealedFile struct {
 	Salt       []byte
 	Nonce      []byte
 	Data       []byte
+	Pin        *pinSeal `json:"pin,omitempty"` // wallet_pin.go
 }
 
 var errWrongPassword = errors.New("wrong password (or the file is damaged)")
@@ -90,7 +94,7 @@ func (k *sealKey) seal(plain []byte) ([]byte, error) {
 		return nil, err
 	}
 	sf := sealedFile{Castlekeep: "sealed", KDF: "scrypt", N: sealN, R: sealR, P: sealP, Salt: k.salt, Nonce: nonce,
-		Data: gcm.Seal(nil, nonce, plain, []byte("castlekeep"))}
+		Data: gcm.Seal(nil, nonce, plain, []byte("castlekeep")), Pin: k.pin}
 	return json.MarshalIndent(sf, "", " ")
 }
 
@@ -104,22 +108,31 @@ func unseal(sf *sealedFile, pass []byte) ([]byte, *sealKey, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	block, err := aes.NewCipher(key)
+	plain, err := sf.open(key)
 	if err != nil {
 		return nil, nil, err
+	}
+	return plain, &sealKey{pass: pass, salt: sf.Salt, key: key}, nil
+}
+
+// open reads a sealed file with its key.
+func (sf *sealedFile) open(key []byte) ([]byte, error) {
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
 	}
 	gcm, err := cipher.NewGCM(block)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if len(sf.Nonce) != gcm.NonceSize() {
-		return nil, nil, errWrongPassword
+		return nil, errWrongPassword
 	}
 	plain, err := gcm.Open(nil, sf.Nonce, sf.Data, []byte("castlekeep"))
 	if err != nil {
-		return nil, nil, errWrongPassword
+		return nil, errWrongPassword
 	}
-	return plain, &sealKey{pass: pass, salt: sf.Salt, key: key}, nil
+	return plain, nil
 }
 
 // readSaved reads a save file, opening it with *k if it is sealed. It returns
@@ -135,6 +148,9 @@ func readSaved(path string, k *sealKey) ([]byte, error) {
 	}
 	if k == nil {
 		return nil, fmt.Errorf("%s is protected with a password", path)
+	}
+	if k.key != nil && bytes.Equal(k.salt, sf.Salt) {
+		return sf.open(k.key) // stretched already
 	}
 	plain, _, err := unseal(sf, k.pass)
 	return plain, err

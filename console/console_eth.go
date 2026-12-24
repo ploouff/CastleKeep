@@ -42,6 +42,7 @@ type EthConfig struct {
 	Contract     string // reuse this deployed contract if it is still on the node
 	PQ           bool   // also put CastleVaultPQ on the node (the separate programs; chain_evm_quantum.go)
 	PQContract   string // reuse this deployed CastleVaultPQ if it is still on the node
+	USDContract  string // Ethereum: and this CastleVaultUSD (it comes with PQ too)
 }
 
 type ethState struct {
@@ -93,6 +94,8 @@ type EthEngine struct {
 	signLocal bool // sign transactions here and send them raw (chain_evm_sign.go)
 	public    bool // a public test network: reads are cached briefly (chain_evm_public.go)
 	cache     rpcCache
+	shared    *rpcCache            // another engine's cache on the same node, used instead (reads)
+	dollars   bool                 // its vaults hold dollars, on CastleVaultUSD (chain_evm_dollars.go)
 	out       *outbox              // transactions signed here that aren't in a block yet (chain_evm_again.go)
 	sender    string               // the address they're from
 	looked    map[string]time.Time // when lost last asked for one
@@ -105,6 +108,7 @@ type EthEngine struct {
 	faucetAddr         string
 	contract           string
 	pqContract         string // CastleVaultPQ, if this node has it (chain_evm_quantum.go)
+	usdContract        string // CastleVaultUSD, on Ethereum (chain_evm_dollars.go)
 	exchStart          *big.Int
 	exchReceived       int64
 
@@ -243,7 +247,7 @@ func (e *EthEngine) call(method string, params ...any) (json.RawMessage, error) 
 		params = []any{}
 	}
 	if e.public {
-		return e.cache.get(method, params, func() (json.RawMessage, error) { return e.rpc(method, params) })
+		return e.reads().get(method, params, func() (json.RawMessage, error) { return e.rpc(method, params) })
 	}
 	return e.rpc(method, params)
 }
@@ -258,12 +262,12 @@ func (e *EthEngine) rpc(method string, params []any) (json.RawMessage, error) {
 	}
 	// One public node that hangs mustn't hold up the other coins: it's left
 	// alone for a moment (chain_evm_public.go).
-	if e.cache.resting() {
+	if e.reads().resting() {
 		return nil, errNodeQuiet
 	}
 	at := time.Now()
 	r, err := e.ask(publicClient, method, params)
-	e.cache.answered(err, time.Since(at))
+	e.reads().answered(err, time.Since(at))
 	return r, err
 }
 
@@ -485,7 +489,7 @@ func (e *EthEngine) receipt(hash string) int {
 	if t := e.txs[hash]; t != nil && t.Status == "confirmed" {
 		return 1
 	}
-	if r, ok := e.cache.final(hash); ok {
+	if r, ok := e.reads().final(hash); ok {
 		return r
 	}
 	r, err := e.call("eth_getTransactionReceipt", hash)
@@ -499,7 +503,7 @@ func (e *EthEngine) receipt(hash string) int {
 	json.Unmarshal(r, &rc)
 	t := e.txs[hash]
 	if e.public {
-		e.cache.forget() // it's in a block now: what was read before that is out of date
+		e.reads().forget() // it's in a block now: what was read before that is out of date
 	}
 	e.out.drop(hash)
 	delete(e.looked, hash)
@@ -507,7 +511,7 @@ func (e *EthEngine) receipt(hash string) int {
 		if t != nil {
 			t.Status, t.Height = "confirmed", hexBig(rc.BlockNumber).Int64()
 		}
-		e.cache.setFinal(e.public, hash, 1)
+		e.reads().setFinal(e.public, hash, 1)
 		return 1
 	}
 	if t != nil && t.Status != "rejected" {
@@ -515,7 +519,7 @@ func (e *EthEngine) receipt(hash string) int {
 		t.Error = "Reverted when it was mined: another transaction changed the vault first."
 		e.log("bad", t.Label+" failed when mined", t.Error, hash)
 	}
-	e.cache.setFinal(e.public, hash, -1)
+	e.reads().setFinal(e.public, hash, -1)
 	return -1
 }
 
@@ -628,6 +632,11 @@ func (e *EthEngine) start() error {
 	if e.cfg.PQ {
 		if err := e.deployPQ(); err != nil {
 			return err
+		}
+		if e.cfg.Info.ID == "eth" {
+			if err := e.deployUSD(); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -1267,6 +1276,7 @@ func (e *EthEngine) Snapshot() Snapshot {
 type EthEndpoint struct {
 	URL, Contract, Client string
 	PQContract            string `json:",omitempty"` // CastleVaultPQ, the quantum-resistant vault (chain_evm_quantum.go)
+	USDContract           string `json:",omitempty"` // CastleVaultUSD, the dollar vault (chain_evm_dollars.go); Ethereum only
 	ChainID               string // decimal
 	ExitDelay             int64
 	SignLocally           bool // each program signs its own transactions (public networks; chain_evm_sign.go)
@@ -1280,7 +1290,7 @@ func (e *EthEngine) Endpoint() EthEndpoint {
 	if e.chainID != nil {
 		id = e.chainID.String()
 	}
-	return EthEndpoint{URL: e.url, Contract: e.contract, PQContract: e.pqContract, Client: e.client, ChainID: id, ExitDelay: e.cfg.ExitDelay, SignLocally: e.signLocal, Public: e.public}
+	return EthEndpoint{URL: e.url, Contract: e.contract, PQContract: e.pqContract, USDContract: e.usdContract, Client: e.client, ChainID: id, ExitDelay: e.cfg.ExitDelay, SignLocally: e.signLocal, Public: e.public}
 }
 
 // newEthLight is a bare EthEngine used only for its RPC, contract and

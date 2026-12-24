@@ -476,6 +476,8 @@ func (w *Wallet) tradeDone(chain string, n tradeNote) {
 		w.noteTrade(chain, n.Side, n.Price, n.Sats, "Trade now", "")
 		if n.Buy {
 			w.buyDone(chain, n.Price, n.Sats)
+		} else if n.Late && chain == usdID {
+			w.notify(chain, map[string]string{"buy": fmtCoin(n.Sats, t) + " moved into your vault.", "sell": fmtCoin(n.Sats, t) + " moved to the exchange."}[n.Side])
 		} else if n.Late {
 			w.notify(chain, fmt.Sprintf("Your trade is finished: you %s %s at %s.", map[string]string{"buy": "bought", "sell": "sold"}[n.Side], fmtCoin(n.Sats, t), fmtPrice(n.Price)))
 		}
@@ -489,6 +491,9 @@ func (w *Wallet) tradeDone(chain string, n tradeNote) {
 		w.noteTrade(chain, "buy", n.Price, n.Sats, "swap", n.With)
 		if w.swap != nil {
 			w.swap.Bought = true
+		}
+		if n.Buy { // a one-step buy, paid from the dollar vault
+			w.buyDone(chain, n.Price, n.Sats)
 		}
 	case "swap-sell":
 		w.noteTrade(chain, "sell", n.Price, n.Sats, "swap", n.With)

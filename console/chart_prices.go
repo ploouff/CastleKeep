@@ -30,6 +30,7 @@ package main
 // Test networks only. Not audited.
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -253,6 +254,9 @@ func (x *Exchange) candleTrade(chain string, sats int64) {
 	}()
 	if x.countHook != nil {
 		x.countHook()
+	}
+	if chain == usdID {
+		return // moving money isn't trading
 	}
 	if sats < 0 {
 		sats = -sats
@@ -545,7 +549,9 @@ func (s kraken) candles(sym string, iv candleIv, from, to int64) ([]candle, erro
 		return nil, err
 	}
 	var rows [][]any // [time, open, high, low, close, vwap, volume, count]
-	if err := json.Unmarshal(raw, &rows); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber() // the time as written: as a float it would read 1.798e+09
+	if err := dec.Decode(&rows); err != nil {
 		return nil, err
 	}
 	var out []candle
@@ -972,6 +978,9 @@ func (x *Exchange) hasHouseQuotes(chain string) bool {
 
 // priceNote says what a coin's price is, for the pages (x.mu held).
 func (x *Exchange) priceNote(chain string, now time.Time) string {
+	if chain == usdID {
+		return "" // always a dollar
+	}
 	if !x.feed.On {
 		if x.maker.Step > 0 && !x.maker.Off[chain] {
 			return "Test prices: made up, and moving a little at random every minute. The coins and cash here are test-only and worth nothing."
@@ -1038,6 +1047,9 @@ func (x *Exchange) pricesView(now time.Time) *XPricesView {
 func (x *Exchange) priceSettable(chain string, price int64) error {
 	if !x.knownChain(chain) {
 		return userErr("Unknown chain.")
+	}
+	if chain == usdID {
+		return userErr("A dollar is always worth a dollar.")
 	}
 	if x.feedLive(chain) {
 		return userErr("This coin's price follows the real market. To set prices by hand, switch the exchange to test prices on its admin page.")

@@ -262,7 +262,7 @@ func TestTwoExchangesPrices(t *testing.T) {
 		e.ok(err)
 	}
 	// Buying: North is cheaper. Selling: only where there's a vault.
-	o := e.w.Offers("btc", "buy", unit/10)
+	o := e.w.Offers("btc", "buy", unit/10, "")
 	if len(o) != 2 || !o[0].Best || o[1].Best || !o[0].Can || !o[1].Can || o[1].Worse <= 0 || o[0].Vault != "" || *o[0].Cash != testCashCents {
 		t.Fatalf("buying: %+v", o)
 	}
@@ -271,16 +271,16 @@ func TestTwoExchangesPrices(t *testing.T) {
 	}
 	e.ok(north.Open("btc", unit/2))
 	e.mineAll()
-	o = e.w.Offers("btc", "sell", unit/10)
+	o = e.w.Offers("btc", "sell", unit/10, "")
 	if !o[0].Best || !o[0].Can || o[1].Can || o[1].Best || o[1].Worse >= 0 || !strings.Contains(o[1].Why, "no vault") {
 		t.Fatalf("selling with a vault at North only: %+v", o)
 	}
 	e.ok(south.Open("btc", unit/2))
 	e.mineAll()
-	if o = e.w.Offers("btc", "sell", unit/10); o[0].Best || !o[1].Best || o[0].Worse != 6_000 {
+	if o = e.w.Offers("btc", "sell", unit/10, ""); o[0].Best || !o[1].Best || o[0].Worse != 6_000 {
 		t.Fatalf("selling with a vault at both: %+v", o)
 	}
-	if o = e.w.Offers("btc", "sell", unit); o[0].Can || o[1].Can || !o[1].Best {
+	if o = e.w.Offers("btc", "sell", unit, ""); o[0].Can || o[1].Can || !o[1].Best {
 		t.Fatalf("selling more than either vault holds: %+v", o)
 	}
 
@@ -337,7 +337,7 @@ func TestTwoExchangesOneDown(t *testing.T) {
 	if took := time.Since(begin); took > 5*time.Second {
 		t.Fatalf("five rounds at North took %s while South hangs", took)
 	}
-	o := e.w.Offers("btc", "sell", unit/100)
+	o := e.w.Offers("btc", "sell", unit/100, "")
 	if o[1].Down == "" || o[1].Can || !o[0].Best || o[1].Cash == nil {
 		t.Fatalf("with South down: %+v", o)
 	}
