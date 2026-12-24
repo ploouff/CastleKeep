@@ -39,6 +39,7 @@ type hEntry struct {
 	Cents int64  `json:",omitempty"` // trades: what it cost or brought in; cash: how much was added
 	Note  string `json:",omitempty"` // trades: "Trade now", "order #3", "swap"
 	With  string `json:",omitempty"` // swaps: the other coin's chain
+	At    string `json:",omitempty"` // which exchange (wallet_exchanges.go); "" = the first
 }
 
 // hTotal is a coin's trades in short: how much was bought and sold, for how much.
@@ -68,6 +69,10 @@ func (w *Wallet) addHist(e hEntry) {
 	if e.T == 0 {
 		e.T = time.Now().Unix()
 	}
+	if w.main != nil { // one history for all the exchanges
+		e.At = w.key
+		w = w.main
+	}
 	w.hist = append(w.hist, e)
 	if n := len(w.hist) - histKeep; n > 0 {
 		if w.histOld == nil {
@@ -80,6 +85,18 @@ func (w *Wallet) addHist(e hEntry) {
 		}
 		w.hist = append([]hEntry(nil), w.hist[n:]...)
 	}
+}
+
+// addHistUndo is addHist for something that's about to happen; the answer
+// takes the entry out again if it didn't.
+func (w *Wallet) addHistUndo(e hEntry) func() {
+	f := w.first()
+	hist, old := f.hist, map[string]hTotal{}
+	for c, t := range f.histOld {
+		old[c] = t
+	}
+	w.addHist(e)
+	return func() { f.hist, f.histOld = hist, old }
 }
 
 // noteTrade remembers one of the wallet's trades (w.mu held): what it cost
@@ -98,11 +115,16 @@ func (w *Wallet) NoteEvent(kind, chain string, sats, cents int64) {
 	w.addHist(hEntry{Kind: kind, Chain: chain, Sats: sats, Cents: cents})
 }
 
-// myTrades are the wallet's last trades on chain, for its chart (w.mu held).
+// myTrades are the wallet's last trades on chain at this exchange, for its
+// chart (w.mu held).
 func (w *Wallet) myTrades(chain string) []wTrade {
 	var out []wTrade
-	for i := len(w.hist) - 1; i >= 0 && len(out) < wTradesKeep; i-- {
-		if e := w.hist[i]; e.Chain == chain && (e.Kind == "buy" || e.Kind == "sell") {
+	at, hist := "", w.first().hist
+	if w.main != nil {
+		at = w.key
+	}
+	for i := len(hist) - 1; i >= 0 && len(out) < wTradesKeep; i-- {
+		if e := hist[i]; e.Chain == chain && e.At == at && (e.Kind == "buy" || e.Kind == "sell") {
 			out = append(out, wTrade{e.Chain, e.T, e.Kind, e.Price, e.Sats})
 		}
 	}
@@ -179,6 +201,7 @@ type HistoryView struct {
 	Result  int64 // cents, over the coins with a price
 	Value   int64 // the account's value now, cents
 	Values  []hValue
+	Names   map[string]string `json:",omitempty"` // the exchanges' names by hEntry.At, if there are several
 }
 
 // historyCoins works out each coin's result from the trades at prices.
@@ -236,6 +259,12 @@ func (w *Wallet) History(v AccountView) HistoryView {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	out := HistoryView{Entries: append([]hEntry{}, w.hist...), Value: v.TotalCents, Values: append([]hValue{}, w.values...)}
+	if len(w.others) > 0 {
+		out.Names = map[string]string{"": w.about().Name}
+		for _, o := range w.others {
+			out.Names[o.key] = o.about().Name
+		}
+	}
 	out.Coins, out.Result, out.Older = historyCoins(w.hist, w.histOld, prices)
 	return out
 }

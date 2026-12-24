@@ -253,8 +253,10 @@ func TestSplitQuantumPages(t *testing.T) {
 	if nv == nil || nv.pq == nil || nv.pq.book.next != 2 || nv.pq.synced {
 		t.Fatalf("restored vault: %+v", nv)
 	}
-	// Its settle signature is for an old state, so the exchange refuses it;
-	// what matters is which page it was made with.
+	// It would catch up first (TestOldCopyEthereum). Without that, its settle
+	// signature is for an old state, so the exchange refuses it; what matters is
+	// which page it was made with.
+	nv.sure = true
 	s.refused(nw.EthSettle("eth"), "must be for the latest state")
 	if nv.pq.book.next != 5 || !nv.pq.synced {
 		t.Fatalf("restored wallet used page %d, want 4 (after the exchange's 3)", nv.pq.book.next-1)

@@ -124,13 +124,26 @@ type buyVault struct {
 	block      bool
 	pending    int64 // the exchange's coins on their way
 	user, exch int64
-	unfinished bool   // the last step waits for the exchange's answer
-	closing    bool   // the last one's payout needs a block before a new one can open
-	closed     string // how the last one closed
+	hold       OrdersHold // what the user's own orders set aside
+	unfinished bool       // the last step waits for the exchange's answer
+	closing    bool       // the last one's payout needs a block before a new one can open
+	closed     string     // how the last one closed
 }
 
-// buyLook reads the vault (w.mu held).
+// free is what the vault has of the exchange's coins, beside the user's orders.
+func (o *buyVault) free() int64 { return max(0, o.exch-o.hold.Buy) }
+
+// buyLook reads the vault and what orders set aside (w.mu held).
 func (w *Wallet) buyLook(chain string) buyVault {
+	o := w.buyLookVault(chain)
+	var b BookResp
+	if o.open && w.look("/v1/book", BookReq{chain, w.Account}, &b) == nil && b.Hold != nil {
+		o.hold = *b.Hold
+	}
+	return o
+}
+
+func (w *Wallet) buyLookVault(chain string) buyVault {
 	var o buyVault
 	if s := w.swap; s != nil && (s.From == chain || s.To == chain) {
 		o.unfinished = true
@@ -243,10 +256,11 @@ func (w *Wallet) buyPlan(r BuyReq) (BuyQuote, *wBuy, error) {
 		adds = 0
 	}
 	if o.open && o.why == "" && o.user > 0 { // its fee comes out of your share
-		adds = min(adds, o.user*10_000/capacityFeeBps)
+		adds = min(adds, max(0, o.user-o.hold.Sell)*10_000/capacityFeeBps)
 	}
-	has := o.exch + o.pending
-	q.Can = min(has+adds, coinsFor(cash.CashCents, q.Most))
+	has := o.free() + o.pending
+	free := max(0, cash.CashCents-cash.Hold)
+	q.Can = min(has+adds, coinsFor(free, q.Most))
 
 	b := &wBuy{Sats: r.Sats, Most: q.Most, At: "buy"}
 	if r.Sats > has {
@@ -285,10 +299,15 @@ func (w *Wallet) buyPlan(r BuyReq) (BuyQuote, *wBuy, error) {
 			return q, nil, userErr("The exchange has no %s to sell right now.", t)
 		}
 		return q, nil, userErr("The exchange doesn't have that much %s right now. The most you can buy is %s.", t, fmtCoin(has+adds, t))
+	case o.open && o.user >= q.Fee && q.Fee > max(0, o.user-o.hold.Sell):
+		return q, nil, userErr(feeHeld)
 	case o.open && o.user > 0 && q.Fee > o.user:
 		return q, nil, userErr("The exchange's fee (%s) comes out of your share of the vault, and that's %s. Buy less, or settle this vault first: the next buy opens a new one.", fmtCoin(q.Fee, t), fmtCoin(o.user, t))
 	case q.Most < q.Price:
 		return q, nil, overPrice{q.Price, q.Most}
+	case q.CostMost > free && cash.Hold > 0:
+		q.NeedCash = true
+		return q, nil, userErr("That can cost up to %s, and you have %s of cash free: your orders in the order book set %s aside. Cancel one, add cash or buy less.", fmtCash(q.CostMost), fmtCash(free), fmtCash(cash.Hold))
 	case q.CostMost > cash.CashCents:
 		q.NeedCash = true
 		return q, nil, userErr("That can cost up to %s, and you have %s of cash on the exchange. Add cash or buy less.", fmtCash(q.CostMost), fmtCash(cash.CashCents))
@@ -312,7 +331,7 @@ func (w *Wallet) buyCoins(chain string, lock int64) error {
 		}
 		gas := new(big.Int).Mul(big.NewInt(buyGas), maxFee)
 		gas.Add(gas, new(big.Int).Mul(we.c.postingFee(), big.NewInt(4)))
-		bal, err := we.c.balanceOf(we.addr)
+		bal, err := we.c.free(we.addr)
 		if err != nil {
 			return userErr("Couldn't ask the network for your balance. Try again in a moment.")
 		}
@@ -505,30 +524,32 @@ func (w *Wallet) buyTick() {
 	}
 }
 
-// buyStep does the next step if it's time for it (w.buyMu held).
-func (w *Wallet) buyStep(chain string, b *wBuy) error {
+// buyPick picks the next step, and writes it down before it's asked for.
+func (w *Wallet) buyPick(chain string, b *wBuy) (string, error) {
 	w.mu.Lock()
+	defer w.mu.Unlock()
 	do := w.buyNext(chain, b)
 	if do == "" {
-		w.mu.Unlock()
-		return nil
+		return "", nil
 	}
-	// Written down before it's asked for.
 	switch do {
 	case "lock":
 		b.Locked = true
 	case "add":
 		o := w.buyLook(chain)
-		b.Add, b.Total = max(b.Sats-o.exch, buyAddLeast), o.user+o.exch
+		b.Add, b.Total = max(b.Sats-o.free(), buyAddLeast), o.user+o.exch
 		b.Asks++
 	}
 	b.At = do
-	if err := w.saveNow(); err != nil {
-		w.mu.Unlock()
+	return do, w.saveNow()
+}
+
+// buyStep does the next step if it's time for it (w.buyMu held).
+func (w *Wallet) buyStep(chain string, b *wBuy) error {
+	do, err := w.buyPick(chain, b)
+	if do == "" || err != nil {
 		return err
 	}
-	w.mu.Unlock()
-
 	evm := isEVM(chain)
 	switch do {
 	case "lock":
@@ -614,7 +635,7 @@ func (w *Wallet) buyNext(chain string, b *wBuy) string {
 		}
 		return ""
 	}
-	if o.exch >= b.Sats {
+	if o.free() >= b.Sats {
 		return "buy"
 	}
 	switch {

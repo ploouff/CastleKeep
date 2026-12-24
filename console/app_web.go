@@ -87,7 +87,7 @@ func runWeb(args []string) {
 	var pass map[string]string
 	if !*shared {
 		pass = map[string]string{"/chains": *chains, "/exchange": *exch, "/tower": *tower}
-		fmt.Println("Passing /chains, /exchange and /tower on to", *chains+",", *exch, "and", *tower)
+		fmt.Println("Passing /chains, /exchange and /tower on to", *chains+",", *exch, "and", *tower+", and /x/<name> to the other exchanges.")
 	}
 	h, err := app.handler(pass)
 	if err != nil {
@@ -124,6 +124,7 @@ func (a *webApp) handler(pass map[string]string) (http.Handler, error) {
 	}
 	if chains, ok := pass["/chains"]; ok {
 		mux.Handle("/evm/", evmPass(chains))
+		mux.Handle("/x/", exchangePass(chains))
 	}
 	return securityHeaders(mux), nil
 }
@@ -166,6 +167,41 @@ func evmPass(chains string) http.Handler {
 			q.URL.Scheme, q.URL.Host, q.URL.Path, q.URL.RawPath, q.Host = u.Scheme, u.Host, u.Path, u.RawPath, u.Host
 		}}
 		p.ServeHTTP(w, r)
+	})
+}
+
+// exchangePass passes /x/<name>/... on to the exchange of that name on this
+// computer (exchange_list.go). The chains service says where it is.
+func exchangePass(chains string) http.Handler {
+	var (
+		mu    sync.Mutex
+		list  []ExchangeEntry
+		asked time.Time
+	)
+	find := func(path string) string {
+		mu.Lock()
+		defer mu.Unlock()
+		if time.Since(asked) > 5*time.Second {
+			var l []ExchangeEntry
+			if callAs("the chains", httpClient, chains, "/exchanges", empty{}, &l) == nil {
+				list, asked = l, time.Now()
+			}
+		}
+		for _, e := range list {
+			if e.Path != firstPath && strings.HasPrefix(path, e.Path+"/") {
+				return e.Path + " " + e.URL
+			}
+		}
+		return ""
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		prefix, to, _ := strings.Cut(find(r.URL.Path), " ")
+		u, err := url.Parse(to)
+		if err != nil || u.Host == "" {
+			writeErr(w, http.StatusBadGateway, "That exchange isn't running.")
+			return
+		}
+		http.StripPrefix(prefix, httputil.NewSingleHostReverseProxy(u)).ServeHTTP(w, r)
 	})
 }
 

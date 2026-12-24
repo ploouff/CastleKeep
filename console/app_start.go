@@ -48,7 +48,8 @@ func runStart(args []string) {
 	fresh := fs.Bool("fresh", false, "start everything new (old files are renamed, not deleted)")
 	noTower := fs.Bool("no-watchtower", false, "don't run the separate watchtower")
 	noBrowser := fs.Bool("no-browser", false, "don't open your wallet's page")
-	base := fs.Int("ports", 9100, "the chains' port; the exchange uses this +100, your wallet +200 and the watchtower +300")
+	base := fs.Int("ports", 9100, "the chains' port; the exchange uses this +100 (a second one +101), your wallet +200 and the watchtower +300")
+	exchanges := fs.Int("exchanges", 0, "how many exchanges to run, 1 to 4: North, South, East and West (default: 2 on the private test chains; on public ones as many as you ran before, since each needs test coins of its own)")
 	fs.Parse(args)
 
 	exe, err := os.Executable()
@@ -57,7 +58,18 @@ func runStart(args []string) {
 		os.Exit(1)
 	}
 	chainsPort, exchPort, walletPort, towerPort := *base, *base+100, *base+200, *base+300
+	if *exchanges < 0 || *exchanges > len(moreExchanges)+1 {
+		fmt.Printf("-exchanges must be 1 to %d.\n", len(moreExchanges)+1)
+		os.Exit(1)
+	}
+	if *exchanges == 0 {
+		*exchanges = exchangesToRun(*data, *network == "regtest")
+	}
+	more := moreExchanges[:*exchanges-1]
 	ports := []int{chainsPort, exchPort, walletPort}
+	for i := range more {
+		ports = append(ports, exchPort+1+i)
+	}
 	if !*noTower {
 		ports = append(ports, towerPort)
 	}
@@ -71,7 +83,11 @@ func runStart(args []string) {
 	// A file with a password needs the program to ask for it, which it can't
 	// do here (the output is labelled line by line).
 	if os.Getenv("CASTLEKEEP_PASSWORD") == "" {
-		for _, f := range []string{"exchange.json", walletFile(*name)} {
+		files := []string{"exchange.json", walletFile(*name)}
+		for _, n := range more {
+			files = append(files, exchangeFile(n))
+		}
+		for _, f := range files {
 			for _, dir := range []string{*data, filepath.Join(*data, publicFolder)} {
 				if b, err := os.ReadFile(filepath.Join(dir, f)); err == nil {
 					if _, sealed := asSealed(b); sealed {
@@ -101,7 +117,7 @@ func runStart(args []string) {
 		s.stopAll("")
 	}()
 
-	fmt.Println("Castlekeep: starting the test chains, the exchange, the watchtower and your wallet in this window.")
+	fmt.Println("Castlekeep: starting the test chains, " + map[bool]string{true: "the exchange", false: fmt.Sprintf("%d exchanges", *exchanges)}[*exchanges == 1] + ", the watchtower and your wallet in this window.")
 	fmt.Println("Test networks only. Press Ctrl+C here to stop everything.")
 	fmt.Println()
 
@@ -123,12 +139,22 @@ func runStart(args []string) {
 	}
 
 	exch := s.start("exchange", append([]string{"exchange", "-port", fmt.Sprint(exchPort), "-chains", chainsURL, "-no-browser"}, common...)...)
+	others := map[string]*child{} // the other exchanges, by name
+	for i, n := range more {
+		others[n] = s.start(strings.ToLower(n), append([]string{"exchange", "-name", n, "-port", fmt.Sprint(exchPort + 1 + i), "-chains", chainsURL, "-no-browser"}, common...)...)
+	}
 	var tower *child
 	if !*noTower {
 		tower = s.start("watchtower", append([]string{"watchtower", "-port", fmt.Sprint(towerPort), "-chains", chainsURL, "-no-browser"}, common...)...)
 	}
 	if !s.wait(exch, func() bool { return !portFree(exchPort) }) {
 		return
+	}
+	for i, n := range more {
+		port := exchPort + 1 + i
+		if !s.wait(others[n], func() bool { return !portFree(port) }) {
+			return
+		}
 	}
 	if tower != nil && !s.wait(tower, func() bool { return !portFree(towerPort) }) {
 		return
@@ -164,7 +190,14 @@ func runStart(args []string) {
 	fmt.Println()
 	fmt.Println("Everything is running (test networks only):")
 	fmt.Println("  Your wallet       ", walletURL)
-	fmt.Println("  Exchange (admin)  ", exchURL)
+	if len(more) == 0 {
+		fmt.Println("  Exchange (admin)  ", exchURL)
+	} else {
+		fmt.Printf("  %-18s %s\n", firstExchange+" (admin)", exchURL)
+	}
+	for i, n := range more {
+		fmt.Printf("  %-18s http://127.0.0.1:%d\n", n+" (admin)", exchPort+1+i)
+	}
 	if tower != nil {
 		fmt.Println("  Watchtower        ", towerURL)
 	}
@@ -182,8 +215,61 @@ func runStart(args []string) {
 	for _, c := range s.children {
 		go func(c *child) { <-c.done; any <- c }(c)
 	}
-	c := <-any
-	s.stopAll(c.name)
+	left := map[string]bool{exch.name: true} // exchanges still running
+	for _, o := range others {
+		left[o.name] = true
+	}
+	for {
+		c := <-any
+		s.mu.Lock()
+		stopping := s.stopping
+		s.mu.Unlock()
+		// One of several exchanges: the wallet goes on with the others.
+		if !left[c.name] || len(left) == 1 || stopping {
+			s.stopAll(c.name)
+			return
+		}
+		delete(left, c.name)
+		again := "go run . exchange"
+		if c != exch {
+			again += " -name " + strings.ToUpper(c.name[:1]) + c.name[1:]
+		}
+		if *base != 9100 {
+			for i, n := range more {
+				if others[n] == c {
+					again += fmt.Sprint(" -port ", exchPort+1+i)
+				}
+			}
+			if c == exch {
+				again += fmt.Sprint(" -port ", exchPort)
+			}
+			again += " -chains " + chainsURL
+		}
+		s.mu.Lock()
+		fmt.Printf("\nThe %s program stopped. Everything else keeps running: your wallet carries on with the other exchange%s. To start it again, in another window:\n  %s\n\n",
+			c.name, map[bool]string{true: "", false: "s"}[len(left) == 1], again)
+		s.mu.Unlock()
+	}
+}
+
+// moreExchanges are the names of the second, third and fourth exchange.
+var moreExchanges = []string{"South", "East", "West"}
+
+// exchangesToRun: two on the private test chains, where coins come from the
+// faucet by themselves. On public networks a further one needs test coins sent
+// to it, so there it's the ones that have a file already.
+func exchangesToRun(data string, private bool) int {
+	if private {
+		return 2
+	}
+	n := 1
+	for _, name := range moreExchanges {
+		if _, err := os.Stat(filepath.Join(data, publicFolder, exchangeFile(name))); err != nil {
+			break
+		}
+		n++
+	}
+	return n
 }
 
 // start runs one program (this same executable with a subcommand), with its

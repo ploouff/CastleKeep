@@ -244,6 +244,7 @@ func (b *browserWallet) run(name, server string, acct bool, progress func(string
 			return nil, err
 		}
 	}
+	w.ListExchanges(chains, server) // the other exchanges (wallet_exchanges.go)
 	loaded, err := w.Load(file)
 	if err != nil {
 		return nil, userErr("Couldn't open the wallet kept in this browser: %v", err)
@@ -262,7 +263,8 @@ func (b *browserWallet) run(name, server string, acct bool, progress func(string
 	if w.TowerURL() == "" && towerAnswers(tower) {
 		w.UseTower(tower)
 	}
-	engines := walletEngines(w, cfgs, eps, chains, exch, loaded, func(s string) { fmt.Println(s) })
+	w.FindExchanges()
+	engines := walletEngines(w, cfgs, eps, chains, loaded, func(s string) { fmt.Println(s) })
 	page := walletHandler(w, engines)
 	shown := w.Name
 	if shown == "" {
@@ -371,7 +373,11 @@ func (b *browserWallet) restore(text string, replace bool) (any, error) {
 		b.w.mu.Unlock()
 	}
 	b.mu.Unlock()
-	if err := writeStored(file, []byte(text)); err != nil {
+	data, err := openedFrom([]byte(text), 0) // (watchtower_backup.go)
+	if err == nil {
+		err = writeStored(file, data)
+	}
+	if err != nil {
 		return nil, err
 	}
 	return name, nil
@@ -633,12 +639,18 @@ func (b *browserWallet) signIn(user, password, code, appCode, server, device str
 		return nil, err
 	}
 	before := func(file string) error {
-		// The copy kept in this browser wins if it was saved after the
-		// server's copy was made (changes not sent before the page closed).
+		// The copy kept in this browser wins if it's the newer one (changes
+		// not sent before the page closed).
 		use := c.File
-		if local, err := readStored(file); err == nil && storedAt(file).After(c.Saved) {
-			if f, err := c.WithSession(local); err == nil {
-				use = f
+		if local, err := readStored(file); err == nil {
+			if !c.Is(local) { // another wallet under the same name: kept aside
+				if err := writeStored(strings.TrimSuffix(file, ".json")+fmt.Sprintf("-old-%d.json", time.Now().UnixMilli()), local); err != nil {
+					return err
+				}
+			} else if c.Newer(local, storedAt(file)) {
+				if f, err := c.WithSession(local); err == nil {
+					use = f
+				}
 			}
 		}
 		return writeStored(file, use)

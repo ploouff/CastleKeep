@@ -70,7 +70,7 @@ Exit output    (reached by an exit request both sides pre-sign when the vault op
 | Folder | What it is |
 | --- | --- |
 | [`console/`](console/) | A clickable web app for **Bitcoin, Litecoin, Ethereum, Polygon, Base, BNB Chain and Avalanche**. Lock, trade, settle, exit, move the chain forward and switch the exchange between honest, offline and malicious. **Start here.** |
-| `Start Castlekeep.bat` | Windows: double-click to run the test chains, the exchange, a watchtower and your wallet in one window (`go run . start`). |
+| `Start Castlekeep.bat` | Windows: double-click to run the test chains, two exchanges, a watchtower and your wallet in one window (`go run . start`). |
 | `Join a server.bat` | Windows: double-click to run your wallet against a friend's server. Asks for your name and the server's address the first time. |
 | Browser wallet | `go run . web` serves a page where the wallet itself runs inside the browser (Go built for WebAssembly), so on a server friends only need a link. See [SERVER.md](SERVER.md). |
 | [`console/contract/`](console/contract/) | `CastleVault.sol`, the Ethereum smart contract. |
@@ -218,6 +218,7 @@ This is a proof of concept, not a product.
 - [x] Trades that happen completely or not at all: if an answer gets lost or a program stops half way, the wallet and the exchange finish the trade (or drop it) by themselves
 - [x] Indicators on the price chart: moving averages, Bollinger bands and RSI, each with a line saying what it shows
 - [x] For the server's operator: one command to update (`update.sh`), server health and activity on the admin page, and the accounts on the watchtower's page (unlock, delete), both split into pages with a menu
+- [x] Several exchanges with one wallet: it compares their prices (fees included), can pick the best by itself, and carries on with the others when one stops answering
 - [x] Save the exchange, wallets and test chains between runs
 - [ ] Compile and test the Solana program
 - [x] Polygon, Base, BNB Chain and Avalanche (the Ethereum contract on local test chains)

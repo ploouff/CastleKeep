@@ -331,54 +331,6 @@ func (c *rpcCache) setFinal(on bool, hash string, r int) {
 	c.done[hash] = r
 }
 
-// ------------------------------------------------------------------ transactions that don't arrive
-
-// keepRaw remembers a transaction as it was sent, until it's in a block.
-func (e *EthEngine) keepRaw(hash, raw string) {
-	if e.raws == nil {
-		e.raws = map[string]string{}
-	}
-	if hash != "" && raw != "" {
-		e.raws[hash] = raw
-	}
-}
-
-// lost looks for a transaction that isn't in a block yet: public nodes drop
-// some from their waiting list. If it's gone, the same transaction is sent
-// again as it was signed (that can't do anything twice). Without a copy,
-// after a restart, lost is true: whoever needed it has to start over.
-func (e *EthEngine) lost(hash string) bool {
-	if !e.public || hash == "" {
-		return false
-	}
-	if e.looked == nil {
-		e.looked = map[string]time.Time{}
-	}
-	at, seen := e.looked[hash]
-	if seen && time.Since(at) < sendAgainEvery {
-		return false
-	}
-	e.looked[hash] = time.Now()
-	if !seen {
-		return false // just sent, or the program just started
-	}
-	if r, err := e.call("eth_getTransactionByHash", hash); err != nil || string(r) != "null" {
-		return false
-	}
-	if raw := e.raws[hash]; raw != "" {
-		e.callStr("eth_sendRawTransaction", raw)
-		return false
-	}
-	return true
-}
-
-// failed says whether a transaction this program sent didn't happen: refused
-// when it was mined, or lost.
-func (e *EthEngine) failed(hash string) bool {
-	r := e.receipt(hash)
-	return r == -1 || r == 0 && e.lost(hash)
-}
-
 // ------------------------------------------------------------------ the contract
 
 // codeOK reports whether addr holds exactly the CastleVault code built into
@@ -399,7 +351,7 @@ func (e *EthEngine) deploy(from, bin string) (string, error) {
 	if k == nil {
 		return "", errors.New("no key to sign the deployment with")
 	}
-	return e.sendSigned(tx, k)
+	return e.sendSigned(tx, k, nil)
 }
 
 // createdAt is the address of the contract a deployment made ("" if none).
@@ -566,6 +518,18 @@ func (x *Exchange) evmSetup(xe *xEth) {
 		}
 		xe.deployTx = "" // failed: try again
 		return
+	}
+	if xe.lookup != nil {
+		// One contract for all the exchanges: use the one another exchange put there.
+		addr, pq := xe.lookup()
+		if c == xe.q {
+			addr = pq
+		}
+		if addr != "" && c.codeIs(addr, bin) {
+			c.contract, xe.setupNote, xe.lastTry = addr, "", time.Time{}
+			fmt.Printf("%s: using the %s contract at %s\n", evmName(xe.id), name, addr)
+			return
+		}
 	}
 	if fromWei(xe.c.balance(xe.addr)) == 0 {
 		xe.setupNote = "Waiting for test coins at the address above, to put the contract on this network."

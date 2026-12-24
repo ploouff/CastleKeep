@@ -5,7 +5,8 @@
 #     sh /home/castlekeep/CastleKeep/update.sh
 #
 # It gets the new version (git pull), builds it, restarts the four services
-# and waits until the wallet page is back. If the pull or the build fails, the
+# (and any further exchanges, castlekeep-exchange-<name>) and waits until the
+# wallet page is back. If the pull or the build fails, the
 # programs keep running the version they had.
 #
 # Everything is inside main, which the shell reads whole before running it:
@@ -19,6 +20,11 @@ main() {
 	user=castlekeep
 	app=${CASTLEKEEP_APP:-/home/$user/CastleKeep} # the variable is only for trying the script elsewhere
 	services="castlekeep-chains castlekeep-exchange castlekeep-watchtower castlekeep-web"
+	for f in /etc/systemd/system/castlekeep-exchange-*.service; do
+		if [ -f "$f" ]; then
+			services="$services $(basename "$f" .service)"
+		fi
+	done
 	if [ ! -d "$app/console" ]; then
 		echo "There's no Castlekeep in $app. This script is for a server set up with SERVER.md."
 		exit 1
@@ -55,7 +61,7 @@ main() {
 		exit 1
 	fi
 
-	echo "Restarting the four programs..."
+	echo "Restarting the programs..."
 	systemctl restart $services
 	sleep 5
 	bad=""

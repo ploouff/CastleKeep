@@ -62,7 +62,7 @@ func pqLight(c *EthEngine) *EthEngine {
 	}
 	q := newEthLight(EthEndpoint{URL: c.url, Contract: c.pqContract, Client: c.client, ChainID: id,
 		ExitDelay: c.cfg.ExitDelay, SignLocally: c.signLocal, Public: c.public})
-	q.signer = c.signer
+	q.signer, q.out, q.sender = c.signer, c.out, c.sender
 	return q
 }
 

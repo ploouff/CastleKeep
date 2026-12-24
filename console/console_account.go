@@ -57,17 +57,19 @@ type Holding struct {
 	Name       string `json:"name"`
 	Ticker     string `json:"ticker"`
 	Ready      bool   `json:"ready"`
-	Price      int64  `json:"price"`      // millionths of a dollar per coin (base_price.go)
-	WalletSats int64  `json:"walletSats"` // confirmed plus pending
-	VaultSats  int64  `json:"vaultSats"`  // your share of the latest state, while the vault is open
+	Price      int64  `json:"price"`              // millionths of a dollar per coin (base_price.go)
+	WalletSats int64  `json:"walletSats"`         // confirmed plus pending
+	VaultSats  int64  `json:"vaultSats"`          // your share of the latest state, while the vault is open
+	ElseSats   int64  `json:"elseSats,omitempty"` // your share of vaults at other exchanges (wallet_exchanges.go)
 	ValueCents int64  `json:"valueCents"`
 }
 
 type AccountView struct {
-	CashCents  int64     `json:"cashCents"`
-	Holdings   []Holding `json:"holdings"`
-	TotalCents int64     `json:"totalCents"`
-	old        bool      // a network's node isn't answering, so some amounts are older or missing
+	CashCents  int64           `json:"cashCents"`
+	Holdings   []Holding       `json:"holdings"`
+	TotalCents int64           `json:"totalCents"`
+	Elsewhere  []ElsewhereView `json:"elsewhere,omitempty"` // at other exchanges (wallet_exchanges.go); in the total
+	old        bool            // a network's node isn't answering, so some amounts are older or missing
 }
 
 func accountView(a *Account, engines []Engine) AccountView {

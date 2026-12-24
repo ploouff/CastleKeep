@@ -36,7 +36,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math/big"
 	"net/http"
 	"os"
 	"sort"
@@ -53,10 +52,12 @@ import (
 
 // TowerGen is one generation of a Bitcoin/Litecoin vault (one exit request).
 type TowerGen struct {
-	ExitTxid    string // the generation's exit request
-	LatestIndex int    // the newest state of this generation
-	Latest      string // the user's copy of that state signed by both (hex); "" if it doesn't pay the user more than their deposit
-	Sent        string `json:",omitempty"` // the watchtower's own note: what it published
+	ExitTxid    string    // the generation's exit request
+	LatestIndex int       // the newest state of this generation
+	Latest      string    // the user's copy of that state signed by both (hex); "" if it doesn't pay the user more than their deposit
+	Agreed      int       `json:",omitempty"` // the states the wallet has agreed to, counted from 0: the newest one's number plus 1. A state it was only offered isn't one yet (0: a wallet that doesn't say)
+	Marks       [2][]byte // the wallet's own marks on its newest state and on Agreed: so it recognises what it said itself (towerMarks)
+	Sent        string    `json:",omitempty"` // the watchtower's own note: what it published
 }
 
 // TowerBreach is one revoked state and the penalty sweep for it.
@@ -96,13 +97,23 @@ type TowerUpdate struct {
 type TowerAuth struct{ Wallet, Token string }
 
 type TowerStatus struct {
-	Vaults    int      // vaults it is watching for this wallet
-	Ready     int      // transactions and states it holds ready to send
-	LastCheck int64    // unix time of its last look at the chains (0: not yet)
-	Chains    []string // the chains it watches
-	FeeAddr   string   // its fee address on the EVM chains
-	FeeLow    []string // EVM chains where it has too little for fees
-	Events    []string // what it did for this wallet, newest last
+	Vaults    int           // vaults it is watching for this wallet
+	Ready     int           // transactions and states it holds ready to send
+	LastCheck int64         // unix time of its last look at the chains (0: not yet)
+	Chains    []string      // the chains it watches
+	FeeAddr   string        // its fee address on the EVM chains
+	FeeLow    []string      // EVM chains where it has too little for fees
+	Events    []string      // what it did for this wallet, newest last
+	Newest    []TowerNewest `json:",omitempty"` // the Bitcoin and Litecoin states it has (wallet_catchup.go)
+}
+
+// TowerNewest is the newest state the watchtower has of one vault output.
+type TowerNewest struct {
+	Exit   string // the exit request it follows
+	Index  int
+	State  string // the transaction it would publish ("" if the state doesn't pay the user more than the deposit)
+	Agreed int    `json:",omitempty"` // (TowerGen)
+	Marks  [2][]byte
 }
 
 // ------------------------------------------------------------------ the watchtower
@@ -118,6 +129,37 @@ type towerEVM struct {
 	id, ticker string
 	c          *EthEngine
 	public     bool
+	known      map[string]knownCode // contracts looked at (isVaults)
+}
+
+// isVaults: addr has the code of the vault contract. Wallets name the
+// contract their vault is on, and the watchtower believes no other one (nor
+// pays gas for it). (t.mu held.)
+func (te *towerEVM) isVaults(addr string, pq bool) bool {
+	key, bin := strings.ToLower(addr), castleVaultBin
+	if pq {
+		key, bin = "q"+key, castleVaultPQBin
+	}
+	k, ok := te.known[key]
+	if ok && (k.yes || time.Since(k.at) < time.Hour) {
+		return k.yes
+	}
+	yes := te.c.codeIs(addr, bin)
+	if !yes {
+		if _, err := te.c.callStr("eth_getCode", addr, "latest"); err != nil {
+			return false // the node isn't answering: ask again next time
+		}
+	}
+	if te.known == nil || len(te.known) > 1000 {
+		te.known = map[string]knownCode{}
+	}
+	te.known[key] = knownCode{yes, time.Now()}
+	return yes
+}
+
+type knownCode struct {
+	yes bool
+	at  time.Time
 }
 
 type towerWallet struct {
@@ -193,6 +235,7 @@ func (t *Tower) AttachEVM(chain string, ep EthEndpoint) string {
 		}
 		return nil
 	}
+	te.c.sender = t.addr
 	t.evm[chain] = te
 	return t.addr
 }
@@ -325,9 +368,15 @@ func checkTowerUTXO(v *TowerUTXOVault) error {
 		return userErr("A vault in the update is malformed.")
 	}
 	for _, g := range v.Gens {
+		if g == nil {
+			return userErr("A vault generation in the update is empty.")
+		}
 		exit, err := chainhash.NewHashFromStr(g.ExitTxid)
 		if err != nil {
 			return userErr("A vault generation has a bad exit request id.")
+		}
+		if len(g.Marks[0])+len(g.Marks[1]) > 64 {
+			return userErr("A vault generation's marks are too long.")
 		}
 		if g.Latest == "" {
 			continue
@@ -338,6 +387,9 @@ func checkTowerUTXO(v *TowerUTXOVault) error {
 		}
 	}
 	for _, b := range v.Breaches {
+		if b == nil {
+			return userErr("A revoked state in the update is empty.")
+		}
 		st, err := chainhash.NewHashFromStr(b.StateTxid)
 		if err != nil {
 			return userErr("Revoked state #%d has a bad id.", b.Index)
@@ -358,8 +410,11 @@ func checkTowerEVM(v *TowerEVMVault) error {
 	if v == nil || !isEVM(v.Chain) || len(v.UserSig) != n || len(v.ExchSig) != n || v.Index < 0 || v.UserSats < 0 {
 		return userErr("An EVM vault in the update is malformed.")
 	}
-	if _, ok := new(big.Int).SetString(v.VaultID, 10); !ok {
+	if _, ok := vaultNumber(v.VaultID); !ok {
 		return userErr("An EVM vault in the update has a bad number.")
+	}
+	if v.Contract != "" && !evmAddrRe.MatchString(v.Contract) {
+		return userErr("An EVM vault in the update has a bad contract address.")
 	}
 	return nil
 }
@@ -382,9 +437,14 @@ func mergeTowerUTXO(tw *towerWallet, in *TowerUTXOVault) {
 			}
 		}
 		if old == nil {
-			have.Gens = append(have.Gens, &TowerGen{ExitTxid: g.ExitTxid, LatestIndex: g.LatestIndex, Latest: g.Latest})
-		} else if old.Sent == "" && g.LatestIndex >= old.LatestIndex {
-			old.LatestIndex, old.Latest = g.LatestIndex, g.Latest
+			have.Gens = append(have.Gens, &TowerGen{ExitTxid: g.ExitTxid, LatestIndex: g.LatestIndex, Latest: g.Latest, Agreed: g.Agreed, Marks: g.Marks})
+			continue
+		}
+		if old.Sent == "" && g.LatestIndex >= old.LatestIndex {
+			old.LatestIndex, old.Latest, old.Marks[0] = g.LatestIndex, g.Latest, g.Marks[0]
+		}
+		if g.Agreed == 0 || g.Agreed > old.Agreed {
+			old.Agreed, old.Marks[1] = g.Agreed, g.Marks[1]
 		}
 	}
 	known := map[string]bool{}
@@ -442,16 +502,21 @@ func (t *Tower) Tick() {
 			continue
 		}
 		tc.checked = h
+		quiet := tc.c.quiet.Load()
 		for _, id := range ids {
 			tw := t.wallets[id]
 			for _, v := range tw.UTXO {
 				if v.Chain == tc.id && !v.Done {
-					t.watchUTXO(tw, tc, v)
+					carryOn("the watchtower, at a vault on "+tc.id, func() { t.watchUTXO(tw, tc, v) })
 				}
 			}
 		}
+		if tc.c.quiet.Load() != quiet {
+			tc.checked = -1 // the node missed a question: look again next time, not only at the next block
+		}
 	}
 	for _, te := range t.evm {
+		te.c.sendAgain()
 		now := int64(-1)
 		for _, id := range ids {
 			tw := t.wallets[id]
@@ -462,7 +527,7 @@ func (t *Tower) Tick() {
 				if now < 0 {
 					now = te.c.chainTime()
 				}
-				t.watchEVM(tw, te, v, now)
+				carryOn("the watchtower, at a vault on "+te.id, func() { t.watchEVM(tw, te, v, now) })
 			}
 		}
 	}
@@ -497,7 +562,10 @@ func (t *Tower) watchUTXO(tw *towerWallet, tc *towerChain, v *TowerUTXOVault) {
 		if b.Sent != "" {
 			continue
 		}
-		h, _ := chainhash.NewHashFromStr(b.StateTxid)
+		h, err := chainhash.NewHashFromStr(b.StateTxid)
+		if err != nil {
+			continue
+		}
 		if n, ok := c.seen(*h); !ok || n == 0 {
 			continue
 		}
@@ -521,7 +589,10 @@ func (t *Tower) watchUTXO(tw *towerWallet, tc *towerChain, v *TowerUTXOVault) {
 		if g.Sent != "" || g.Latest == "" {
 			continue
 		}
-		h, _ := chainhash.NewHashFromStr(g.ExitTxid)
+		h, err := chainhash.NewHashFromStr(g.ExitTxid)
+		if err != nil {
+			continue
+		}
 		if n, ok := c.seen(*h); !ok || n == 0 {
 			continue
 		}
@@ -542,10 +613,12 @@ func (t *Tower) watchUTXO(tw *towerWallet, tc *towerChain, v *TowerUTXOVault) {
 
 func (t *Tower) watchEVM(tw *towerWallet, te *towerEVM, v *TowerEVMVault, now int64) {
 	if v.Contract != "" {
+		was := te.c.contract
 		te.c.contract = v.Contract
+		defer func() { te.c.contract = was }() // it's this vault's, not the next one's
 	}
-	id, ok := new(big.Int).SetString(v.VaultID, 10)
-	if te.c.contract == "" || !ok {
+	id, ok := vaultNumber(v.VaultID)
+	if te.c.contract == "" || !ok || !te.isVaults(te.c.contract, v.PQ) {
 		return
 	}
 	cv, err := te.c.readVaultID(id)
@@ -620,6 +693,11 @@ func (t *Tower) statusFor(tw *towerWallet) TowerStatus {
 			if g.Latest != "" && g.Sent == "" {
 				s.Ready++
 			}
+			n := TowerNewest{Exit: g.ExitTxid, Index: g.LatestIndex, Agreed: g.Agreed, Marks: g.Marks}
+			if tx, err := parseTxHex(g.Latest); err == nil && g.Latest != "" {
+				n.State = tx.TxHash().String()
+			}
+			s.Newest = append(s.Newest, n)
 		}
 		for _, b := range v.Breaches {
 			if b.Sent == "" {
@@ -779,8 +857,13 @@ func (t *Tower) save() {
 			sent[id] = recs
 		}
 	}
+	for id, te := range t.evm {
+		if recs := te.c.out.recs(); len(recs) > 0 {
+			sent[id] = recs
+		}
+	}
 	data, err := json.MarshalIndent(towerSave{saveVersion, keyRec(t.key), t.wallets, t.adminToken, t.backups, t.accounts, sent}, "", " ")
-	if err == nil && string(data) == string(t.lastSaved) {
+	if err == nil && t.saveErr == "" && string(data) == string(t.lastSaved) {
 		return
 	}
 	if err == nil {
@@ -821,10 +904,17 @@ func (t *Tower) Load(path string) (bool, error) {
 	t.key, t.addr = k, ethAddress(k)
 	t.adminToken = s.AdminToken
 	t.backups, t.accounts = s.Backups, s.Accounts
+	dropEmpty(t.backups)
+	dropEmpty(t.accounts)
+	dropEmpty(s.Wallets)
 	for id, tc := range t.chains {
 		if err := tc.c.sentLoad(s.Sent[id]); err != nil {
 			return false, fmt.Errorf("%s is damaged: %v", path, err)
 		}
+	}
+	for id, te := range t.evm {
+		te.c.sender = t.addr
+		te.c.sentLoad(s.Sent[id])
 	}
 	t.wallets = map[string]*towerWallet{}
 	for id, tw := range s.Wallets {
@@ -834,9 +924,32 @@ func (t *Tower) Load(path string) (bool, error) {
 		if tw.EVM == nil {
 			tw.EVM = map[string]*TowerEVMVault{}
 		}
+		dropEmpty(tw.UTXO)
+		dropEmpty(tw.EVM)
+		for _, v := range tw.UTXO {
+			v.Gens, v.Breaches = noEmpty(v.Gens), noEmpty(v.Breaches)
+		}
 		t.wallets[id] = tw
 	}
 	return true, nil
+}
+
+// dropEmpty and noEmpty leave out what's empty in a damaged file.
+func dropEmpty[V any](m map[string]*V) {
+	for k, v := range m {
+		if v == nil {
+			delete(m, k)
+		}
+	}
+}
+
+func noEmpty[V any](list []*V) (out []*V) {
+	for _, v := range list {
+		if v != nil {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // ------------------------------------------------------------------ the wallet's side
@@ -852,6 +965,13 @@ type wTowerRec struct{ URL, Token string }
 func (w *Wallet) UseTower(url string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	for _, e := range w.allHeld() { // at each exchange it's a wallet of its own to the watchtower
+		e.useTower(url)
+	}
+	w.save()
+}
+
+func (w *Wallet) useTower(url string) {
 	w.tower = strings.TrimRight(url, "/")
 	if w.towerToken == "" {
 		b := make([]byte, 32)
@@ -861,7 +981,6 @@ func (w *Wallet) UseTower(url string) {
 		w.towerToken = hex.EncodeToString(b)
 	}
 	w.towerSent, w.towerErr = "", ""
-	w.save()
 }
 
 // StopTower tells the watchtower to forget this wallet, then stops using it.
@@ -870,14 +989,16 @@ func (w *Wallet) UseTower(url string) {
 func (w *Wallet) StopTower() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.tower == "" {
-		return nil
+	defer w.save()
+	for _, e := range w.allHeld() {
+		if e.tower == "" {
+			continue
+		}
+		if err := callAs("the watchtower", towerClient, e.tower, "/v1/tower/forget", TowerAuth{e.Account, e.towerToken}, nil); err != nil {
+			return err
+		}
+		e.tower, e.towerToken, e.towerSent, e.towerErr, e.towerStat = "", "", "", "", nil
 	}
-	if err := callAs("the watchtower", towerClient, w.tower, "/v1/tower/forget", TowerAuth{w.Account, w.towerToken}, nil); err != nil {
-		return err
-	}
-	w.tower, w.towerToken, w.towerSent, w.towerErr, w.towerStat = "", "", "", "", nil
-	w.save()
 	return nil
 }
 
@@ -901,49 +1022,68 @@ func (v *wVault) penaltySweep(s *pstate) *wire.MsgTx {
 	return s.R.revPath(v.def, s.rAmt).sweepTx(s.rOut(), 0, v.key, v.def.userSweep, s.rSecret)
 }
 
+// maybeOff: the file is from the moment a trade was being agreed, and until
+// the exchange has answered, that trade may have been called off since. The
+// watchtower got that state before the file did, so there's nothing to add
+// that couldn't be wrong.
+func (v *wVault) maybeOff() bool { return v.wait != nil && !v.sure }
+
 // towerUpdate is everything the watchtower needs. (w.mu held.)
 func (w *Wallet) towerUpdate() TowerUpdate {
 	u := TowerUpdate{Wallet: w.Account, Token: w.towerToken, Name: w.Name}
+	if w.main != nil {
+		u.Name = strings.TrimSpace(w.Name + " at " + w.about().Name)
+	}
 	for _, id := range sortedKeys(w.chains) {
-		v := w.chains[id].vault
-		if v == nil || len(v.states) == 0 {
-			continue
-		}
-		tv := &TowerUTXOVault{Chain: id, VaultID: v.id, Done: v.closed == "settled" || v.closed == "claimed" || v.sweepKind != ""}
-		for gi, g := range v.gens {
-			var l *pstate
-			for _, s := range v.states {
-				if s.Gen == gi {
-					l = s
-				}
-			}
-			if l == nil {
+		for _, v := range w.chains[id].vaults() {
+			if len(v.states) == 0 {
 				continue
 			}
-			tg := &TowerGen{ExitTxid: g.exitTx.TxHash().String(), LatestIndex: l.Index}
-			if v.towerOver && gi == len(v.gens)-1 {
-				tg.LatestIndex++ // in place of an offered state the wallet is dropping (dropUTXO)
+			tv := &TowerUTXOVault{Chain: id, VaultID: v.id, Done: v.closed == "settled" || v.closed == "claimed" || v.sweepKind != ""}
+			for gi, g := range v.gens {
+				var l *pstate
+				for _, s := range v.states {
+					if s.Gen == gi {
+						l = s
+					}
+				}
+				if l == nil || gi == len(v.gens)-1 && v.maybeOff() {
+					continue
+				}
+				tg := &TowerGen{ExitTxid: g.exitTx.TxHash().String(), LatestIndex: l.Index, Agreed: l.Index + 1}
+				if v.towerTry && gi == len(v.gens)-1 {
+					tg.Agreed-- // only offered so far (towerBefore)
+				}
+				if v.towerOver && gi == len(v.gens)-1 {
+					tg.LatestIndex++ // in place of an offered state the wallet is dropping (dropUTXO)
+				}
+				state := ""
+				if l.UserSats > g.userDep && !l.revoked && l.exchSigU != nil {
+					c := v.userCopy(g, l)
+					tg.Latest, state = txHex(c), c.TxHash().String()
+				}
+				tg.Marks = v.towerMarks(tg.ExitTxid, tg.LatestIndex, state, tg.Agreed)
+				tv.Gens = append(tv.Gens, tg)
 			}
-			if l.UserSats > g.userDep && !l.revoked && l.exchSigU != nil {
-				tg.Latest = txHex(v.userCopy(g, l))
+			// Splices the exchange may send at any time: what follows from their
+			// new vault output, in case the wallet isn't running then.
+			for _, c := range v.splices {
+				tg := &TowerGen{ExitTxid: c.gen.exitTx.TxHash().String(), LatestIndex: c.st.Index}
+				state := ""
+				if c.st.UserSats > c.gen.userDep {
+					u := v.userCopy(c.gen, c.st)
+					tg.Latest, state = txHex(u), u.TxHash().String()
+				}
+				tg.Marks = v.towerMarks(tg.ExitTxid, tg.LatestIndex, state, 0)
+				tv.Gens = append(tv.Gens, tg)
 			}
-			tv.Gens = append(tv.Gens, tg)
+			for _, s := range v.states {
+				if s.revoked && s.rSecret != nil && s.rIdx >= 0 {
+					tv.Breaches = append(tv.Breaches, &TowerBreach{Index: s.Index, StateTxid: s.etx.TxHash().String(), Sweep: txHex(v.penaltySweep(s))})
+				}
+			}
+			u.UTXO = append(u.UTXO, tv)
 		}
-		// Splices the exchange may send at any time: what follows from their
-		// new vault output, in case the wallet isn't running then.
-		for _, c := range v.splices {
-			tg := &TowerGen{ExitTxid: c.gen.exitTx.TxHash().String(), LatestIndex: c.st.Index}
-			if c.st.UserSats > c.gen.userDep {
-				tg.Latest = txHex(v.userCopy(c.gen, c.st))
-			}
-			tv.Gens = append(tv.Gens, tg)
-		}
-		for _, s := range v.states {
-			if s.revoked && s.rSecret != nil && s.rIdx >= 0 {
-				tv.Breaches = append(tv.Breaches, &TowerBreach{Index: s.Index, StateTxid: s.etx.TxHash().String(), Sweep: txHex(v.penaltySweep(s))})
-			}
-		}
-		u.UTXO = append(u.UTXO, tv)
 	}
 	for _, id := range sortedKeys(w.evm) {
 		we := w.evm[id]
@@ -962,14 +1102,14 @@ func (w *Wallet) towerUpdate() TowerUpdate {
 func (w *Wallet) towerPrint() string {
 	var b strings.Builder
 	for _, id := range sortedKeys(w.chains) {
-		if v := w.chains[id].vault; v != nil {
+		for _, v := range w.chains[id].vaults() {
 			revoked := 0
 			for _, s := range v.states {
 				if s.revoked {
 					revoked++
 				}
 			}
-			fmt.Fprintf(&b, "%s/%s/%d/%d/%d/%s/%s/%d;", id, v.id, len(v.gens), len(v.states), revoked, v.closed, v.sweepKind, len(v.splices))
+			fmt.Fprintf(&b, "%s/%s/%d/%d/%d/%s/%s/%d/%v;", id, v.id, len(v.gens), len(v.states), revoked, v.closed, v.sweepKind, len(v.splices), v.maybeOff())
 		}
 	}
 	for _, id := range sortedKeys(w.evm) {
@@ -988,6 +1128,9 @@ func (w *Wallet) towerSend(now bool) error {
 		return nil
 	}
 	fp := w.towerPrint()
+	if w.main != nil && fp == "" && w.towerStat == nil && !now {
+		return nil // nothing at this exchange so far
+	}
 	wait := 10 * time.Second
 	if w.towerErr != "" {
 		wait = 15 * time.Second
@@ -999,6 +1142,15 @@ func (w *Wallet) towerSend(now bool) error {
 	}
 	var st TowerStatus
 	var err error
+	if !w.towerAsked && w.unsure() {
+		// What it has before this wallet's file changes it: a file can be behind (wallet_catchup.go).
+		err = callAs("the watchtower", towerClient, w.tower, "/v1/tower/status", TowerAuth{w.Account, w.towerToken}, &st)
+		if err != nil && (!refused(err) || tooOften(err)) {
+			w.towerAt, w.towerErr = time.Now(), err.Error()
+			return err
+		}
+		w.towerKnew, w.towerAsked, st = w.ownWords(st.Newest), true, TowerStatus{}
+	}
 	// A full update (which also signs the wallet up) unless the watchtower already
 	// has everything: then just its status. After any failure, a full update again.
 	if fp == w.towerSent && w.towerStat != nil && w.towerErr == "" && !now {
@@ -1021,8 +1173,8 @@ func (w *Wallet) towerBefore(v *wVault, st *pstate) error {
 	if w.tower == "" {
 		return nil
 	}
-	v.states, v.towerOffer = append(v.states, st), true
-	defer func() { v.states = v.states[:len(v.states)-1] }()
+	v.states, v.towerOffer, v.towerTry = append(v.states, st), true, true
+	defer func() { v.states, v.towerTry = v.states[:len(v.states)-1], false }()
 	return w.towerSend(true)
 }
 

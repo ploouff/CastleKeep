@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -27,6 +28,7 @@ type badLine struct {
 	h       http.Handler
 	path    string
 	times   int
+	skip    int // lets this many through first
 	request bool
 	lost    int // how many it lost
 }
@@ -39,7 +41,11 @@ func (l *badLine) lose(path string, times int, request bool) {
 
 func (l *badLine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	l.mu.Lock()
-	hit, request, h := l.times > 0 && r.URL.Path == l.path, l.request, l.h
+	hit, request, h := l.times > 0 && slices.Contains(strings.Fields(l.path), r.URL.Path), l.request, l.h
+	if hit && l.skip > 0 {
+		l.skip--
+		hit = false
+	}
 	if hit {
 		l.times--
 		l.lost++
@@ -246,6 +252,7 @@ func (e *finishEnv) ready(chains ...string) {
 }
 
 func TestFinishTrades(t *testing.T) {
+	askAtOnce(t)
 	e := newFinish(t)
 	e.ready("btc", "eth")
 	const sats = 1_000_000
@@ -297,7 +304,8 @@ func TestFinishTrades(t *testing.T) {
 					t.Fatalf("%s: forgotten after the restart", what)
 				}
 				// Nothing new starts while it can't be finished.
-				e.line.lose(commitPath(chain), 1, true)
+				// (A wallet that was restarted looks first: wallet_catchup.go.)
+				e.line.lose(commitPath(chain)+" /v1/vault/look", 1, true)
 				if err := e.trade(chain, "sell", sats); !isUnfinished(err) {
 					t.Fatalf("%s: another trade while one is unfinished: %v", what, err)
 				}
@@ -490,6 +498,59 @@ func TestFinishFills(t *testing.T) {
 
 // TestFinishCapacity loses requests and answers while a vault is opened and
 // the exchange adds buying capacity.
+// TestCapacityAskedAgain: the exchange forgets a request for buying capacity
+// (it was restarted) and gets the same one again.
+func TestCapacityAskedAgain(t *testing.T) {
+	e := newFinish(t)
+	_, err := e.w.AddCash()
+	e.ok(err)
+	e.ok(e.w.Open("btc", oneCoin))
+	e.mineAll()
+	e.w.Tick()
+	const add = 1_000_000
+	e.line.lose("/v1/capacity/commit", 2, true)
+	e.unfinished(e.w.Capacity("btc", add))
+	first := e.w.chains["btc"].vault.splices[0].tx.TxHash()
+	old, err := os.ReadFile(filepath.Join(e.dir, "wallet.json"))
+	e.ok(err)
+	e.restart("exchange")
+	e.w.Tick()
+
+	// The very same transaction again, with another state: not signed.
+	number := spliceNumber
+	defer func() { spliceNumber = number }()
+	same := e.w.chains["btc"].vault.splices[0].tx.LockTime
+	spliceNumber = func() uint32 { return same }
+	e.refused(e.w.Capacity("btc", add), "the same transaction")
+	if n := len(e.w.chains["btc"].vault.splices); n != 1 {
+		t.Fatalf("%d splices are signed", n)
+	}
+	spliceNumber = number
+
+	// Another transaction is fine, also if the answer to it is lost.
+	e.line.lose("/v1/capacity/commit", 1, false)
+	e.line.skip = 1 // the wallet asks about the first request once more
+	e.ok(e.w.Capacity("btc", add))
+	if e.w.chains["btc"].vault.spliceTx.TxHash() == first {
+		t.Fatal("the same transaction was sent")
+	}
+	e.mineAll()
+	e.w.Tick()
+	if share := e.agree("btc"); share != oneCoin-capacityFee(add) {
+		t.Fatalf("share %s", fmtCoin(share, ""))
+	}
+	e.ok(e.w.Order("btc", "buy", 10_000))
+	e.agree("btc")
+
+	// A copy of the wallet from between the two requests only knows the first.
+	e.ok(os.WriteFile(filepath.Join(e.dir, "wallet.json"), old, 0o600))
+	e.restartWallet()
+	e.w.Tick()
+	e.ok(e.w.Order("btc", "sell", 10_000))
+	e.agree("btc")
+	e.ok(e.w.Settle("btc"))
+}
+
 func TestFinishCapacity(t *testing.T) {
 	e := newFinish(t)
 	turn := 0
@@ -832,12 +893,15 @@ func TestFinishDeposit(t *testing.T) {
 		node := &url.URL{Scheme: "http", Host: e.btc.RPCAddr()}
 		pass := httputil.NewSingleHostReverseProxy(node)
 		var then []byte
+		silent := !sent
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			body, _ := io.ReadAll(r.Body)
 			r.Body = io.NopCloser(bytes.NewReader(body))
-			if bytes.Contains(body, []byte("sendrawtransaction")) && then == nil {
-				then, _ = os.ReadFile(file)
-				if !sent {
+			if bytes.Contains(body, []byte("sendrawtransaction")) && (then == nil || silent) {
+				if then == nil {
+					then, _ = os.ReadFile(file)
+				}
+				if silent {
 					http.Error(w, "stopped", http.StatusServiceUnavailable)
 					return
 				}
@@ -848,11 +912,9 @@ func TestFinishDeposit(t *testing.T) {
 		e.btcRPC = strings.TrimPrefix(srv.URL, "http://")
 		e.restartWallet()
 		err := e.w.Open("btc", oneCoin)
-		if (err == nil) != sent || (e.w.chains["btc"].vault != nil) != sent {
+		silent = false
+		if (err == nil) != sent || isUnfinished(err) == sent || e.w.chains["btc"].vault == nil {
 			t.Fatalf("sent %v: %v, vault %v", sent, err, e.w.chains["btc"].vault != nil)
-		}
-		if !sent && e.w.Balance("btc") != had {
-			t.Fatal("a deposit that wasn't sent used up coins")
 		}
 		e.ok(os.WriteFile(file, then, 0o600))
 		e.restartWallet()

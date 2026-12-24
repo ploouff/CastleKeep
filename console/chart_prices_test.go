@@ -645,7 +645,7 @@ func TestHistoryResult(t *testing.T) {
 		t.Fatalf("%+v %d", cs, sum)
 	}
 	// Past histKeep the oldest entries go, and their trades stay in the result.
-	w := &Wallet{}
+	w := &Wallet{mu: &sync.Mutex{}}
 	w.addHist(buy(unit, 40*k))
 	for i := 0; i < histKeep; i++ {
 		w.addHist(hEntry{Kind: "cash", Cents: 1})

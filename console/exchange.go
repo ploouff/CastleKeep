@@ -44,8 +44,7 @@ func (xc *xChain) spendable(op wire.OutPoint) bool {
 	if xc.spent[op] {
 		return false
 	}
-	_, ok := xc.c.unspent(op)
-	return ok
+	return xc.c.stillThere(op)
 }
 
 // markSpent remembers the coins tx spends (see spendable).
@@ -84,7 +83,9 @@ type xVault struct {
 	published   *pstate
 	publishedBy string
 	closed      string // "settled", "claimed", "published"
+	closeSure   bool   // and what closed it is in a block
 	exiting     bool   // an exit request was seen (for the admin page)
+	regained    bool   // what it paid the exchange is among its coins again (regain); saved
 	sweepKind   string
 	events      []string
 
@@ -115,6 +116,7 @@ type xPending struct {
 // Exchange is the exchange server's state.
 type Exchange struct {
 	mu       sync.Mutex
+	id, name string // what it calls itself (exchange_list.go); saved
 	chains   map[string]*xChain
 	vaults   map[string]*xVault
 	cash     map[string]int64 // account -> cents
@@ -156,7 +158,7 @@ type Exchange struct {
 // NewExchange connects to each chain's node. rpc maps chain id to the
 // node's RPC address.
 func NewExchange(cfgs map[string]UTXOConfig, rpc map[string]string) (*Exchange, error) {
-	x := &Exchange{chains: map[string]*xChain{}, vaults: map[string]*xVault{}, cash: map[string]int64{},
+	x := &Exchange{id: newID() + newID(), name: firstExchange, chains: map[string]*xChain{}, vaults: map[string]*xVault{}, cash: map[string]int64{},
 		acctKeys: map[string]string{}, seen: map[string]int64{}}
 	for id, cfg := range cfgs {
 		c, err := dialChain(rpc[id])
@@ -188,6 +190,7 @@ func (x *Exchange) Handler() http.Handler {
 	m.Handle("/v1/order/commit", authed(x, x.commit))
 	m.Handle("/v1/order/drop", authed(x, x.drop)) // vault_finish.go
 	m.Handle("/v1/settle", authed(x, x.settle))
+	m.Handle("/v1/vault/look", authed(x, x.lookVault)) // wallet_catchup.go
 	m.Handle("/v1/capacity", authed(x, x.capacity))
 	m.Handle("/v1/capacity/commit", authed(x, x.capacityCommit))
 	m.Handle("/v1/capacity/finish", authed(x, x.capacityFinish))
@@ -195,7 +198,7 @@ func (x *Exchange) Handler() http.Handler {
 	m.Handle("/v1/cashbalance", authed(x, func(r CashReq) (CashResp, error) {
 		x.mu.Lock()
 		defer x.mu.Unlock()
-		return CashResp{CashCents: x.cash[r.Account], Seq: x.cashSeq[r.Account]}, nil
+		return CashResp{CashCents: x.cash[r.Account], Seq: x.cashSeq[r.Account], Hold: x.cashReserved(r.Account) + x.cashHeld(r.Account, "", false)}, nil
 	}))
 	m.Handle("/v1/admin", adminOnly(x.adminOK, handle(x.admin)))
 	m.Handle("/v1/eth/info", authed(x, x.ethInfo))
@@ -221,6 +224,7 @@ func (x *Exchange) Handler() http.Handler {
 	m.Handle("/v1/admin/prices", adminOnly(x.adminOK, handle(x.pricesSet)))
 	m.Handle("/v1/admin/health", adminOnly(x.adminOK, handle(x.healthView))) // exchange_health.go
 	// Public and unsigned, like the reserves: the price history is the same for everyone.
+	m.Handle(aboutPath, handle(func(empty) (AboutResp, error) { return x.About(), nil })) // exchange_list.go
 	m.Handle(candlesPath, handle(x.candlesView))
 	m.Handle(marketsPath, handle(x.markets))
 	m.HandleFunc(reservesPath, func(w http.ResponseWriter, r *http.Request) { writeJSON(w, x.Reserves()) }) // public: anyone may look
@@ -296,6 +300,7 @@ func (x *Exchange) openKeys(r OpenKeysReq) (OpenKeysResp, error) {
 		}
 		resp.ExchPub, resp.MuSig2 = xonly(k), def.musig
 	}
+	def.noDust, resp.NoDust = r.NoDust, r.NoDust
 	v := &xVault{id: newID(), account: r.Account, chain: r.Chain, key: k, def: def}
 	x.vaults[v.id] = v
 	resp.VaultID, resp.Delay, resp.D2, resp.Anchors = v.id, def.delay, def.d2, def.anchors
@@ -411,11 +416,17 @@ func (x *Exchange) order(r OrderReq) (StateOffer, error) {
 		if r.Sats > l.UserSats {
 			return StateOffer{}, userErr("You only have %s in the vault to sell.", fmtCoin(l.UserSats, xc.cfg.Info.Ticker))
 		}
+		if err := x.freeToTrade(v.chain, v.id, "sell", r.Sats, l.UserSats, xc.cfg.Info.Ticker); err != nil {
+			return StateOffer{}, err
+		}
 	case "buy":
 		if r.Sats > l.ExchSats {
 			return StateOffer{}, userErr("The exchange's side of the vault holds %s, so that's the most you can buy. Ask for more buying capacity to buy more.", fmtCoin(l.ExchSats, xc.cfg.Info.Ticker))
 		}
-		if err := x.canPay(v.account, vaultKey(v.chain, v.id), cost); err != nil {
+		if err := x.freeToTrade(v.chain, v.id, "buy", r.Sats, l.ExchSats, xc.cfg.Info.Ticker); err != nil {
+			return StateOffer{}, err
+		}
+		if err := x.canPay(v.account, vaultKey(v.chain, v.id), cost, false); err != nil {
 			return StateOffer{}, err
 		}
 		user, exch = l.UserSats+r.Sats, l.ExchSats-r.Sats
@@ -515,9 +526,11 @@ func (x *Exchange) settle(r SettleReq) (SettleResp, error) {
 			return SettleResp{}, userErr("Couldn't make the MuSig2 signature: %v", err)
 		}
 		v.settleTx, v.settling = tx, true
+		x.endOrders()
 		return SettleResp{ExchNonce: n.pub(), ExchPartial: x.maybeTamper(encodePartial(ps))}, nil
 	}
 	v.settleTx, v.settling = tx, true
+	x.endOrders()
 	return SettleResp{ExchSig: vp.sign(tx, v.key)}, nil
 }
 
@@ -643,6 +656,9 @@ func (x *Exchange) capacity(r CapacityReq) (CapacityOffer, error) {
 	if fee > l.UserSats {
 		return CapacityOffer{}, userErr("The fee is more than your share of the vault.")
 	}
+	if x.freeToTrade(v.chain, v.id, "sell", fee, l.UserSats, "") != nil {
+		return CapacityOffer{}, userErr(feeHeld)
+	}
 	var ins []spliceIn
 	var in int64
 	promised := x.promisedCoins(v)
@@ -659,6 +675,7 @@ func (x *Exchange) capacity(r CapacityReq) (CapacityOffer, error) {
 	if err != nil {
 		return CapacityOffer{}, userErr("The exchange's wallet doesn't hold enough right now.")
 	}
+	tx.LockTime = spliceNumber()
 	hashes := txscript.NewTxSigHashes(tx, fetch)
 	for i := 1; i < len(tx.TxIn); i++ {
 		w, err := txscript.TaprootWitnessSignature(tx, hashes, i, ins[i-1].Amt, xc.pay, txscript.SigHashDefault, xc.key)
@@ -762,7 +779,9 @@ func (x *Exchange) capacityCommit(r CapacityCommitReq) (empty, error) {
 	}
 	err = x.saveNow()
 	if err == nil {
-		err = xc.c.send(tx)
+		if err = xc.c.send(tx); err == errQuiet {
+			err = nil // it may be on its way: taking it back would forget where the vault's coins are
+		}
 	}
 	if err != nil {
 		v.gens, v.states, v.spliceTx, v.spliceFinished, xc.coins, v.pend = gens, states, was, wasDone, coins, p
@@ -828,9 +847,11 @@ func (x *Exchange) Tick() {
 				xc.c.send(v.spliceTx) // the program stopped before sending it, or the node forgot it
 			}
 			x.watch(v, xc)
+			x.regain(v, xc)
 		}
 	}
 	x.ethTick()
+	x.endOrders() // orders of vaults that can't trade any more (exchange_book.go)
 	x.makerTick(time.Now())
 	x.expireOrders(time.Now()) // orders whose time is up (exchange_book.go)
 	for chain := range x.books {
@@ -849,6 +870,13 @@ func (x *Exchange) watch(v *xVault, xc *xChain) {
 			v.pend = nil // an offer nobody can finish any more
 		}
 	}()
+	if tx := v.closedBy(); tx != nil && !v.closeSure {
+		if c.confs(tx) > 0 {
+			v.closeSure = true
+		} else if v.sweepKind == "" && c.missed(tx) { // something else spent the coins first
+			v.closed, v.published, v.publishedBy = "", nil, ""
+		}
+	}
 	if v.closed == "" {
 		if c.isSeen(v.settleTx) {
 			v.closed = "settled"
@@ -908,23 +936,97 @@ func (x *Exchange) watch(v *xVault, xc *xChain) {
 	}
 	s := v.published
 	if v.publishedBy == "user" && s.revoked && s.uIdx >= 0 && c.confs(s.utx) > 0 {
-		if _, ok := c.unspent(s.uOut()); ok {
-			tx := s.U.revPath(v.def, s.uAmt).sweepTx(s.uOut(), 0, v.key, v.def.exchPay, s.uSecret)
-			if c.send(tx) == nil {
+		tx := v.penaltySweep(s)
+		if _, ok := c.unspent(s.uOut()); ok || c.isSeen(tx) { // (seen: the program stopped right after sending it)
+			if c.isSeen(tx) || c.send(tx) == nil {
 				v.sweepKind = "exchange-penalty"
 				v.log("Penalty sweep of the user's share of old state #%d", s.Index)
 			}
 		}
 	}
 	if v.publishedBy == "exchange" && s.rIdx >= 0 && c.confs(s.etx) >= v.def.d2 {
-		if _, ok := c.unspent(s.rOut()); ok {
-			tx := s.R.ownPath(v.def, s.rAmt).sweepTx(s.rOut(), v.def.d2, v.key, v.def.exchPay)
-			if c.send(tx) == nil {
+		tx := v.ownSweep(s)
+		if _, ok := c.unspent(s.rOut()); ok || c.isSeen(tx) {
+			if c.isSeen(tx) || c.send(tx) == nil {
 				v.sweepKind = "exchange"
 				v.log("Collected the exchange's share of state #%d", s.Index)
 			}
+		} else if c.spent(s.rOut()) {
+			v.sweepKind = "penalty"
+			v.log("The user took the exchange's share of old state #%d with its revocation secret", s.Index)
 		}
 	}
+}
+
+// closedBy is the transaction that closed the vault (nil: it's open, or it
+// isn't known which pay-back did).
+func (v *xVault) closedBy() *wire.MsgTx {
+	switch {
+	case v.closed == "settled":
+		return v.settleTx
+	case v.closed == "published" && v.published != nil && v.publishedBy == "user":
+		return v.published.utx
+	case v.closed == "published" && v.published != nil:
+		return v.published.etx
+	}
+	return nil
+}
+
+// penaltySweep takes the user's share of an old state the user published.
+func (v *xVault) penaltySweep(s *pstate) *wire.MsgTx {
+	return s.U.revPath(v.def, s.uAmt).sweepTx(s.uOut(), 0, v.key, v.def.exchPay, s.uSecret)
+}
+
+// ownSweep collects the exchange's delayed share of a state it published.
+func (v *xVault) ownSweep(s *pstate) *wire.MsgTx {
+	return s.R.ownPath(v.def, s.rAmt).sweepTx(s.rOut(), v.def.d2, v.key, v.def.exchPay)
+}
+
+// regain puts what a closed vault paid the exchange back among its wallet's
+// coins, once it's in a block. (On signet scan finds them too.)
+func (x *Exchange) regain(v *xVault, xc *xChain) {
+	if v.closed == "" || v.regained {
+		return
+	}
+	var txs []*wire.MsgTx
+	last := true // nothing more will come
+	switch s := v.published; {
+	case v.closed == "settled":
+		txs = append(txs, v.settleTx)
+	case v.closed == "claimed":
+		for _, g := range v.gens {
+			if xc.c.isSeen(g.refundTx) {
+				txs = append(txs, g.refundTx)
+			}
+		}
+		last = len(txs) > 0
+	case s != nil && v.publishedBy == "user":
+		txs = append(txs, s.utx)
+		if s.revoked && s.uIdx >= 0 {
+			if v.sweepKind == "exchange-penalty" {
+				txs = append(txs, v.penaltySweep(s))
+			}
+			last = v.sweepKind != ""
+		}
+	case s != nil && s.rIdx >= 0:
+		if v.sweepKind == "exchange" {
+			txs = append(txs, v.ownSweep(s))
+		}
+		last = v.sweepKind != ""
+	}
+	for _, tx := range txs {
+		if xc.c.confs(tx) == 0 {
+			last = false
+			continue
+		}
+		for i, o := range tx.TxOut {
+			op := wire.OutPoint{Hash: tx.TxHash(), Index: uint32(i)}
+			if o.Value > sendDust && bytes.Equal(o.PkScript, xc.pay) && !xc.c.spent(op) {
+				xc.coins, _ = addNew(xc.coins, []utxo{{op, o.Value, xc.pay}})
+			}
+		}
+	}
+	v.regained = last
 }
 
 // Cash reports an account's cash balance.

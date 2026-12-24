@@ -62,11 +62,21 @@ func ethVaultKey(pq bool, id *big.Int) string {
 
 func parseEthVault(s string) (pq bool, id *big.Int, ok bool) {
 	pq = strings.HasPrefix(s, "q")
-	id, ok = new(big.Int).SetString(strings.TrimPrefix(s, "q"), 10)
-	if ok && (id.Sign() < 0 || ethVaultKey(pq, id) != s) {
-		ok = false
-	}
+	id, ok = vaultNumber(strings.TrimPrefix(s, "q"))
 	return pq, id, ok
+}
+
+// vaultNumber reads a vault's number on a contract, as both programs write it:
+// plain digits, and no more than the contract can have.
+func vaultNumber(s string) (id *big.Int, ok bool) {
+	if len(s) > 78 {
+		return nil, false
+	}
+	id, ok = new(big.Int).SetString(s, 10)
+	if !ok || id.Sign() < 0 || id.BitLen() > 256 || id.String() != s {
+		return nil, false
+	}
+	return id, true
 }
 
 // pqPagesText is what the page shows about a book.
@@ -208,8 +218,8 @@ func (we *wEth) pqReady() bool {
 
 func (w *Wallet) saveNow() error {
 	w.save()
-	if w.file != "" && w.saveErr != "" {
-		return userErr("Couldn't save your wallet file, so nothing was signed: %s", w.saveErr)
+	if f := w.first(); f.file != "" && f.saveErr != "" {
+		return userErr("Couldn't save your wallet file, so nothing was signed: %s", f.saveErr)
 	}
 	return nil
 }

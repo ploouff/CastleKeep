@@ -17,7 +17,7 @@ node, or the CastleVault smart contract on an EVM test node) decides whether eac
 ## Contents
 
 - **Start:** [Set up (Windows, Command Prompt)](#set-up-windows-command-prompt), [Run it](#run-it), [Separate exchange and wallet programs (preview)](#separate-exchange-and-wallet-programs-preview)
-- **Use it:** [The screen](#the-screen), [Things to try](#things-to-try), [Order book (several wallets)](#order-book-several-wallets)
+- **Use it:** [The screen](#the-screen), [Things to try](#things-to-try), [Several exchanges](#several-exchanges), [Order book (several wallets)](#order-book-several-wallets)
 - **Other ways to run it:** [In the browser (friends only need a link)](#in-the-browser-friends-only-need-a-link), [On a server, for friends (shared mode)](#on-a-server-for-friends-shared-mode), [Bitcoin signet (public test network)](#bitcoin-signet-public-test-network), [Public EVM test networks (Sepolia, Amoy, Base Sepolia, BNB Chain testnet, Fuji)](#public-evm-test-networks-sepolia-amoy-base-sepolia-bnb-chain-testnet-fuji)
 - **How it works:** [How each chain works](#how-each-chain-works), [Saved between runs](#saved-between-runs), [A separate watchtower (keeps watching while your wallet is closed)](#a-separate-watchtower-keeps-watching-while-your-wallet-is-closed)
 - **The code:** [Files](#files), [Known limits](#known-limits)
@@ -190,11 +190,11 @@ go run . start
 
 (On Windows: double-click **Start Castlekeep.bat** in the main folder.)
 
-It starts the test chains, the exchange, a watchtower and your wallet in order, labels each
+It starts the test chains, two exchanges ([North and South](#several-exchanges)), a watchtower and your wallet in order, labels each
 line with the program it came from, opens your wallet's page and prints the addresses of the
 other pages. Ctrl+C stops everything, test nodes included. Options: `-name alice` (your
-wallet's name; without it, the wallet you used last), `-network testnets` (the public test networks), `-no-watchtower`, `-fresh`,
-`-ports 9600` (a second set beside the first). With a password-protected file, start the
+wallet's name; without it, the wallet you used last), `-network testnets` (the public test networks), `-no-watchtower`,
+`-exchanges 1` (only one exchange; up to 4), `-fresh`, `-ports 9600` (a second set beside the first). With a password-protected file, start the
 programs one by one instead, so each can ask for it.
 
 **Or one window each**, in the `console` folder, in this order:
@@ -231,6 +231,36 @@ The price of what you buy comes out of your cash as soon as the exchange signs i
 balance can dip below zero for that moment), and the money from the sale goes back in once
 your wallet signs the selling side, so a completed swap leaves your cash unchanged.
 
+### Several exchanges
+
+One wallet can use several exchanges at once. Each exchange is its own program with its own
+name, keys, prices, cash and file, and your wallet finds them by itself (the chains program
+keeps the list). `go run . start` runs two: **North** (the one that was always there) and
+**South**. To start another one yourself, in its own window:
+
+```
+go run . exchange -name South
+```
+
+It uses port 9201 and saves in `exchange-south.json`; for a third one add a port, for example
+`-name East -port 9202`. A named exchange takes real-world prices from Kraken first instead of
+Coinbase (`-prices coinbase` or `-prices kraken` to choose), so the two aren't always the same.
+
+- **Your coins stay in one wallet.** At each exchange you have a separate vault for each coin,
+  separate cash and separate orders, signed with a separate account key. The top-right corner
+  shows your cash at the exchange you're looking at; Home lists what you have at the others.
+- **Trade** shows what the amount you typed costs or brings in at each exchange, fees included,
+  and marks the best one. Choose one there, or tick **Pick the best price for me** and the page
+  chooses by itself while you type.
+- **When one stops answering**, the others carry on. The page says which one is gone and offers
+  another, and you can still request an exit at the one that's gone and take your coins back after
+  the exit window. If you close one of the exchanges `go run . start` runs, the rest keeps running
+  and it prints how to start that one again.
+- Selling happens at one exchange at a time: a trade isn't split over several vaults.
+- With a separate watchtower, each exchange's vaults are kept there as a wallet of their own.
+- Your wallet's file holds everything at every exchange. Opened with a Castlekeep from before
+  this, the file loses the other exchanges' part once that older version saves it.
+
 ### Order book (several wallets)
 
 Run more than one wallet against the same exchange, each with a name and its own port,
@@ -253,7 +283,10 @@ that price); **Max** fills in the most you can still promise.
   gets a new state that moves the coins to the exchange's side (her cash goes up), and
   Bob's vault gets one that moves the same amount from the exchange's side to his (his
   cash goes down). So to buy, your vault needs buying capacity from the exchange.
-- While an order is open, the coins, buying capacity and cash it would use are set aside.
+- While an order is open, the coins, buying capacity and cash it would use are set aside:
+  **Trade now**, swaps and the fee for more buying capacity can't use them. Cancel the order
+  to free them.
+- When a vault closes, or you request an exit, its open orders end too, with a message.
 - Each wallet signs its own side of a fill, and only if it matches an order it placed:
   same coin and side, no more than is left, at its price or better. A resting order is
   signed by the wallet's background check within a couple of seconds.
@@ -390,6 +423,16 @@ rebuilt only when the code changes.
   page in another browser, or after clearing the browser's data, gives a new, empty wallet;
   "Load a backup" on the start screen brings the old one back. Anyone with the file can use
   the wallet.
+- **An older backup catches up.** Opened from a copy from before your last trades, the wallet
+  asks the exchange what it missed, checks every signature on it, and carries on from there. It
+  also finds a vault you opened after the copy was made, or a share that's still to come from
+  one you have left since, and it finishes a swap that was half done. Three things don't come back: the
+  History of those trades, limit orders you placed since (your wallet cancels them and tells
+  you), and a trade that was interrupted half-way. If the wallet can't make sure it has the
+  newest state, it says that the vault can only be settled. While the exchange doesn't answer,
+  a wallet that may be out of date waits before it publishes anything in an exit: publishing an
+  old state would cost you the vault. An exchange that lies about which state is the newest could
+  still harm a wallet opened from an older copy; a separate watchtower guards against that.
 - **The browser's storage is plain text** (no password option), and the page trusts the
   server to send the real wallet program each time it opens.
 
@@ -515,7 +558,7 @@ EVM chains. Their coins have no value and come from public faucets.
 | **Buttons at the top** | Move the chain forward. On Bitcoin and Litecoin these mine blocks; on the EVM chains they mine one block or skip the clock ahead an hour or a day. (None on the public test networks: blocks come by themselves.) |
 | **Your wallet** | Test coins only you control, and the faucet. On the EVM chains, gas fees come out of this. Under **Your protection**: your watchtower's switch and, with a separate watchtower, what it holds for you. |
 | **Vault** (on Trade) | With no vault, the box to lock coins into one. While one opens, what it's waiting for. Then: who owns what now (the latest split you both signed), the exit clock, and the Settle, Request exit and Claim (or Pay out) buttons. On Ethereum it also shows the newest state submitted during an exit. Once closed, the box to open the next one. |
-| **Exchange** | **Trade now, at the exchange's price** (sell or buy), and swap into another coin. When trading is off, it says why. **Max** fills in the most you can trade or swap. |
+| **Buy and sell** | **Trade now, at the exchange's price** (sell or buy), and swap into another coin. With [several exchanges](#several-exchanges), what the amount comes to at each, the best one marked. When trading is off, it says why. **Max** fills in the most you can trade or swap. |
 | **Messages** | Each button shows it's working while you wait, and the result appears in the bottom-right corner (red if something was refused). Enter in an amount box presses its button. If the exchange can't be reached at all, a banner says so (and that your coins stay in your vault). The pages follow your computer's dark or light setting. **Request exit** and **Publish an older state yourself** can't be undone, so they ask for a second click. A separate wallet's header says which exchange it uses. |
 | **Activity and Transaction inspector** | Everything that happened, and the exact rule that accepted or refused each transaction. |
 
@@ -589,7 +632,9 @@ folder. A file ending in `_test.go` holds the tests for the file it's named afte
 | --- | --- |
 | `exchange.go` | The exchange's server: its keys, coins and cash, and its own watchtower |
 | `exchange_book.go` | The order book: limit, stop, trailing and linked orders |
+| `exchange_book_pairs.go` | Which of two matched wallets signs first, and undoing a match that one of them doesn't sign |
 | `exchange_maker.go` | The exchange's own quotes in the book |
+| `exchange_list.go` | Several exchanges: an exchange's name and file, and the chains program's list of who is running |
 | `exchange_starter.go` | Starter coins for new wallets on the public test networks |
 | `exchange_reserves.go` | Proof of reserves |
 | `exchange_health.go` | Server health and activity on the admin page (`_unix`, `_windows`, `_other`: disk and memory per system) |
@@ -608,10 +653,12 @@ folder. A file ending in `_test.go` holds the tests for the file it's named afte
 | `wallet.go` | Your wallet: your keys, checking everything the exchange sends, its own watchtower |
 | `wallet_addresses.go` | A new address for every payment |
 | `wallet_buy.go` | Buying in one step: lock, ask for the exchange's coins and buy, whatever is missing |
+| `wallet_exchanges.go` | One wallet at several exchanges: finding them, comparing their prices, carrying on when one is gone |
 | `wallet_send.go` | Sending coins out |
 | `wallet_orders.go` | The list of all your orders |
 | `wallet_history.go` | History, results per coin and the value chart |
 | `wallet_alerts.go` | Price alerts |
+| `wallet_catchup.go` | Opening a wallet from an older copy: how it catches up with what it missed |
 | `wallet_notices.go` | Messages when orders fill |
 
 ### `watchtower`: the separate watchtower
@@ -630,6 +677,7 @@ folder. A file ending in `_test.go` holds the tests for the file it's named afte
 | --- | --- |
 | `vault_btc.go` | Bitcoin and Litecoin vaults |
 | `vault_btc_musig.go` | MuSig2: settling with one combined signature |
+| `vault_btc_earlier.go` | Earlier vaults that still have something to collect when a new one is opened |
 | `vault_btc_hidden.go` | Hidden-key vaults |
 | `vault_eth.go` | Vaults on the EVM chains |
 | `vault_eth_quantum.go` | Quantum-resistant vaults |
@@ -646,11 +694,25 @@ folder. A file ending in `_test.go` holds the tests for the file it's named afte
 | `chain_btc_fees.go` | Network fees and Speed up |
 | `chain_btc_signet.go` | Bitcoin's public test network |
 | `chain_btc_again.go` | Sending transactions again when a node forgot them |
+| `chain_evm_again.go` | The same for the EVM chains, and coins already promised to a payment that's on its way |
 | `chain_evm.go` | The EVM chains: names, chain IDs, colours, starting Hardhat |
 | `chain_evm_keep.go` | Keeping the EVM test chains between runs |
 | `chain_evm_public.go` | The public EVM test networks, and what to do when their nodes are slow or silent |
 | `chain_evm_sign.go` | Signing EVM transactions, and their fees |
 | `chain_evm_quantum.go` | The contract for quantum-resistant vaults |
+
+### `hunt_`: the bug hunt
+
+| File | What it does |
+| --- | --- |
+| `hunt_test.go` | A robot that uses Castlekeep at random, loses requests and answers, and stops programs half way (TESTING.md, AY) |
+| `hunt_checks_test.go` | What it checks: no coin and no cent appeared or vanished, and both sides agree |
+| `hunt_found_test.go` | A test for each bug it found |
+| `hunt_book_test.go` | A robot for the order book alone: two wallets that sign their fills, or don't |
+| `hunt_console_test.go` | The same kind of robot for the all-in-one console |
+| `hunt_hostile_test.go` | Robots that send the exchange and the watchtower nonsense, and that answer the wallet with lies |
+| `hunt_reorg_test.go` | Replaces the newest blocks while a wallet trades |
+| `hunt_damaged_test.go` | Opens save files with something in them changed |
 
 ### Folders
 
@@ -683,7 +745,17 @@ folder. A file ending in `_test.go` holds the tests for the file it's named afte
 - **The browser wallet trusts the server's code.** Its keys are in the browser's storage in
   plain text, and it runs whatever wallet program the server sends when the page opens.
 - **Swaps are two signed states, not one transaction.** They are only as safe as the two
-  vaults they touch, and there is no hash-locked atomic swap.
+  vaults they touch, and there is no hash-locked atomic swap. The buying side is signed first, so
+  you never give up a coin before you hold the other. The other side of that: an altered wallet
+  could sign only the buying side and leave the exchange with cash below zero on that account.
+- **The exchange stands in between two friends' orders** and carries what the price does until
+  both wallets have signed. The same goes for an altered wallet that sits on a price it was
+  offered. With **Test prices**, friends' trades set the coin's price, so two of them together can
+  set it to anything: use **Real-world prices** on a server that others can reach (it's the default).
 - **The one-program console is the simple version:** flat fees on Bitcoin and Litecoin, no fee
   bumping, and nothing is saved (restarting starts new chains). The separate programs do all three.
+- **An older copy of a wallet needs the exchange to catch up.** It gets back its vaults, coins and
+  cash, but not its History since then, and limit orders placed since are cancelled. A copy from the
+  middle of a trade can sometimes only close that vault. If the exchange lies about what it missed,
+  only a separate watchtower can tell.
 - **Solana is a design only**: see `../solana`.

@@ -89,8 +89,11 @@ func TestHealth(t *testing.T) {
 		{Chain: "eth", Height: 9, Since: now.Add(-5 * time.Minute).Unix(), Public: true},
 		{Chain: "ltc", Height: 9, Since: now.Add(-48 * time.Hour).Unix()}, // a private chain: blocks when mined
 		{Chain: "pol", Err: "connection refused"},
+		{Chain: "base", Height: 7, Looked: now.Add(-20 * time.Minute).Unix(), Public: true}, // stuck since the program started
+		{Chain: "bnb", Height: 7, Looked: now.Add(-time.Minute).Unix(), Public: true},
 	}, now)
-	if len(ws) != 2 || !strings.Contains(ws[0], "No new Bitcoin block for 2 hours") || !strings.Contains(ws[1], "Can't reach the Polygon node") {
+	if len(ws) != 3 || !strings.Contains(ws[0], "No new Bitcoin block for 2 hours") || !strings.Contains(ws[1], "Can't reach the Polygon node") ||
+		!strings.Contains(ws[2], "No new Base block for 20 minutes") {
 		t.Fatalf("warnings: %q", ws)
 	}
 	x.mu.Lock()

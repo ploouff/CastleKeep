@@ -36,6 +36,10 @@ type NoticesView struct {
 
 // notify adds a message for the page (w.mu held).
 func (w *Wallet) notify(chain, text string) {
+	if w.many.Load() {
+		text = w.about().Name + ": " + text
+		w = w.first()
+	}
 	if w.noticeRun == "" {
 		w.noticeRun = newToken()[:12]
 	}
@@ -112,7 +116,7 @@ func (w *Wallet) noteFill(o *wOrder, f FillOffer) {
 func (w *Wallet) orderNews() {
 	chains := map[string]bool{}
 	for _, o := range w.orders {
-		if o.Left > 0 && o.Seen != "filled" && o.Seen != "cancelled" {
+		if o.Left > 0 && o.Seen != "cancelled" { // (filled: matched, but not signed yet)
 			chains[o.Chain] = true
 		}
 	}
@@ -130,6 +134,8 @@ func (w *Wallet) orderNews() {
 			o.Seen = m.Status
 			switch {
 			case was == "waiting" && (m.Status == "open" || m.Status == "filled"):
+				w.notify(chain, fmt.Sprintf("%s: %s", orderName(o), m.Note))
+			case was == "filled" && m.Status == "open": // the other side didn't sign (exchange_book_pairs.go)
 				w.notify(chain, fmt.Sprintf("%s: %s", orderName(o), m.Note))
 			case m.Status == "cancelled" && was != "":
 				text := fmt.Sprintf("%s was cancelled by the exchange.", orderName(o))

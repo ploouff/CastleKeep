@@ -7,18 +7,31 @@ package main
 // Test networks only. Not audited.
 
 import (
+	"bytes"
 	"encoding/hex"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/btcsuite/btcd/btcec/v2"
+	"github.com/btcsuite/btcd/btcutil"
 	"github.com/btcsuite/btcd/chaincfg/chainhash"
 	"github.com/btcsuite/btcd/txscript"
 	"github.com/btcsuite/btcd/wire"
 )
 
+// wChain is a coin at one exchange: the vault there, and the wallet's own coins.
 type wChain struct {
+	*purse
+	vault *wVault
+	old   []*wVault // closed before it, with something still to collect or to wait for (vault_btc_earlier.go); saved
+	seek            // the file may be from before a vault was opened (wallet_catchup.go)
+}
+
+// purse is the wallet's own coins on one chain, with their keys. A wallet that
+// uses several exchanges (wallet_exchanges.go) has one, shared by all of them.
+type purse struct {
 	id        string
 	cfg       UTXOConfig
 	c         *chainConn
@@ -26,14 +39,15 @@ type wChain struct {
 	pay       []byte
 	hd        *hdWallet // new addresses, one per use (wallet_addresses.go)
 	coins     []utxo
-	spent     map[wire.OutPoint]bool // coins spent by transactions that may still be waiting for a block
-	vault     *wVault
+	spent     map[wire.OutPoint]bool   // coins spent by transactions that may still be waiting for a block
 	lastScan  time.Time                // signet: last look for coins sent to the wallet
 	scans     int                      // signet: looks so far (chain_btc_signet.go)
+	oldAt     uint32                   // signet: the older address to look at next (scan)
 	firstSeen map[chainhash.Hash]int64 // when each waiting transaction was first seen (chain_btc_fees.go)
 }
 
 type wVault struct {
+	looks  // is the newest state in the file the newest there is? (wallet_catchup.go)
 	id     string
 	key    *btcec.PrivateKey
 	def    *vaultDef
@@ -52,12 +66,14 @@ type wVault struct {
 	waitWhy string     // why not
 
 	towerOffer bool       // the separate watchtower may hold the state offered for next
+	towerTry   bool       // the newest state is only an offer, being sent to the watchtower (towerBefore)
 	towerOver  bool       // the next update to it replaces that state with the real newest one (dropUTXO)
 	splices    []*wSplice // splices signed and sent without an answer; saved
 
 	exitSent    bool
 	settleTx    *wire.MsgTx
 	closeTx     *wire.MsgTx // whatever closed the vault (settlement, pay-back or a published state)
+	closeSure   bool        // and that's in a block
 	published   *pstate
 	publishedBy string
 	closed      string
@@ -65,10 +81,11 @@ type wVault struct {
 	Events      []string
 }
 
-// Wallet is one user's wallet program.
+// Wallet is one user's wallet program, at one exchange. For each further
+// exchange it has another Wallet with the same coins (wallet_exchanges.go).
 type Wallet struct {
-	mu      sync.Mutex
-	base    string // the exchange's address
+	mu      *sync.Mutex // one for all the exchanges
+	base    string      // the exchange's address
 	Account string
 	Name    string            // shown on the page; the account id starts with it
 	WT      bool              // the user's watchtower
@@ -97,6 +114,8 @@ type Wallet struct {
 	towerErr          string
 	towerAt           time.Time
 	towerStat         *TowerStatus
+	towerKnew         []TowerNewest // what it had before this wallet's first update (wallet_catchup.go)
+	towerAsked        bool          // towerKnew has been asked for, or isn't needed
 
 	// answers to the exchange's read-only calls, reused for a moment (app_limits.go)
 	reads readCache
@@ -116,12 +135,26 @@ type Wallet struct {
 	buyMu      sync.Mutex       // held while a one-step buy does a step (taken before mu)
 	buys       map[string]*wBuy // one-step buys by chain (wallet_buy.go); saved
 	twoStepNew []byte           // two-step sign-in key being set up, until it is turned on (watchtower_twostep.go); not saved
+
+	// several exchanges (wallet_exchanges.go)
+	main     *Wallet                   // the wallet at the first exchange; nil: this is it
+	others   []*Wallet                 // the first one's: the wallets at the other exchanges; saved
+	key      string                    // names this exchange on the page: "main", "x1", "x2"...; saved
+	at       string                    // where the list of exchanges says it is: a web address, or a path on the server; saved
+	picked   string                    // the first one's: the exchange the page shows; saved
+	autoBest bool                      // the first one's: pick the best price; saved
+	cashSeen *int64                    // the cash there, the last time it answered
+	exch     atomic.Pointer[AboutResp] // what the exchange calls itself; saved
+	moved    atomic.Pointer[string]    // its address, if it isn't base
+	quiet    atomic.Pointer[exchQuiet] // it isn't answering
+	many     atomic.Bool               // there's more than one
+	list     exchangeList
 }
 
 func NewWallet(exchangeURL string, cfgs map[string]UTXOConfig, rpc map[string]string) (*Wallet, error) {
 	k, _ := btcec.NewPrivateKey()
 	ak, _ := btcec.NewPrivateKey()
-	w := &Wallet{base: exchangeURL, Account: hex.EncodeToString(xonly(k))[:16], WT: true, chains: map[string]*wChain{}, acctKey: ak}
+	w := &Wallet{mu: &sync.Mutex{}, key: mainKey, base: exchangeURL, Account: hex.EncodeToString(xonly(k))[:16], WT: true, chains: map[string]*wChain{}, acctKey: ak}
 	for id, cfg := range cfgs {
 		c, err := dialChain(rpc[id])
 		if err != nil {
@@ -132,7 +165,7 @@ func NewWallet(exchangeURL string, cfgs map[string]UTXOConfig, rpc map[string]st
 		if err != nil {
 			return nil, err
 		}
-		w.chains[id] = &wChain{id: id, cfg: cfg, c: c, key: wk, pay: walletScript(wk), hd: hd}
+		w.chains[id] = &wChain{purse: &purse{id: id, cfg: cfg, c: c, key: wk, pay: walletScript(wk), hd: hd}}
 	}
 	return w, nil
 }
@@ -170,8 +203,7 @@ func (wc *wChain) live(u utxo) bool {
 	if wc.spent[u.op] {
 		return false
 	}
-	_, ok := wc.c.unspent(u.op)
-	return ok
+	return wc.c.stillThere(u.op)
 }
 
 // pruneSpent forgets marked coins the node itself now shows as spent.
@@ -307,7 +339,13 @@ func (w *Wallet) open(chain string, sats int64, hidden bool) error {
 	if wc.vault != nil && wc.vault.closed == "" {
 		return userErr("You already have an open vault.")
 	}
-	vk, _ := btcec.NewPrivateKey()
+	if err := w.findVaults(wc); err != nil { // the file may be from before one was opened
+		return err
+	}
+	if wc.vault != nil && wc.vault.closed == "" {
+		return userErr("You already have an open vault: your wallet has just found it again at the exchange.")
+	}
+	vk := wc.hd.vaultKey(wc.hd.next) // the number of UserPay
 	req := OpenKeysReq{Account: w.Account, Chain: chain, UserPay: wc.hd.fresh()}
 	if hidden {
 		// vk only seeds this vault's key chain; the payouts get new addresses.
@@ -320,6 +358,7 @@ func (w *Wallet) open(chain string, sats int64, hidden bool) error {
 		req.UserPub = xonly(vk)
 	}
 	var keys OpenKeysResp
+	req.NoDust = true
 	if err := w.call("/v1/open/keys", req, &keys); err != nil {
 		return err
 	}
@@ -348,12 +387,14 @@ func (w *Wallet) open(chain string, sats int64, hidden bool) error {
 			return userErr("The exchange sent keys that can't be combined: %v", err)
 		}
 	}
+	def.noDust = keys.NoDust
 	fund, err := wc.buildDeposit(def.vaultScript(0), sats)
 	if err != nil {
 		return err
 	}
 	out := wire.OutPoint{Hash: fund.TxHash(), Index: 0}
-	us, uh := newSecret()
+	us := new(secrets).secret(vk, 0) // (wallet_catchup.go)
+	uh := hash32(us)
 	var st OpenStartResp
 	if err := w.call("/v1/open/start", OpenStartReq{keys.VaultID, sats, out, uh}, &st); err != nil {
 		return err
@@ -375,7 +416,7 @@ func (w *Wallet) open(chain string, sats int64, hidden bool) error {
 		return err
 	}
 	before := wc.vault
-	wc.vault = &wVault{id: keys.VaultID, key: vk, def: def, gens: []*vgen{g}, states: []*pstate{s0}, fund: fund}
+	wc.vault = &wVault{looks: looks{sure: true}, id: keys.VaultID, key: vk, def: def, gens: []*vgen{g}, states: []*pstate{s0}, fund: fund}
 	kind := "a new vault"
 	if hidden {
 		kind = "a new hidden-key vault"
@@ -505,10 +546,10 @@ func (w *Wallet) utxoAgree(chain string, v *wVault, off StateOffer, want int64, 
 	// old secret, publishing the old state would cost us our share.
 	v.states = append(v.states, st)
 	v.next, v.offered, v.towerOffer, v.wait = nil, false, false, &note
-	if err := w.saveNow(); err != nil {
+	if err := w.saveSafe(); err != nil { // wallet_catchup.go
 		v.states = v.states[:len(v.states)-1]
-		v.next, v.offered, v.towerOffer, v.wait = st.uSecret, true, true, nil
-		return err
+		v.next, v.offered, v.towerOffer, v.wait, v.copied = st.uSecret, true, true, nil, true
+		return laterErr{err}
 	}
 	err = askTwice(func() error { return w.utxoFinish(chain, v) })
 	if isUnfinished(err) {
@@ -573,13 +614,10 @@ func (w *Wallet) Settle(chain string) error {
 		}
 		full = vp.both(tx, vp.sign(tx, v.key), sr.ExchSig)
 	}
-	if err := wc.c.send(full); err != nil {
-		return err
-	}
-	wc.learn(full)
-	v.settleTx, v.closed = full, "settled"
-	v.closeTx = full
-	return nil
+	return w.post(wc, full, func() func() {
+		v.settleTx, v.closeTx, v.closed = full, full, "settled"
+		return v.reopen
+	})
 }
 
 // Exit broadcasts the pre-signed exit request.
@@ -591,11 +629,47 @@ func (w *Wallet) Exit(chain string) error {
 		return err
 	}
 	w.spliceSeen(wc, v) // which vault output there is to exit from
-	if err := wc.c.send(v.def.signedExit(v.gen())); err != nil {
-		return err
+	err = v.sendExit(wc)
+	if n := len(v.gens); err != nil && !v.sure && w.sureOf(wc, v, true) == nil && len(v.gens) > n {
+		err = v.sendExit(wc) // the file didn't have the newest deposit
 	}
-	v.exitSent = true
-	return nil
+	return err
+}
+
+// leaving: the chain, or the node's list of waiting transactions, has an exit
+// request for one of the vault's outputs.
+func (v *wVault) leaving(c *chainConn) bool {
+	for _, g := range v.gens {
+		if c.isSeen(g.exitTx) {
+			return true
+		}
+	}
+	return false
+}
+
+// sendExit asks for an exit from the vault's newest output. If what should
+// have paid into it never got to the chain (the exchange said that it's adding
+// buying capacity, but the node doesn't know the transaction), then from the
+// one before, whose newest state still counts.
+func (v *wVault) sendExit(wc *wChain) error {
+	var why error
+	for i := len(v.gens) - 1; i >= 0; i-- {
+		g := v.gens[i]
+		err := wc.c.send(v.def.signedExit(g))
+		if err == nil || err == errQuiet {
+			if v.exitSent = true; g != v.gen() {
+				v.log("The exchange's deposit of buying capacity isn't on the chain, so your exit is from the vault as it was before")
+			}
+			return nil
+		}
+		if why == nil {
+			why = err
+		}
+		if !wc.c.unknownID(g.vaultOut.Hash) {
+			break
+		}
+	}
+	return why
 }
 
 // Claim broadcasts the pre-signed pay-back of deposits (after the delay).
@@ -609,13 +683,10 @@ func (w *Wallet) Claim(chain string) error {
 	for _, g := range v.gens {
 		if wc.c.isSeen(g.exitTx) {
 			tx := v.def.signedRefund(g)
-			if err := wc.c.send(tx); err != nil {
-				return err
-			}
-			wc.learn(tx)
-			v.closed = "claimed"
-			v.closeTx = tx
-			return nil
+			return w.post(wc, tx, func() func() {
+				v.closeTx, v.closed = tx, "claimed"
+				return v.reopen
+			})
 		}
 	}
 	return userErr("Request an exit first.")
@@ -631,20 +702,24 @@ func (w *Wallet) Cheat(chain string) error {
 		return err
 	}
 	g := v.gen()
+	if !wc.c.isSeen(g.exitTx) { // the state spends the exit request
+		return userErr("Request an exit first.")
+	}
 	var pick *pstate
 	for _, s := range v.states {
-		if s.Gen == len(v.gens)-1 && (pick == nil || s.UserSats > pick.UserSats) {
+		if s.Gen == len(v.gens)-1 && s.exchSigU != nil && (pick == nil || s.UserSats > pick.UserSats) {
 			pick = s
 		}
 	}
+	if pick == nil {
+		return userErr("This copy of your wallet has no state it could publish.")
+	}
 	sp := v.def.statePath(g)
 	tx := sp.both(pick.utx, sp.sign(pick.utx, v.key), pick.exchSigU)
-	if err := wc.c.send(tx); err != nil {
-		return err
-	}
-	v.published, v.publishedBy, v.closed = pick, "user", "published"
-	v.closeTx = tx
-	return nil
+	return w.post(wc, tx, func() func() {
+		v.published, v.publishedBy, v.closeTx, v.closed = pick, "user", tx, "published"
+		return v.reopen
+	})
 }
 
 // ------------------------------------------------------------------ capacity (splice)
@@ -662,6 +737,11 @@ func (w *Wallet) Capacity(chain string, sats int64) error {
 	}
 	if err := w.spliceStuck(chain, v); err != nil {
 		return err
+	}
+	// The secrets the last splice still has to swap come first (Tick usually
+	// did it already): afterwards nobody asks for them any more.
+	if w.finishSplice(wc, v); v.spliceTx != nil && !v.spliceFinished && v.exchFault == "" && wc.c.confs(v.spliceTx) > 0 {
+		return userErr("Your wallet is still finishing the last buying capacity with the exchange. Try again in a moment.")
 	}
 	uh, err := w.nextHash(chain, v)
 	if err != nil {
@@ -689,6 +769,11 @@ func (w *Wallet) Capacity(chain string, sats int64) error {
 	if err := v.def.checkSplice(g, tx, sats); err != nil {
 		return userErr("Refusing the splice: %v", err)
 	}
+	for _, c := range v.splices { // (spliceNumber, vault_btc.go)
+		if c.tx.TxHash() == tx.TxHash() {
+			return userErr("The exchange offered the same transaction as for your earlier request. With both signed, one of the two splits could never be given up. Nothing was signed; ask again in a moment.")
+		}
+	}
 	if len(off.Prevouts) != len(tx.TxIn) || off.Prevouts[0].Op != g.vaultOut || off.Prevouts[0].Amt != g.vaultAmt {
 		return userErr("The splice's inputs don't match what the exchange described.")
 	}
@@ -698,6 +783,9 @@ func (w *Wallet) Capacity(chain string, sats int64) error {
 			return userErr("The splice's inputs don't match what the exchange described.")
 		}
 		prevs[p.Op] = wire.NewTxOut(p.Amt, p.Script)
+	}
+	if err := wc.checkTheirs(tx, off.Prevouts); err != nil {
+		return err
 	}
 	prevs[g.vaultOut] = wire.NewTxOut(g.vaultAmt, v.def.vaultScript(g.num))
 	fetch := txscript.NewMultiPrevOutFetcher(prevs)
@@ -741,8 +829,9 @@ func (w *Wallet) Capacity(chain string, sats int64) error {
 	// Saved before it's sent: once the exchange has it, the coins may move to
 	// the new vault output, and only these signatures get them out of there.
 	v.splices, v.next = append(v.splices, c), nil
-	if err := w.saveNow(); err != nil {
+	if err := w.saveSafe(); err != nil {
 		v.splices, v.next = v.splices[:len(v.splices)-1], st.uSecret
+		w.save()
 		return err
 	}
 	err = askTwice(func() error { return w.spliceFinish(wc, v) })
@@ -760,6 +849,13 @@ func (w *Wallet) finishSplice(wc *wChain, v *wVault) {
 	if prev == nil {
 		return
 	}
+	if prev.uSecret == nil { // (wallet_catchup.go: an older vault's secrets can't be made again)
+		if !v.blocked {
+			v.blocked = true
+			w.notify(wc.id, "This copy of your wallet was from before you got buying capacity here. "+settleOnly)
+		}
+		return
+	}
 	var cr CommitResp
 	if err := w.call("/v1/capacity/finish", CapacityFinishReq{v.id, prev.uSecret}, &cr); err != nil {
 		return
@@ -773,13 +869,45 @@ func (w *Wallet) finishSplice(wc *wChain, v *wVault) {
 	prev.rSecret, prev.revoked = cr.RSecretPrev, true
 }
 
+// checkTheirs looks up the coins the exchange wants to add to the vault with
+// the wallet's own node. They must be of the kind (SegWit) that's signed
+// outside the transaction's id. With older kinds the exchange could sign after
+// the wallet did and so change the id: the coins would be in a vault output
+// that the signed exit request isn't for, and nobody could leave alone.
+func (wc *wChain) checkTheirs(tx *wire.MsgTx, all []spliceIn) error {
+	for i, p := range all {
+		if len(tx.TxIn[i].SignatureScript) > 0 {
+			return userErr("The exchange's transaction could still be changed after you sign it. Nothing was signed.")
+		}
+		if i == 0 {
+			continue // the vault
+		}
+		r, err := wc.c.rpc.GetTxOut(&p.Op.Hash, p.Op.Index, true)
+		if wc.c.heard(err) != nil || r == nil {
+			return laterErr{userErr("Your wallet can't find the coins that the exchange wants to add. Nothing was signed; try again in a moment.")}
+		}
+		script, _ := hex.DecodeString(r.ScriptPubKey.Hex)
+		if amt, _ := btcutil.NewAmount(r.Value); int64(amt) != p.Amt || !bytes.Equal(script, p.Script) {
+			return userErr("The coins that the exchange wants to add aren't what it said they are. Nothing was signed.")
+		}
+		if !txscript.IsWitnessProgram(script) {
+			return userErr("The exchange's transaction could still be changed after you sign it. Nothing was signed.")
+		}
+	}
+	return nil
+}
+
 // ------------------------------------------------------------------ watchtower
 
 // Tick is the user's watchtower and wallet upkeep. It runs after every block.
 func (w *Wallet) Tick() {
-	w.evmWarm()
-	w.tick()
-	w.buyTick() // wallet_buy.go
+	go w.lookForExchanges() // wallet_exchanges.go
+	for _, e := range w.everywhere() {
+		go e.knock(false)
+		e.evmWarm()
+		e.tick()
+		e.buyTick() // wallet_buy.go
+	}
 }
 
 func (w *Wallet) tick() {
@@ -787,20 +915,23 @@ func (w *Wallet) tick() {
 	defer w.mu.Unlock()
 	for _, wc := range w.chains {
 		w.resendDeposit(wc)
-		for _, tx := range wc.c.sendAgain() {
-			for _, in := range tx.TxIn {
-				delete(wc.spent, in.PreviousOutPoint) // its other coins are free again
+		if w.main == nil { // the coins are the same at every exchange
+			for _, tx := range wc.c.sendAgain() {
+				wc.unlearn(tx)
 			}
+			w.scan(wc, false)
+			wc.pruneSpent()
 		}
-		w.scan(wc, false)
-		wc.pruneSpent()
 		if v := wc.vault; v != nil {
+			w.sureOf(wc, v, false) // wallet_catchup.go
 			w.finishSplice(wc, v)
 			w.watch(wc, v)
 			if v.closed != "" {
 				w.closedUnfinished(wc.id, v)
 			}
 		}
+		w.watchOld(wc)   // vault_btc_earlier.go
+		w.findVaults(wc) // wallet_catchup.go
 		w.autoBump(wc)
 	}
 	w.ethTick()
@@ -820,7 +951,8 @@ func (w *Wallet) tick() {
 			w.swapFinish()
 		}
 	}
-	w.orderNews() // wallet_notices.go
+	w.dropLeft(time.Now()) // vault_finish.go
+	w.orderNews()          // wallet_notices.go
 	w.towerSend(false)
 	w.reservesTick(time.Now())
 	w.save()
@@ -831,12 +963,30 @@ func (v *wVault) ownSweep(s *pstate) *wire.MsgTx {
 	return s.U.ownPath(v.def, s.uAmt).sweepTx(s.uOut(), v.def.d2, v.key, v.def.userPay)
 }
 
+func (v *wVault) reopen() {
+	v.settleTx, v.closeTx, v.closeSure, v.closed = nil, nil, false, ""
+	v.published, v.publishedBy = nil, ""
+}
+
 func (w *Wallet) watch(wc *wChain, v *wVault) {
 	c := wc.c
+	if v.closed != "" && !v.closeSure {
+		if c.confs(v.closeTx) > 0 {
+			v.closeSure = true
+		} else if v.sweepKind == "" && c.missed(v.closeTx) {
+			v.log("What closed your vault didn't make it into a block: something else spent the coins first")
+			v.reopen()
+		}
+	}
 	if v.closed == "" {
 		for gi, g := range v.gens {
 			if !c.isSeen(g.exitTx) {
 				continue
+			}
+			if g.refundSigU != nil && g.refundSigX != nil && c.isSeen(g.refundTx) {
+				v.closeTx, v.closed = v.def.signedRefund(g), "claimed"
+				wc.learn(v.closeTx)
+				return
 			}
 			for _, s := range v.states {
 				if s.Gen != gi {
@@ -869,7 +1019,7 @@ func (w *Wallet) watch(wc *wChain, v *wVault) {
 					l = s
 				}
 			}
-			if l != nil && l.UserSats > g.userDep {
+			if l != nil && l.UserSats > g.userDep && w.mayPublish(wc, v, g, l) {
 				tx := v.userCopy(g, l)
 				if c.send(tx) == nil {
 					v.published, v.publishedBy, v.closed = l, "user", "published"
@@ -880,6 +1030,9 @@ func (w *Wallet) watch(wc *wChain, v *wVault) {
 			break
 		}
 		if v.closed == "" {
+			if v.exitSent && len(v.gens) > 1 && c.unknown(v.gen().exitTx) && c.unknownID(v.gen().vaultOut.Hash) && !v.leaving(c) {
+				v.sendExit(wc)
+			}
 			return
 		}
 		// Just found a published state: look at what followed it straight
@@ -903,20 +1056,21 @@ func (w *Wallet) watch(wc *wChain, v *wVault) {
 	// or its own after D2), so the page can say what happened.
 	// (Only on a clear answer from the node: this is never looked at again.)
 	if v.publishedBy == "user" && s.uIdx >= 0 && c.confs(s.utx) > 0 {
-		if own := v.ownSweep(s); c.isSeen(own) { // the program stopped right after sending it
+		own := v.ownSweep(s)
+		if c.isSeen(own) { // the program stopped right after sending it
 			wc.learn(own)
 			v.sweepKind = "user"
 			v.log("Collected your share of state #%d", s.Index)
 			return
 		}
-		if c.spent(s.uOut()) {
+		if c.spent(s.uOut()) && c.unknown(own) {
 			v.sweepKind = "exchange-penalty"
 			v.log("The exchange used your revocation secret #%d to take your share of old state #%d", s.Index, s.Index)
 			return
 		}
 	}
 	if v.publishedBy == "exchange" && s.rIdx >= 0 && c.confs(s.etx) > 0 && !(w.WT && s.revoked) {
-		if c.spent(s.rOut()) {
+		if c.spent(s.rOut()) && (!s.revoked || s.rSecret == nil || c.unknown(v.penaltySweep(s))) {
 			v.sweepKind = "exchange"
 			v.log("The exchange collected its share of state #%d", s.Index)
 			return

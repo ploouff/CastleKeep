@@ -191,9 +191,11 @@ func runBook(t *testing.T, chain string) {
 		// Bob bids above Alice's price: he gets her price (the resting order's).
 		_, err = e.bob.PlaceOrder(chain, "buy", p+e.price/50, 20_000_000)
 		e.ok(err)
-		e.expectShare("Bob", e.bob, bobShare+20_000_000) // Bob signed his side straight away
-		e.alice.Tick()                                   // Alice's wallet signs her side
+		e.expectShare("Bob", e.bob, bobShare) // her price is under the coin's, so she signs first (exchange_book_pairs.go)
+		e.alice.Tick()                        // Alice's wallet signs her side
 		e.expectShare("Alice", e.alice, oneCoin-20_000_000)
+		e.bob.Tick() // and Bob's his
+		e.expectShare("Bob", e.bob, bobShare+20_000_000)
 		cost := orderCost(20_000_000, p)
 		if got := e.x.Cash(e.alice.Account) - aCash; got != cost {
 			t.Fatalf("Alice's cash went up by %s, want %s", fmtUSD(got), fmtUSD(cost))

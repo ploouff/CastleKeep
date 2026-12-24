@@ -237,6 +237,7 @@ type XChainHealth struct {
 	Chain  string
 	Height int64  `json:",omitempty"`
 	Since  int64  `json:",omitempty"` // when the exchange first saw that height (Unix seconds); 0 = before it looked
+	Looked int64  `json:",omitempty"` // with no Since: when it first looked (the height hasn't changed after that)
 	Err    string `json:",omitempty"`
 	Public bool   `json:",omitempty"` // a public test network: new blocks come by themselves
 }
@@ -247,8 +248,15 @@ type healthState struct {
 	mu      sync.Mutex
 	at      time.Time
 	last    XHealth
-	heights map[string][2]int64 // chain -> height, when first seen
+	heights map[string]seenHeight
 	looking bool
+}
+
+// seenHeight is a chain's newest block as this program saw it last.
+type seenHeight struct {
+	n     int64
+	at    int64 // when it was first seen
+	first bool  // it was already there at the first look, so it's older than at
 }
 
 const healthEvery = 15 * time.Second
@@ -395,7 +403,7 @@ func (x *Exchange) chainHeights() []XChainHealth {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.heights == nil {
-		h.heights = map[string][2]int64{}
+		h.heights = map[string]seenHeight{}
 	}
 	now := time.Now().Unix()
 	for i, c := range out {
@@ -403,12 +411,15 @@ func (x *Exchange) chainHeights() []XChainHealth {
 			continue
 		}
 		seen, ok := h.heights[c.Chain]
-		if !ok {
-			h.heights[c.Chain] = [2]int64{c.Height, 0} // since before it looked
-		} else if seen[0] != c.Height {
-			h.heights[c.Chain] = [2]int64{c.Height, now}
+		if !ok || seen.n != c.Height {
+			seen = seenHeight{c.Height, now, !ok}
+			h.heights[c.Chain] = seen
 		}
-		out[i].Since = h.heights[c.Chain][1]
+		if seen.first {
+			out[i].Looked = seen.at
+		} else {
+			out[i].Since = seen.at
+		}
 	}
 	return out
 }
@@ -421,8 +432,8 @@ func chainWarnings(cs []XChainHealth, now time.Time) []string {
 		switch {
 		case c.Err != "":
 			out = append(out, fmt.Sprintf("Can't reach the %s node: %s.", chainName(c.Chain), c.Err))
-		case c.Public && c.Since != 0:
-			quiet := now.Sub(time.Unix(c.Since, 0))
+		case c.Public && c.Since+c.Looked != 0: // only one of them is set
+			quiet := now.Sub(time.Unix(c.Since+c.Looked, 0))
 			if (c.Chain == "btc" && quiet > time.Hour) || (c.Chain != "btc" && quiet > 15*time.Minute) {
 				out = append(out, fmt.Sprintf("No new %s block for %s: is the node still in touch with the network?", chainName(c.Chain), ago(quiet)))
 			}

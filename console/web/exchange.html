@@ -102,7 +102,7 @@ a.tile:hover{border-color:var(--steel)}
 <body>
 <header>
   <button class="btn sm" type="button" id="themeBtn" style="float:right;margin:0 0 6px 12px"></button>
-  <h1>Castlekeep exchange</h1>
+  <h1>Castlekeep exchange<span id="exName"></span></h1>
   <p>Admin page of the exchange server. It holds only the exchange's keys; users' wallets hold theirs. Test networks only.</p>
 </header>
 <nav class="pages" id="pages" aria-label="Pages">
@@ -261,6 +261,7 @@ let copied = "", copiedAt = 0; // the address last copied, to say so on its butt
 async function refresh() {
   try {
     const s = await post("/v1/state");
+    if (s.Name) { $("exName").textContent = ": " + s.Name; document.title = `${s.Name}: Castlekeep exchange (admin)`; }
     lost = "";
     $("daily").textContent = s.Daily || "";
     byChain =Object.fromEntries((s.Chains || []).map(c => [c.ID, c]));
@@ -494,7 +495,7 @@ async function refreshHealth() {
     `<div><b>Daily copies</b>${h.Daily ? `Newest made ${esc(when(h.Daily))} (${longAgo(now - h.Daily)} ago).` : "None yet (one a day, made by the exchange itself)."}</div>`,
   ].join("");
   $("heights").innerHTML = (h.Chains || []).map(c => `<tr><td>${label(c.Chain)}</td><td>${c.Err ? `<span class="err">${esc(c.Err)}</span>` : c.Height.toLocaleString("en-US")}</td>
-    <td class="muted">${c.Err ? "" : c.Since ? `last one ${longAgo(now - c.Since)} ago` : c.Public ? "none since this page started looking" : "only when someone mines (a private test chain)"}</td></tr>`).join("");
+    <td class="muted">${c.Err ? "" : c.Since ? `last one ${longAgo(now - c.Since)} ago` : c.Public ? "none since " + when(c.Looked) : "only when someone mines (a private test chain)"}</td></tr>`).join("");
   $("healthNote").textContent = `Checked ${when(h.Checked)}; again every 15 seconds while this page is open. This panel only covers the exchange program and its computer: the watchtower has its own page.`;
   const s = h.Stats || {};
   $("statsSum").innerHTML = `<b>Last 7 days:</b> ${s.ActiveWeek} wallet${s.ActiveWeek === 1 ? "" : "s"} used the exchange, ${s.TradesWeek} trade${s.TradesWeek === 1 ? "" : "s"}, ${usd((s.CentsWeek || 0) / 100)} traded.

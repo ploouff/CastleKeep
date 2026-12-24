@@ -53,6 +53,12 @@ const noCapacity = "No buying capacity is being added."
 // capacityFailed is the exchange's answer when its deposit didn't make it.
 const capacityFailed = "The exchange's deposit failed."
 
+// capacityWaits is its answer while the deposit waits for a block.
+const capacityWaits = "The exchange's deposit hasn't confirmed yet."
+
+// alreadyOpen is its answer when asked to register a vault it knows.
+const alreadyOpen = "This vault is already registered."
+
 // ------------------------------------------------------------------ answers
 
 // saidErr is an answer other than yes, with its HTTP status.
@@ -122,9 +128,18 @@ func askTwice(ask func() error) error {
 	err := ask()
 	if lost(err) && time.Since(at) < 5*time.Second {
 		time.Sleep(askAgain)
-		err = ask()
+		if again := ask(); !tooOften(again) { // (that wouldn't say what became of the first one)
+			err = again
+		}
 	}
 	return err
+}
+
+// tooOften: a shared server turned the request away without looking at it
+// (app_limits.go).
+func tooOften(err error) bool {
+	var s saidErr
+	return errors.As(err, &s) && s.code == http.StatusTooManyRequests
 }
 
 // lastOfGen is the last state of generation g, nil if it has none.
@@ -163,13 +178,25 @@ func (x *Exchange) cashHeld(account, skip string, fills bool) (cents int64) {
 	return
 }
 
+// feeHeld: the fee for buying capacity would come out of coins the user's
+// orders have set aside.
+const feeHeld = "The fee comes out of your share of the vault, and your orders in the order book need all of that. Cancel an order first."
+
 // canPay checks, before an offer to buy is made on a vault, that the account
-// has the cash for it beside what its other unfinished buys need.
-func (x *Exchange) canPay(account, vault string, cost int64) error {
-	held := x.cashHeld(account, vault, true)
-	switch free := x.cash[account] - held; {
+// has the cash for it beside what its other unfinished buys need. A fill's
+// cash was set aside with its order; any other trade leaves alone what the
+// account's orders have set aside.
+func (x *Exchange) canPay(account, vault string, cost int64, fill bool) error {
+	held, orders := x.cashHeld(account, vault, true), int64(0)
+	if !fill {
+		orders = x.cashReserved(account)
+		held = x.cashHeld(account, vault, false)
+	}
+	switch free := x.cash[account] - held - orders; {
 	case cost <= free:
 		return nil
+	case orders > 0:
+		return userErr("That costs %s and you have %s of cash free: your orders in the order book set %s aside. Cancel one, add cash or buy less.", fmtUSD(cost), fmtUSD(max(0, free)), fmtUSD(orders))
 	case held > 0:
 		return userErr("That costs %s and you have %s of cash free (%s is set aside for a trade that isn't finished yet).", fmtUSD(cost), fmtUSD(max(0, free)), fmtUSD(held))
 	}
@@ -489,13 +516,21 @@ func (w *Wallet) tradeVoid(chain string, n tradeNote) {
 // may have left one behind, that one is dropped first and gets no second use
 // of its secret. (w.mu held.)
 func (w *Wallet) nextHash(chain string, v *wVault) ([]byte, error) {
+	if v.stuck() {
+		return nil, userErr("This copy of your wallet was from before your last trades here. %s", settleOnly)
+	}
+	if wc := w.chains[chain]; v.spliceTx != nil && !v.spliceFinished && wc != nil && wc.c.confs(v.spliceTx) == 0 {
+		// (The exchange says so as well. But if it lies, what was bought here
+		// could never be taken out.)
+		return nil, laterErr{userErr("The latest deposit into this vault hasn't confirmed yet: it needs a block first.")}
+	}
 	if v.offered && v.next != nil {
 		if err := w.dropUTXO(chain, v); err != nil {
 			return nil, err
 		}
 	}
 	if v.next == nil {
-		v.next, _ = newSecret()
+		v.next = v.secrets.secret(v.key, len(v.states)) // (wallet_catchup.go)
 		if err := w.saveNow(); err != nil {
 			v.next = nil
 			return nil, err
@@ -520,6 +555,9 @@ func (w *Wallet) dropUTXO(chain string, v *wVault) error {
 		}
 	}
 	v.towerOffer = false
+	if err := w.unsaid(&v.looks); err != nil {
+		return err
+	}
 	if err := w.dropOffer(chain, v.id, v.next); err != nil {
 		return err
 	}
@@ -527,17 +565,70 @@ func (w *Wallet) dropUTXO(chain string, v *wVault) error {
 	return nil
 }
 
+// dropEVM is the same for an EVM vault, where there's no secret to give up.
+// But a file that still says the offer was signed would make the wallet, when
+// it's opened from it, wait for an answer that never comes.
+func (w *Wallet) dropEVM(we *wEth, v *wEthVault) error {
+	if err := w.unsaid(&v.looks); err != nil {
+		return err
+	}
+	if err := w.dropOffer(we.id, v.key(), nil); err != nil {
+		return err
+	}
+	v.offered = false
+	return nil
+}
+
+// unsaid: the wallet's file and the server's copy of it may hold a state that
+// wasn't agreed after all. They're put right before its offer is dropped.
+func (w *Wallet) unsaid(l *looks) error {
+	if !l.copied {
+		return nil
+	}
+	if err := w.saveSafe(); err != nil {
+		return err
+	}
+	l.copied = false
+	return nil
+}
+
 // dropNow drops an offer the wallet turned down, so what it needs isn't set
 // aside any longer. If that doesn't work now, the next request does it.
 func (w *Wallet) dropNow(chain string) {
 	if isEVM(chain) {
-		if we, v, err := w.ethVault(chain); err == nil && v.offered && v.wait == nil && w.dropOffer(we.id, v.key(), nil) == nil {
-			v.offered = false
+		if we, v, err := w.ethVault(chain); err == nil && v.offered && v.wait == nil {
+			w.dropEVM(we, v)
 		}
 		return
 	}
 	if _, v, err := w.openVault(chain); err == nil && v.offered && v.next != nil && w.dropUTXO(chain, v) == nil {
 		w.save()
+	}
+}
+
+// dropLeft drops offers that couldn't be dropped when they should have been,
+// because the watchtower, the server's copy or the exchange couldn't be
+// reached. The next request on that coin would do it, but until then the
+// exchange keeps the offer's cash or coins set aside. Only while the wallet is
+// sure of its newest state: the secret in an older copy of its file can be
+// that state's. (w.mu held.)
+func (w *Wallet) dropLeft(now time.Time) {
+	ready := func(chain string, l *looks, offered bool) bool {
+		if !offered || !l.sure || l.blocked || now.Sub(l.dropped) < 3*lookAgain || w.swap != nil && (w.swap.From == chain || w.swap.To == chain) {
+			return false
+		}
+		l.dropped = now
+		return true
+	}
+	for id, wc := range w.chains {
+		if v := wc.vault; v != nil && v.closed == "" && v.next != nil && v.wait == nil && len(v.splices) == 0 && !v.stuck() && ready(id, &v.looks, v.offered) {
+			w.dropNow(id)
+		}
+	}
+	for id, we := range w.evm {
+		if v := we.vault; v != nil && v.closed == "" && len(v.states) > 0 && v.wait == nil && ready(id, &v.looks, v.offered) {
+			w.dropNow(id)
+		}
 	}
 }
 
@@ -629,11 +720,26 @@ func (w *Wallet) finishVault(chain string) error {
 		if err != nil {
 			return nil
 		}
+		if err := w.ethSureOf(we, v, false); err != nil {
+			if v.wait != nil {
+				return unfinishedTrade(err)
+			}
+			return err
+		}
 		return w.ethFinish(we, v)
 	}
 	wc, v, err := w.openVault(chain)
 	if err != nil {
 		return nil
+	}
+	if err := w.sureOf(wc, v, false); err != nil {
+		if v.wait != nil {
+			return unfinishedTrade(err)
+		}
+		return err
+	}
+	if v.closed != "" {
+		return userErr("This vault was settled already.")
 	}
 	if v.wait != nil {
 		return w.utxoFinish(chain, v)
@@ -714,6 +820,8 @@ func (w *Wallet) unfinishedNote(chain string) string {
 			what, why = "Your last trade on this coin", v.waitWhy
 		} else if n := len(v.splices); n > 0 {
 			what, why = "Adding buying capacity", v.splices[n-1].why
+		} else if v.stuck() {
+			return "This copy of your wallet was from before your last trades here. " + settleOnly
 		}
 	}
 	if s := w.swap; s != nil && (s.From == chain || s.To == chain) {
@@ -733,24 +841,25 @@ func (w *Wallet) unfinishedNote(chain string) string {
 
 // sendDeposit saves a new vault, then sends its deposit: once the coins are
 // in the vault, only its keys and the exchange's signatures get them out.
-// before is the vault the wallet had until now (nil or closed).
+// before is the vault the wallet had until now (nil or closed). If there's
+// still something to collect from it, the wallet keeps it as well.
 func (w *Wallet) sendDeposit(wc *wChain, before *wVault) error {
-	fund := wc.vault.fund
-	if err := w.saveNow(); err != nil {
-		wc.vault = before
-		return err
-	}
-	err := wc.c.send(fund)
-	if err != nil && !wc.c.isSeen(fund) && wc.c.height() > 0 { // the node said no
+	if err := w.saveSafe(); err != nil { // wallet_catchup.go
 		wc.vault = before
 		w.save()
 		return err
 	}
-	wc.learn(fund)
-	if err != nil && !wc.c.isSeen(fund) {
+	err := w.postOr(wc, wc.vault.fund, func() func() {
+		old := wc.old
+		if before != nil && !before.over() {
+			wc.old = append(append([]*wVault(nil), old...), before)
+		}
+		return func() { wc.vault, wc.old = before, old }
+	})
+	if err == errQuiet {
 		return unfinishedErr{fmt.Sprintf("Your deposit is signed, but the %s node didn't answer, so it isn't clear yet whether it was sent. Your wallet sends it again once the node is back.", wc.cfg.Info.Name), err}
 	}
-	return nil
+	return err
 }
 
 // resendDeposit: the wallet stopped before it sent a new vault's deposit, or
@@ -765,9 +874,15 @@ func (w *Wallet) resendDeposit(wc *wChain) {
 			wc.learn(v.fund)
 		}
 	}
-	if !wc.c.isSeen(v.fund) && wc.c.height() > 0 {
-		wc.c.send(v.fund)
+	if wc.c.isSeen(v.fund) || wc.c.height() <= 0 {
+		return
 	}
+	if wc.c.missed(v.fund) {
+		wc.vault = nil
+		w.notify(wc.id, fmt.Sprintf("Your deposit of %s didn't go through: another transaction spent those coins first. Nothing was locked.", fmtCoin(v.gen().vaultAmt, wc.cfg.Info.Ticker)))
+		return
+	}
+	wc.c.send(v.fund)
 }
 
 func indexCoin(coins []utxo, op wire.OutPoint) int {
@@ -835,17 +950,19 @@ func (w *Wallet) spliceSeen(wc *wChain, v *wVault) bool {
 		return false
 	}
 	var live []*wSplice
-	for _, c := range v.splices {
-		if wc.c.isSeen(c.tx) {
-			w.spliceAdopt(wc, v, c)
+	for i := len(v.splices) - 1; i >= 0; i-- { // the newest first: older versions could sign the same transaction twice, once the exchange had forgotten the first
+		if wc.c.isSeen(v.splices[i].tx) {
+			w.spliceAdopt(wc, v, v.splices[i])
 			return true
 		}
+	}
+	for _, c := range v.splices {
 		dead := false
 		for _, in := range c.tx.TxIn[1:] {
 			r, err := wc.c.rpc.GetTxOut(&in.PreviousOutPoint.Hash, in.PreviousOutPoint.Index, true)
 			dead = dead || err == nil && r == nil
 		}
-		if dead && !wc.c.isSeen(c.tx) {
+		if dead && wc.c.unknown(c.tx) {
 			v.log("The splice for %s of buying capacity can't confirm any more: the exchange's coins in it were spent elsewhere", fmtCoin(c.sats, wc.cfg.Info.Ticker))
 			continue
 		}
@@ -947,6 +1064,10 @@ func (w *Wallet) swapSell() error {
 	case isUnfinished(err):
 		s.Late = true
 		return err
+	case isLater(err): // the wallet's file or the server's copy of it (saveSafe)
+		s.Late = true
+		return unfinishedErr{fmt.Sprintf("You have the %s, but the %s isn't sold yet. Your wallet tries again by itself. (%v)",
+			fmtCoin(s.Got, w.tickerOf(s.To)), fmtCoin(s.Sats, w.tickerOf(s.From)), err), err}
 	case w.tower != "" && w.towerErr != "":
 		s.Late = true
 		return unfinishedErr{fmt.Sprintf("You have the %s, but selling the %s waits for your watchtower, which can't be reached. Your wallet tries again by itself. (%v)",
