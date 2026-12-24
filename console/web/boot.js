@@ -13,6 +13,7 @@
   const realFetch = window.fetch.bind(window);
   let started, dead = false;
   const ready = new Promise(r => { started = r; });
+  let unlocked = Promise.resolve(), setUnlocked = null; // while the page is locked with the PIN, its calls wait
   const loaded = new Promise(r => { window.castlekeepLoaded = r; });
 
   // The page's own calls go to the wallet in this page; the rest as usual.
@@ -20,7 +21,7 @@
     const url = typeof input === "string" ? input : (input && input.url) || "";
     const path = url.startsWith(location.origin) ? url.slice(location.origin.length) : url;
     if (!path.startsWith("/api/")) return realFetch(input, init);
-    return ready.then(() => {
+    return ready.then(() => unlocked).then(() => {
       if (dead) throw new Error("The wallet in this page stopped.");
       return window.castlekeepWallet.api((init && init.method) || "GET", path, (init && init.body) || "");
     }).then(r => new Response(r.body, {status: r.status, headers: {"Content-Type": r.type || "application/json"}}));
@@ -99,14 +100,17 @@
 }`;
 
   function screen() {
-    const st = document.createElement("style");
-    st.textContent = css;
-    document.head.appendChild(st);
+    if (!$("bwCss")) {
+      const st = document.createElement("style");
+      st.id = "bwCss"; st.textContent = css;
+      document.head.appendChild(st);
+    }
     const d = document.createElement("div");
     d.className = "bw-shade"; d.id = "bwShade";
     d.innerHTML = `<div class="bw-card" role="dialog" aria-modal="true" aria-labelledby="bwTitle">
   <h1 id="bwTitle">Castlekeep</h1>
-  <p class="bw-lede">Trade from a vault the exchange can't empty. Test networks only: the coins have no value.</p>
+  <p class="bw-lede tt">Trade from a vault the exchange can't empty. Test networks only: the coins have no value.</p>
+  <p class="bw-lede plain">Trade from your own vault. Test networks only: the coins have no value.</p>
   <div class="seg bw-tabs" role="tablist" aria-label="How to open a wallet" id="bwTabs">
     <button type="button" role="tab" data-bwtab="in" aria-selected="true" aria-pressed="true">Sign in</button>
     <button type="button" role="tab" data-bwtab="up" aria-selected="false" aria-pressed="false">New account</button>
@@ -125,9 +129,16 @@
     <button class="btn primary block" type="submit">Sign in</button>
     <p class="hint"><button class="link" type="button" id="bwForgot">Forgot your password?</button></p>
   </form>
+  <form id="bwPin" data-bwpane="pin" novalidate hidden>
+    <h2 id="bwPinWho">Locked</h2>
+    <label for="bwPinIn">PIN</label>
+    <div class="field"><input type="password" id="bwPinIn" maxlength="64" autocomplete="off" spellcheck="false" autocapitalize="off"></div>
+    <button class="btn primary block" type="submit">Unlock</button>
+    <p class="hint"><button class="link" type="button" id="bwPinLost">Forgot your PIN?</button></p>
+  </form>
   <form id="bwRec" data-bwpane="rec" novalidate hidden>
     <h2>Reset your password</h2>
-    <p class="hint">Type the recovery code you were shown when you made the account, and a new password. Your wallet stays as it was.</p>
+    <p class="hint tt">Type the recovery code you were shown when you made the account, and a new password. Your wallet stays as it was.</p>
     <label for="bwRUser">Username</label>
     <div class="field"><input type="text" id="bwRUser" maxlength="24" autocomplete="username" spellcheck="false" autocapitalize="off"></div>
     <label for="bwCode">Recovery code</label>
@@ -142,18 +153,20 @@
   <form id="bwUp" data-bwpane="up" novalidate hidden>
     <label for="bwNUser">Username</label>
     <div class="field"><input type="text" id="bwNUser" maxlength="24" autocomplete="username" spellcheck="false" autocapitalize="off" placeholder="e.g. sam"></div>
-    <p class="hint">3 to 24 letters, digits, - and _. Yours alone on this server; not case-sensitive.</p>
+    <p class="hint tt">3 to 24 letters, digits, - and _. Yours alone on this server; not case-sensitive.</p>
     <label for="bwNP1">Password <span class="muted small">(at least 12 characters)</span></label>
     <div class="field"><input type="password" id="bwNP1" autocomplete="new-password" spellcheck="false"></div>
     <label for="bwNP2">The same password again</label>
     <div class="field"><input type="password" id="bwNP2" autocomplete="new-password" spellcheck="false"></div>
     <button class="btn primary block" type="submit">Create account</button>
-    <p class="hint">The server keeps your wallet locked with your password and gets a new copy after every change, so you can sign in on any device (one at a time). The password never leaves this page. Use a long one, for example four random words: anyone who copies the server's data can try passwords on their own computer, and whoever guesses yours has your wallet's keys.</p>
+    <p class="hint tt">The server keeps your wallet locked with your password and gets a new copy after every change, so you can sign in on any device (one at a time). The password never leaves this page. Use a long one, for example four random words: anyone who copies the server's data can try passwords on their own computer, and whoever guesses yours has your wallet's keys.</p>
+    <p class="hint plain">Use a long password, for example four random words. It protects your wallet's keys.</p>
   </form>
   <div id="bwCodeBox" hidden>
     <h2>Your recovery code</h2>
     <p class="bw-code" id="bwCodeText"></p>
-    <p class="hint">If you forget your password, this code is the only way back into your account: the server can't reset it. Write it down, or keep the file somewhere safe. It's shown only now (you can make a new one later on the Account page).</p>
+    <p class="hint tt">If you forget your password, this code is the only way back into your account: the server can't reset it. Write it down, or keep the file somewhere safe. It's shown only now (you can make a new one later on the Account page).</p>
+    <p class="hint plain">It's the only way back in if you forget your password, and it's shown only now. Keep it somewhere safe.</p>
     <div class="field" style="flex-wrap:wrap;margin-top:10px"><button class="btn mini" type="button" id="bwCodeCopy">Copy</button><button class="btn mini" type="button" id="bwCodeSave">Download as a file</button></div>
     <label class="bw-check"><input type="checkbox" id="bwCodeOk"> I've kept my recovery code somewhere safe</label>
     <button class="btn primary block" type="button" id="bwCodeGo" disabled>Open my wallet</button>
@@ -163,13 +176,14 @@
   <form id="bwForm" novalidate>
     <label for="bwName" id="bwNameLabel">Your wallet's name</label>
     <div class="field"><input type="text" id="bwName" maxlength="32" autocomplete="off" spellcheck="false" placeholder="e.g. sam"><button class="btn primary" type="submit" id="bwGo">Start</button></div>
-    <p class="hint">Letters, digits, - and _. It's only a label: other people can use the same name. Without an account the wallet is only in this browser: keep a backup.</p>
+    <p class="hint tt">Letters, digits, - and _. It's only a label: other people can use the same name. Without an account the wallet is only in this browser: keep a backup.</p>
+    <p class="hint plain">This wallet is only in this browser. Keep a backup.</p>
   </form>
   <p class="hint"><button class="link" type="button" id="bwLoad">Load a backup</button><input type="file" id="bwFile" accept=".json,application/json" hidden>
     · <button class="link" type="button" id="bwSrv">Restore from the server</button></p>
   <form id="bwRestore" novalidate hidden>
     <h2>Restore from the server</h2>
-    <p class="hint">If you turned on <b>Backup on the server</b> in a wallet, its name and password get it back here.</p>
+    <p class="hint tt">If you turned on <b>Backup on the server</b> in a wallet, its name and password get it back here.</p>
     <label for="bwRName">The wallet's name</label>
     <div class="field"><input type="text" id="bwRName" maxlength="32" autocomplete="username" spellcheck="false"></div>
     <label for="bwRPass">Its backup password</label>
@@ -178,12 +192,14 @@
   </div>
   <p class="bw-status" id="bwStatus" role="status" aria-live="polite"></p>
   <p class="hint" id="bwOther" hidden><button class="link" type="button" id="bwOtherGo">Sign in to an account instead</button></p>
-  <p class="hint bw-keys">Your wallet runs inside this page. Its keys are made here and never sent to the server unlocked, so the exchange can't move your coins on its own.</p>
+  <p class="hint tt bw-keys">Your wallet runs inside this page. Its keys are made here and never sent to the server unlocked, so the exchange can't move your coins on its own.</p>
 </div>`;
     document.body.appendChild(d);
     for (const b of document.querySelectorAll("[data-bwtab]")) b.onclick = () => tab(b.dataset.bwtab);
     $("bwIn").onsubmit = e => { e.preventDefault(); signIn(); };
     $("bwUp").onsubmit = e => { e.preventDefault(); signUp(); };
+    $("bwPin").onsubmit = e => { e.preventDefault(); pinTyped(); };
+    $("bwPinLost").onclick = pinLost;
     $("bwRec").onsubmit = e => { e.preventDefault(); recover(); };
     $("bwUser").addEventListener("input", () => { $("bwTwoBox").hidden = true; $("bwTwo").value = ""; });
     $("bwTwoLost").onclick = () => $("bwForgot").click();
@@ -206,7 +222,8 @@
     for (const p of document.querySelectorAll("[data-bwpane]")) p.hidden = p.dataset.bwpane !== t;
     if (t === "local") showPick();
     say("");
-    const first = {in: $("bwUser").value ? "bwPass" : "bwUser", up: "bwNUser", local: "bwName"}[t];
+    $("bwTabs").hidden = t === "pin";
+    const first = {in: $("bwUser").value ? "bwPass" : "bwUser", up: "bwNUser", local: "bwName", pin: "bwPinIn"}[t];
     if (first) setTimeout(() => $(first).focus(), 0);
   }
 
@@ -246,6 +263,170 @@
     location.reload();
   };
 
+  // ------------------------------------------------------------ the PIN (wallet_pin.go)
+  // A wallet with a PIN asks for it when the page opens it (pinOpen: what to do
+  // with the PIN), and after "Lock now" or a while unused (the wallet in this
+  // page then goes on running behind the lock).
+  const IDLE = "ck-pin-idle"; // lock after so many minutes unused; none: only when the page opens
+  let pinOpen = null, pinName = "";
+  function askPin(name, fn, why) {
+    pinOpen = fn; pinName = name;
+    lockForm(false);
+    tab("pin");
+    $("bwPinWho").textContent = name + "'s wallet is locked";
+    $("bwPinIn").value = "";
+    $("bwOther").hidden = !!openName || account() === name;
+    say(why === "Type your PIN." ? "" : why || "", why && why !== "Type your PIN." ? "bad" : "");
+  }
+  async function pinTyped() {
+    const pin = $("bwPinIn").value;
+    if (!pin) { say("Type your PIN.", "bad"); $("bwPinIn").focus(); return; }
+    await pinOpen(pin);
+  }
+  // Without the PIN: an account signs in with its password, another wallet
+  // comes back from a backup.
+  function pinLost() {
+    if (openName) { // this page's wallet is running: start again first
+      try { sessionStorage.setItem(OUT, JSON.stringify({lost: openName, acct: openAcct})); } catch (e) {}
+      location.reload();
+      return;
+    }
+    pinHelp(pinName, account() === pinName);
+  }
+  function pinHelp(name, acct) {
+    if (acct) {
+      tab("in");
+      $("bwUser").value = name;
+      say("Sign in with your password. That takes the PIN off; you can set a new one in Settings.");
+      $("bwPass").focus();
+    } else {
+      tab("local");
+      say(`Without the PIN, ${name}'s wallet only opens from a backup: load the file you downloaded, or restore it from the server.`, "bad");
+    }
+  }
+  // lockNow locks the page; the wallet refuses its calls until the PIN is typed.
+  async function lockNow() {
+    if ($("bwShade")) return;
+    await window.castlekeepWallet.pin("lock");
+    unlocked = new Promise(r => { setUnlocked = r; });
+    for (const d of document.querySelectorAll("dialog[open]")) d.close();
+    const others = [...document.body.children].filter(el => !el.inert);
+    for (const el of others) el.inert = true;
+    screen();
+    askPin(openName, async pin => {
+      lockForm(true); say("Checking…", "busy");
+      try {
+        await window.castlekeepWallet.pin("unlock", pin);
+        for (const el of others) el.inert = false;
+        $("bwShade").remove();
+        used = Date.now();
+        setUnlocked();
+      } catch (e) {
+        lockForm(false);
+        say(msgOf(e).replace(/^pin:/, ""), "bad");
+        $("bwPinIn").select(); $("bwPinIn").focus();
+      }
+    });
+  }
+  let used = Date.now();
+  const idle = () => { try { return +localStorage.getItem(IDLE) || 0; } catch (e) { return 0; } };
+  for (const ev of ["pointerdown", "keydown", "wheel", "touchstart"]) window.addEventListener(ev, () => { used = Date.now(); }, {passive: true, capture: true});
+  function idleCheck() {
+    if (openName && idle() && Date.now() - used > idle() * 60000 && !$("bwShade")) {
+      window.castlekeepWallet.pin("state").then(s => { if (s.on) lockNow(); }).catch(() => {});
+    }
+  }
+  setInterval(idleCheck, 5000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) idleCheck(); });
+
+  // The page's Settings use these (index.html).
+  window.castlekeepPin = {
+    state: () => window.castlekeepWallet.pin("state"),
+    lock: () => lockNow().catch(e => alert(msgOf(e))),
+    idle, setIdle: m => { try { m ? localStorage.setItem(IDLE, m) : localStorage.removeItem(IDLE); } catch (e) {} },
+    // ask opens the box to set, change or turn off the PIN, and answers whether it did.
+    ask: (op, on) => new Promise(done => {
+      const change = op === "set" && on, title = op === "off" ? "Turn off the PIN lock?" : change ? "Change your PIN" : "Set a PIN";
+      box("bwPinBox", title, `${op === "off" ? "" : `<p>${openAcct
+        ? "This browser asks for it before it opens your wallet. If you forget it, your password opens the wallet instead."
+        : "This browser asks for it before it opens your wallet. <b>If you forget it, only a backup gets your coins back:</b> download one first, on the Account page."}</p>`}
+  ${on ? `<label for="bwP0">Your PIN now</label><div class="field"><input type="password" id="bwP0" maxlength="64" autocomplete="off"></div>` : ""}
+  ${op === "off" ? "" : `<label for="bwP1">New PIN <span class="muted small">(6 or more digits or letters)</span></label><div class="field"><input type="password" id="bwP1" maxlength="64" autocomplete="new-password"></div>
+  <label for="bwP2">The same PIN again</label><div class="field"><input type="password" id="bwP2" maxlength="64" autocomplete="new-password"></div>`}`,
+        op === "off" ? "Turn off" : "Save", async () => {
+          const old = on ? $("bwP0").value : "";
+          if (on && !old) { $("bwP0").focus(); throw new Error("Type your PIN now."); }
+          if (op === "off") { await window.castlekeepWallet.pin("off", old); return; }
+          const p1 = $("bwP1").value, p2 = $("bwP2").value;
+          if ([...p1].length < 6) { $("bwP1").focus(); throw new Error("Use at least 6 digits or letters."); }
+          if (p1 !== p2) { $("bwP2").focus(); throw new Error("The two PINs aren't the same."); }
+          await window.castlekeepWallet.pin("set", old, p1);
+        }, done);
+    }),
+  };
+  // Delete my account (index.html's Settings): needs the password, and a code
+  // with two-step sign-in on. holds: what the wallet has now, in words.
+  window.castlekeepDelete = (twoStep, holds) => new Promise(done => {
+    let gone = false;
+    box("bwDelBox", `Delete the account ${esc(openName)}?`, `<p>The username, the password and the server's copy of your wallet go for good. You can't sign in on another device any more.</p>
+  <label for="bwDPass">Your password</label><div class="field"><input type="password" id="bwDPass" autocomplete="current-password"></div>
+  ${twoStep ? `<label for="bwDCode">Code from your authenticator app</label><div class="field"><input type="text" id="bwDCode" inputmode="numeric" autocomplete="one-time-code" maxlength="7"></div>` : ""}
+  <label class="bw-check"><input type="checkbox" id="bwDAll"> <span>Also remove the wallet from this browser</span></label>
+  <p class="hint" id="bwDWhat"></p>`, "Delete account", async () => {
+      const pass = $("bwDPass").value, code = twoStep ? $("bwDCode").value.replace(/[\s-]/g, "") : "";
+      if (!pass) { $("bwDPass").focus(); throw new Error("Type your password."); }
+      if (twoStep && !/^\d{6}$/.test(code)) { $("bwDCode").focus(); throw new Error("Type the 6-digit code from your app."); }
+      const all = $("bwDAll").checked;
+      const r = await window.castlekeepWallet.deleteAccount(pass, code, all);
+      rememberAcct("");
+      if (all) {
+        gone = true;
+        try { sessionStorage.setItem(OUT, JSON.stringify({deleted: openName})); } catch (e) {}
+        location.reload();
+        return;
+      }
+      remember(r.name); openName = r.name; openAcct = false;
+      document.title = "Castlekeep: " + r.name;
+    }, ok => { if (!gone) done(ok ? openName : ""); }, true);
+    const what = () => {
+      $("bwDWhat").innerHTML = $("bwDAll").checked
+        ? `<b>${holds ? "This wallet holds " + esc(holds) + ". It's gone for good" : "The wallet is gone for good"}</b>, unless you have a backup file.`
+        : "Your wallet stays in this browser, without an account: your coins and vaults carry on.";
+    };
+    $("bwDAll").onchange = what; what();
+  });
+  // box is a small dialog with a status line and two buttons. go does the work
+  // (an error is shown and the box stays); done gets whether it worked.
+  function box(id, title, inner, label, go, done, danger) {
+    if ($(id)) return;
+    const d = document.createElement("dialog");
+    d.className = "bw-out"; d.id = id; d.setAttribute("aria-labelledby", id + "T");
+    d.innerHTML = `<form novalidate><h2 id="${id}T">${title}</h2>${inner}
+  <p class="bw-status" role="status" aria-live="polite" style="min-height:0"></p>
+  <div class="field"><button class="btn ${danger ? "danger" : "primary"}" type="submit">${label}</button><button class="btn" type="button" data-no>Cancel</button></div></form>`;
+    document.body.appendChild(d);
+    const st = d.querySelector(".bw-status");
+    let busy = false, ok = false;
+    const set = on => { busy = on; for (const el of d.querySelectorAll("button, input")) el.disabled = on; };
+    d.addEventListener("cancel", e => { if (busy) e.preventDefault(); });
+    d.addEventListener("close", () => { d.remove(); done(ok); });
+    d.querySelector("[data-no]").onclick = () => d.close();
+    d.querySelector("form").onsubmit = async e => {
+      e.preventDefault();
+      if (busy) return;
+      st.className = "bw-status"; st.textContent = "";
+      const p = go(); // (reads the boxes before they're turned off)
+      set(true); st.textContent = "One moment…";
+      try { await p; ok = true; d.close(); } catch (err) {
+        const at = document.activeElement;
+        set(false);
+        st.className = "bw-status bad"; st.textContent = msgOf(err).replace(/^(pin|twostep):/, "").replace(/^The watchtower said: /, "");
+        if (d.contains(at)) at.focus();
+      }
+    };
+    d.showModal();
+  }
+
   async function signIn() {
     const user = $("bwUser").value.trim(), pass = $("bwPass").value;
     if (!validUser(user)) { say("Type your username: 3 to 24 letters, digits, - and _.", "bad"); $("bwUser").focus(); return; }
@@ -274,7 +455,8 @@
       rememberAcct(r.name); remember("");
       opened(r.name, true);
       const note = [done, r.elsewhere ? `${r.name} was signed in on ${r.elsewhere} (since ${r.since}); that device is signed out now.` : "",
-        r.twoStepOff ? "Two-step sign-in is off now, since you used your recovery code. Turn it on again on the Account page." : ""].filter(Boolean).join(" ");
+        r.twoStepOff ? "Two-step sign-in is off now, since you used your recovery code. Turn it on again on the Account page." : "",
+        r.pinOff ? "The PIN is off now. Set a new one in Settings." : ""].filter(Boolean).join(" ");
       if (note) setTimeout(() => window.toast ? window.toast(note, false, 12000) : alert(note), 1500);
     } catch (e) {
       if (lockRelease) { lockRelease(); lockRelease = null; }
@@ -332,18 +514,19 @@
   }
   // resume opens the account signed in on this browser, unless another
   // device signed in since.
-  async function resume(user) {
+  async function resume(user, pin) {
     lockForm(true);
-    say(`Opening ${user}'s wallet…`, "busy");
+    say(pin ? "Checking…" : `Opening ${user}'s wallet…`, "busy");
     try {
       await boot;
       await lockTab("account-" + user, "This account");
-      const name = await window.castlekeepWallet.resume(user, location.origin, t => say(t, "busy"));
+      const name = await window.castlekeepWallet.resume(user, location.origin, t => say(t, "busy"), pin || "");
       opened(name, true);
     } catch (e) {
       if (lockRelease) { lockRelease(); lockRelease = null; }
       lockForm(false);
       const m = msgOf(e);
+      if (pinError(m)) { askPin(user, p => resume(user, p), m.replace(/^pin:/, "")); return; }
       if (m.startsWith("elsewhere:")) rememberAcct("");
       tab("in");
       $("bwUser").value = user;
@@ -363,26 +546,29 @@
 
   // open starts the wallet called name: a new one if this browser has none.
   let lockRelease = null;
-  async function open(name) {
+  const pinError = m => /^pin:|^Wrong PIN|^Too many wrong tries:/.test(m);
+  async function open(name, pin) {
     if (!valid(name)) {
       say("Use only letters, digits, - and _ in the name (up to 32).", "bad");
       $("bwName").focus();
       return;
     }
     lockForm(true);
-    say("Loading the wallet (a few MB, quicker next time)…", "busy");
+    say(pin ? "Checking…" : "Loading the wallet (a few MB, quicker next time)…", "busy");
     try {
       await boot;
       await lockTab("wallet-" + name, `${name}'s wallet`);
-      say("Connecting to the server…", "busy");
-      const shown = await window.castlekeepWallet.start(name, location.origin, text => say(text, "busy"));
+      if (!pin) say("Connecting to the server…", "busy");
+      const shown = await window.castlekeepWallet.start(name, location.origin, text => say(text, "busy"), pin || "");
       if (leaving) return;
       remember(shown); rememberAcct("");
       opened(shown);
     } catch (e) {
       if (lockRelease) { lockRelease(); lockRelease = null; }
       lockForm(false);
-      say(e && e.message ? e.message : String(e), "bad");
+      const m = msgOf(e);
+      if (pinError(m)) { askPin(name, p => open(name, p), m.replace(/^pin:/, "")); return; }
+      say(m, "bad");
       showPick();
     }
   }
@@ -520,7 +706,14 @@
     let out = null;
     try { out = JSON.parse(sessionStorage.getItem(OUT) || "null"); sessionStorage.removeItem(OUT); } catch (e) {}
     const user = account(), name = last();
-    if (out && out.left) {
+    if (out && out.lost) {
+      pinHelp(out.lost, out.acct);
+      boot.catch(e => say(msgOf(e) + " Reload the page to try again.", "bad"));
+    } else if (out && out.deleted) {
+      tab("in");
+      say(`The account ${out.deleted} is deleted, and its wallet is gone from this browser.`);
+      boot.catch(e => say(msgOf(e) + " Reload the page to try again.", "bad"));
+    } else if (out && out.left) {
       tab("in");
       say(`Signed out. ${out.left}'s wallet is still in this browser, under No account.`);
       boot.catch(e => say(msgOf(e) + " Reload the page to try again.", "bad"));

@@ -487,8 +487,9 @@ type ExchangesView struct {
 	Error       string `json:",omitempty"`
 }
 
-// offer is what trading sats of chain comes to here.
-func (w *Wallet) offer(chain, side string, sats int64) ExchOffer {
+// offer is what trading sats of chain comes to here; with "usd", paid from the
+// dollar vault here (vault_dollars.go).
+func (w *Wallet) offer(chain, side string, sats int64, with string) ExchOffer {
 	o := ExchOffer{Key: w.key, Name: w.about().Name, URL: w.url()}
 	var info InfoResp
 	if err := w.look("/v1/info", InfoReq{chain}, &info); err != nil {
@@ -517,7 +518,7 @@ func (w *Wallet) offer(chain, side string, sats int64) ExchOffer {
 		return o
 	}
 	if side == "buy" {
-		q, err := w.BuyQuote(BuyReq{Chain: chain, Sats: sats})
+		q, err := w.BuyQuote(BuyReq{Chain: chain, Sats: sats, With: with})
 		o.Fee, o.Blocks = q.Fee, q.Blocks
 		if q.Price > 0 {
 			o.Price = q.Price
@@ -556,13 +557,13 @@ func (w *Wallet) offer(chain, side string, sats int64) ExchOffer {
 
 // Offers asks every exchange and marks the best: the lowest cost or the
 // highest proceeds among those where it can be done, else among them all.
-func (w *Wallet) Offers(chain, side string, sats int64) []ExchOffer {
+func (w *Wallet) Offers(chain, side string, sats int64, with string) []ExchOffer {
 	all := w.everywhere()
 	out := make([]ExchOffer, len(all))
 	var asks []func()
 	for i, e := range all {
 		i, e := i, e
-		asks = append(asks, func() { out[i] = e.offer(chain, side, sats) })
+		asks = append(asks, func() { out[i] = e.offer(chain, side, sats, with) })
 	}
 	allAtOnce(asks)
 	if sats <= 0 {
@@ -637,8 +638,12 @@ func exchangesAPI(w *Wallet) http.HandlerFunc {
 		if v.Side != "buy" {
 			v.Side = "sell"
 		}
+		with := q.Get("with")
+		if with != usdID || v.Chain == usdID || !f.runs(usdID) {
+			with = ""
+		}
 		if v.Chain != "" {
-			v.List = f.Offers(v.Chain, v.Side, v.Sats)
+			v.List = f.Offers(v.Chain, v.Side, v.Sats, with)
 		} else {
 			for _, e := range f.everywhere() {
 				v.List = append(v.List, ExchOffer{Key: e.key, Name: e.about().Name, URL: e.url()})

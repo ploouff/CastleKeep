@@ -1214,6 +1214,56 @@ By hand, two things that changed because of it:
    (`go test -run TestCapacity -v`. `TestTowerTalk` does the same with a watchtower that lies
    about what your wallet gave it, and `TestTooManyRequests` with a server that is too busy to answer.)
 
+## AZ. Dollars in a vault (separate programs and browser wallet)
+
+Automatic tests, from `console`:
+```
+go test -run "TestUSDContract|TestDollar" -v
+```
+They try the contract's rules on their own, then moving money in and out, buying and selling with it,
+leaving without the exchange, the watchtower against an old state, lost answers and restarts, an
+older copy of the wallet, a shared server, the proof of reserves, two exchanges, and a public network's setup.
+
+By hand (with `go run . start`):
+
+1. **Trade > Dollars**. Press **+ Add test funds**, type 1000 and press **Move $1,000.00 into your vault**.
+   Mine a block when the card asks (twice). The vault card shows **Yours $1,000.00**, and your cash is $1,000 less.
+2. **Move out** $100: at once, without a block. Your cash is $100 more.
+3. Choose **Bitcoin**, then **Buy**, and **Pay with: Dollar vault**. Buy 0.01 BTC and mine when asked.
+   The dollars in your vault go down by the price, and your cash stays the same.
+4. **Sell** 0.005 BTC with **Get paid in: Dollar vault**: at once, and the dollars go up.
+5. **The exchange disappears.** Turn on **Test tools** in Settings. On **Dollars**, set the exchange to
+   **Offline**, press **Request exit** twice, mine a block, press **Skip 1 day**, mine, then
+   **Pay out after the window** and mine. **Wallet** shows the dollars at your own address. Your cash at the
+   exchange had no such way out.
+6. Set it back to **Honest**. The vault card offers to lock those dollars in a new vault.
+
+## BA. PIN lock, deleting an account, messages and the clean look (wallet page)
+
+Automatic tests:
+```
+go test -run "TestPin|TestDelete|TestAnnouncement|TestBrowserWallet" -v
+```
+
+1. **PIN lock** (browser wallet). Settings (the gear) > **PIN lock** > set one. Reload the page: it asks for
+   the PIN. After 5 wrong tries it makes you wait a minute, then longer. **Lock now** locks it at once, and you can choose to
+   have it lock after a while without use. **Forgot your PIN?** says how to get back in: sign in to the account
+   again, or load a backup.
+2. **Delete account** (a wallet with an account). Settings > **Delete account**. If the wallet still holds coins it says so
+   first. Afterwards the username is free again and signing in with it fails.
+3. **Messages.** On the exchange's admin page (**Overview**), write something under **Announcement** and
+   press **Post**. Each wallet shows it at the top within a minute, until you close it there. **Take it down** removes it.
+4. **The clean look.** With **Test tools** off, the page has short labels and no explanations; only the
+   **Test network** tag stays. Turn it on: every explanation comes back, with the buttons that make the
+   exchange go offline or cheat. Your wallet does the same either way.
+
+## BB. A second exchange on a server
+
+On the server, as root: `sh /home/castlekeep/CastleKeep/add-exchange.sh South` (see SERVER.md). It prints the
+new exchange's admin link. Its **Funds** page lists the addresses that need test coins. Once they arrive,
+**Trade** on the server's page shows a row for each exchange. Running the command again changes nothing and
+prints the link again.
+
 ## What a failure looks like
 
 - Automatic tests: a `--- FAIL` line with the expected and actual values.

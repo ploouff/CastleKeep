@@ -7,6 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -679,5 +682,44 @@ func TestHistoryResult(t *testing.T) {
 	}
 	if recent != 2*144+1 || len(hours) < 58*24-1 || len(th) > 2*144+1+58*24+31+2 || th[len(th)-1].T != now {
 		t.Fatalf("%d points: %d recent, %d hours", len(th), recent, len(hours))
+	}
+}
+
+// TestSourceAnswers reads the two price sources' answers as they really write
+// them: Kraken's times are plain numbers inside its own envelope (read as
+// floats they'd be 1.798e+09, and every candle was thrown away once).
+func TestSourceAnswers(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/0/public/OHLC":
+			io.WriteString(w, `{"error":[],"result":{"XXBTZUSD":[[1798059180,"47002.1","47030.1","47002.0","47025.6","47015.0","10.93588887",189],[1798059240,"47024.9","47078.5","47013.9","47064.1","47041.0","10.36040454",184],[1798059300,"47064.2","47094.4","47057.5","47057.5","47071.5","0.72572746",77]],"last":1798102320}}`)
+		case "/0/public/Ticker":
+			io.WriteString(w, `{"error":[],"result":{"XXBTZUSD":{"a":["48002.40000","1","1.000"],"c":["48002.30000","0.00100000"]}}}`)
+		case "/products/BTC-USD/candles":
+			io.WriteString(w, `[[1798059240,47013.9,47078.5,47024.9,47064.1,10.36040454],[1798059180,47002,47030.1,47002.1,47025.6,10.9]]`)
+		case "/products/BTC-USD/ticker":
+			io.WriteString(w, `{"price":"48002.3","size":"0.001"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	want := candle{T: 1798059240, O: 47_024_900_000, H: 47_078_500_000, L: 47_013_900_000, C: 47_064_100_000}
+	for _, s := range []priceSource{kraken{srv.URL}, coinbase{srv.URL}} {
+		if p, err := s.price("BTC"); err != nil || p != 48_002_300_000 {
+			t.Errorf("%s: price %d, %v", s.name(), p, err)
+		}
+		cs, err := s.candles("BTC", candleIvs[0], 1798059180, 1798059300)
+		if err != nil || len(cs) != 2 {
+			t.Errorf("%s: %d candles, %v; want 2", s.name(), len(cs), err)
+			continue
+		}
+		found := false
+		for _, c := range cs {
+			found = found || c == want
+		}
+		if !found {
+			t.Errorf("%s: got %+v, want %+v among them", s.name(), cs, want)
+		}
 	}
 }

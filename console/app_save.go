@@ -452,6 +452,7 @@ type xSave struct {
 	Prices     *feedRec             `json:",omitempty"` // real-world prices or test prices (chart_prices.go)
 	Stats      map[string]*dayStats `json:",omitempty"` // trades and active wallets per UTC day (exchange_health.go)
 	ID, Name   string               `json:",omitempty"` // what it calls itself (exchange_list.go)
+	Announce   *Announcement        `json:",omitempty"` // the operator's message (exchange_announce.go)
 }
 
 // SaveTo makes the exchange save itself to path after every change.
@@ -489,7 +490,7 @@ func (x *Exchange) save() {
 
 func (x *Exchange) record() xSave {
 	s := xSave{Version: saveVersion, Chains: map[string]xChainRec{}, Cash: x.cash, Books: map[string]bookRec{}, OrderSeq: x.orderSeq,
-		Vaults: []xVaultRec{}, EthVaults: []xEthVaultRec{}, PriceUnit: perDollar, Prices: x.feedRecord(), Stats: x.stats, ID: x.id, Name: x.name}
+		Vaults: []xVaultRec{}, EthVaults: []xEthVaultRec{}, PriceUnit: perDollar, Prices: x.feedRecord(), Stats: x.stats, ID: x.id, Name: x.name, Announce: x.notice}
 	if len(x.acctKeys) > 0 {
 		s.Accounts = x.acctKeys
 	}
@@ -518,6 +519,9 @@ func (x *Exchange) record() xSave {
 	sortBy(s.Vaults, func(v xVaultRec) string { return v.ID })
 	for id, xe := range x.evm {
 		er := &xEthRec{Key: keyRec(xe.key), Contract: xe.c.contract, PQContract: xe.q.contract, Price: xe.price, Mode: xe.mode, Sent: xe.c.out.recs()}
+		if id == usdID {
+			er.Key, er.Sent = "", nil // Ethereum's
+		}
 		for _, v := range xe.vaults {
 			er.Vaults = append(er.Vaults, xEthVaultRec{ethVaultKey(v.pq != nil, v.id), v.account, v.user, pqSideRecOf(v.pq), ethStateRecs(v.states), v.fundTx, v.fundAmt,
 				v.settling, v.exchLast, v.exchPend, v.closed, v.events, x.ethPendRecord(xe.id, v)})
@@ -672,13 +676,16 @@ func (x *Exchange) Load(path string) (bool, error) {
 		if er == nil {
 			return false, fmt.Errorf("%s is damaged: its %s part is empty", path, evmName(chain))
 		}
-		k, err := er.Key.key()
-		if err != nil {
-			return false, err
+		xe.mode = er.Mode
+		if chain != usdID { // (dollars use Ethereum's key: usdKeys below)
+			k, err := er.Key.key()
+			if err != nil {
+				return false, err
+			}
+			xe.key, xe.addr, xe.price = k, ethAddress(k), er.Price
+			xe.c.sender, xe.q.sender = xe.addr, xe.addr
+			xe.c.sentLoad(er.Sent)
 		}
-		xe.key, xe.addr, xe.price, xe.mode = k, ethAddress(k), er.Price, er.Mode
-		xe.c.sender, xe.q.sender = xe.addr, xe.addr
-		xe.c.sentLoad(er.Sent)
 		if xe.c.public && xe.c.contract == "" && er.Contract != "" && xe.c.codeOK(er.Contract) {
 			xe.c.contract = er.Contract // the chains program forgot it; the exchange tells it again
 		}
@@ -717,6 +724,7 @@ func (x *Exchange) Load(path string) (bool, error) {
 			}
 		}
 	}
+	x.usdKeys()
 	x.books = map[string]*book{}
 	legs := map[string][]*fillLeg{} // as they were numbered in the file
 	for chain, br := range s.Books {
@@ -761,6 +769,7 @@ func (x *Exchange) Load(path string) (bool, error) {
 		x.adminToken = s.AdminToken
 	}
 	x.starterLoad(s.Starter)
+	x.notice = s.Announce
 	x.feedLoad(s.Prices) // before the maker, so its quotes know which prices follow the real market
 	x.loadCandles(path)
 	x.makerLoad(s.Maker)
@@ -946,7 +955,7 @@ func (w *Wallet) save() {
 	}
 	if err == nil {
 		var out []byte
-		if out, err = sealIfSet(w.seal, data); err == nil {
+		if out, err = w.sealed(data); err == nil { // a password or a PIN (wallet_pin.go)
 			err = writeFile(w.file, out)
 		}
 	}
@@ -1001,6 +1010,8 @@ func (w *Wallet) record() wSave {
 				continue
 			}
 			er.Key = ""
+		} else if id == usdID {
+			er.Key = "" // Ethereum's
 		} else {
 			er.Sent = we.c.out.recs()
 		}
@@ -1166,7 +1177,7 @@ func (w *Wallet) loadFrom(path string, s wSave) error {
 		if er == nil {
 			return fmt.Errorf("%s is damaged: its %s part is empty", path, evmName(chain))
 		}
-		if first {
+		if first && chain != usdID { // (dollars use Ethereum's key: usdKeys below)
 			k, err := er.Key.key()
 			if err != nil {
 				return err
@@ -1203,6 +1214,7 @@ func (w *Wallet) loadFrom(path string, s wSave) error {
 			}
 		}
 	}
+	w.usdKeys()
 	w.swap, w.asked = s.Swap, s.Asked
 	if w.swap != nil {
 		w.swap.Late = true
@@ -1377,6 +1389,7 @@ func madeOnPublic(path string) bool {
 type contractRec struct {
 	Contract, Code string
 	PQ, PQCode     string `json:",omitempty"` // CastleVaultPQ (chain_evm_quantum.go)
+	USD, USDCode   string `json:",omitempty"` // CastleVaultUSD (chain_evm_dollars.go)
 }
 
 func codeHash() string { return binHash(castleVaultBin) }
@@ -1407,11 +1420,21 @@ func keptPQContract(path string) string {
 	return ""
 }
 
-// saveContract remembers both contracts' addresses (pq may be "").
-func saveContract(path, addr, pq string) error {
-	r := contractRec{Contract: addr, Code: codeHash()}
-	if pq != "" {
-		r.PQ, r.PQCode = pq, binHash(castleVaultPQBin)
+func keptUSDContract(path string) string {
+	if r := readContractRec(path); r.USDCode == binHash(castleVaultUSDBin) {
+		return r.USD
+	}
+	return ""
+}
+
+// saveContract remembers the contracts' addresses (all but the first may be "").
+func saveContract(path string, at evmContracts) error {
+	r := contractRec{Contract: at.Main, Code: codeHash()}
+	if at.PQ != "" {
+		r.PQ, r.PQCode = at.PQ, binHash(castleVaultPQBin)
+	}
+	if at.USD != "" {
+		r.USD, r.USDCode = at.USD, binHash(castleVaultUSDBin)
 	}
 	b, _ := json.MarshalIndent(r, "", " ")
 	return writeFile(path, b)

@@ -107,6 +107,9 @@ func addrHash(addr string) string {
 // starterChain says whether chain can have starter coins, and its name and
 // ticker (x.mu held).
 func (x *Exchange) starterChain(chain string) (name, ticker string, ok bool) {
+	if chain == usdID {
+		return "", "", false
+	}
 	if xe := x.evm[chain]; xe != nil {
 		c, _ := evmByID(chain)
 		if xe.c.public {

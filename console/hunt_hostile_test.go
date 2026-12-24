@@ -684,7 +684,7 @@ func TestHostile(t *testing.T) {
 			what = "look"
 			w.Tick()
 			w.MyOrders()
-			_, err = w.Offers(c, side, sats), nil
+			_, err = w.Offers(c, side, sats, ""), nil
 		}
 		h.fixPrices()
 		if h.rnd.Intn(15) == 0 {
@@ -1017,7 +1017,7 @@ func TestLies(t *testing.T) {
 		case pick < 21:
 			what = "look"
 			e.w.MyOrders()
-			e.w.Offers(c, side, sats)
+			e.w.Offers(c, side, sats, "")
 			_, err = e.w.AddCash()
 			e.w.CheckReserves()
 		default:

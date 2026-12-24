@@ -123,7 +123,7 @@ func (x *Exchange) setMaker(r MakerSetReq) error {
 	}
 	off := map[string]bool{}
 	for id, o := range r.Off {
-		if o && x.knownChain(id) {
+		if o && x.knownChain(id) && id != usdID {
 			off[id] = true
 		}
 	}
@@ -143,14 +143,17 @@ func (x *Exchange) knownChain(id string) bool {
 	return ok || x.evm[id] != nil
 }
 
-// makerChains lists every chain the exchange trades, in a fixed order.
+// makerChains lists every coin the exchange trades, in a fixed order (not
+// dollars: they're what the others are traded for).
 func (x *Exchange) makerChains() []string {
 	var ids []string
 	for id := range x.chains {
 		ids = append(ids, id)
 	}
 	for id := range x.evm {
-		ids = append(ids, id)
+		if id != usdID {
+			ids = append(ids, id)
+		}
 	}
 	sort.Strings(ids)
 	return ids
@@ -242,6 +245,9 @@ func (x *Exchange) requoteAll() {
 // that changes a price other than a trade calls it, so stop orders meet the
 // new quotes, not the old ones.
 func (x *Exchange) requote(chain string) {
+	if chain == usdID {
+		return
+	}
 	x.quote(chain)
 	x.fireTriggers(chain)
 }

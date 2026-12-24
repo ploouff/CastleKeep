@@ -82,7 +82,7 @@ p{max-width:85ch}
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const usd = c => "$" + (c / 100).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2});
-const coin = (s, t) => (s / 1e8).toLocaleString("en-US", {maximumFractionDigits: 8}) + " " + (t || "");
+const coin = (s, t) => t === "USD" ? "$" + (s / 1e8).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2}) : (s / 1e8).toLocaleString("en-US", {maximumFractionDigits: 8}) + " " + (t || "");
 const when = t => { const d = new Date(t); return isNaN(d) ? t : d.toLocaleString(); };
 let R = null;
 

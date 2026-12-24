@@ -73,7 +73,7 @@ Exit output    (reached by an exit request both sides pre-sign when the vault op
 | `Start Castlekeep.bat` | Windows: double-click to run the test chains, two exchanges, a watchtower and your wallet in one window (`go run . start`). |
 | `Join a server.bat` | Windows: double-click to run your wallet against a friend's server. Asks for your name and the server's address the first time. |
 | Browser wallet | `go run . web` serves a page where the wallet itself runs inside the browser (Go built for WebAssembly), so on a server friends only need a link. See [SERVER.md](SERVER.md). |
-| [`console/contract/`](console/contract/) | `CastleVault.sol`, the Ethereum smart contract. |
+| [`console/contract/`](console/contract/) | `CastleVault.sol`, the Ethereum smart contract, and its versions for quantum-resistant and dollar vaults. |
 | [`prototype/`](prototype/) | The original Bitcoin command-line version that runs four scenarios and checks every result. |
 | [`solana/`](solana/) | A Solana design and draft program (not yet compiled or tested), plus notes on other coins. |
 
@@ -152,7 +152,8 @@ This is a proof of concept, not a product.
   revocation secret, but only within 6 blocks (Bitcoin) or 24 blocks (Litecoin). If nobody is
   watching, the old state stands. The Ethereum version uses state numbers instead.
 - **Spot trading only.** There's no leverage, because losses must never exceed what's locked.
-- **Only the coins are self-custodied.** The shared cash balance sits with the exchange as normal.
+- **Cash at the exchange is held by the exchange, as normal.** Coins in a vault aren't, and neither are
+  the test dollars you move into a dollar vault (separate programs and browser wallet).
 - **Network fees are simple.** The one-program console uses a flat fee. The separate programs
   ask the node for an estimate, else work one out from what's waiting in the node's mempool,
   else use 2 sat/vB, and charge a lock by its real size; a waiting transaction can be sped up
@@ -176,7 +177,7 @@ This is a proof of concept, not a product.
   the rest of that side's keys for that vault. There's no combined MuSig2 key, so settling
   costs a little more. The separate wallet now uses a new SegWit address for every coin it
   receives or gets back as change; coins at its first (Taproot) address still spend.
-- **The browser wallet keeps its keys in the browser's storage, in plain text**, and trusts
+- **The browser wallet keeps its keys in the browser's storage, in plain text unless you set a PIN**, and trusts
   the server to send the real wallet program every time the page opens. Clearing the
   browser's data loses the wallet unless you downloaded a backup or use an account.
 - **An account is only as strong as its password.** With an account (a username and a
@@ -218,7 +219,10 @@ This is a proof of concept, not a product.
 - [x] Trades that happen completely or not at all: if an answer gets lost or a program stops half way, the wallet and the exchange finish the trade (or drop it) by themselves
 - [x] Indicators on the price chart: moving averages, Bollinger bands and RSI, each with a line saying what it shows
 - [x] For the server's operator: one command to update (`update.sh`), server health and activity on the admin page, and the accounts on the watchtower's page (unlock, delete), both split into pages with a menu
-- [x] Several exchanges with one wallet: it compares their prices (fees included), can pick the best by itself, and carries on with the others when one stops answering
+- [x] Several exchanges with one wallet: it compares their prices (fees included), can pick the best by itself, and carries on with the others when one stops answering; one command adds another to a server (`add-exchange.sh`)
+- [x] Dollars in a vault: a test dollar on Ethereum's test network with its own vault contract, to buy and sell coins with, which the exchange can't move alone
+- [x] A PIN lock for the browser wallet, deleting an account, and messages from the operator to every wallet
+- [x] Two looks: short and tidy with Test tools off, everything explained with it on
 - [x] Save the exchange, wallets and test chains between runs
 - [ ] Compile and test the Solana program
 - [x] Polygon, Base, BNB Chain and Avalanche (the Ethereum contract on local test chains)

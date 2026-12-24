@@ -136,7 +136,7 @@ type towerEVM struct {
 // contract their vault is on, and the watchtower believes no other one (nor
 // pays gas for it). (t.mu held.)
 func (te *towerEVM) isVaults(addr string, pq bool) bool {
-	key, bin := strings.ToLower(addr), castleVaultBin
+	key, bin := strings.ToLower(addr), te.c.vaultBin()
 	if pq {
 		key, bin = "q"+key, castleVaultPQBin
 	}
@@ -237,6 +237,9 @@ func (t *Tower) AttachEVM(chain string, ep EthEndpoint) string {
 	}
 	te.c.sender = t.addr
 	t.evm[chain] = te
+	if chain == "eth" {
+		t.attachUSD(te, ep) // chain_evm_dollars.go
+	}
 	return t.addr
 }
 
@@ -516,7 +519,9 @@ func (t *Tower) Tick() {
 		}
 	}
 	for _, te := range t.evm {
-		te.c.sendAgain()
+		if te.id != usdID { // (dollars share Ethereum's transactions)
+			te.c.sendAgain()
+		}
 		now := int64(-1)
 		for _, id := range ids {
 			tw := t.wallets[id]
@@ -858,7 +863,7 @@ func (t *Tower) save() {
 		}
 	}
 	for id, te := range t.evm {
-		if recs := te.c.out.recs(); len(recs) > 0 {
+		if recs := te.c.out.recs(); len(recs) > 0 && id != usdID {
 			sent[id] = recs
 		}
 	}
@@ -914,7 +919,9 @@ func (t *Tower) Load(path string) (bool, error) {
 	}
 	for id, te := range t.evm {
 		te.c.sender = t.addr
-		te.c.sentLoad(s.Sent[id])
+		if id != usdID {
+			te.c.sentLoad(s.Sent[id])
+		}
 	}
 	t.wallets = map[string]*towerWallet{}
 	for id, tw := range s.Wallets {

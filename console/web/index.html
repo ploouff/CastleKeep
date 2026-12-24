@@ -84,6 +84,7 @@ body.nocoin .needcoin{display:none!important} /* the chosen coin isn't running (
 .topbar{display:flex;align-items:center;gap:8px 28px;padding:0 28px;min-height:54px;background:var(--panel);border-bottom:1px solid var(--rule);position:sticky;top:0;z-index:12}
 .pages{display:flex;gap:4px;align-self:stretch}
 .topbar h1{font:600 26px/1 var(--display);margin:0;letter-spacing:.02em}
+.nettag{font:600 11.5px/1 var(--body);letter-spacing:.02em;color:var(--amber-ink);background:var(--amber-tint);border-radius:999px;padding:5px 9px;margin-left:-16px;white-space:nowrap}
 /* the corner: your money and the settings, two buttons that drop down */
 .corner{display:flex;align-items:center;gap:8px;margin-left:auto;position:relative}
 .dropbtn{display:flex;align-items:center;gap:8px;padding:6px 10px;min-height:38px}
@@ -103,6 +104,8 @@ body.nocoin .needcoin{display:none!important} /* the chosen coin isn't running (
   .topbar{gap:8px 12px;padding:0 16px}
   .topbar .pages a{padding-left:9px;padding-right:9px;font-size:15px}
   .topbar h1{font-size:22px}
+  .nettag{margin-left:-4px}
+  .nettag span{display:none}
 }
 /* settings */
 .setrow{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 0;border-top:1px solid var(--rule-soft)}
@@ -180,6 +183,7 @@ a.btn{text-decoration:none;display:inline-block}
 .bar .you{background:var(--pine)} .bar .buy{background:var(--slate)}
 .legend{display:flex;gap:22px;margin-top:9px;font-size:13.5px;flex-wrap:wrap}
 .legend span::before{content:"";display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:7px;vertical-align:-1px;background:var(--c)}
+.legend span span::before{content:none}
 
 /* exit clock: the one memorable element */
 .clock{margin-top:14px;padding:12px;border-radius:10px;background:var(--card);border:1px solid var(--rule-soft)}
@@ -360,7 +364,20 @@ body.loading .side,body.loading #chartPanel,body.loading #bookPanel{opacity:.55;
 .hscroll{max-height:420px;overflow:auto}
 .up{color:var(--pine)} .down{color:var(--red)}
 @media (max-width:900px){.hgrid,.hstats{grid-template-columns:1fr}}
-@media (max-width:680px){.histp{margin:16px}}
+.hgrid>div{min-width:0}
+@media (max-width:680px){
+  .histp{margin:16px}
+  .hstats{grid-template-columns:1fr 1fr;gap:8px}
+  .hstats>div:first-child{grid-column:1/-1}
+  #valIvs{display:flex;width:100%;margin-left:0}
+  #valIvs button{padding-left:4px;padding-right:4px}
+  #histCoins td,#histPanel .bt td{white-space:normal}
+  #histPanel .bt td.r{white-space:nowrap}
+  #histRows td:first-child{white-space:normal!important;min-width:62px}
+  #histCoins td.r{white-space:normal}
+  #histCoins .avgword{display:none}
+  .hscroll .bt th:nth-child(5),.hscroll .bt td:nth-child(5){display:none} /* the price: under "What" would be too much, and the CSV has it */
+}
 .alertbox{margin-top:14px;padding-top:12px;border-top:1px solid var(--rule-soft)}
 .alertlist{list-style:none;margin:6px 0 0;padding:0;font-size:13.5px}
 .alertlist li{display:flex;gap:10px;align-items:baseline;padding:3px 0}
@@ -459,7 +476,24 @@ body.loading .side,body.loading #chartPanel,body.loading #bookPanel{opacity:.55;
 .flash{animation:flash 1.8s ease-out}
 @keyframes flash{0%,45%{box-shadow:0 0 0 3px var(--amber)}100%{box-shadow:0 0 0 0 rgba(173,114,16,0)}}
 /* test tools: hidden until switched on in Settings */
-body:not(.tools) .tt{display:none!important}
+body:not(.tools) .tt,body.tools .plain{display:none!important}
+/* without them, the row under the menu is only there for the Mine buttons */
+body:not(.tools):not(.mines) .under,body:not(.tools)[data-page=history] .under,body:not(.tools)[data-page=account] .under{display:none}
+body:not(.tools) .under{min-height:0;padding-top:10px;padding-bottom:10px;justify-content:flex-end}
+body:not(.tools) .panel h2{margin-bottom:12px}
+body:not(.tools) .charthead h2,body:not(.tools) .vault h2,body:not(.tools) .drop h2{margin-bottom:0}
+body:not(.tools) .steps{margin-top:12px}
+body:not(.tools) .lower{grid-template-columns:minmax(0,1fr)}
+.hint:empty,.sub:empty,.small:empty{display:none}
+/* dollars (vault_dollars.go) have no price, swaps or most of a coin's buttons; .usdonly is theirs */
+body.usd .nousd,body:not(.usd) .usdonly{display:none!important}
+body.usd [data-side=buy]{order:-1;border-left:0}
+body.usd [data-side=sell]{border-left:1px solid var(--rule)}
+.payrow{display:flex;align-items:center;gap:10px;margin-top:10px}
+.payrow label{margin:0;white-space:nowrap}
+.payrow .seg{flex:1}
+.payrow .seg button{padding:6px 8px;line-height:1.25}
+.payrow .seg small{display:block;font-size:12px;opacity:.75}
 
 /* overlay + toast */
 .overlay{display:flex;align-items:center;justify-content:center;padding:80px 24px;min-height:60vh}
@@ -513,7 +547,7 @@ body:not(.tools) .tt{display:none!important}
 }
 /* one account across every chain */
 .acct{display:flex;align-items:stretch;padding:0 28px;background:var(--panel);border-bottom:1px solid var(--rule)}
-.acct .coins{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));flex:1 1 auto;min-width:0}
+.acct .coins{display:grid;grid-template-columns:repeat(auto-fit,minmax(106px,1fr));flex:1 1 auto;min-width:0}
 .acct .cell{padding:8px 12px 8px 0;margin-right:12px;border-right:1px solid var(--rule-soft);min-width:0}
 .acct .coins .cell{background:none;border-top:0;border-bottom:0;border-left:0;text-align:left;cursor:pointer;font:inherit;color:inherit}
 .acct .coins .cell:hover .v{color:var(--slate)}
@@ -523,6 +557,7 @@ body:not(.tools) .tt{display:none!important}
 .acct .d{font-size:12px;color:var(--steel);line-height:1.35}
 .acct .sums{display:flex;flex:none;border-left:1px solid var(--rule);padding-left:14px}
 .acct .sums .cell:last-child{border-right:0;margin-right:0}
+.acct .total{border-right:0;margin-right:0}
 .acct .total .v{color:var(--pine)}
 .acct .more{display:none}
 select{max-width:100%;font:inherit;color:inherit;border:1px solid var(--rule);border-radius:6px;padding:7px 8px;background:var(--card)}
@@ -562,6 +597,9 @@ select{max-width:100%;font:inherit;color:inherit;border:1px solid var(--rule);bo
   .toast{left:12px;right:12px;bottom:calc(66px + env(safe-area-inset-bottom));max-width:none}
   .topbar{padding:0 12px 0 16px;min-height:54px;z-index:15}
   .topbar h1{font-size:23px}
+  .topbar{position:sticky}
+  .topbar h1{margin-bottom:13px}
+  .nettag{position:absolute;left:16px;bottom:6px;margin:0;padding:0;background:none;font-size:11px}
   .corner{gap:6px}
   .dropbtn{padding:6px 9px;gap:7px}
   .drop{max-height:calc(100vh - 132px);max-height:calc(100dvh - 132px)}
@@ -597,6 +635,7 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
 </script>
 <header class="topbar">
 <h1>Castlekeep</h1>
+<span class="nettag" title="The coins and dollars here are for testing and have no value.">Test<span> network</span></span>
 <nav class="pages" id="pages" aria-label="Pages">
   <a href="#/home" data-page="home">Home</a>
   <a href="#/trade" data-page="trade">Trade<span class="mark" id="vaultMark" hidden></span></a>
@@ -610,29 +649,35 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
   <div class="drop money" id="walDrop" role="group" aria-label="Your money on the exchange" hidden>
     <span>Money <span id="walWhere">on the exchange</span></span><b id="walCash">–</b>
     <button class="btn primary block" type="button" id="topAdd" title="Adds $10,000 of test dollars. They have no value.">+ Add test funds</button>
-    <p class="hint">Test dollars, with no value.</p>
+    <p class="hint tt">Test dollars, with no value.</p>
   </div>
   <div class="drop" id="setDrop" role="group" aria-label="Settings" hidden>
     <h2>Settings</h2>
-    <div class="setrow stack"><div><b>Colours</b><small>Auto follows your computer or phone.</small></div>
+    <div class="setrow stack"><div><b>Colours</b><small class="tt">Auto follows your computer or phone.</small></div>
       <div class="seg" role="group" aria-label="Colours" id="setTheme"><button type="button" data-pick="auto">Auto</button><button type="button" data-pick="light">Light</button><button type="button" data-pick="dark">Dark</button></div></div>
     <label class="setrow"><span><b>Notifications</b><small id="setNoteHint"></small></span><input type="checkbox" id="setNote"></label>
-    <label class="setrow"><span><b>Getting-started guide</b><small>The five steps on the Home page.</small></span><input type="checkbox" id="setGuide"></label>
-    <label class="setrow"><span><b>Test tools</b><small>Shows buttons that make the exchange go offline or cheat, change prices, and more, so you can see how the vault protects you.</small></span><input type="checkbox" id="toolsOn"></label>
-    <div class="setrow" id="setAcctRow" hidden><div><b>Password and backups</b><small>On the Account page, with two-step sign-in.</small></div><button class="btn mini" type="button" id="setAcct">Open Account</button></div>
-    <div class="setrow" id="setOutRow" hidden><div><b>Sign out</b><small>Leaves this wallet. It asks first.</small></div><button class="btn mini" type="button" id="outBtn" hidden>Sign out</button></div> <!-- browser wallet only: boot.js -->
+    <label class="setrow"><span><b>Getting-started guide</b><small class="tt">The five steps on the Home page.</small></span><input type="checkbox" id="setGuide"></label>
+    <label class="setrow"><span><b>Test tools</b><small>Explains everything on each page, and adds buttons that make the exchange go offline or cheat.</small></span><input type="checkbox" id="toolsOn"></label>
+    <div class="setrow" id="setAcctRow" hidden><div><b>Password and backups</b><small class="tt">On the Account page, with two-step sign-in.</small></div><button class="btn mini" type="button" id="setAcct">Open Account</button></div>
+    <!-- browser wallet only (boot.js): the PIN lock and deleting the account -->
+    <div class="setrow stack" id="setPinRow" hidden><div><b>PIN lock</b><small id="setPinHint"></small></div>
+      <div class="field" style="margin:0;flex-wrap:wrap"><button class="btn mini" type="button" id="pinSet">Set a PIN</button><button class="btn mini" type="button" id="pinLock" hidden>Lock now</button><button class="btn mini" type="button" id="pinOff" hidden>Turn off</button>
+        <label id="pinIdleBox" hidden>Lock <select id="pinIdle"><option value="0">only when it opens</option><option value="5">after 5 minutes</option><option value="15">after 15 minutes</option><option value="60">after an hour</option></select></label></div></div>
+    <div class="setrow" id="setDelRow" hidden><div><b>Delete account</b><small class="tt">Your username, password and the server's copy. It asks first.</small></div><button class="btn mini danger" type="button" id="setDel">Delete</button></div>
+    <div class="setrow" id="setOutRow" hidden><div><b>Sign out</b><small class="tt">Leaves this wallet. It asks first.</small></div><button class="btn mini" type="button" id="outBtn" hidden>Sign out</button></div> <!-- browser wallet only: boot.js -->
   </div>
 </div>
 </header>
 <div class="under">
-  <p class="brand"><b id="who"></b><span data-on="home">Trade from a vault the exchange can't empty. </span><span id="where">Running on private test chains.</span></p>
+  <p class="brand tt"><b id="who"></b><span data-on="home">Trade from a vault the exchange can't empty. </span><span id="where">Running on private test chains.</span></p>
   <div class="chain" data-on="home trade wallet">
-    <div class="height"><b id="height">–</b><span id="mempool">Block height</span></div>
+    <div class="height tt"><b id="height">–</b><span id="mempool">Block height</span></div>
     <div class="mine" role="group" aria-label="Move the chain forward" id="mineBtns"></div>
   </div>
 </div>
-<div class="banner lost" id="lostBanner" role="alert" hidden><b>Lost contact with Castlekeep</b>The page can't reach the program it belongs to. Is its window still open? (The numbers below are from before.) The page reconnects by itself once it's back.</div>
-<div class="banner upd" id="updBanner" role="status" hidden><span><b>Castlekeep was updated</b>Reload the page to get the new version. Your wallet opens again by itself; nothing in it changes.</span><button class="btn primary" type="button" id="updReload">Reload now</button></div>
+<div class="banner lost" id="lostBanner" role="alert" hidden><b>Lost contact with Castlekeep</b><span class="tt">The page can't reach the program it belongs to. Is its window still open? (The numbers below are from before.) The page reconnects by itself once it's back.</span><span class="plain">Reconnecting…</span></div>
+<div class="banner upd" id="updBanner" role="status" hidden><span><b>Castlekeep was updated</b>Reload the page to get the new version.<span class="tt"> Your wallet opens again by itself; nothing in it changes.</span></span><button class="btn primary" type="button" id="updReload">Reload now</button></div>
+<div id="annBars"></div>
 <nav data-on="trade wallet" class="tabs" role="tablist" aria-label="Choose a blockchain" id="tabs"></nav>
 <section data-on="home" class="acct" id="acct" aria-label="Your test account across every coin"></section>
 <div data-on="home" class="elsewhere" id="elsewhere" hidden></div>
@@ -647,25 +692,25 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
 
 <!-- Home: getting started, every coin, every order (your coins and cash are the bar above) -->
 <section class="start needcoin" data-on="home" id="start" aria-labelledby="s-h">
-  <div class="start-head"><h2 id="s-h">Start here</h2><button class="link" id="startHide">Hide this guide</button></div>
-  <p class="intro" id="startIntro">Castlekeep lets you trade on an exchange while your coins stay in a vault that needs your signature to move.
+  <div class="start-head"><h2 id="s-h">Get started</h2><button class="link" id="startHide">Hide<span class="tt"> this guide</span></button></div>
+  <p class="intro tt" id="startIntro">Castlekeep lets you trade on an exchange while your coins stay in a vault that needs your signature to move.
   If the exchange disappears or cheats, you can still take your coins back on your own after a waiting period.
   Everything here uses test coins with no value.</p>
   <ol class="steps" id="steps"></ol>
   <div class="step-now" id="stepNow"></div>
   <p class="start-done" id="startDone" hidden></p>
-  <details class="gloss"><summary>What the words mean</summary><dl id="gloss"></dl></details>
+  <details class="gloss tt"><summary>What the words mean</summary><dl id="gloss"></dl></details>
 </section>
-<p class="reopen small needcoin" data-on="home" id="startShow" hidden><button class="link" id="startShowBtn">Show the getting-started guide</button></p>
+<p class="reopen small needcoin tt" data-on="home" id="startShow" hidden><button class="link" id="startShowBtn">Show the getting-started guide</button></p>
 <section data-on="home" class="panel mktp" id="mktPanel" aria-labelledby="m-h" hidden>
   <h2 id="m-h">Markets<span class="atex"></span></h2>
-  <p class="sub">Every coin's last 24 hours. Pick one to see its chart and order book. ☆ makes a coin a favourite, kept at the top; a column's name sorts by it.</p>
+  <p class="sub tt">Every coin's last 24 hours. Pick one to see its chart and order book. ☆ makes a coin a favourite, kept at the top; a column's name sorts by it.</p>
   <table class="mt" id="mktTable"></table>
 </section>
 
 <section data-on="home" class="panel ordp" id="ordPanel" aria-labelledby="o-h" hidden>
   <h2 id="o-h">All your orders</h2>
-  <p class="sub">Your open and waiting orders on every coin. Edit opens the order in its coin's order book.</p>
+  <p class="sub tt">Your open and waiting orders on every coin. Edit opens the order in its coin's order book.</p>
   <p class="hint" id="ordNote" hidden></p>
   <table class="bt" id="ordTable"></table>
 </section>
@@ -679,7 +724,7 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
 <div class="trade needcoin" data-on="trade">
 <section data-on="trade" data-in="chart" class="panel chartp" id="chartPanel" aria-labelledby="c-h" hidden>
   <div class="charthead">
-    <h2 id="c-h">Price chart<span class="atex"></span></h2>
+    <h2 id="c-h"><span class="tt">Price chart</span><span class="plain" id="chartPair"></span><span class="atex"></span></h2>
     <div class="seg" role="group" aria-label="Length of each candle" id="chartIvs">
       <button type="button" data-iv="1m" title="One candle per minute (the last day)">1m</button>
       <button type="button" data-iv="15m" title="One candle per 15 minutes (the last two weeks)">15m</button>
@@ -707,22 +752,22 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
     <div class="rsihead"><h3 id="r-h">RSI</h3><span id="rsiNow"></span></div>
     <div class="chartwrap rsiwrap"><canvas id="rsi" role="img" aria-labelledby="r-h" aria-describedby="rsiNow"></canvas></div>
   </div>
-  <p class="small muted" id="indWhat" style="margin:8px 0 0" hidden></p>
-  <p class="small muted" style="margin:8px 0 0">Each candle is one stretch of time: its body runs from the first price to the last (green if it went up, red if down), the thin line from the highest to the lowest. Bars at the bottom: how much was traded on this exchange. ▲ your buys, ▼ your sells; dashed amber lines: your stop orders' triggers. Drag the chart (or use the arrow keys) to look further back; All fits everything in.<button class="link" type="button" id="chartLatest" hidden>Back to now</button></p>
+  <p class="small muted tt" id="indWhat" style="margin:8px 0 0" hidden></p>
+  <p class="small muted" style="margin:8px 0 0"><span class="tt">Each candle is one stretch of time: its body runs from the first price to the last (green if it went up, red if down), the thin line from the highest to the lowest. Bars at the bottom: how much was traded on this exchange. ▲ your buys, ▼ your sells; dashed amber lines: your stop orders' triggers. Drag the chart (or use the arrow keys) to look further back; All fits everything in.</span><button class="link" type="button" id="chartLatest" hidden>Back to now</button></p>
   <div class="depthhead"><h3 id="d-h">Depth</h3>
-    <span class="legend"><span><i class="sw bid" aria-hidden="true"></i>Bids: buyers waiting (added up from the middle, leftward)</span><span><i class="sw ask" aria-hidden="true"></i>Asks: sellers waiting (rightward)</span></span></div>
+    <span class="legend"><span><i class="sw bid" aria-hidden="true"></i>Bids<span class="tt">: buyers waiting (added up from the middle, leftward)</span></span><span><i class="sw ask" aria-hidden="true"></i>Asks<span class="tt">: sellers waiting (rightward)</span></span></span></div>
   <div class="chartwrap depthwrap">
     <canvas id="depth" role="img" aria-labelledby="d-h" aria-describedby="depthSum"></canvas>
     <div class="charttip" id="depthTip" hidden></div>
   </div>
-  <p class="small muted" id="depthSum" style="margin:6px 0 0"></p>
+  <p class="small muted tt" id="depthSum" style="margin:6px 0 0"></p>
   <div class="alertbox">
     <label for="alertPrice" id="alertLabel">Price alert: tell me when the price reaches</label>
     <div class="field">
       <input id="alertPrice" type="number" min="0.000001" step="any" placeholder="Price in dollars" style="max-width:200px">
       <button class="btn" type="button" id="alertAdd">Add alert</button>
     </div>
-    <p class="hint" id="alertHint" style="margin:6px 0 0"></p>
+    <p class="hint tt" id="alertHint" style="margin:6px 0 0"></p>
     <ul class="alertlist" id="alertList"></ul>
   </div>
 </section>
@@ -730,12 +775,13 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
   <div class="side" data-in="deal">
   <section class="vault" aria-labelledby="v-h" id="vaultPanel"></section>
   <section class="panel" aria-labelledby="x-h">
-    <h2 id="x-h">Buy and sell<span class="atex"></span></h2>
-    <p class="sub">You trade from your vault, with the exchange holding the other key.</p>
-    <label for="priceInput" id="priceLabel">Price (USD)</label>
-    <div class="price"><span class="figure" id="price">–</span></div>
+    <h2 id="x-h"><span id="x-t">Buy and sell</span><span class="atex"></span></h2>
+    <p class="sub nousd tt">You trade from your vault, with the exchange holding the other key.</p>
+    <p class="sub usdonly tt">Between the exchange and your vault. In the vault they need your signature to move, and you can get them out even if the exchange is gone.</p>
+    <label for="priceInput" id="priceLabel" class="nousd">Price (USD)</label>
+    <div class="price nousd"><span class="figure" id="price">–</span></div>
     <p class="hint" id="priceNote" hidden></p>
-    <div class="tt">
+    <div class="tt nousd">
       <div id="priceTools">
         <div class="field" style="margin-top:8px" id="priceSteps"></div>
         <div class="field" style="margin-top:8px">
@@ -745,10 +791,10 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
       </div>
       <p class="hint" id="priceToolsNote" hidden>This price follows the real market, so it can't be set here. The exchange's operator can switch to test prices on its admin page.</p>
     </div>
-    <hr class="divider">
+    <hr class="divider nousd">
     <div id="orderBox">
     <div class="buycard" id="buyCard" role="status" aria-live="polite" hidden></div>
-    <label>Trade now, at the exchange's price</label>
+    <label class="nousd tt">Trade now, at the exchange's price</label>
     <div class="seg" role="group" aria-label="Order side">
       <button aria-pressed="true" data-side="sell">Sell</button>
       <button aria-pressed="false" data-side="buy">Buy back</button>
@@ -758,15 +804,19 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
       <span class="muted" style="align-self:center" id="orderUnit"></span>
       <button class="btn mini" type="button" data-max="orderAmt" title="The most you can trade now">Max</button>
     </div>
+    <div class="payrow nousd" id="payRow" hidden>
+      <label id="payLabel">Pay with</label>
+      <div class="seg" role="group" aria-labelledby="payLabel"><button type="button" data-pay="" aria-pressed="true">Cash<small id="payCash"></small></button><button type="button" data-pay="usd" aria-pressed="false">Dollar vault<small id="payVault"></small></button></div>
+    </div>
     <p class="hint" id="orderEst"></p>
     <div class="exbox" id="exBox" hidden>
       <div class="exhead"><b id="exTitle">Exchange</b></div>
       <div id="exList" role="radiogroup" aria-labelledby="exTitle"></div>
-      <label class="exauto"><input type="checkbox" id="exAuto"> Pick the best price for me</label>
+      <label class="exauto nousd"><input type="checkbox" id="exAuto"> Pick the best price for me</label>
     </div>
     <div class="buyplan" id="buyPlan" hidden>
       <div id="buySteps"></div>
-      <div class="field">
+      <div class="field nousd">
         <label for="buyMost" style="align-self:center;margin:0">Most you'll pay per <span id="buyMostUnit"></span></label>
         <input id="buyMost" type="number" min="0" step="any" inputmode="decimal">
       </div>
@@ -775,11 +825,12 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
     <p class="hint cashline" id="cashLine" hidden><span>Cash <span class="onex">on the exchange</span>:</span> <b id="tradeCash">–</b> <button class="btn mini" type="button" id="tradeCashAdd">+ Add test funds</button></p>
     <button class="btn primary block" id="order" style="margin-top:10px">Sign and sell</button>
     <p class="hint" id="orderHint"></p>
-    <p class="small" id="bookLink" hidden style="margin:6px 0 0"><button class="link" type="button" id="toBook">Or set your own price in the order book, with other wallets</button></p>
+    <p class="small" id="bookLink" hidden style="margin:6px 0 0"><button class="link" type="button" id="toBook"><span class="tt">Or set your own price in the order book, with other wallets</span><span class="plain">Set your own price</span></button></p>
     </div>
+    <div class="nousd" id="swapBox">
     <hr class="divider">
     <label for="swapTo">Swap into another coin</label>
-    <p class="hint" style="margin:0 0 8px">One order: sell <span id="swapFrom"></span> from this vault and buy another coin with the money, at the prices shown. No cash is used.</p>
+    <p class="hint tt" style="margin:0 0 8px">One order: sell <span id="swapFrom"></span> from this vault and buy another coin with the money, at the prices shown. No cash is used.</p>
     <div class="field">
       <input id="swapAmt" type="number" min="0" step="0.01" value="0.04" inputmode="decimal" aria-label="Amount to swap">
       <span class="muted" style="align-self:center" id="swapUnit"></span>
@@ -787,8 +838,9 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
     </div>
     <div class="field" style="margin-top:8px"><select id="swapTo" aria-label="Coin to buy" style="flex:1"></select></div>
     <p class="hint" id="swapEst"></p>
-    <button class="btn primary block" id="swap" style="margin-top:10px">Sign and swap</button>
-    <p class="hint" id="swapHint">The exchange signs the new state for the coin you buy first. Only then do you sign the sale, so you never give up one coin without already holding the other.</p>
+    <button class="btn primary block" id="swap" style="margin-top:10px"><span class="tt">Sign and swap</span><span class="plain">Swap</span></button>
+    <p class="hint tt" id="swapHint">The exchange signs the new state for the coin you buy first. Only then do you sign the sale, so you never give up one coin without already holding the other.</p>
+    </div>
     <p class="hint" id="modeNote" hidden></p>
   </section>
   </div>
@@ -816,7 +868,7 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
 <section data-on="trade" data-in="book" class="panel bookp needcoin" id="bookPanel" aria-labelledby="b-h" hidden>
   <div>
     <h2 id="b-h">Order book<span class="atex"></span></h2>
-    <p class="sub">Trade with other wallets on this exchange, at a price you choose. Sells (asks) on top, buys (bids) below.</p>
+    <p class="sub tt">Trade with other wallets on this exchange, at a price you choose. Sells (asks) on top, buys (bids) below.</p>
     <p class="hint" id="bookMaker" hidden></p>
     <table class="bt" id="bookTable"></table>
   </div>
@@ -833,7 +885,7 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
       <button aria-pressed="false" data-bside="buy">Buy</button>
     </div>
     <div id="lpWhenBox" hidden>
-      <span class="small muted" style="margin-top:10px;display:block">When it goes in the book</span>
+      <span class="small muted" style="margin-top:10px;display:block"><span class="tt">When it goes in the book</span><span class="plain">When</span></span>
       <div class="seg wrap2" role="group" aria-label="When the order goes in the book" style="margin-top:4px">
         <button aria-pressed="true" data-when="now">Now</button>
         <button aria-pressed="false" data-when="falls" title="A stop order: it waits until the price falls to a level you pick">Price falls to…</button>
@@ -843,7 +895,7 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
       <div id="lpTrigBox" hidden>
         <label for="lpTrig" style="margin-top:8px;display:block" id="lpTrigLabel">Trigger price (USD)</label>
         <div class="field"><input id="lpTrig" type="number" min="0.000001" step="any" inputmode="decimal"></div>
-        <p class="hint" id="lpTrigHint"></p>
+        <p class="hint tt" id="lpTrigHint"></p>
       </div>
       <div id="lpTrailBox" hidden>
         <label for="lpTrail" style="margin-top:8px;display:block" id="lpTrailLabel">Trail the price by (%)</label>
@@ -853,7 +905,7 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
       <div id="lpLinkBox" hidden>
         <label for="lpLink" style="margin-top:8px;display:block">Link with one of your orders</label>
         <select id="lpLink"></select>
-        <p class="hint" id="lpLinkHint">Linked orders: once one of them starts or fills, the exchange cancels the other, and cancelling one cancels both. For example a take-profit and a stop-loss on the same coins. Only the bigger of the two is set aside.</p>
+        <p class="hint tt" id="lpLinkHint">Linked orders: once one of them starts or fills, the exchange cancels the other, and cancelling one cancels both. For example a take-profit and a stop-loss on the same coins. Only the bigger of the two is set aside.</p>
       </div>
     </div>
     <label for="lpPrice" style="margin-top:10px;display:block" id="lpPriceLabel">Price per coin (USD)</label>
@@ -881,29 +933,29 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
 
 <!-- Trade, folded: the vault's details, and what happened on its chain -->
 <details class="fold needcoin" data-on="trade" data-in="deal" id="vaultMore">
-  <summary>Vault details <span>states you've signed, scripts, what's exposed, your protection</span></summary>
+  <summary>Vault details <span class="tt">states you've signed, scripts, what's exposed, your protection</span></summary>
   <div class="vaultcols">
     <div id="vaultInfo"></div>
     <div class="side">
       <section id="wtBox" aria-labelledby="p-h" hidden>
-        <h3 id="p-h">Your protection</h3>
+        <h3 id="p-h"><span class="tt">Your protection</span><span class="plain">Watchtower</span></h3>
         <label class="switch" style="margin-top:8px"><input type="checkbox" id="wt"> <span id="wtLabel">Your watchtower is on</span></label>
-        <p class="hint" id="wtHint">It watches exits for you and submits your newest signed state if an older one shows up.</p>
+        <p class="hint tt" id="wtHint">It watches exits for you and submits your newest signed state if an older one shows up.</p>
         <p class="hint" id="towerNote" hidden></p>
       </section>
-      <details class="expose" id="modelBox"><summary id="modelSum">How this vault works, in detail</summary><p class="small" id="model" style="margin:8px 0 0"></p></details>
+      <details class="expose tt" id="modelBox"><summary id="modelSum">How this vault works, in detail</summary><p class="small" id="model" style="margin:8px 0 0"></p></details>
     </div>
   </div>
 </details>
 <details class="fold needcoin" data-on="trade" data-in="deal" id="actBox">
-  <summary>Activity and transactions <span>everything that happened on this coin's chain</span></summary>
+  <summary>Activity<span class="tt"> and transactions: everything that happened on this coin's chain</span></summary>
   <div class="lower">
-    <section aria-labelledby="a-h">
-      <h3 id="a-h">Activity</h3>
-      <p class="hint" style="margin:0 0 10px">Newest first. Every accepted or refused transaction came from the chain itself.</p>
+    <section aria-label="Activity">
+      <h3 class="tt">Activity</h3>
+      <p class="hint tt" style="margin:0 0 10px">Newest first. Every accepted or refused transaction came from the chain itself.</p>
       <ol class="log" id="log" aria-live="polite"></ol>
     </section>
-    <section class="insp" aria-labelledby="i-h">
+    <section class="insp tt" aria-labelledby="i-h">
       <h3 id="i-h">Transaction inspector</h3>
       <p class="hint" style="margin:0 0 10px">Pick a transaction to see what it moves and which rule decided it.</p>
       <div id="inspector"><p class="muted small">No transaction selected yet.</p></div>
@@ -916,11 +968,12 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
 <div class="two needcoin" data-on="wallet">
   <section class="panel" aria-labelledby="w-h">
     <h2 id="w-h">Your wallet</h2>
-    <p class="sub">Coins only you control.</p>
+    <p class="sub tt">Coins only you control.</p>
     <div class="figure" id="wallet">–</div>
     <p class="hint" id="walletPending"></p>
+    <p class="hint tt" id="walletGas"></p>
     <p class="hint" id="walletVault" hidden></p>
-    <div id="recvBox" hidden>
+    <div id="recvBox" class="nousd" hidden>
       <p class="hint" style="margin:8px 0 4px" id="recvText">Your signet address. Get free signet coins from a public signet faucet (search "signet faucet") and send them here. They have no value.</p>
       <div class="field"><p class="mono small" id="recvAddr" style="flex:1;min-width:0;word-break:break-all;background:var(--card);border:1px solid var(--rule-soft);border-radius:6px;padding:6px 8px;margin:0;user-select:all"></p>
         <button class="btn mini" type="button" id="copyAddr" title="Copy the address, to paste into a faucet">Copy</button></div>
@@ -928,7 +981,8 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
     </div>
     <button class="btn block primary" id="starter" hidden style="margin-top:12px">Get starter coins</button>
     <p class="hint" id="starterNote" hidden style="margin:8px 0 0"></p>
-    <button class="btn block" id="faucet" style="margin-top:12px">Get 1 test coin</button>
+    <button class="btn block nousd" id="faucet" style="margin-top:12px">Get 1 test coin</button>
+    <p class="hint usdonly">Dollars come here when you settle or leave your dollar vault. <a href="#/trade">Go to your dollar vault</a></p>
     <div id="bumpBox" hidden style="margin-top:10px">
       <button class="btn block" id="speedup">Speed up waiting transactions</button>
       <p class="hint" id="feeNote" style="margin:6px 0 0"></p>
@@ -938,7 +992,7 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
 
   <section class="panel sendbox" id="sendBox" aria-labelledby="sd-h" hidden>
       <h2 id="sd-h">Send coins out</h2>
-      <p class="sub">To a friend, back to a faucet, or to another wallet of yours. Only the coins in your wallet move; your vault stays as it is. A payment can't be taken back, so check the address.</p>
+      <p class="sub"><span class="tt">To a friend, back to a faucet, or to another wallet of yours. Only the coins in your wallet move; your vault stays as it is. </span>A payment can't be taken back, so check the address.</p>
       <label for="sendAddr">To address</label>
       <div class="field"><input id="sendAddr" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="sendErr"></div>
       <label for="sendAmt">Amount <span class="muted small" id="sendUnit"></span></label>
@@ -958,19 +1012,19 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
 <section data-on="history" class="panel histp" id="histPanel" aria-labelledby="h-h" hidden>
   <div class="charthead">
     <h2 id="h-h">History</h2>
-    <button class="btn mini" type="button" id="histCsv" style="margin-left:auto">Download as a spreadsheet (CSV)</button>
+    <button class="btn mini" type="button" id="histCsv" style="margin-left:auto">Download<span class="tt"> as a spreadsheet</span> (CSV)</button>
   </div>
-  <p class="sub" style="margin-top:6px">Everything this wallet did, on every coin, kept in the wallet's own file. In test dollars: the coins and cash are test-only and worth nothing.</p>
+  <p class="sub tt" style="margin-top:6px">Everything this wallet did, on every coin, kept in the wallet's own file. In test dollars: the coins and cash are test-only and worth nothing.</p>
   <div class="hstats">
-    <div><span class="hlabel">Account value now</span><span class="figure" id="histValue">–</span><span class="hint">coins in your wallet and vaults at today's prices, plus cash</span></div>
-    <div><span class="hlabel">Trading result</span><span class="figure" id="histResult">–</span><span class="hint">what your trades made compared with keeping the coins you had, at today's prices</span></div>
+    <div><span class="hlabel">Account value now</span><span class="figure" id="histValue">–</span><span class="hint tt">coins in your wallet and vaults at today's prices, plus cash</span></div>
+    <div><span class="hlabel">Trading result</span><span class="figure" id="histResult">–</span><span class="hint tt">what your trades made compared with keeping the coins you had, at today's prices</span></div>
     <div><span class="hlabel">Trades</span><span class="figure" id="histTrades">0</span><span class="hint" id="histSince"></span></div>
   </div>
   <div class="hgrid">
     <div>
       <h3>By coin</h3>
       <table class="bt"><thead><tr><th>Coin</th><th class="r">Bought</th><th class="r">Sold</th><th class="r">Result</th></tr></thead><tbody id="histCoins"></tbody></table>
-      <p class="hint">Bought and sold: how much, and the average price. Coins from a faucet or starter coins don't count as bought.</p>
+      <p class="hint tt">Bought and sold: how much, and the average price. Coins from a faucet or starter coins don't count as bought.</p>
     </div>
     <div>
       <div class="charthead">
@@ -983,11 +1037,11 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
         <canvas id="valChart" tabindex="0" role="img" aria-label="Account value over time"></canvas>
         <div class="charttip" id="valTip" hidden></div>
       </div>
-      <p class="small muted" style="margin:6px 0 0">Noted every 5 minutes while a page of this wallet is open, so it has gaps when none is.</p>
+      <p class="small muted tt" style="margin:6px 0 0">Noted every 5 minutes while a page of this wallet is open, so it has gaps when none is.</p>
     </div>
   </div>
-  <h3 style="margin-top:18px">Everything, newest first</h3>
-  <div class="hscroll"><table class="bt"><thead><tr><th>When</th><th>What</th><th>Coin</th><th class="r">Amount</th><th class="r">Price</th><th class="r">Cash</th></tr></thead><tbody id="histRows"></tbody></table></div>
+  <h3 style="margin-top:18px"><span class="tt">Everything, newest first</span><span class="plain">All activity</span></h3>
+  <div class="hscroll"><table class="bt"><thead><tr><th>When</th><th>What</th><th>Coin</th><th class="r">Amount</th><th class="r">Price</th><th class="r">Dollars</th></tr></thead><tbody id="histRows"></tbody></table></div>
   <button class="btn mini" type="button" id="histMore" style="margin-top:8px" hidden>Show more</button>
 </section>
 
@@ -995,9 +1049,10 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
 <div class="two" data-on="account">
   <section class="panel" id="browserBox" aria-labelledby="bwKeptTitle" hidden>
     <h2 id="bwKeptTitle">Kept in this browser</h2>
-      <p class="hint" id="bwKeptHint">This wallet's keys are only in this browser. If you clear its data, or use another browser or computer, you get a different, empty wallet: keep a backup. Anyone with the backup file can use this wallet.</p>
+      <p class="hint" id="bwKeptHint"><span class="tt">This wallet's keys are only in this browser. If you clear its data, or use another browser or computer, you get a different, empty wallet: keep a backup. Anyone with the backup file can use this wallet.</span><span class="plain">Only this browser has this wallet, so keep a backup. Anyone with the backup file can use it.</span></p>
       <div id="acctMakeBox" hidden>
-        <p class="hint">Or make it an account: with a username and password the server keeps this wallet locked with your password, so you can sign in to it on any device (one at a time), and signing out removes it from this browser. The coins and vaults stay as they are.</p>
+        <p class="hint tt">Or make it an account: with a username and password the server keeps this wallet locked with your password, so you can sign in to it on any device (one at a time), and signing out removes it from this browser. The coins and vaults stay as they are.</p>
+        <p class="hint plain">With an account you can sign in on any device.</p>
         <div class="field" style="margin-top:8px"><button class="btn mini" type="button" id="acctMake">Make this wallet an account</button></div>
         <form id="acctMakeForm" novalidate hidden>
           <label for="amUser" style="display:block;margin-top:8px">Username <span class="muted small">(3 to 24 letters, digits, - and _)</span></label>
@@ -1007,7 +1062,7 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
           <label for="amPass2" style="display:block;margin-top:6px">The same password again</label>
           <div class="field"><input id="amPass2" type="password" autocomplete="new-password" spellcheck="false"></div>
           <div class="field" style="margin-top:8px"><button class="btn mini primary" type="submit" id="amGo">Make account</button><button class="btn mini" type="button" id="amCancel">Cancel</button></div>
-          <p class="hint">Use a long password, for example four random words: anyone who copies the server's data can try passwords on their own computer. If this wallet's backup on the server is on, the account's copies replace it.</p>
+          <p class="hint">Use a long password, for example four random words<span class="tt">: anyone who copies the server's data can try passwords on their own computer. If this wallet's backup on the server is on, the account's copies replace it</span>.</p>
         </form>
       </div>
       <div id="acctBox" hidden>
@@ -1047,7 +1102,7 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
               <div class="field"><input id="twoPass" type="password" autocomplete="current-password" spellcheck="false"></div>
               <div class="field" style="margin-top:8px"><button class="btn mini primary" type="submit" id="twoGo">Turn on</button><button class="btn mini" type="button" id="twoCancel">Cancel</button></div>
             </form>
-            <p class="hint">Keep your recovery code too: if you lose the phone, it still signs you in (and turns two-step sign-in off). Two-step sign-in stops someone who learns your password from signing in; it doesn't stop someone who copies the server's files from trying passwords on their own computer, so a long password still matters.</p>
+            <p class="hint">Keep your recovery code: if you lose the phone, it still signs you in.<span class="tt"> That turns two-step sign-in off. Two-step sign-in stops someone who learns your password from signing in; it doesn't stop someone who copies the server's files from trying passwords on their own computer, so a long password still matters.</span></p>
           </div>
           <form id="twoOffForm" novalidate hidden>
             <label for="twoOffPass">Your password</label>
@@ -1068,7 +1123,8 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
           <div class="field"><input id="bkPass2" type="password" autocomplete="new-password" spellcheck="false"><button class="btn mini" type="submit" id="bkGo">Back up</button></div>
         </form>
         <div class="field" id="bkOnBtns" style="margin-top:8px;flex-wrap:wrap"><button class="btn mini" type="button" id="bkChange">Change password</button><button class="btn mini" type="button" id="bkResume" hidden>Send from here again</button><button class="btn mini" type="button" id="bkOff">Stop backing up</button></div>
-        <p class="hint" id="bkHelp">The server's watchtower keeps a copy of this wallet, locked with a password only you know, and gets a new copy a few seconds after every change. To get the wallet back on another device, or after clearing this browser, choose <b>Restore from the server</b> on the start screen and type the wallet's name and the password. The server never sees the password. Use a long one, for example four random words: anyone who copies the server's data can try passwords on their own computer, and a short or common one could be guessed. Whoever guesses it has this wallet's keys. If you forget it, the backup can't be opened.</p>
+        <p class="hint plain">Locked with your password. If you forget it, the backup can't be opened.</p>
+        <p class="hint tt" id="bkHelp">The server's watchtower keeps a copy of this wallet, locked with a password only you know, and gets a new copy a few seconds after every change. To get the wallet back on another device, or after clearing this browser, choose <b>Restore from the server</b> on the start screen and type the wallet's name and the password. The server never sees the password. Use a long one, for example four random words: anyone who copies the server's data can try passwords on their own computer, and a short or common one could be guessed. Whoever guesses it has this wallet's keys. If you forget it, the backup can't be opened.</p>
       </div>
   </section>
 
@@ -1077,7 +1133,7 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
       <p class="hint" id="resStatus" role="status" aria-live="polite"></p>
       <ul class="resList" id="resItems"></ul>
       <div class="field" style="margin-top:8px;flex-wrap:wrap"><button class="btn mini" type="button" id="resCheck">Check now</button><a class="btn mini" id="resPage" target="_blank" rel="noopener">See the public page</a></div>
-      <p class="hint">Once an hour the exchange publishes the total it owes everyone and records it on a chain. Your wallet checks by itself that you are counted, with the cash the exchange shows you and each vault's side from the states you signed.</p>
+      <p class="hint tt">Once an hour the exchange publishes the total it owes everyone and records it on a chain. Your wallet checks by itself that you are counted, with the cash the exchange shows you and each vault's side from the states you signed.</p>
   </section>
 </div>
 <p class="muted pageempty" id="pageEmpty" hidden></p>
@@ -1107,11 +1163,7 @@ function coinName(id, ticker) {
   return twice && c && c.id !== "eth" ? `${ticker} on ${c.name}` : ticker;
 }
 const T = () => (S && S.chain.ticker) || "";
-const coin = (u, dp = 8) => {
-  let s = (u / 1e8).toFixed(dp);
-  if (s.includes(".")) s = s.replace(/0+$/, "").replace(/\.$/, "");
-  return s + " " + T();
-};
+const coin = (u, dp = 8) => coinOf(u, T(), dp);
 // Dollars: whole ones, or with cents under $100.
 const usd = n => "$" + (Math.abs(n) < 100 ? n.toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2}) : Math.round(n).toLocaleString("en-US"));
 // Prices are millionths of a dollar per coin (base_price.go). money() writes one
@@ -1129,6 +1181,7 @@ const priceFrom = id => Math.round((parseFloat($(id).value) || 0) * PD);
 // roundPrice as in base_price.go: about five significant digits, at most a cent.
 const roundPrice = p => { let t = 1; for (let q = p; q >= 100000; q = Math.floor(q / 10)) t *= 10; t = Math.min(t, PD / 100); return Math.max(t, Math.round(p / t) * t); };
 const coinOf = (u, t, dp = 8) => {
+  if (t === "USD") return (u < 0 ? "−$" : "$") + (Math.abs(u) / 1e8).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2}); // dollars in a vault
   let s = (u / 1e8).toFixed(dp);
   if (s.includes(".")) s = s.replace(/0+$/, "").replace(/\.$/, "");
   return s + " " + t;
@@ -1147,6 +1200,8 @@ const modeText = {
   malicious: "Refuses to settle. If an exit happens it publishes whichever of your signed states pays it most."
 };
 
+// A note about the price that says something is wrong with it.
+const oddPrice = t => /haven't answered|asking the price source again/.test(t || "");
 // Public networks (Bitcoin signet, the EVM test networks): blocks come by themselves.
 const isPublic = c => !!(c.signet || c.public);
 const blockWait = c => c.signet ? "wait for the next block (about 10 minutes)" : "wait for the next block (a few seconds)";
@@ -1154,6 +1209,14 @@ const blockWait = c => c.signet ? "wait for the next block (about 10 minutes)" :
 const durWords = s => s % 3600 === 0 ? (s === 3600 ? "1 hour" : `${s / 3600} hours`) : s % 60 === 0 ? (s === 60 ? "1 minute" : `${s / 60} minutes`) : `${s} seconds`;
 
 function recipes(c) {
+  if (c.id === "usd") {
+    const next = isPublic(c) ? "wait for the next block" : "mine a block";
+    return [
+      ["In and out", `Move in $100 and ${next}. Move some of it out again: that's one new state you both sign, so it needs no block. Settle, and the rest goes to your own wallet.`],
+      ["Buy a coin with it", "On a coin's tab, choose Buy and pay with your vault. Your dollar vault and the coin's vault each get a new state, and none of your cash on the exchange is used."],
+      ["The exchange disappears", `Move in $100, set the exchange to offline and request an exit. After the exit window, press "${c.claimLabel}": the dollars are in your own wallet. Your cash on the exchange has no such way out.`]
+    ];
+  }
   if (c.public) {
     const t = c.ticker;
     return [
@@ -1199,6 +1262,9 @@ function setTools(on) {
   document.body.classList.toggle("tools", on);
   $("toolsOn").checked = on;
 }
+// say picks a text: the long one explains (Test tools on), the short one is
+// all there is without them.
+const say = (long, short = "") => tools ? long : short;
 
 // ------------------------------------------------------------------ pages
 // The menu shows one page at a time: anything with data-on is only on the
@@ -1288,28 +1354,29 @@ function startSteps() {
     : S.walletPending > 0 && mine1 ? ["mine", mine1.label] : ["show:lockBox", "Go to your vault"];
   const sv = S.starter, starter = pub && !!sv && !sv.got && !sv.note;
   return [
-    starter ? {done: S.walletSats + S.walletPending > 0 || !!v, title: `Get some test ${t}`,
-     text: `This server gives each new wallet ${coin(sv.sats)} to start with. Press the button to get yours. They have no value.`,
+    starter ? {done: S.walletSats + S.walletPending > 0 || !!v, title: `Get some ${say("test ")}${t}`,
+     text: say(`This server gives each new wallet ${coin(sv.sats)} to start with. Press the button to get yours. They have no value.`, `A new wallet gets ${coin(sv.sats)} to start with.`),
      btn: ["starter", "Get starter coins"]} :
-    {done: S.walletSats + S.walletPending > 0 || !!v, title: `Get some test ${t}`,
-     text: !pub ? "Free coins on this private test chain. They have no value."
+    {done: S.walletSats + S.walletPending > 0 || !!v, title: `Get some ${say("test ")}${t}`,
+     text: !tools ? (pub ? `Copy your ${c.name} address from the Wallet page and get free ${t} from a faucet.` : "They're free.")
+       : !pub ? "Free coins on this private test chain. They have no value."
        : c.signet ? `Copy your signet address from the Wallet page, get free coins from a signet faucet (search "signet faucet"), then press the button. They have no value.`
        : `Copy your ${c.name} address from the Wallet page, get free test ${t} from a faucet for this network, then press the button. They have no value.`,
      btn: pub ? ["faucet", "Check for coins"] : ["faucet", `Get 1 test ${t}`], link: pub ? ["wallet", "Open Wallet"] : null},
     {done: !!v, title: `Lock ${t} in a vault`,
-     text: "Moving it then needs your key and the exchange's, so neither of you can take it alone. You can always get it back, even without the exchange."
+     text: say("Moving it then needs your key and the exchange's, so neither of you can take it alone. You can always get it back, even without the exchange.", "Nobody can take it without your signature, and you can always get it back.")
        + (S.walletSats === 0 && S.walletPending > 0 ? " Your coins are on their way: they need a block first." : ""),
      btn: lockBtn},
-    {done: !!v && !["funding", "agreeing"].includes(v.status), title: "Wait for the deposit to confirm",
-     text: v && v.status === "agreeing" ? esc(v.waiting) : pub ? `It counts once it's in a block: ${blockWait(c)}.` : "On a private test chain you make the next block yourself.",
+    {done: !!v && !["funding", "agreeing"].includes(v.status), title: say("Wait for the deposit to confirm", "Wait for a block"),
+     text: v && v.status === "agreeing" ? esc(v.waiting) : !tools ? (pub ? `Your deposit confirms in the next block${c.signet ? ", in about 10 minutes" : ", in a few seconds"}.` : "Your deposit confirms in the next block.") : pub ? `It counts once it's in a block: ${blockWait(c)}.` : "On a private test chain you make the next block yourself.",
      btn: mine1 ? ["mine", mine1.label] : null},
     {done: !!v && ((v.states || []).length > 1 || closedV || ["exit_pending", "exit_window", "ready"].includes(v.status)), title: "Make a trade",
-     text: `Sell some ${t} for test dollars on the Trade page. ` + (c.evm
+     text: !tools ? `Sell some ${t} for dollars.` : `Sell some ${t} for test dollars on the Trade page. ` + (c.evm
        ? "You and the exchange both sign the new split, and a newer one always replaces an older one."
        : "You sign the new split before the order goes out, so a filled trade can't be undone."),
      btn: ["show:orderBox", "Go to Trade"]},
     exitStep(v, c, pub, mine1) || {done: closedV, title: "Get your coins back",
-     text: `Settle with the exchange: you both sign and your share comes back ${pub ? "in the next block" : "once you mine a block"}. If the exchange ever stops answering, request an exit instead: after the exit window you take your coins without it.`,
+     text: !tools ? "Settle, and your share goes back to your wallet." : `Settle with the exchange: you both sign and your share comes back ${pub ? "in the next block" : "once you mine a block"}. If the exchange ever stops answering, request an exit instead: after the exit window you take your coins without it.`,
      btn: ["show:vaultActions", "Go to your vault"]}
   ];
 }
@@ -1334,9 +1401,10 @@ function exitStep(v, c, pub, mine1) {
 }
 
 function renderStart() {
-  $("start").hidden = startHidden;
-  $("startShow").hidden = !startHidden;
-  if (startHidden) return;
+  const usdOpen = S.chain.id === "usd"; // the guide is about a coin
+  $("start").hidden = startHidden || usdOpen;
+  $("startShow").hidden = !startHidden || usdOpen;
+  if (startHidden || usdOpen) return;
   const steps = startSteps(), now = steps.findIndex(s => !s.done);
   // A row of the five steps, and under it what to do in the current one.
   setHTML("steps", steps.map((s, i) => `<li class="${s.done ? "done" : i === now ? "now" : ""}"${i === now ? ` aria-current="step"` : ""}>
@@ -1347,10 +1415,11 @@ function renderStart() {
   const done = now < 0;
   // All five done: the steps fold away, leaving the next idea.
   $("steps").hidden = done; $("stepNow").hidden = done; $("startIntro").hidden = done;
+  if (done && !tools) { $("start").hidden = true; return; } // nothing left to show
   $("startDone").hidden = !done;
   if (done) {
     setHTML("startDone", `That's the whole cycle: coins in, a trade, coins out. Next, see what happens when the exchange misbehaves:
-      ${tools ? "try the recipes on the <a href=\"#/trade\">Trade page</a>, under <b>Things to try with the test tools</b>." : "switch on <b>Test tools</b> in <button class=\"link\" type=\"button\" data-settings>Settings</button>, then try the recipes that appear on the <a href=\"#/trade\">Trade page</a>."}
+      try the recipes on the <a href="#/trade">Trade page</a>, under <b>Things to try with the test tools</b>.
       To go round again, lock some more ${esc(S.chain.ticker)}.`);
   }
 }
@@ -1383,15 +1452,15 @@ const exOf = key => exs.list.find(e => e.Key === key);
 const exNow = () => exOf(exs.key);
 const atEx = () => manyEx() && exNow() ? " at " + exNow().Name : "";
 const api = (path, ex) => ex || exs.key ? path + (path.includes("?") ? "&" : "?") + "ex=" + encodeURIComponent(ex || exs.key) : path;
-const exSats = () => manyEx() && !(side === "buy" && S && buyGoing()) ? orderSats() : 0;
-const exFor = () => [cur, side, exSats()].join("|");
+const exSats = () => manyEx() && cur !== "usd" && !(side === "buy" && S && buyGoing()) ? orderSats() : 0; // (dollars cost the same everywhere)
+const exFor = () => [cur, side, exSats(), payUSD()].join("|");
 async function askEx(post) {
   if (exs.none) return;
   const many = manyEx();
   clearTimeout(exs.timer); clearTimeout(exs.soon);
   const n = ++exs.n, sats = exSats(), fits = exs.asked = exFor();
   try {
-    const r = await fetch(`/api/exchanges?chain=${encodeURIComponent(cur || "")}&side=${side}&sats=${sats}`,
+    const r = await fetch(`/api/exchanges?chain=${encodeURIComponent(cur || "")}&side=${side}&sats=${sats}${payUSD() ? "&with=usd" : ""}`,
       post ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(post)} : undefined);
     if (!r.ok) { exs.none = true; return; } // the one-program console has one exchange
     const v = await r.json();
@@ -1426,7 +1495,7 @@ async function pickEx(key, byPrice) {
 // autoEx picks the best price for the amount typed, if that's switched on; not
 // while something is going on here, or while another box is being filled in.
 function autoEx() {
-  if (!exs.auto || !manyEx() || busy || !S || buyGoing() || orderEdit || !isPage("trade")) return;
+  if (!exs.auto || !manyEx() || busy || !S || S.chain.id === "usd" || buyGoing() || orderEdit || !isPage("trade")) return;
   const on = document.activeElement;
   if (on && /^(INPUT|SELECT)$/.test(on.tagName) && !["orderAmt", "exAuto", "buyMost"].includes(on.id) && on.name !== "exPick") return;
   const best = exs.fits === exFor() && exs.list.find(e => e.Best && e.Can), here = exNow();
@@ -1435,22 +1504,22 @@ function autoEx() {
 }
 function renderEx() {
   const many = manyEx(), here = exNow();
-  document.querySelectorAll(".atex").forEach(el => el.textContent = atEx());
+  document.querySelectorAll(".atex").forEach(el => el.textContent = say(atEx())); // (without explanations: the vault card and the list of exchanges say it)
   document.querySelectorAll(".onex").forEach(el => el.textContent = atEx().trim() || "on the exchange");
   $("walWhere").textContent = atEx().trim() || "on the exchange";
   $("exBox").hidden = !many;
   if (!many || !S || !S.ready) return;
   const c = S.chain, sats = exSats(), fits = sats > 0 && exs.fits === exFor(), buy = side === "buy";
   if (exs.asked !== exFor()) soonEx();
-  $("exTitle").textContent = sats > 0 ? `${buy ? "What" : "What you'd get for"} ${coin(sats)}${buy ? " costs" : ""}` : `1 ${c.ticker}`;
+  $("exTitle").textContent = c.id === "usd" ? "Exchange" : sats > 0 ? `${buy ? "What" : "What you'd get for"} ${coin(sats)}${buy ? " costs" : ""}` : `1 ${c.ticker}`;
   keepTyping($("exList"), exs.list.map(e => {
     const on = e.Key === exs.key;
-    const vault = e.Vault ? `${coinOf(e.User, c.ticker, 6)} of yours in the vault` : "No vault there yet";
+    const vault = e.Vault === "busy" && !e.User ? "Vault opening or closing" : e.Vault ? `${coinOf(e.User, c.ticker, 6)} of yours in the vault` : "No vault there yet";
     const wait = buy && fits && e.Can && e.Blocks ? `, takes ${e.Blocks} block${e.Blocks === 1 ? "" : "s"}` : "";
-    const than = !fits || e.Down ? "" : e.Best && e.Can ? `<small class="best1">✓ ${exs.list.some(o => o.Worse < 0) ? "Best you can do now" : "Best price"}</small>` : e.Best ? `<small>Best price</small>` : e.Worse > 0 ? `<small>${dollarsOf(e.Worse)} ${buy ? "more" : "less"}</small>` : e.Worse < 0 ? `<small>${dollarsOf(-e.Worse)} ${buy ? "less" : "more"}</small>` : `<small>the same</small>`;
-    const why = e.Down ? "Not answering just now." : fits && !e.Can ? e.Why : "";
+    const than = c.id === "usd" ? (e.Cash == null ? "" : "<small>cash</small>") : !fits || e.Down ? "" : e.Best && e.Can ? `<small class="best1">✓ ${exs.list.some(o => o.Worse < 0) ? "Best you can do now" : "Best price"}</small>` : e.Best ? `<small>Best price</small>` : e.Worse > 0 ? `<small>${dollarsOf(e.Worse)} ${buy ? "more" : "less"}</small>` : e.Worse < 0 ? `<small>${dollarsOf(-e.Worse)} ${buy ? "less" : "more"}</small>` : `<small>the same</small>`;
+    const why = e.Down ? "Not answering just now." : fits && !e.Can && (tools || !on) ? e.Why : ""; // (the picked one's reason is under the button)
     return `<label class="exrow${on ? " on" : ""}"><input type="radio" name="exPick" id="ex-${esc(e.Key)}" value="${esc(e.Key)}"${on ? " checked" : ""}>
-      <b>${esc(e.Name)}</b><b class="r num">${e.Down ? "–" : sats > 0 ? (fits && e.Total ? dollarsOf(e.Total) : "…") : e.Price ? money(e.Price) : "no price yet"}</b>
+      <b>${esc(e.Name)}</b><b class="r num">${e.Down ? "–" : c.id === "usd" ? (e.Cash == null ? "–" : dollarsOf(e.Cash)) : sats > 0 ? (fits && e.Total ? dollarsOf(e.Total) : "…") : e.Price ? money(e.Price) : "no price yet"}</b>
       <small>${esc(vault + wait)}</small><span class="r">${than}</span>${why ? `<small class="why">${esc(why)}</small>` : ""}</label>`;
   }).join(""));
   if (here) $("ex-" + here.Key).checked = true;
@@ -1491,7 +1560,7 @@ async function act(body) {
         const all = ev.filter(e => e.id > from), own = all.filter(e => e.title !== "Refused" && e.title !== "Not finished yet");
         const fresh = own.length ? own : all, last = k => fresh.filter(e => e.kind === k).pop();
         const e = last("bad") || last("ok") || fresh[fresh.length - 1], more = fresh.length - 1;
-        toast(e.title === "Refused" && e.detail ? e.detail : e.title + (more > 0 ? ` (${more} more line${more === 1 ? "" : "s"} under Activity, on the Trade page)` : ""), e.kind === "bad");
+        toast(e.title === "Refused" && e.detail ? e.detail : e.title + (more > 0 && tools ? ` (${more} more line${more === 1 ? "" : "s"} under Activity, on the Trade page)` : ""), e.kind === "bad");
       }
       S = j.state;
     } else if (j.state && !j.error) {
@@ -1665,7 +1734,7 @@ function renderUser() {
   renderBackup();
   if (!on) return;
   $("bwKeptTitle").textContent = `Your account: ${me.User}`;
-  $("bwKeptHint").textContent = "The server keeps this wallet locked with your password and gets a new copy after every change, so you can sign in on any device. One device at a time: signing in somewhere else stops this page. The password and the wallet's keys never reach the server unlocked.";
+  $("bwKeptHint").textContent = !tools ? "Sign in with your username and password on any device, one at a time." : "The server keeps this wallet locked with your password and gets a new copy after every change, so you can sign in on any device. One device at a time: signing in somewhere else stops this page. The password and the wallet's keys never reach the server unlocked.";
   $("acctForm").hidden = !acctMode || acctMode === "code";
   $("acctNewBox").hidden = acctMode !== "password";
   $("acctGo").textContent = acctMode === "recovery" ? "Make a new code" : "Change password";
@@ -1821,10 +1890,12 @@ function renderReserves() {
   st.style.color = c && c.Bad ? "var(--red)" : "";
   st.textContent = res.Err && !c ? res.Err
     : !c ? "The exchange hasn't taken a snapshot yet."
+    : !tools ? `${c.Bad ? `${c.Bad} problem${c.Bad === 1 ? "" : "s"} found.` : c.Skipped ? "Nothing wrong found." : "✓ Everything you have here is accounted for."} Checked ${new Date(c.Checked).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})}.`
     : `Snapshot #${c.N}, taken ${new Date(c.Time).toLocaleString()}: `
       + (c.Bad ? `${c.Bad} problem${c.Bad === 1 ? "" : "s"} found.` : c.Skipped ? "nothing wrong found; some items are checked again later." : "everything checked out.")
       + ` Checked ${new Date(c.Checked).toLocaleTimeString()}.`;
   const mark = {ok: "✓", bad: "✗", skip: "–"};
+  $("resItems").hidden = !tools && !!c && !c.Bad;
   $("resItems").innerHTML = c ? c.Items.map(i => `<li class="r-${esc(i.Result)}"><span aria-hidden="true">${mark[i.Result] || "·"}</span> <b>${esc(i.What)}</b>: ${esc(i.Note)}</li>`).join("") : "";
 }
 async function pollReserves() {
@@ -1848,8 +1919,14 @@ let acctOpen = false;
 function renderAccount() {
   if (!A) return;
   $("topCash").textContent = $("walCash").textContent = usd(A.cashCents / 100); // the wallet button in the corner
-  const cells = A.holdings.map(h => {
+  const cells = A.holdings.filter(h => h.chain !== "usd" || h.ready).map(h => {
     const here = h.chain === cur ? ` aria-current="true"` : "";
+    if (h.chain === "usd") {
+      const inV = h.vaultSats + (h.elseSats || 0), where = [inV > 0 ? `${coinOf(inV, "USD")} in ${h.elseSats && h.vaultSats ? "vaults" : "a vault"}` : "", h.walletSats > 0 ? `${coinOf(h.walletSats, "USD")} in your wallet` : ""].filter(Boolean);
+      return `<button class="cell" data-goto="usd"${here} title="Dollars you control${where.length ? ": " + esc(where.join(", ")) : ""}. Go to Dollars.">
+      <div class="k">${coinIcon("usd", 14)} Dollars</div><div class="v">${esc(coinOf(inV + h.walletSats, "USD"))}</div>
+      <div class="d">${inV > 0 && h.walletSats > 0 ? "vault and wallet" : inV > 0 ? "in your vault" : h.walletSats > 0 ? "in your wallet" : "none yet"}</div></button>`;
+    }
     if (!h.ready) return `<button class="cell" data-goto="${esc(h.chain)}"${here} title="Go to ${esc(h.name)}"><div class="k">${coinIcon(h.chain, 14)} ${esc(h.name)}</div><div class="v muted">–</div><div class="d">starting or not installed</div></button>`;
     const away = h.elseSats || 0, total = h.walletSats + h.vaultSats + away;
     const where = h.vaultSats + away > 0 ? ` · ${esc(coinOf(h.vaultSats + away, "", 4))}in ${h.vaultSats && away ? "vaults" : "vault"}` : "";
@@ -1860,7 +1937,7 @@ function renderAccount() {
   }).join("");
   const html = `<div class="coins">${cells}</div>
     <div class="sums">
-      <div class="cell total"><div class="k">Total (test dollars)</div><div class="v">${A.holdings.some(h => h.ready && h.price <= 0) ? "–" : usd(A.totalCents / 100)}</div><div class="d">coins at today's prices, plus your cash</div></div>
+      <div class="cell total"><div class="k">${say("Total (test dollars)", "Total")}</div><div class="v">${A.holdings.some(h => h.ready && h.price <= 0) ? "–" : usd(A.totalCents / 100)}</div><div class="d">${say("coins at today's prices, plus your cash", "coins and cash")}</div></div>
       <button class="btn more" id="acctMore" aria-expanded="${acctOpen}">${acctOpen ? "Hide coins" : "Show coins"}</button>
     </div>`;
   // What's at the other exchanges, in the total above.
@@ -1881,7 +1958,7 @@ function renderAccount() {
 }
 $("acct").addEventListener("click", e => {
   const b = e.target.closest("[data-goto]");
-  if (b) { goChain(b.dataset.goto); goPage("wallet"); }
+  if (b) { goChain(b.dataset.goto); goPage(b.dataset.goto === "usd" ? "trade" : "wallet"); }
 });
 
 // capInput stops an amount box at the most you can use. While you're typing
@@ -1905,8 +1982,15 @@ function capInput(id, sats) {
   const over = (parseFloat(el.value) || 0) > max;
   if (document.activeElement === el) { el.classList.toggle("over", over); el.title = over ? `The most you can use is ${max}` : ""; return; }
   el.classList.remove("over"); el.title = "";
-  if (over) el.value = String(max);
+  if (over) el.value = String(el.dataset.fresh ? niceBelow(max) : max);
 }
+// niceBelow is a rounder number just under n (0.02186015 -> 0.021), for an
+// amount the page filled in by itself.
+const niceBelow = n => {
+  if (!(n > 0)) return 0;
+  const d = Math.max(0, Math.min(8, 1 - Math.floor(Math.log10(n)))), p = 10 ** d;
+  return Math.floor(n * p + 1e-9) / p || n;
+};
 
 // keepTyping redraws a panel without losing what you're typing in it: the
 // panel is only rebuilt when its content changed, and the values, focus and
@@ -1931,7 +2015,7 @@ function keepTyping(el, html) {
 function tradeWhy() {
   const v = S.vault, c = S.chain;
   if (S.exchangeDown) return "The exchange isn't answering, so trading waits until it's back.";
-  if (!v || v.closeTxid) return `Lock some ${c.ticker} in your vault first: you trade from it.`;
+  if (!v || v.closeTxid) return c.id === "usd" ? "You have no dollars in a vault yet." : `Lock some ${c.ticker} in your vault first: you trade from it.`;
   if (v.status === "agreeing") return v.waiting;
   if (v.status === "funding") return `${moreComing(v) ? "The exchange's deposit" : "Your deposit"} needs a block first: ${isPublic(c) ? blockWait(c) : "mine one with the buttons at the top"}.`;
   if (v.status !== "open") return "Trading has stopped on this vault while it's being exited.";
@@ -1944,7 +2028,7 @@ const buyable = (exchSats, cashCents) => Math.min(exchSats, S.price > 0 ? Math.m
 
 function renderSwap() {
   const c = S.chain;
-  const others = (A ? A.holdings : []).filter(h => h.chain !== c.id && h.ready);
+  const others = (A ? A.holdings : []).filter(h => h.chain !== c.id && h.chain !== "usd" && h.ready);
   const sel = $("swapTo"), keep = sel.value;
   const opts = others.map(h => `<option value="${h.chain}">into ${esc(coinName(h.chain, h.ticker))}</option>`).join("");
   if (sel.dataset.opts !== opts) { sel.innerHTML = opts; sel.dataset.opts = opts; if (others.some(h => h.chain === keep)) sel.value = keep; }
@@ -1958,8 +2042,10 @@ function renderSwap() {
   $("swap").disabled = busy || !to || !!tradeWhy();
 }
 
+// Dollars show once the exchange has them ready (an older one has none).
+const tabsNow = () => chains.filter(c => c.id !== "usd" || c.ready || c.id === cur);
 function renderTabs() {
-  const html = chains.map(c => {
+  const html = tabsNow().map(c => {
     const st = !c.available ? "missing" : c.ready ? "ready" : "starting";
     const note = !c.available ? "not installed" : c.ready ? "" : "starting";
     return `<button class="tab" role="tab" aria-selected="${c.id === cur}" tabindex="${c.id === cur ? 0 : -1}" data-chain="${c.id}"><span class="dot ${st}"></span>${coinIcon(c.id, 18)}${esc(c.name)}${note ? ` <small>${note}</small>` : ""}</button>`;
@@ -1976,7 +2062,11 @@ function renderTabs() {
 const moreComing = v => v.status === "funding" && v.fundPending && (v.states || []).length > 0;
 
 function statusInfo(v) {
-  const claim = S.chain.claimLabel.toLowerCase();
+  if (!tools) {
+    const short = {funding: ["wait", moreComing(v) ? "Adding coins" : "Confirming"], agreeing: ["wait", "Opening"], open: ["open", "Open"], exit_pending: ["wait", "Exit requested"],
+      exit_window: ["wait", "Exit window"], ready: ["wait", "Ready"], closing: ["closed", "Closing"], closed: ["closed", "Closed"]}[v.status];
+    if (short) return short;
+  }
   switch (v.status) {
     case "funding": return ["wait", moreComing(v) ? "Buying capacity waiting for a block" : "Deposit waiting for a block"];
     case "agreeing": return ["wait", "Deposit in, opening the vault"];
@@ -1996,13 +2086,13 @@ function clockWords(v) {
   if (c.clockUnit === "seconds") {
     return {
       head: v.clockReady ? `The full ${durWords(total)} have passed`.replace(/full 1 (hour|minute) have/, "full $1 has") : `${fmtSecs(done)} of ${durWords(total)} passed`,
-      sub: v.clockReady ? "Anyone can now pay the vault out." : `${fmtSecs(left)} left on the chain's clock.`,
+      sub: v.clockReady ? say("Anyone can now pay the vault out.", "You can take your share out now.") : `${fmtSecs(left)} left on the chain's clock.`,
       foot: `${durWords(total)} on the chain's clock`
     };
   }
   return {
     head: v.clockReady ? `All ${total} blocks passed` : `${done} of ${total} blocks passed`,
-    sub: v.clockReady ? "You can now claim the coins without the exchange." : `${left} more before you can claim alone. That's ${dur(left * c.blockMinutes)} on the real network.`,
+    sub: v.clockReady ? say("You can now claim the coins without the exchange.", "You can take your coins out now.") : `${left} more before you can claim alone. That's ${dur(left * c.blockMinutes)} on the real network.`,
     foot: `${total} blocks, about 24 hours`
   };
 }
@@ -2016,22 +2106,23 @@ document.addEventListener("change", e => {
   if (e.target.id === "lockHidden") lockHidden = e.target.checked;
 });
 function lockForm(c, title) {
+  if (c.id === "usd" && !(S.walletSats > 0)) return ""; // the form beside it moves money in, and opens the vault
   const confirm = isPublic(c) ? blockWait(c) : "mine a block";
   const hint = S.walletSats > 0
-    ? `Then ${confirm} to confirm the deposit.`
+    ? say(`Then ${confirm} to confirm the deposit.`)
       + (!c.evm && S.feeNote ? ` <span title="${esc(S.feeNote)}. The deposit pays that for its size, at least 0.00001 ${esc(c.ticker)}.">${esc(S.feeNote.replace(/ \(.*\)$/, ""))}.</span>` : "")
     : S.walletPending > 0 ? `Your coins are on their way: they need a block first.`
     : `Get some test ${esc(c.ticker)} first, on the <a href="#/wallet">Wallet page</a>.`;
   const pq = c.evm && S.pqReady ? `<label class="switch"><input type="checkbox" id="lockPQ" ${lockPQ ? "checked" : ""} aria-describedby="pqHint"> Quantum-resistant vault</label>
-      <p class="hint" id="pqHint" style="margin-top:4px">Every signature that moves the vault is a one-time hash-based signature instead of an ordinary (ECDSA) one, on a second contract. Your wallet address, gas and payouts stay ordinary. Each signature is about 2.5 KB, so settling or an exit costs about 4 to 5 times the gas. Our own build, for testing.</p>`
+      <p class="hint tt" id="pqHint" style="margin-top:4px">Every signature that moves the vault is a one-time hash-based signature instead of an ordinary (ECDSA) one, on a second contract. Your wallet address, gas and payouts stay ordinary. Each signature is about 2.5 KB, so settling or an exit costs about 4 to 5 times the gas. Our own build, for testing.</p>`
     : !c.evm && S.hiddenReady ? `<label class="switch"><input type="checkbox" id="lockHidden" ${lockHidden ? "checked" : ""} aria-describedby="hiddenHint"> Hidden keys</label>
-      <p class="hint" id="hiddenHint" style="margin-top:4px">The same vault rules in the older SegWit form, so the chain shows only hashes of the scripts until coins move, and every step gets new keys. Settling shows two signatures instead of one combined one, so it costs a little more.</p>` : "";
+      <p class="hint tt" id="hiddenHint" style="margin-top:4px">The same vault rules in the older SegWit form, so the chain shows only hashes of the scripts until coins move, and every step gets new keys. Settling shows two signatures instead of one combined one, so it costs a little more.</p>` : "";
   return `<div class="lockbox" id="lockBox">
       <label for="lockAmt">${title}</label>
       <div class="field"><input id="lockAmt" type="number" min="0.001" step="0.1" value="${esc(c.defaultLock)}" inputmode="decimal" aria-describedby="lockHint">
         <button class="btn mini" type="button" data-max="lockAmt" title="All your wallet holds, less the network fee">Max</button>
-        <button class="btn primary" id="lock" ${S.walletSats > 0 && !S.exchangeDown ? "" : "disabled"}>Lock ${esc(c.ticker)}</button></div>
-      <p class="hint" id="lockHint">${hint}</p>
+        <button class="btn primary" id="lock" ${S.walletSats > 0 && !S.exchangeDown ? "" : "disabled"}>Lock ${c.id === "usd" ? "dollars" : esc(c.ticker)}</button></div>
+      ${hint ? `<p class="hint" id="lockHint">${hint}</p>` : ""}
       ${pq ? `<details class="lockopt" id="lockOpt" ${lockOptOpen || (c.evm ? lockPQ : lockHidden) ? "open" : ""}><summary>More options</summary>${pq}</details>` : ""}
     </div>`;
 }
@@ -2055,7 +2146,7 @@ function confirmFirst(fn) {
 // What's left to lock once the network fee is paid (gas on the EVM chains).
 // The most one lock can take: the wallet's own figure after the network fee
 // (S.maxLock, separate programs), else the balance less room for the fee.
-const lockable = () => S.maxLock > 0 ? S.maxLock : Math.max(0, S.walletSats - (S.chain.evm ? 1e6 : 3000));
+const lockable = () => S.maxLock > 0 ? S.maxLock : S.chain.id === "usd" ? S.walletSats : Math.max(0, S.walletSats - (S.chain.evm ? 1e6 : 3000));
 function bindLock() {
   if ($("lock")) $("lock").onclick = () => act({action: "lock", sats: Math.round((parseFloat($("lockAmt").value) || 0) * 1e8), pq: !!($("lockPQ") && $("lockPQ").checked), hidden: !!($("lockHidden") && $("lockHidden").checked)});
   capInput("lockAmt", lockable());
@@ -2063,13 +2154,14 @@ function bindLock() {
 
 function renderVault() {
   const el = $("vaultPanel"), v = S.vault, c = S.chain;
-  const title = `<h2 id="v-h">${coinIcon(c.id, 19)} ${esc(c.name)} vault${esc(atEx())}</h2>`;
+  const title = `<h2 id="v-h">${coinIcon(c.id, 19)} ${c.id === "usd" ? "Dollar" : esc(c.name)} vault${esc(atEx())}</h2>`;
   if (!v) {
     keepTyping(el, `${title}
-      <p class="hint">Lock some ${esc(c.ticker)} to trade. Moving it then needs your key and the exchange's, and you can always get it back on your own.</p>
+      <p class="hint">${c.id === "usd" ? say("No dollars in a vault yet. Move some in: then nobody can take them without your signature, and you can always get them back on your own.", "Dollars in your vault can't be moved without your signature.")
+        : say(`Lock some ${esc(c.ticker)} to trade. Moving it then needs your key and the exchange's, and you can always get it back on your own.`, `Your ${esc(c.ticker)} can't be moved without your signature.`)}</p>
       ${S.earlier ? `<p class="hint">${esc(S.earlier)}</p>` : ""}
-      ${lockForm(c, `Lock ${esc(c.ticker)} into a new vault`)}`);
-    keepTyping($("vaultInfo"), `<p class="hint" style="margin:0">No vault open yet.</p>${exposure(c, null)}`);
+      ${lockForm(c, c.id === "usd" ? "Put the dollars in your wallet into a vault" : say(`Lock ${esc(c.ticker)} into a new vault`, "Open a vault"))}`);
+    keepTyping($("vaultInfo"), `<p class="hint" style="margin:0">No vault open yet.</p>${tools ? exposure(c, null) : ""}`);
     bindLock();
     return;
   }
@@ -2085,7 +2177,12 @@ function renderVault() {
   let foot = c.clockUnit === "seconds" ? `${durWords(v.clockTotal)} on the chain's clock` : `${v.clockTotal} blocks, about 24 hours`;
   if (v.exitSent && !v.clockStarted) { head = "Waiting for the exit request to confirm"; sub = isPublic(c) ? "The clock starts in the next block." : "Mine a block to start the clock."; }
   if (v.clockStarted) { const w = clockWords(v); head = w.head; sub = w.sub; foot = w.foot; }
-  const closeNotes = {
+  const closeNotes = !tools ? {
+    settled: "Settled. Your share is back in your wallet.",
+    claimed: "Claimed. Your coins are back in your wallet.",
+    published: `${v.publishedBy === "user" ? "You" : "The exchange"} closed this vault with a signed state.`,
+    finalized: "Paid out. Your share is back in your wallet."
+  } : {
     settled: "Settled with the exchange. Your share went back to your wallet.",
     claimed: c.evm ? "You claimed the whole vault alone after the exit window." : "You claimed alone after the exit window: each side got back what it deposited.",
     published: v.publishedBy === "user" ? "You closed the vault by publishing a state the exchange had signed." : "The exchange closed the vault by publishing a state you had signed.",
@@ -2094,18 +2191,18 @@ function renderVault() {
   const ticks = Array.from({length: cells}, (_, i) => `<i class="${i < filled ? "on" : ""}"></i>`).join("");
   const closed = v.status === "closed" || v.status === "closing", clock = v.exitSent && !v.closeTxid;
   const canClaim = v.exitSent && !v.closeTxid;
-  const best = c.evm && v.clockStarted
+  const best = tools && c.evm && v.clockStarted
     ? `<p class="best">${v.bestState >= 0 ? `Newest state submitted so far: <b>#${v.bestState}</b>. Only a higher number can replace it.` : "No state submitted yet. If none is, you get the whole vault after the window."}</p>` : "";
 
   const rev = !!v.revocation;
-  const revCell = s => !rev ? "" : `<td class="mono small">${s.secret
+  const revCell = s => !rev ? "" : `<td class="mono small tt">${s.secret
     ? `secret <span title="${esc(s.secret)}">${esc(s.secret.slice(0, 10))}…</span>`
     : `hash <span title="${esc(s.revHash)}">${esc((s.revHash || "").slice(0, 10))}…</span>`}</td>`;
   const rows = (v.states || []).slice().reverse().map((s, i) => `
     <tr class="${i === 0 ? "latest" : ""}"><td>${s.index}</td><td>${esc(s.label)}</td>
     <td class="r">${esc(coin(s.userSats, 4))}</td><td class="r">${esc(coin(s.exchSats, 4))}</td>${revCell(s)}</tr>`).join("");
   const held = rev ? (v.states || []).filter(s => s.secret) : [];
-  const revNote = !rev ? "" : `<p class="hint" style="margin:8px 0 0">${held.length
+  const revNote = !rev || !tools ? "" : `<p class="hint" style="margin:8px 0 0">${held.length
     ? `Revocation secrets you hold: <b>${held.map(s => "#" + s.index).join(", ")}</b>. Those states are replaced. If the exchange publishes one of them, your watchtower uses its secret to take the exchange's share (a penalty sweep). The exchange holds your secrets for the same states, so the same goes for you. For the latest state you only have the hash.`
     : "Revocation secrets you hold: none yet. Each time a newer state is signed, the exchange hands you the secret of the one it replaces."}</p>`;
   let sweepNote = "";
@@ -2121,7 +2218,7 @@ function renderVault() {
     <div class="vault-head">${title}<span class="status ${cls}">${label}</span></div>
     ${closed && closeNotes[v.closeKind] ? `<p class="small" style="margin:8px 0 0;color:var(--slate)">${closeNotes[v.closeKind]}${sweepNote ? " " + esc(sweepNote) : ""}</p>` : ""}
     ${S.earlier ? `<p class="hint">${esc(S.earlier)}</p>` : ""}
-    ${v.status === "closing" && c.evm && S.who ? `<p class="hint">This vault is closing. Once its payout is in a block you can lock ${esc(c.ticker)} again.</p>` : v.closeTxid ? lockForm(c, `This vault is ${v.status === "closed" ? "closed" : "closing"}. Lock ${esc(c.ticker)} to open a new one`) : `
+    ${v.status === "closing" && c.evm && S.who ? `<p class="hint">This vault is closing. Once its payout is in a block you can ${c.id === "usd" ? "open a new one" : `lock ${esc(c.ticker)} again`}.</p>` : v.closeTxid ? lockForm(c, `This vault is ${v.status === "closed" ? "closed" : "closing"}. Lock ${c.id === "usd" ? "the dollars in your wallet" : esc(c.ticker)} to open a new one`) : `
     <div class="bar" role="img" aria-label="Yours ${esc(coin(v.userSats))}, ${exchLabel.toLowerCase()} ${esc(coin(v.exchSats))}" title="Who owns what now: the latest split you both signed">
       <i class="you" style="width:${youPct}%"></i><i class="buy" style="width:${buyPct}%"></i>
     </div>
@@ -2136,27 +2233,30 @@ function renderVault() {
       <p class="hint" style="margin-top:6px">${sub}</p>${best}
     </div>` : ""}
     <div class="actions" id="vaultActions" ${v.closeTxid ? "hidden" : ""}>
-      ${v.exitSent ? `<button class="btn ${v.clockReady ? "primary" : ""}" id="claim" ${canClaim ? "" : "disabled"}>${esc(c.claimLabel)}</button>
+      ${v.exitSent ? `<button class="btn ${v.clockReady ? "primary" : ""}" id="claim" ${canClaim ? "" : "disabled"}>${esc(say(c.claimLabel, v.clockReady ? `Take out my ${c.id === "usd" ? "dollars" : c.ticker}` : c.claimLabel))}</button>
       ${rev ? `<button class="btn danger tt" id="cheat" data-confirm="Click again: you may lose your share" ${canClaim ? "" : "disabled"} title="Test tool: publish your copy of an older state that paid you more">Publish an older state yourself</button>` : ""}`
       : `<button class="btn primary" id="settle" ${v.status === "open" ? "" : "disabled"} title="You both sign, and your share goes back to your wallet">Settle</button>
       <button class="btn amber" id="exit" data-confirm="Click again to exit" ${v.status === "open" || S.who && (v.status === "agreeing" || moreComing(v)) ? "" : "disabled"} title="Get out without the exchange, after a waiting period">Request exit</button>`}
     </div>
     <p class="hint">${v.status === "agreeing" ? esc(v.waiting) + (v.exitSent ? "" : " If it stays like this, request an exit: your whole deposit comes back after the exit window.") :
+      v.status === "funding" && !tools ? `Confirms ${!isPublic(c) ? "in the next block" : c.signet ? "in about 10 minutes" : "in a few seconds"}.` :
       v.status === "funding" ? `${isPublic(c) ? "Waiting for the next block to confirm" : "Mine a block to confirm"} ${moreComing(v) ? "the exchange's deposit" : "your deposit"} before trading.` :
-      v.status === "open" ? "Settle brings your share back to your wallet. If the exchange doesn't answer, request an exit instead." : ""} <button class="link" type="button" data-more>Vault details</button></p>
+      v.status === "open" && tools ? `Settle brings ${c.id === "usd" ? "these dollars to your own" : "your share back to your"} wallet. If the exchange doesn't answer, request an exit instead.` : ""} <button class="link" type="button" data-more>Vault details</button></p>
     ${capacityBlock(v, c)}`);
   // The rest, folded at the bottom of the page.
   keepTyping($("vaultInfo"), `
-    <p class="small" style="margin:0">Locked <b class="num">${esc(coin(v.locked))}</b>. Your key and the exchange's must both sign to move these coins. The only exception is the exit window (${c.clockUnit === "seconds" ? durWords(v.clockTotal) : v.clockTotal + " blocks"} after an exit request confirms), which protects you if the exchange stops cooperating.</p>
-    ${v.pq ? `<p class="hint">Quantum-resistant vault: each key is a book of one-time hash-based keys, and each signature uses a new one. You've used <b>${v.pq.used}</b> of ${v.pq.total.toLocaleString()}, the exchange <b>${v.pq.theirUsed}</b>. One more of yours is kept for an exit request.</p>` : ""}
-    ${v.hidden ? `<p class="hint">Hidden keys: the chain shows only a hash of each of this vault's scripts until coins move, and every output has new keys, yours and the exchange's. Payouts go to new addresses in your wallet.</p>` : ""}
-    <h3 style="margin-top:16px">States you've signed</h3>
-    <p class="hint" style="margin:0 0 6px">${c.evm ? "Each trade creates a new split that you and the exchange both sign. The highest number always wins." : "Each trade creates a new split that you sign before the order is sent. The highlighted row is the latest."}</p>
-    <div class="hscroll"><table class="states"><thead><tr><th>#</th><th>What happened</th><th class="r">Yours</th><th class="r">${exchLabel}</th>${rev ? "<th>Revocation</th>" : ""}</tr></thead><tbody>${rows}</tbody></table></div>${revNote}
-    <details style="margin-top:14px"><summary>${c.evm ? "Show the contract's rules" : "Show the vault's scripts"}</summary>
+    <p class="small" style="margin:0">Locked <b class="num">${esc(coin(v.locked))}</b><span class="tt">. Your key and the exchange's must both sign to move these coins. The only exception is the exit window (${c.clockUnit === "seconds" ? durWords(v.clockTotal) : v.clockTotal + " blocks"} after an exit request confirms), which protects you if the exchange stops cooperating.</span></p>
+    ${!tools ? (v.pq ? `<p class="hint">Quantum-resistant vault</p>` : v.hidden ? `<p class="hint">Hidden keys</p>` : "") : ""}
+    ${v.pq && tools ? `<p class="hint">Quantum-resistant vault: each key is a book of one-time hash-based keys, and each signature uses a new one. You've used <b>${v.pq.used}</b> of ${v.pq.total.toLocaleString()}, the exchange <b>${v.pq.theirUsed}</b>. One more of yours is kept for an exit request.</p>` : ""}
+    ${v.hidden && tools ? `<p class="hint">Hidden keys: the chain shows only a hash of each of this vault's scripts until coins move, and every output has new keys, yours and the exchange's. Payouts go to new addresses in your wallet.</p>` : ""}
+    <h3 style="margin-top:16px">${say("States you've signed", "Signed so far")}</h3>
+    <p class="hint tt" style="margin:0 0 6px">${c.evm ? "Each trade creates a new split that you and the exchange both sign. The highest number always wins." : "Each trade creates a new split that you sign before the order is sent. The highlighted row is the latest."}</p>
+    <div class="hscroll"><table class="states"><thead><tr><th>#</th><th>What happened</th><th class="r">Yours</th><th class="r">${exchLabel}</th>${rev ? `<th class="tt">Revocation</th>` : ""}</tr></thead><tbody>${rows}</tbody></table></div>${revNote}
+    ${tools || !(c.explorer && c.evm) ? "" : `<p class="small" style="margin:10px 0 0"><a href="${esc(c.explorer)}/address/${esc(v.address.split(" ")[0])}" target="_blank" rel="noopener">View the contract</a></p>`}
+    <details class="tt" style="margin-top:14px"><summary>${c.evm ? "Show the contract's rules" : "Show the vault's scripts"}</summary>
       <p class="small muted" style="margin:10px 0 4px">${c.evm ? "Contract and vault" : "Vault address"}</p><pre class="mono">${esc(v.address)}</pre>${c.explorer && c.evm ? `<p class="small" style="margin:4px 0 0"><a href="${esc(c.explorer)}/address/${esc(v.address.split(" ")[0])}" target="_blank" rel="noopener">See the contract on the block explorer</a></p>` : ""}${scripts}
     </details>
-    ${exposure(c, v)}`);
+    ${tools ? exposure(c, v) : ""}`);
   bindLock();
   const capBtn = $("capBtn");
   if (capBtn) capBtn.onclick =() => act({action: "capacity", sats: Math.round((parseFloat($("capAmt").value) || 0) * 1e8)});
@@ -2167,9 +2267,9 @@ function renderVault() {
 }
 
 function capacityBlock(v, c) {
-  if (!c.dualFund) return "";
+  if (!c.dualFund || c.id === "usd") return "";
   const eth = c.evm;
-  const info = v.exchDeposit > 0 && !S.canBuy // (where Buy does this by itself, the card stays small)
+  const info = tools && v.exchDeposit > 0 && !S.canBuy // (where Buy does this by itself, the card stays small)
     ? `<p class="hint" style="margin-top:10px">You put in <b>${esc(coin(v.userDeposit))}</b> and the exchange has locked <b>${esc(coin(v.exchDeposit))}</b> of buying capacity so far. You can buy up to <b>${esc(coin(v.exchSats))}</b> more.</p>` : "";
   if (v.status !== "open") return info;
   // The box stays while the vault is open, so you can ask again (to fix a
@@ -2178,14 +2278,14 @@ function capacityBlock(v, c) {
     ? `Ask the exchange to lock its own ${esc(c.ticker)} in your vault so you can buy from it. You can ask again later for more.`
     : `Ask the exchange to add its own ${esc(c.ticker)} to your vault so you can buy from it. You both sign one transaction that moves the vault and the exchange's coins into a bigger vault. You can ask again later for more.`);
   const wait = v.fundPending
-    ? `<p class="hint" style="margin:8px 0 0;color:var(--ink)">The exchange's last deposit is waiting for a block. ${isPublic(c) ? "Once the next block comes" : "Mine one, and once it's in"}, the capacity is added and you can ask for more.</p>` : "";
+    ? !tools ? `<p class="hint" style="margin:8px 0 0;color:var(--ink)">The last one is waiting for a block.</p>` : `<p class="hint" style="margin:8px 0 0;color:var(--ink)">The exchange's last deposit is waiting for a block. ${isPublic(c) ? "Once the next block comes" : "Mine one, and once it's in"}, the capacity is added and you can ask for more.</p>` : "";
   // Folded until you open it (or have used it): most first trades don't need it.
   const open = capOpen ?? (!S.canBuy && (v.exchDeposit > 0 || v.fundPending));
   return info + `<details class="capbox" id="capBox" ${open ? "open" : ""}>
-      <summary>${S.canBuy ? "Add the exchange's coins yourself" : v.exchDeposit > 0 || v.fundPending ? "Add more buying capacity" : "Buy more than you sell"}</summary>
-      <p class="hint" style="margin:6px 0 8px">${how} Up to 5 ${esc(c.ticker)} per request. Fee: 0.2% of the amount, taken from your share.</p>
+      <summary>${!tools ? "Buying capacity" : S.canBuy ? "Add the exchange's coins yourself" : v.exchDeposit > 0 || v.fundPending ? "Add more buying capacity" : "Buy more than you sell"}</summary>
+      <p class="hint" style="margin:6px 0 8px">${say(how + ` Up to 5 ${esc(c.ticker)} per request. Fee: 0.2% of the amount, taken from your share.`, `Adds ${esc(c.ticker)} of the exchange's to your vault, for limit orders and swaps. Fee 0.2%.`)}</p>
       <div class="field"><input id="capAmt" type="number" min="0.001" max="5" step="0.5" value="${esc(c.defaultLock)}" inputmode="decimal" aria-label="Buying capacity in ${esc(c.ticker)}">
-      <button class="btn" id="capBtn" ${v.fundPending ? "disabled" : ""}>Ask the exchange to lock ${esc(c.ticker)}</button></div>${wait}
+      <button class="btn" id="capBtn" ${v.fundPending ? "disabled" : ""}>${say(`Ask the exchange to lock ${esc(c.ticker)}`, "Add")}</button></div>${wait}
     </details>`;
 }
 // Whether you opened or closed the buying-capacity box (null: not touched yet).
@@ -2256,7 +2356,7 @@ function renderLog() {
     <li class="${e.kind}"><div class="t">${esc(e.title)}</div>
     ${e.detail ? `<div class="d">${esc(e.detail)}</div>` : ""}
     <div class="m"><span>Block ${e.height}, ${esc(e.time)}</span>
-    ${e.txid ? `<button class="link" data-tx="${esc(e.txid)}">Inspect transaction</button>` : ""}</div></li>`).join("");
+    ${e.txid ? `<button class="link tt" data-tx="${esc(e.txid)}">Inspect transaction</button>` : ""}</div></li>`).join("");
 }
 
 function renderTxs() {
@@ -2296,20 +2396,26 @@ function renderStatic() {
   $("mineBtns").innerHTML = c.mineButtons.map((b, i) => `<button class="btn" data-mi="${i}" ${b.title ? `title="${esc(b.title)}"` : ""}>${esc(b.label)}</button>`).join("");
   $("mineBtns").querySelectorAll("button").forEach(b => b.onclick = () => { const m = c.mineButtons[+b.dataset.mi]; act({action: "mine", n: m.n || 0, secs: m.secs || 0}); });
   $("recipes").innerHTML = recipes(c).map(([h, p]) => `<div><h4>${esc(h)}</h4><p>${esc(p)}</p></div>`).join("");
-  $("faucet").textContent = isPublic(c) ? "Check for coins sent to your address" : `Get 1 test ${c.ticker}`;
-  $("recvText").textContent = c.public
+  $("faucet").textContent = isPublic(c) ? say("Check for coins sent to your address", "Check for new coins") : `Get 1 test ${c.ticker}`;
+  $("recvText").textContent = !tools ? "Your address" : c.public
     ? `Your ${c.name} address. Get free test ${c.ticker} from a faucet for this network and send them here. They have no value.`
     : "Your next signet address. Get free signet coins from a public signet faucet (search \"signet faucet\") and send them here. They have no value. Once coins arrive the wallet shows a new address (older ones still work), so each address is used once.";
   // A new chain: the vault panel starts again from that chain's amounts.
   for (const id of ["vaultPanel", "vaultInfo"]) { $(id).innerHTML = ""; $(id).dataset.h = ""; }
-  if (!same) $("orderAmt").value = c.defaultOrder;
+  if (!same) { $("orderAmt").value = c.defaultOrder; $("orderAmt").dataset.fresh = "1"; }
+  $("chartPair").textContent = c.ticker + " / USD";
   $("orderUnit").textContent = c.ticker;
   $("swapUnit").textContent = c.ticker; $("swapFrom").textContent = c.ticker;
   $("priceLabel").textContent = `${c.ticker} price (USD)`;
   const d = S.price / PD, step = d >= 10000 ? 1000 : d >= 1000 ? 100 : d >= 10 ? 10 : d >= 1 ? 0.1 : 0.001;
   $("priceSteps").innerHTML = `<button class="btn" style="flex:1" data-ps="-${step}">−$${step.toLocaleString("en-US")}</button><button class="btn" style="flex:1" data-ps="${step}">+$${step.toLocaleString("en-US")}</button>`;
   $("priceSteps").querySelectorAll("button").forEach(b => b.onclick = () => act({action: "price", price: S.price + Math.round(+b.dataset.ps * PD)}));
-  document.querySelector('[data-side="buy"]').textContent = c.dualFund ? "Buy" : "Buy back";
+  const usdTab = c.id === "usd";
+  document.querySelector('[data-side="buy"]').textContent = usdTab ? "Move in" : c.dualFund ? "Buy" : "Buy back";
+  document.querySelector('[data-side="sell"]').textContent = usdTab ? "Move out" : "Sell";
+  $("x-t").textContent = usdTab ? "Move dollars" : "Buy and sell";
+  $("orderAmt").step = usdTab ? "1" : "0.1";
+  $("exTitle").textContent = "Exchange";
   $("model").innerHTML = `<b>${esc(c.name)}:</b> ${esc(c.model)}`;
   $("log").dataset.key = "";
 }
@@ -2321,6 +2427,8 @@ function render() {
   const c = S.chain;
   const showApp = S.available && S.ready && !S.initErr;
   document.body.classList.toggle("nocoin", !showApp);
+  document.body.classList.toggle("usd", c.id === "usd");
+  document.body.classList.toggle("mines", showApp && c.mineButtons.length > 0);
   $("overlay").hidden = showApp;
   renderPages();
   if (!S.available) {
@@ -2334,7 +2442,7 @@ function render() {
   if (!showApp) {
     $("model").innerHTML = `<b>${esc(c.name)}:</b> ${esc(c.model)}`;
     $("mineBtns").innerHTML = ""; lastChain = null;
-    $("overlayBox").innerHTML = `<h2>Starting your private ${esc(c.name)} test chain</h2>
+    $("overlayBox").innerHTML = `<h2>${c.id === "usd" ? "Dollars aren't ready yet" : `Starting your private ${esc(c.name)} test chain`}</h2>
       <p class="muted">${esc(S.initErr ? "Couldn't start: " + S.initErr : S.progress)}</p>
       ${S.initErr ? "" : `<div class="loading"><i></i></div>`}
       <p class="small muted" style="margin-top:18px">Everything runs on this computer. The coins are test coins with no value.</p>`;
@@ -2344,12 +2452,13 @@ function render() {
   $("height").textContent = "Block " + S.height.toLocaleString("en-US");
   $("mempool").textContent = (S.chainTime ? S.chainTime + ". " : "") + (S.nodeDown ? S.nodeDown : S.who && c.evm ? (S.mempool ? `${S.mempool} of yours waiting for a block` : "Nothing of yours is waiting for a block") : S.mempool ? `${S.mempool} waiting for a block` : "Nothing waiting for a block") + (c.signet ? ". Blocks come by themselves, about every 10 minutes" : c.public ? `. Blocks come by themselves, about every ${Math.round(c.blockMinutes * 60)} seconds` : "");
   $("wallet").textContent = coin(S.walletSats);
-  $("walletPending").textContent = S.walletPending ? `Plus ${coin(S.walletPending)} waiting for a block` : (c.evm ? "Gas fees come out of this, as on the real network." : "");
+  $("walletPending").textContent = S.walletPending ? `Plus ${coin(S.walletPending)} waiting for a block` : "";
+  $("walletGas").textContent = c.evm && c.id !== "usd" ? "Gas fees come out of this, as on the real network." : "";
   // On a private chain you just mine a block, so speeding up is a test tool there.
   $("bumpBox").hidden = !S.bumpable || (!isPublic(c) && !tools);
   if (S.bumpable) {
     $("speedup").textContent = S.bumpable === 1 ? "Speed up your waiting transaction" : `Speed up your ${S.bumpable} waiting transactions`;
-    $("feeNote").textContent = `Pays a higher fee with a new transaction that spends your output of the waiting one, so miners take both together. ${S.feeNote || ""}.`;
+    $("feeNote").textContent = !tools ? `${S.feeNote || ""}.` : `Pays a higher fee with a new transaction that spends your output of the waiting one, so miners take both together. ${S.feeNote || ""}.`;
   }
   const inVault = S.vault && S.vault.userSats > 0 && S.vault.status !== "closed" ? S.vault.userSats : 0;
   $("walletVault").hidden = !inVault;
@@ -2358,7 +2467,7 @@ function render() {
   $("recvBox").hidden = !S.receiveAddr;
   $("recvAddr").textContent = S.receiveAddr || "";
   $("recvLink").innerHTML = c.explorer && S.receiveAddr
-    ? `<a href="${esc(c.explorer)}/address/${esc(S.receiveAddr)}" target="_blank" rel="noopener">See this address and its transactions on the block explorer</a>` : "";
+    ? `<a href="${esc(c.explorer)}/address/${esc(S.receiveAddr)}" target="_blank" rel="noopener">${say("See this address and its transactions on the block explorer", "View on the block explorer")}</a>` : "";
   // Starter coins (separate programs, public test networks): the server gives each new wallet a little, once.
   const sv = S.starter, starterOK = !!sv && !sv.got && !sv.note;
   $("starter").hidden = !starterOK;
@@ -2368,8 +2477,9 @@ function render() {
   $("price").textContent = S.exchangeDown ? "–" : money(S.price);
   // Real-world or test prices (separate programs, chart_prices.go).
   $("tradeCash").textContent = usd(S.cashCents / 100);
-  $("cashLine").hidden = side !== "buy";
-  $("priceNote").hidden = !S.priceNote || !!S.exchangeDown;
+  $("cashLine").hidden = side !== "buy" && c.id !== "usd";
+  renderPay();
+  $("priceNote").hidden = !S.priceNote || !!S.exchangeDown || !tools && !oddPrice(S.priceNote);
   $("priceNote").textContent = S.priceNote || "";
   $("priceTools").hidden = !!S.priceLive;
   $("priceToolsNote").hidden = !S.priceLive;
@@ -2377,21 +2487,21 @@ function render() {
   $("exchDown").hidden = !S.exchangeDown;
   if (S.exchangeDown) setHTML("exchDown", `<b>${manyEx() && exNow() ? esc(exNow().Name) : "The exchange"} isn't answering</b>${manyEx() && exNow() && S.exchangeDown.startsWith(exNow().Name + " isn't answering") ? "" : esc(S.exchangeDown)}
     ${/127\.0\.0\.1|localhost/.test(S.exchangeDown) ? " If it runs on this computer, is its window still open?" : ""}
-    Your coins stay in your vault either way: trading waits until it's back, and if it stays away you can request an exit and take them back after the exit window.${
+    ${say("Your coins stay in your vault either way: trading waits until it's back, and if it stays away you can request an exit and take them back after the exit window.", "Your coins are still yours. If it stays away, request an exit to take them back.")}${
     exs.list.filter(e => e.Key !== exs.key && !e.Down).slice(0, 3).map(e => ` <button class="btn mini" type="button" data-expick="${esc(e.Key)}">Trade at ${esc(e.Name)} instead</button>`).join("")}`);
   $("exchWallet").textContent = (S.exchWalletSats > 0 ? "+" : S.exchWalletSats < 0 ? "−" : "") + coin(Math.abs(S.exchWalletSats));
   document.querySelectorAll("#modes button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.mode === S.mode)));
   $("modeDesc").textContent = modeText[S.mode];
   // With the test tools hidden, still say when the exchange isn't behaving normally.
   $("modeNote").hidden = tools || !S.mode || S.mode === "honest";
-  $("modeNote").textContent = `The exchange is set to ${S.mode} (a test setting): ${modeText[S.mode] || ""} Switch on Test tools in Settings to change it.`;
+  $("modeNote").textContent = `The exchange is set to ${S.mode}, a test setting. Test tools in Settings changes it.`;
   $("wtBox").hidden = !S.hasUserWatchtower;
   $("wt").checked = !!S.watchtower;
   $("wtLabel").textContent = S.watchtower ? "Your watchtower is on" : "Your watchtower is off";
   $("wtHint").textContent = c.evm
     ? "It watches exits for you and submits your newest signed state if an older one shows up."
     : "It watches the chain during an exit. If the exchange publishes a state you hold the revocation secret for, it uses the secret to take the exchange's share. If your latest state pays you more than you put in, it publishes that state for you.";
-  $("towerNote").hidden = !S.tower;
+  $("towerNote").hidden = !S.tower || !tools && !/wait until|isn't watching/.test(S.tower);
   $("towerNote").textContent = S.tower || "";
   const v = S.vault;
   // Without a vault there's nothing to sell, so the box starts on Buy.
@@ -2399,12 +2509,14 @@ function render() {
   const steps = buyInSteps();
   capInput("orderAmt", side === "buy" && S.canBuy ? (plan.q && plan.q.Chain === c.id && plan.q.Can > 0 ? plan.q.Can : null) : side === "sell" && manyEx() ? Math.max(v ? v.userSats - onHold().Sell : 0, ...exs.list.filter(e => e.Key !== exs.key).map(e => e.User - (e.Hold || 0))) || null : !v ? null : side === "sell" ? v.userSats - onHold().Sell : buyable(v.exchSats - onHold().Buy, S.cashCents - onHold().Cash));
   const amt = parseFloat($("orderAmt").value) || 0;
-  $("orderEst").textContent = amt > 0 && S.price > 0 ? (side === "sell" ? `You'd receive about ${usd(amt * S.price / PD)}.` : `That would cost about ${usd(amt * S.price / PD)}.`) : "";
-  $("order").textContent = (side === "sell" ? "Sign and sell" : (c.dualFund ? "Sign and buy" : "Sign and buy back")) + atEx();
+  $("orderEst").textContent = c.id === "usd" ? "" : amt > 0 && S.price > 0 ? (side === "sell" ? `You'd receive about ${usd(amt * S.price / PD)}${payUSD() ? ", in your dollar vault" : ""}.` : `That would cost about ${usd(amt * S.price / PD)}.`) : "";
+  $("order").textContent = (c.id === "usd" ? `Move ${amt > 0 ? coin(orderSats()) + " " : ""}${side === "sell" ? "to the exchange" : "into your vault"}` : !tools ? `${side === "sell" ? "Sell" : "Buy"}${amt > 0 ? " " + coin(orderSats()) : ""}` : side === "sell" ? "Sign and sell" : (c.dualFund ? "Sign and buy" : "Sign and buy back")) + (c.id === "usd" ? "" : atEx());
   // Why trading is off, when it is; or why not for this amount at this exchange.
   const offer = !steps && manyEx() && amt > 0 && exs.fits === exFor() ? exNow() : null;
   const why = tradeWhy() || (offer && !offer.Can ? offer.Why : "");
-  $("orderHint").textContent = why || (c.evm
+  $("orderHint").textContent = why || (!tools ? "" : c.id === "usd"
+    ? "One new state that you both sign: it counts at once, without a block or a fee."
+    : c.evm
     ? "You sign the new vault state with the order and the exchange signs it on the fill. A newer state always beats an older one."
     : "You sign the new vault state before the order is sent, so a filled trade can't be undone.");
   $("orderHint").classList.toggle("why", !!why);
@@ -2432,14 +2544,33 @@ function setSide(s) {
   side = s;
   document.querySelectorAll("[data-side]").forEach(x => x.setAttribute("aria-pressed", String(x.dataset.side === s)));
 }
-const orderSats = () => Math.round((parseFloat($("orderAmt").value) || 0) * 1e8);
+const orderSats = () => Math.round((parseFloat($("orderAmt").value) || 0) * (S && S.chain.id === "usd" ? 100 : 1e8)) * (S && S.chain.id === "usd" ? 1e6 : 1); // (dollars: whole cents)
+// Dollars in a vault (vault_dollars.go) can pay for coins and take what a sale
+// brings in: "Pay with" and "Get paid in", remembered in this browser (ck-pay).
+let payWith = (() => { try { return localStorage.getItem("ck-pay") === "usd" ? "usd" : ""; } catch (e) { return ""; } })();
+const usdHeld = () => A && A.holdings.find(h => h.chain === "usd" && h.ready);
+const payUSD = () => payWith === "usd" && !!S && !!S.canBuy && S.chain.id !== "usd" && !!usdHeld();
+function renderPay() {
+  const h = usdHeld(), show = !!S.canBuy && !!h && S.chain.id !== "usd" && !(buyGoing() && side === "buy");
+  $("payRow").hidden = !show;
+  if (!show) return;
+  $("payLabel").textContent = side === "buy" ? "Pay with" : "Get paid in";
+  $("payCash").textContent = usd(S.cashCents / 100);
+  $("payVault").textContent = coinOf(h.vaultSats, "USD");
+  document.querySelectorAll("[data-pay]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.pay === (payUSD() ? "usd" : ""))));
+}
+document.querySelectorAll("[data-pay]").forEach(b => b.onclick = () => {
+  payWith = b.dataset.pay;
+  try { payWith ? localStorage.setItem("ck-pay", payWith) : localStorage.removeItem("ck-pay"); } catch (e) {}
+  if (S && S.ready) render();
+});
 // Whether buying the amount typed takes more than one trade.
 function buyInSteps() {
   if (!S.canBuy || side !== "buy") return false;
-  return !!tradeWhy() || orderSats() > S.vault.exchSats - onHold().Buy;
+  return payUSD() || !!tradeWhy() || orderSats() > S.vault.exchSats - onHold().Buy;
 }
 const buyGoing = () => !!S.buy && !S.buy.end;
-const planKey = () => [exs.key, S.chain.id, orderSats(), $("buyMost").value].join("|");
+const planKey = () => [exs.key, S.chain.id, orderSats(), $("buyMost").value, payUSD()].join("|");
 const buyReady = () => !!plan.q && !plan.q.Error && plan.key === planKey() && !buyGoing();
 // loadPlan asks what it takes: after typing stops, then every 5 seconds.
 async function loadPlan() {
@@ -2450,7 +2581,7 @@ async function loadPlan() {
   let q;
   try {
     q = await (await fetch(api("/api/buy"), {method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({Chain: S.chain.id, Sats: orderSats(), Most: priceFrom("buyMost") || 0})})).json();
+      body: JSON.stringify({Chain: S.chain.id, Sats: orderSats(), Most: S.chain.id === "usd" ? 0 : priceFrom("buyMost") || 0, With: payUSD() ? "usd" : ""})})).json();
   } catch (e) {
     q = {Error: "Lost contact with the wallet. Is it still running?"};
   }
@@ -2461,21 +2592,22 @@ async function loadPlan() {
 let planSoon = 0;
 function planChanged() { clearTimeout(planSoon); planSoon = setTimeout(loadPlan, 350); }
 setInterval(loadPlan, 1000);
-const blocksWait = (c, n) => !isPublic(c) ? `Needs ${n} block${n === 1 ? "" : "s"}: mine ${n === 1 ? "it" : "them"} with the buttons at the top.`
+const blocksWait = (c, n) => !tools ? (!isPublic(c) ? `Needs ${n} block${n === 1 ? "" : "s"}.` : `Takes ${c.signet ? `about ${n * 10} minutes` : "under a minute"}.`) : !isPublic(c) ? `Needs ${n} block${n === 1 ? "" : "s"}: mine ${n === 1 ? "it" : "them"} with the buttons at the top.`
   : c.signet ? `Takes ${n} block${n === 1 ? "" : "s"}, about ${n * 10} minutes. You can close this page: your wallet carries on when it's open.`
   : `Takes ${n} block${n === 1 ? "" : "s"}: usually under a minute.`;
 function renderBuy(steps) {
   const c = S.chain, t = esc(c.ticker), b = S.buy, going = buyGoing();
   $("buyCard").hidden = !b;
-  if (b) setHTML("buyCard", `<div class="top"><b>${going ? "Buying " + coin(b.sats) : b.ok ? "Bought" : "Not bought"}</b>
+  if (b) setHTML("buyCard", `<div class="top"><b>${c.id === "usd" ? (going ? `Moving ${coin(b.sats)} into your vault` : b.ok ? esc(b.end) : "Not moved") : going ? "Buying " + coin(b.sats) : b.ok ? esc(b.end) : "Not bought"}</b>
       <button class="btn mini" type="button" data-buy="stop">${going ? "Stop" : "OK"}</button></div>`
     + (going ? `<ol>${b.steps.map((s, i) => `<li class="${s.state}"${s.state === "now" ? ' aria-current="step"' : ""}><span class="n">${s.state === "done" ? "✓" : i + 1}</span><span>${esc(s.text)}</span></li>`).join("")}</ol>
       <p>${esc(b.why || (b.block ? (isPublic(c) ? "Waiting for the next block" + (c.signet ? " (about 10 minutes)" : "") + "." : "Waiting for a block.") : "Working on it."))}${b.block && !isPublic(c) && c.mineButtons.length ? ` <button class="btn mini" type="button" data-buy="mine">${esc(c.mineButtons[0].label)}</button>` : ""}</p>`
-      : `<p>${esc(b.end)}.</p>`));
+      : b.ok ? "" : `<p>${esc(b.end)}.</p>`));
   // While one is going on, the box for the next one waits.
   const wait = going && side === "buy";
   ["orderEst", "orderHint", "order"].forEach(id => $(id).hidden = wait);
   $("orderAmt").closest(".field").hidden = wait;
+  if (wait) $("payRow").hidden = true;
   $("buyPlan").hidden = !steps || wait;
   if (!steps || wait) return;
   if (plan.chain !== c.id) { plan.chain = c.id; $("buyMost").value = ""; }
@@ -2485,15 +2617,18 @@ function renderBuy(steps) {
   if (q && q.Most && !$("buyMost").value) $("buyMost").placeholder = priceIn(q.Most);
   const hint = $("orderHint");
   hint.classList.toggle("why", !!(q && q.Error));
-  const list = !q || q.Error || q.Sats !== amt ? [] : [
-    q.Lock && `Locks ${esc(coin(q.Lock))} of yours in a vault<small>It stays yours: settle the vault to get it back.</small>`,
-    q.Add && `The exchange adds ${esc(coin(q.Add))} of its own<small>Its fee is ${esc(coin(q.Fee))}, from your share of the vault.</small>`,
-    `Buys ${esc(coin(q.Sats))} for about ${dollarsOf(q.Cost)} of your cash`].filter(Boolean);
+  const list = !q || q.Error || q.Sats !== amt ? [] : c.id === "usd" ? (q.Add && tools ? [
+    q.New ? `Opens a vault${q.Lock ? ` with the ${esc(coin(q.Lock))} in your wallet` : ""}` : "",
+    `The exchange puts ${esc(coin(q.Add))} of its own in`,
+    "You both sign it over to you, and your cash pays for it"].filter(Boolean) : []) : [
+    q.Lock && `Locks ${esc(coin(q.Lock))} of yours in a vault<small class="tt">It stays yours: settle the vault to get it back.</small>`,
+    q.Add && `The exchange adds ${esc(coin(q.Add))} of its own<small>${say(`Its fee is ${esc(coin(q.Fee))}, from your share of the vault.`, `Fee ${esc(coin(q.Fee))}`)}</small>`,
+    `Buys ${esc(coin(q.Sats))} for about ${dollarsOf(q.Cost)} ${payUSD() ? "from your dollar vault" : "of your cash"}`].filter(Boolean);
   $("buySteps").hidden = !list.length;
-  if (list.length) setHTML("buySteps", `Your wallet does this for you:<ol>${list.map((s, i) => `<li><span class="n">${i + 1}</span><span>${s}</span></li>`).join("")}</ol>`);
-  $("buyMostNote").hidden = !list.length;
-  $("buyMostNote").textContent = !list.length ? "" : `If the price goes above that meanwhile, it waits until it's back. So it costs ${dollarsOf(q.CostMost)} at most.`;
-  $("order").textContent = (amt > 0 ? `Buy ${coin(amt)}` : "Buy") + atEx();
+  if (list.length) setHTML("buySteps", `${say("Your wallet does this for you:")}<ol>${list.map((s, i) => `<li><span class="n">${i + 1}</span><span>${s}</span></li>`).join("")}</ol>`);
+  $("buyMostNote").hidden = !list.length || c.id === "usd";
+  $("buyMostNote").textContent = !list.length ? "" : say(`If the price goes above that meanwhile, it waits until it's back. So it costs ${dollarsOf(q.CostMost)} at most.`, `At most ${dollarsOf(q.CostMost)} in all.`);
+  $("order").textContent = c.id === "usd" ? (amt > 0 ? `Move ${coin(amt)} into your vault` : "Move into your vault") : (amt > 0 ? `Buy ${coin(amt)}` : "Buy") + atEx();
   hint.textContent = !q ? "Working out what it takes…" : q.Error || (q.Blocks ? blocksWait(c, q.Blocks) : "");
   if (q && q.NeedCoins) setHTML("orderHint", `${esc(q.Error)} <a href="#/wallet">Get some on the Wallet page</a>`);
 }
@@ -2524,7 +2659,7 @@ function renderBook() {
   if (S.who) document.title = `Castlekeep: ${S.who}, ${c.name}`;
   if (!b) return;
   if (lpChain !== c.id) { lpChain = c.id; lpWhen = "now"; $("lpPrice").value = priceIn(b.Price || S.price); $("lpUnit").textContent = c.ticker; }
-  $("bookMaker").hidden = !b.Maker;
+  $("bookMaker").hidden = !b.Maker || !tools && !/taken its own orders/.test(b.Maker);
   $("bookMaker").textContent = b.Maker || "";
   const asks = (b.Asks || []).slice().reverse(), bids = b.Bids || [];
   const row = (cls, l) => {
@@ -2545,15 +2680,15 @@ function renderBook() {
         <label>${o.Trigger ? "Then a limit order at (USD)" : "Price (USD)"}<input id="edPrice" type="number" min="0.000001" step="any" inputmode="decimal" value="${priceIn(orderEdit.price)}"></label>
         <label>Amount (${esc(c.ticker)})<input id="edAmt" type="number" min="0" step="any" inputmode="decimal" value="${orderEdit.amt}"></label>
         <span><button class="btn primary" type="button" data-editsave="${o.ID}">Save</button> <button class="btn" type="button" data-editback>Back</button></span></div>
-      <p class="hint" style="margin:6px 0 0">Saving cancels order #${o.ID} and places the new one in its place, with a new number${o.Until ? " (good until the same time)" : ""}. If the exchange refuses the new one, what's left of this one is put back as it was.</p></td></tr>`;
+      <p class="hint tt" style="margin:6px 0 0">Saving cancels order #${o.ID} and places the new one in its place, with a new number${o.Until ? " (good until the same time)" : ""}. If the exchange refuses the new one, what's left of this one is put back as it was.</p></td></tr>`;
   keepTyping($("myOrders"), mine.length
     ? `<tr><th>#</th><th>Side</th><th class="r">Price</th><th class="r">Filled</th><th></th></tr>` + mine.map(o =>
       `<tr><td>${o.ID}</td><td>${esc(o.Side)}${o.Trigger ? `<span class="house" title="A stop order">${esc(stopName(o.Side, orderKind(o)))}${o.Trail ? " " + trailPct(o.Trail) : ""}</span>` : ""}</td><td class="r">${money(o.Price)}</td><td class="r">${esc(coin(o.Sats - o.Left, 6))} of ${esc(coin(o.Sats, 6))}</td>
        <td class="r acts">${live(o) ? `${editable(o) ? `<button class="btn" data-edit="${o.ID}" aria-expanded="${!!orderEdit && orderEdit.id === o.ID}">Edit</button>` : ""}<button class="btn" data-cancel="${o.ID}">Cancel</button>` : `<span class="muted small">${esc(o.Status)}</span>`}</td></tr>` +
-      (o.Status === "waiting" ? `<tr><td colspan="5" class="small muted">Waiting outside the book until the price ${o.Above ? "rises" : "falls"} to ${money(o.Trigger)}${o.Trail
-        ? ` (${trailPct(o.Trail)} ${o.Above ? "over its lowest" : "under its highest"} since you placed it; the trigger and the limit price move ${o.Above ? "down" : "up"} with the price, never back)` : ""}; what it needs is set aside.</td></tr>` : "") +
-      (o.Link && live(o) ? `<tr><td colspan="5" class="small muted">Linked with order #${o.Link}: once one of them starts or fills, the other is cancelled.</td></tr>` : "") +
-      (o.Until && live(o) ? `<tr><td colspan="5" class="small muted">Good until ${esc(whenLocal(o.Until))}, then what's left is cancelled.</td></tr>` : "") +
+      (o.Status === "waiting" ? `<tr><td colspan="5" class="small muted">${!tools ? `Starts when the price ${o.Above ? "rises" : "falls"} to ${money(o.Trigger)}` : `Waiting outside the book until the price ${o.Above ? "rises" : "falls"} to ${money(o.Trigger)}${o.Trail
+        ? ` (${trailPct(o.Trail)} ${o.Above ? "over its lowest" : "under its highest"} since you placed it; the trigger and the limit price move ${o.Above ? "down" : "up"} with the price, never back)` : ""}; what it needs is set aside.`}</td></tr>` : "") +
+      (o.Link && live(o) ? `<tr><td colspan="5" class="small muted">Linked with order #${o.Link}${say(": once one of them starts or fills, the other is cancelled")}.</td></tr>` : "") +
+      (o.Until && live(o) ? `<tr><td colspan="5" class="small muted">Good until ${esc(whenLocal(o.Until))}${say(", then what's left is cancelled")}.</td></tr>` : "") +
       (o.Note ? `<tr><td colspan="5" class="small muted">${esc(o.Note)}</td></tr>` : "") + edRow(o)).join("")
     : `<tr><td class="muted small">No orders yet on ${esc(c.ticker)}.</td></tr>`);
   if (orderEdit && orderEdit.focus && orderEdit.chain === c.id && orderEdit.ex === exs.key && $("edPrice")) { // opened from All your orders
@@ -2591,7 +2726,7 @@ function renderBook() {
   const trig = trails ? (now > 0 && tp > 0 ? trailStart(now, tp, bside) : 0) : priceFrom("lpTrig");
   $("lpTrigBox").hidden = !stop || trails;
   $("lpTrailBox").hidden = !trails;
-  $("lpPriceLabel").textContent = trails ? "Then a limit order, starting at (USD per coin)" : stop ? "Then a limit order at (USD per coin)" : "Price per coin (USD)";
+  $("lpPriceLabel").textContent = trails ? say("Then a limit order, starting at (USD per coin)", "Limit price (USD)") : stop ? say("Then a limit order at (USD per coin)", "Limit price (USD)") : say("Price per coin (USD)", "Price (USD)");
   { // link with one of your waiting or open orders on the same side
     const can = b.Trailing ? (b.Mine || []).filter(o => live(o) && !o.Link && o.Side === bside) : [];
     const was = $("lpLink").value;
@@ -2607,14 +2742,15 @@ function renderBook() {
     if (noNow && $("lpKeep").value === "now") $("lpKeep").value = "";
     const k = $("lpKeep").value, u = untilFor(k);
     $("lpUntilBox").hidden = k !== "at";
-    $("lpKeepHint").textContent = k === "" ? "It stays until it fills or you cancel it."
-      : k === "now" ? "Fill now or cancel: it matches what it can straight away, at your price or better, and whatever doesn't match is cancelled instead of waiting in the book."
-      : u > 0 ? `Good until ${whenLocal(u)} (your computer's time), then the exchange cancels what's left.`
+    $("lpKeepHint").textContent = k === "" ? say("It stays until it fills or you cancel it.")
+      : k === "now" ? !tools ? "" : "Fill now or cancel: it matches what it can straight away, at your price or better, and whatever doesn't match is cancelled instead of waiting in the book."
+      : u > 0 ? `Good until ${whenLocal(u)}${say(" (your computer's time), then the exchange cancels what's left")}.`
       : "Pick a date and time (your computer's time).";
   }
   let passed = "";
   if (trails) {
     $("lpTrailHint").textContent = !(tp >= 0.1 && tp <= 50) ? "Pick between 0.1% and 50%."
+      : !tools ? `Starts at ${money(trig)}.`
       : bside === "sell"
       ? `Trailing stop: the trigger starts at ${money(trig)}, ${trailPct(tp * 100)} under the price, and moves up as the price rises, never down. Once the price falls to it, a sell goes in the book at your limit price, which moves up with the trigger. For keeping most of a gain.`
       : `Trailing buy stop: the trigger starts at ${money(trig)}, ${trailPct(tp * 100)} over the price, and moves down as the price falls, never up. Once the price rises to it, a buy goes in the book at your limit price, which moves down with the trigger.`;
@@ -2622,7 +2758,7 @@ function renderBook() {
       passed = `The limit price must be ${bside === "sell" ? "at or under" : "at or over"} where the trigger starts (${money(trig)}).`;
   } else if (stop) {
     const name = stopName(bside, lpWhen);
-    $("lpTrigLabel").textContent = `Trigger: when the price ${lpWhen === "falls" ? "falls" : "rises"} to (USD)`;
+    $("lpTrigLabel").textContent = say(`Trigger: when the price ${lpWhen === "falls" ? "falls" : "rises"} to (USD)`, "Trigger price (USD)");
     $("lpTrigHint").textContent = ({
       "stop-loss": "Stop-loss: to limit a loss if the price drops. Set the limit price a little under the trigger, so it finds buyers when the price is falling.",
       "take-profit": "Take-profit: to sell at a gain once the price has risen.",
@@ -2638,7 +2774,7 @@ function renderBook() {
     : (stop ? `Place ${stopName(bside, lpWhen)}` : bside === "sell" ? `Place sell order` : `Place buy order`) + ($("lpLink").value ? ` linked with #${$("lpLink").value}` : "");
   if (!busy) $("lpBtn").disabled = !!tradeWhy();
   const why = tradeWhy();
-  $("lpHint").textContent = why || lpHintText;
+  $("lpHint").textContent = why || say(lpHintText);
   $("lpHint").classList.toggle("why", !!why);
 }
 document.querySelectorAll("[data-bside]").forEach(b => b.onclick = () => {
@@ -2852,7 +2988,7 @@ function drawChart() {
   if (panel.hidden) return;
   drawDepth();
   renderAlerts();
-  $("chartNote").textContent = chart.note;
+  $("chartNote").textContent = tools || oddPrice(chart.note) ? chart.note : "";
   document.querySelectorAll("[data-iv]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.iv === chart.iv)));
   $("chartLatest").hidden = chart.off === 0;
   const on = k => chart.ind.has(k);
@@ -3107,11 +3243,57 @@ function renderSettings() {
   $("setNote").checked = canNotify() && perm === "granted";
   $("setNoteHint").textContent = !can ? "This browser can't show them for this page. Messages still show on the page itself."
     : perm === "denied" ? "Blocked in this browser. To allow them, use the icon beside the page's address. Messages still show on the page itself."
-    : "When an order fills or a price alert goes off, also while you're on another tab. A page of this wallet has to be open.";
+    : say("When an order fills or a price alert goes off, also while you're on another tab. A page of this wallet has to be open.", "When an order fills or a price alert goes off.");
   $("setGuide").checked = !startHidden;
   $("setAcctRow").hidden = $("browserBox").hidden;
   $("setOutRow").hidden = $("outBtn").hidden;
+  renderPin();
 }
+// The PIN lock and Delete account (browser wallet): boot.js asks and does them.
+let pinOn = false;
+async function renderPin() {
+  const P = window.castlekeepPin, there = !!P && !$("outBtn").hidden;
+  $("setPinRow").hidden = !there;
+  $("setDelRow").hidden = !there || !(me && me.User);
+  if (!there) return;
+  try { pinOn = (await P.state()).on; } catch (e) { return; }
+  $("setPinHint").textContent = pinOn ? say("On. This browser asks for your PIN before it opens this wallet.", "On") : "Off. Anyone who uses this browser can open this wallet.";
+  $("pinSet").textContent = pinOn ? "Change PIN" : "Set a PIN";
+  $("pinLock").hidden = $("pinOff").hidden = $("pinIdleBox").hidden = !pinOn;
+  $("pinIdle").value = String(P.idle());
+}
+$("pinSet").onclick = async () => { const had = pinOn; openDrop(""); if (await window.castlekeepPin.ask("set", had)) toast(had ? "PIN changed." : "PIN set. This browser asks for it from now on."); };
+$("pinOff").onclick = async () => { openDrop(""); if (await window.castlekeepPin.ask("off", true)) toast("The PIN lock is off."); };
+$("pinLock").onclick = () => { openDrop(""); window.castlekeepPin.lock(); };
+$("pinIdle").onchange = e => window.castlekeepPin.setIdle(+e.target.value);
+$("setDel").onclick = async () => {
+  openDrop("");
+  const has = (A && A.holdings || []).filter(h => h.walletSats > 0).map(h => coin(h.walletSats) + " " + h.ticker).join(", ");
+  const name = await window.castlekeepDelete(!!(me && me.TwoStep), has);
+  if (!name) return;
+  toast(`The account is deleted. This wallet stays in this browser as ${name}, without an account.`, false, 9000);
+  acctMode = ""; try { await userCall(); } catch (e) {}
+  $("bwKeptTitle").textContent = "Kept in this browser";
+};
+// The exchanges' announcements (exchange_announce.go), until closed here.
+const annSeen = k => { try { return +localStorage.getItem("ck-ann-" + k) || 0; } catch (e) { return 0; } };
+let annTimer = null;
+async function pollAnnounce() {
+  clearTimeout(annTimer);
+  try {
+    const list = await (await fetch("/api/announce")).json();
+    if (Array.isArray(list)) setHTML("annBars", list.filter(a => a.ID > annSeen(a.Key)).map(a =>
+      `<div class="banner upd ann" role="status"><span><b>${list.length > 1 || manyEx() ? "From " + esc(a.Name) : "Announcement"}</b><span style="white-space:pre-line">${esc(a.Text)}</span></span><button class="btn" type="button" data-ann="${esc(a.Key)}" data-annid="${a.ID}">Got it</button></div>`).join(""));
+  } catch (e) {}
+  annTimer = setTimeout(pollAnnounce, every(30000));
+}
+$("annBars").addEventListener("click", e => {
+  const b = e.target.closest("[data-ann]");
+  if (!b) return;
+  try { localStorage.setItem("ck-ann-" + b.dataset.ann, b.dataset.annid); } catch (err) {}
+  b.closest(".ann").remove(); pollAnnounce();
+});
+pollAnnounce();
 $("setTheme").addEventListener("click", e => { const b = e.target.closest("[data-pick]"); if (b) ckTheme.set(b.dataset.pick); });
 $("setNote").onchange = async e => {
   remember("ck-notes-off", !e.target.checked);
@@ -3229,7 +3411,7 @@ const hist = {
   range: (() => { try { const v = localStorage.getItem("ck-val-range"); return v === null ? 7 : +v; } catch (e) { return 7; } })()
 };
 const histKinds = {buy: "Bought", sell: "Sold", cash: "Test cash added", lock: "Locked in a vault", settle: "Vault settled",
-  exit: "Exit requested", claim: "Claimed alone", capacity: "Bought capacity", starter: "Starter coins", send: "Sent out"};
+  exit: "Exit requested", claim: "Claimed alone", capacity: "Bought capacity", starter: "Starter coins", send: "Sent out", movein: "Moved into your vault", moveout: "Moved to the exchange"};
 const chainOf = id => chains.find(c => c.id === id) || {id, name: id, ticker: String(id || "").toUpperCase()};
 const dollarsOf = c => "$" + (Math.abs(c) / 100).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2});
 const signedDollars = c => (c > 0 ? "+" : c < 0 ? "−" : "") + dollarsOf(c);
@@ -3238,6 +3420,14 @@ const signedDollars = c => (c > 0 ? "+" : c < 0 ? "−" : "") + dollarsOf(c);
 // (until they press Got it). The newest entry first; id goes up with each.
 // Someone opening the page for the first time sees none of it.
 const NEWS = [
+  {id: 13, when: "December 2026", items: [
+    "<b>Dollars in a vault.</b> Under <b>Trade</b>, the new <b>Dollars</b> tab moves cash from the exchange into a vault of your own. Buy coins straight from it, or get paid into it when you sell. If the exchange disappears you can still get them out. They're test dollars, like the rest.",
+    "<b>A cleaner page.</b> With <b>Test tools</b> off (in Settings) the page is short and tidy. Turn it on to get every explanation and test button back.",
+    "<b>PIN lock.</b> In Settings, for wallets in the browser: your wallet asks for a PIN when it opens, or after a while without use.",
+    "<b>Delete your account</b> in Settings, with everything the server keeps for it.",
+    "Messages from whoever runs the exchange, for example before a restart, show at the top of the page.",
+    "Fixed: the price chart of a second exchange had no history.",
+  ]},
   {id: 12, when: "December 2026", items: [
     "<b>Coins in an open order stay set aside for it.</b> Trade now, swaps and buying-capacity fees no longer use them, so an order can always be filled. Cancel the order to free them.",
     "<b>Open orders end when their vault closes</b> or you request an exit, with a message.",
@@ -3508,7 +3698,7 @@ async function pollHistory() {
 // What an entry did, for the table and the spreadsheet.
 function histWhat(e) {
   const with_ = e.With ? chainOf(e.With).ticker : "";
-  const note = e.Note === "swap" ? (e.Kind === "buy" ? `swap, paid with ${with_}` : `swap, for ${with_}`) : e.Kind === "send" ? "to " + e.Note : e.Note || "";
+  const note = e.Note === "swap" && e.With === "usd" ? (e.Kind === "buy" ? "paid from your dollar vault" : "into your dollar vault") : e.Note === "swap" ? (e.Kind === "buy" ? `swap, paid with ${with_}` : `swap, for ${with_}`) : e.Kind === "send" ? "to " + e.Note : e.Note || "";
   const names = hist.data && hist.data.Names, at = names && e.Kind !== "send" && names[e.At || ""] ? names[e.At || ""] : "";
   return {what: histKinds[e.Kind] || e.Kind, at, note, short: e.Kind === "send" ? "to " + shortId(e.Note) : [note, at && "at " + at].filter(Boolean).join(", "),
     cash: e.Kind === "buy" ? -e.Cents : e.Kind === "sell" || e.Kind === "cash" ? e.Cents : 0};
@@ -3528,7 +3718,7 @@ function renderHistory() {
     + (d.Older ? ` (${d.Older} older trades kept as totals)` : "") : "none yet";
   const put = (id, html) => { const el = $(id); if (el._html !== html) el.innerHTML = el._html = html; };
   put("histCoins", coins.map(c => {
-    const k = chainOf(c.Chain), side = (sats, avg) => sats ? `${esc(coinOf(sats, k.ticker, 8))}<div class="small muted">at ${money(avg)} on average</div>` : `<span class="muted">–</span>`;
+    const k = chainOf(c.Chain), side = (sats, avg) => sats ? `${esc(coinOf(sats, k.ticker, 8))}<div class="small muted">at ${money(avg)}<span class="avgword"> on average</span></div>` : `<span class="muted">–</span>`;
     return `<tr><td>${coinIcon(c.Chain, 16)} ${esc(k.name)}</td><td class="r">${side(c.Bought, c.AvgBuy)}</td><td class="r">${side(c.Sold, c.AvgSell)}</td>
       <td class="r ${c.Result > 0 ? "up" : c.Result < 0 ? "down" : ""}">${c.NoPrice ? `<span class="muted">no price now</span>` : signedDollars(c.Result)}</td></tr>`;
   }).join("") || `<tr><td colspan="4" class="muted">No trades yet. Trade now, a filled order or a swap shows up here.</td></tr>`);
@@ -3585,8 +3775,9 @@ function drawValues() {
   });
   const span = t1 - t0, fmt = span <= 2 * 86400 ? {hour: "2-digit", minute: "2-digit"} : span <= 90 * 86400 ? {month: "short", day: "numeric"} : {month: "short", year: "numeric"};
   g.textBaseline = "top"; g.textAlign = "center";
-  for (let i = 0, last = ""; i <= 4; i++) {
-    const t = t0 + span * (0.1 + 0.2 * i), s = new Date(t * 1000).toLocaleString([], fmt);
+  const marks = plotW < 330 ? 3 : 5; // as many as fit next to each other
+  for (let i = 0, last = ""; i < marks; i++) {
+    const t = t0 + span * (i + 0.5) / marks, s = new Date(t * 1000).toLocaleString([], fmt);
     if (s !== last) g.fillText(s, x(t), H - axisH + 4); // the same day twice says nothing
     last = s;
   }
@@ -3698,7 +3889,7 @@ const canNotify = () => "Notification" in window && !recall("ck-notes-off"); // 
 function renderAlerts() {
   const tk = S && S.chain ? S.chain.ticker : "";
   const put = (id, html) => { const el = $(id); if (el._html !== html) el.innerHTML = el._html = html; }; // only when it changed, so a click isn't lost
-  put("alertLabel", esc(`Price alert: tell me when ${tk ? tk + "'s" : "the"} price reaches`));
+  put("alertLabel", esc(say(`Price alert: tell me when ${tk ? tk + "'s" : "the"} price reaches`, "Price alert")));
   const perm = canNotify() ? Notification.permission : "none";
   put("alertHint", esc((perm === "granted" ? "This browser shows a notification when it happens"
     : perm === "denied" || perm === "none" ? "Notifications are off for this page (see Settings), so it shows a message here"
@@ -3790,7 +3981,7 @@ async function pollNotices() {
   try { localStorage.setItem("ck-notice", JSON.stringify({run: notes.run, seen: notes.seen})); } catch (e) {}
   if (!list.length) return;
   const name = id => (chains.find(c => c.id === id) || {}).ticker || id;
-  const text = n => `${name(n.Chain)}: ${n.Text}`;
+  const text = n => n.Chain === "usd" ? n.Text : `${name(n.Chain)}: ${n.Text}`;
   toast("🔔 " + text(list[list.length - 1]) + (list.length > 1 ? ` (and ${list.length - 1} more)` : ""), false, 12000);
   if (canNotify() && Notification.permission === "granted")
     list.slice(-3).forEach(n => { try { new Notification("Castlekeep", {body: text(n) + " Test coins only.", tag: "ck-note-" + notes.run + "-" + n.ID}); } catch (e) {} });
@@ -3812,9 +4003,9 @@ $("tabs").addEventListener("click", e => {
 // Left and right arrows move between the chain tabs.
 $("tabs").addEventListener("keydown", e => {
   if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-  const i = chains.findIndex(c => c.id === cur), n = chains.length;
+  const list = tabsNow(), i = list.findIndex(c => c.id === cur), n = list.length;
   if (i < 0 || !n) return;
-  const next = chains[(i + (e.key === "ArrowRight" ? 1 : n - 1)) % n].id;
+  const next = list[(i + (e.key === "ArrowRight" ? 1 : n - 1)) % n].id;
   e.preventDefault(); goChain(next);
   setTimeout(() => { const t = document.querySelector(`[data-chain="${next}"]`); if (t) t.focus(); }, 0);
 });
@@ -3927,11 +4118,11 @@ $("sendGo").onclick = async () => {
 $("starter").onclick = () => act({action: "starter"});
 $("speedup").onclick = () => act({action: "speedup"});
 $("order").onclick = async () => {
-  if (!buyInSteps()) return act({action: "order", side, sats: orderSats()});
+  if (!buyInSteps()) return act({action: "order", side, sats: orderSats(), ...(side === "sell" && payUSD() ? {to: "usd"} : {})});
   if (!buyReady()) return;
-  if (await act({action: "buy", sats: plan.q.Sats, price: plan.q.Most})) { $("buyMost").value = ""; plan.key = ""; plan.q = null; render(); }
+  if (await act({action: "buy", sats: plan.q.Sats, price: S.chain.id === "usd" ? 0 : plan.q.Most, ...(payUSD() ? {with: "usd"} : {})})) { $("buyMost").value = ""; plan.key = ""; plan.q = null; render(); }
 };
-$("orderAmt").oninput = render;
+$("orderAmt").oninput = () => { delete $("orderAmt").dataset.fresh; render(); };
 $("swap").onclick = () => act({action: "swap", to: $("swapTo").value, sats: Math.round((parseFloat($("swapAmt").value) || 0) * 1e8)});
 $("swapAmt").oninput = () => { if (S && S.ready) renderSwap(); };
 $("swapTo").onchange = () => { if (S && S.ready) renderSwap(); };
@@ -3963,7 +4154,11 @@ $("start").addEventListener("click", e => {
 });
 $("startHide").onclick = () => { startHidden = true; remember("ck-start-hidden", true); renderStart(); };
 $("startShowBtn").onclick = () => { startHidden = false; remember("ck-start-hidden", false); renderStart(); };
-$("toolsOn").onchange = e => { setTools(e.target.checked); if (S && S.ready) render(); };
+$("toolsOn").onchange = e => {
+  setTools(e.target.checked);
+  if (S && S.ready) { lastChain = lastChain && lastChain + "?"; render(); } // (every text again)
+  renderAccount(); renderUser(); renderReserves(); renderAlerts(); renderSettings(); drawChart();
+};
 setTools(tools);
 showPage();
 

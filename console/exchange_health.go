@@ -358,7 +358,7 @@ func (x *Exchange) chainHeights() []XChainHealth {
 	}
 	for id, xe := range x.evm {
 		e := xe.c
-		if e == nil {
+		if e == nil || id == usdID { // (dollars are on Ethereum's network)
 			continue
 		}
 		asks = append(asks, ask{id, e.public, func() (int64, error) {
@@ -450,10 +450,8 @@ func chainName(id string) string {
 	case "ltc":
 		return "Litecoin"
 	}
-	for _, c := range evmChains {
-		if c.ID == id {
-			return c.Name
-		}
+	if c, ok := evmByID(id); ok {
+		return c.Name
 	}
 	return id
 }

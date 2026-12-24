@@ -940,7 +940,7 @@ func (w *Wallet) tick() {
 	for _, c := range evmChains {
 		ids = append(ids, c.ID)
 	}
-	for _, c := range ids {
+	for _, c := range append(ids, usdID) {
 		if _, err := w.vaultID(c); err == nil {
 			w.signFills(c) // finishes what's unfinished first
 		}

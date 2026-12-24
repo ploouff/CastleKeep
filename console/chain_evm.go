@@ -46,10 +46,13 @@ func evmByID(id string) (evmChain, bool) {
 			return c, true
 		}
 	}
+	if id == usdID {
+		return usdChain(), true
+	}
 	return evmChain{}, false
 }
 
-// isEVM reports whether a chain ID is one of the EVM chains.
+// isEVM reports whether a coin is on one of the EVM chains (dollars too).
 func isEVM(id string) bool { _, ok := evmByID(id); return ok }
 
 // evmConfig is the engine config for an EVM chain. rpcURL, when set, is an
@@ -147,12 +150,18 @@ func chainOrder(id string) int {
 			return 2 + i
 		}
 	}
+	if id == usdID {
+		return 2 + len(evmChains) // dollars come last
+	}
 	return 100
 }
 
 // netName is the chain and its public test network in a few words, e.g.
 // "Ethereum Sepolia", "Base Sepolia" or "BNB Chain testnet".
 func (c evmChain) netName() string {
+	if c.ID == usdID {
+		return c.Name
+	}
 	if strings.HasPrefix(c.Network, c.Name) || strings.HasPrefix(c.Network, strings.Fields(c.Name)[0]) {
 		return c.Network
 	}

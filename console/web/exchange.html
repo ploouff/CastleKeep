@@ -37,7 +37,8 @@ h2{font:600 19px var(--display);margin:0 0 10px;letter-spacing:.02em}
 .chains{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:16px}
 .btn{border:1px solid var(--rule);background:var(--card);color:inherit;border-radius:6px;padding:6px 12px;cursor:pointer;font:inherit}
 .btn[aria-pressed="true"]{background:var(--sel-bg);color:var(--sel-ink);border-color:var(--sel-bg)}
-input{font:inherit;border:1px solid var(--rule);background:var(--card);color:inherit;border-radius:6px;padding:6px 10px;width:120px}
+input,textarea{font:inherit;border:1px solid var(--rule);background:var(--card);color:inherit;border-radius:6px;padding:6px 10px;width:120px}
+textarea{width:100%;box-sizing:border-box;margin:6px 0 0;resize:vertical}
 select{font:inherit;border:1px solid var(--rule);background:var(--card);color:inherit;border-radius:6px;padding:5px 8px}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}
 .big{font:600 24px var(--display)}
@@ -118,6 +119,12 @@ a.tile:hover{border-color:var(--steel)}
     <div class="tiles" id="glance"></div>
     <p class="muted" id="daily" style="margin:10px 0 0;overflow-wrap:anywhere"></p>
   </section>
+  <section class="panel" id="annPanel" data-on="overview"><h2>Announcement</h2>
+    <p class="muted" id="annNow" style="overflow-wrap:anywhere"></p>
+    <label for="annText">A message for every wallet using this exchange</label>
+    <textarea id="annText" rows="3" maxlength="400" placeholder="e.g. The server restarts tonight at 9 pm. Your vaults keep working."></textarea>
+    <div class="row"><button class="btn" id="annPost">Post</button><button class="btn" id="annOff" hidden>Take it down</button></div>
+  </section>
   <section class="panel" id="healthPanel" data-on="overview" hidden><h2>Server health</h2>
     <div id="warnings" role="status"></div>
     <div class="facts" id="health"></div>
@@ -184,7 +191,7 @@ a.tile:hover{border-color:var(--steel)}
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const coin = (u, t) => (u / 1e8).toFixed(8).replace(/0+$/, "").replace(/\.$/, "") + " " + t;
+const coin = (u, t) => t === "USD" ? "$" + (u / 1e8).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2}) : (u / 1e8).toFixed(8).replace(/0+$/, "").replace(/\.$/, "") + " " + t;
 const usd = n => "$" + (Math.abs(n) < 100 ? n.toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2}) : Math.round(n).toLocaleString("en-US"));
 // Prices are millionths of a dollar per coin (base_price.go). money() writes one
 // with as many decimals as it has, at least two ("$47,589.02", "$0.06091").
@@ -334,11 +341,16 @@ async function refresh() {
         <div style="font:600 17px var(--display)">${coinIcon(c, 20)} ${esc(c.Name || c.Ticker)} <span class="muted">${esc(c.Ticker)}</span></div>
         <div class="big">${esc(money(c.Price))}</div>
         ${live[c.ID] ? `<div class="ok" style="font-size:13.5px">live</div>`
+          : c.ID === "usd" ? `<div class="muted" style="font-size:13.5px">always $1</div>`
           : `<div class="row"><input type="number" min="0.000001" step="any" placeholder="New price ($)" data-price="${esc(c.ID)}" aria-label="New ${esc(c.Ticker)} price in dollars">
           <button class="btn" data-setprice="${esc(c.ID)}">Set price</button></div>`}
         <div class="row" role="group" aria-label="${esc(c.Ticker)} exchange behaviour">${Object.keys(modes).map(m =>
           `<button class="btn" data-chain="${esc(c.ID)}" data-mode="${m}" aria-pressed="${c.Mode === m}">${modes[m]}</button>`).join("")}</div>
       </div>`).join(""));
+    // The message to the wallets (exchange_announce.go).
+    const an = s.Announce;
+    setHTML("annNow", an ? `Showing since ${esc(new Date(an.ID).toLocaleString([], {dateStyle: "medium", timeStyle: "short"}))}: <b style="color:var(--ink);white-space:pre-line">${esc(an.Text)}</b>` : "Nothing is showing. Wallets show your message at the top of their page until their owner closes it.");
+    $("annOff").hidden = !an;
     // Starter coins (public test networks): the setting and what was given.
     const st = s.Starter;
     $("starterPanel").hidden = !st;
@@ -431,6 +443,12 @@ document.addEventListener("click", async e => {
       const v = parseFloat(document.querySelector(`[data-starteramt="${b.dataset.starter}"]`).value);
       if (v >= 0) await post("/v1/admin/starter", {Chain: b.dataset.starter, Sats: Math.round(v * 1e8)});
     }
+    if (b.id === "annPost") {
+      if (!$("annText").value.trim()) { say("Type a message first."); return; }
+      await post("/v1/admin/announce", {Text: $("annText").value});
+      $("annText").value = "";
+    }
+    if (b.id === "annOff") await post("/v1/admin/announce", {Text: ""});
     if (b.id === "resOn" && reserves) await post("/v1/admin/reserves", {On: !reserves.On});
     if (b.id === "resNow") await post("/v1/admin/reserves", {Now: true});
     if (b.id === "mkOn" && maker) {

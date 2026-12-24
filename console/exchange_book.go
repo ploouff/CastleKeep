@@ -464,6 +464,9 @@ func (x *Exchange) ordersHold(chain, account string) (h OrdersHold) {
 // fill the vault no longer has the coins for could never be signed, and would
 // keep every later one waiting.
 func (x *Exchange) freeToTrade(chain, vault, side string, sats, has int64, ticker string) error {
+	if chain == usdID {
+		return nil // no order book, so nothing is set aside
+	}
 	held := x.bookFor(chain).reserved(vault, side)
 	if held == 0 || sats <= has-held {
 		return nil
@@ -495,6 +498,9 @@ func (x *Exchange) cashReserved(account string) (cents int64) {
 func (x *Exchange) place(r PlaceReq) (PlaceResp, error) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	if !x.knownChain(r.Chain) || r.Chain == usdID {
+		return PlaceResp{}, userErr("There's no order book for that.")
+	}
 	if r.Ref != "" {
 		if len(r.Ref) > 64 {
 			return PlaceResp{}, userErr("Bad order reference.")
@@ -1122,6 +1128,9 @@ func (w *Wallet) signFills(chain string) error {
 					return err
 				}
 			}
+			if chain == usdID {
+				return nil // no order book, so no fills
+			}
 			before, offered = v.latest().UserSats, &v.offered
 		} else {
 			_, v, err := w.openVault(chain)
@@ -1290,6 +1299,9 @@ func (w *Wallet) bookAction(chain, ticker string, r ActionReq) (ok string, err e
 // (Not with w.mu held: it calls the exchange.)
 func (w *Wallet) bookSnapshot(chain string) *BookResp {
 	var b BookResp
+	if chain == usdID {
+		return nil
+	}
 	if err := w.look("/v1/book", BookReq{chain, w.Account}, &b); err != nil {
 		return nil
 	}

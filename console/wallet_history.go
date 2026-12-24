@@ -105,6 +105,12 @@ func (w *Wallet) noteTrade(chain, side string, price, sats int64, note, with str
 	if price <= 0 || sats <= 0 {
 		return
 	}
+	if chain == usdID { // (in a swap the coin's own entry says it all)
+		if with == "" {
+			w.addHist(hEntry{Kind: map[string]string{"buy": "movein", "sell": "moveout"}[side], Chain: chain, Sats: sats, Cents: orderCost(sats, price)})
+		}
+		return
+	}
 	w.addHist(hEntry{Kind: side, Chain: chain, Sats: sats, Price: price, Cents: orderCost(sats, price), Note: note, With: with})
 }
 

@@ -41,6 +41,9 @@ type SwapReq struct {
 	// anything (swapMoved) and the wallet asks again. 0 = a wallet made when
 	// prices were whole dollars, which is refused.
 	PriceFrom, PriceTo int64
+	// Paying with dollars: exactly this much of To. Sats must be what it
+	// costs at PriceTo. 0: as much as the money from the sale buys.
+	Got int64 `json:",omitempty"`
 }
 type SwapOfferLeg struct {
 	UTXO *StateOffer
@@ -189,14 +192,30 @@ func (x *Exchange) swap(r SwapReq) (SwapResp, error) {
 	if r.Proto < safeProto && isEVM(r.To.Chain) {
 		return SwapResp{}, userErr(oldWallet) // it expects the exchange to sign the buying side before it does
 	}
+	if err := wholeCents(r.From.Chain, r.Sats); err != nil {
+		return SwapResp{}, err
+	}
 	proceeds := orderCost(r.Sats, pf)
 	got := coinsFor(proceeds, pt)
+	if r.Got != 0 {
+		if got = r.Got; r.From.Chain != usdID || got < 0 || orderCost(got, pt) != proceeds {
+			return SwapResp{}, userErr("%s isn't what %s costs.", fmtCoin(r.Sats, tf), fmtCoin(got, tt))
+		}
+	}
 	if got <= 0 {
 		return SwapResp{}, userErr("That's too little %s to buy any %s.", tf, tt)
 	}
 	cost := orderCost(got, pt)
 	sellLabel := fmt.Sprintf("Swapped %s for %s (sold at %s)", fmtCoin(r.Sats, tf), fmtCoin(got, tt), fmtPrice(pf))
 	buyLabel := fmt.Sprintf("Swapped %s for %s (bought at %s)", fmtCoin(r.Sats, tf), fmtCoin(got, tt), fmtPrice(pt))
+	switch usdID {
+	case r.From.Chain:
+		sellLabel = fmt.Sprintf("Paid %s for %s", fmtCoin(r.Sats, tf), fmtCoin(got, tt))
+		buyLabel = fmt.Sprintf("Bought %s at %s with dollars from the vault", fmtCoin(got, tt), fmtPrice(pt))
+	case r.To.Chain:
+		sellLabel = fmt.Sprintf("Sold %s at %s for dollars in the vault", fmtCoin(r.Sats, tf), fmtPrice(pf))
+		buyLabel = fmt.Sprintf("Received %s for %s", fmtCoin(got, tt), fmtCoin(r.Sats, tf))
+	}
 	buy, setBuy, err := x.swapLeg(r.To, r.Account, "buy", got, cost, buyLabel, "swap-buy", nil)
 	if err != nil {
 		return SwapResp{}, userErr("Can't buy %s: %s", fmtCoin(got, tt), strings.TrimSuffix(err.Error(), "."))
@@ -220,6 +239,12 @@ func (x *Exchange) swap(r SwapReq) (SwapResp, error) {
 
 // Swap sells sats of one coin's vault and buys another coin's with the money.
 func (w *Wallet) Swap(from, to string, sats int64) error {
+	return w.swapFor(from, to, sats, 0, 0)
+}
+
+// swapFor is Swap, or with got a one-step buy (wallet_buy.go) paid from the
+// dollar vault: exactly got of to, at most per coin or less.
+func (w *Wallet) swapFor(from, to string, sats, got, most int64) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if from == to {
@@ -283,8 +308,17 @@ func (w *Wallet) Swap(from, to string, sats int64) error {
 			}
 			prices[i] = info.Price
 		}
+		if got > 0 {
+			if prices[0] != perDollar {
+				return userErr("The exchange has another price for a dollar than a dollar. Refusing.")
+			}
+			if prices[1] > most {
+				return overPrice{prices[1], most}
+			}
+			sats = orderCost(got, prices[1]) * usdCent
+		}
 		*sf.offered = true
-		err := w.ask(st.offered, "/v1/swap", SwapReq{Account: w.Account, From: sf.leg, To: st.leg, Sats: sats, Proto: safeProto, PriceFrom: prices[0], PriceTo: prices[1]}, &r)
+		err := w.ask(st.offered, "/v1/swap", SwapReq{Account: w.Account, From: sf.leg, To: st.leg, Sats: sats, Proto: safeProto, PriceFrom: prices[0], PriceTo: prices[1], Got: got}, &r)
 		*sf.offered = *st.offered
 		if err == nil {
 			break
@@ -295,7 +329,11 @@ func (w *Wallet) Swap(from, to string, sats int64) error {
 	}
 	// The amounts must follow from those prices exactly.
 	proceeds := orderCost(sats, prices[0])
-	if r.PriceFrom != prices[0] || r.PriceTo != prices[1] || r.Proceeds != proceeds || r.Got != coinsFor(proceeds, prices[1]) {
+	want := got
+	if want == 0 {
+		want = coinsFor(proceeds, prices[1])
+	}
+	if r.PriceFrom != prices[0] || r.PriceTo != prices[1] || r.Proceeds != proceeds || r.Got != want {
 		return userErr("The exchange's swap doesn't match its own prices. Refusing.")
 	}
 	if (isEVM(to) && r.Buy.Eth == nil) || (!isEVM(to) && r.Buy.UTXO == nil) {
@@ -308,7 +346,7 @@ func (w *Wallet) Swap(from, to string, sats int64) error {
 	// (and saved along with the first signature), so a swap that stops in the
 	// middle carries on (vault_finish.go).
 	w.swap = &wSwap{From: from, To: to, Sats: sats, Got: r.Got, PriceFrom: prices[0], PriceTo: prices[1], Sell: r.Sell, Want: sf.before - sats}
-	err = w.swapAgree(to, r.Buy, st.before+r.Got, tradeNote{Kind: "swap-buy", Side: "buy", Price: prices[1], Sats: r.Got, With: from})
+	err = w.swapAgree(to, r.Buy, st.before+r.Got, tradeNote{Kind: "swap-buy", Side: "buy", Price: prices[1], Sats: r.Got, With: from, Buy: got > 0})
 	if isUnfinished(err) {
 		w.swap.Late = true
 		return err
