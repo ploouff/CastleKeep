@@ -25,6 +25,7 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/btcsuite/btcd/btcutil"
 	"github.com/btcsuite/btcd/txscript"
 	"github.com/btcsuite/btcd/wire"
 )
@@ -254,7 +255,7 @@ func (x *Exchange) starterUTXO(xc *xChain, script []byte, sats int64) (StarterRe
 		}
 		tx.TxIn[i].Witness = wit
 	}
-	if err := xc.c.send(tx); err != nil {
+	if err := xc.c.send(tx); err != nil && err != errQuiet {
 		return StarterResp{}, err
 	}
 	xc.markSpent(tx)
@@ -397,6 +398,8 @@ func (w *Wallet) Starter(chain string) (int64, error) {
 		if string(script) != string(req.Script) {
 			return 0, userErr("The exchange's payment doesn't go to this wallet's address.")
 		}
+		amt, _ := btcutil.NewAmount(r.Value)
+		resp.Sats = int64(amt)
 		wc.addCoin(resp.Op, resp.Sats, script)
 	}
 	return resp.Sats, nil

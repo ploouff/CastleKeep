@@ -53,4 +53,37 @@ func TestCoinsToFindsPayments(t *testing.T) {
 	if _, again := addNew(coins, c.coinsTo(script, &cfg.Params)); added != 30_000_000 || again != 0 {
 		t.Fatalf("addNew added %d, then %d again", added, again)
 	}
+
+	// A wallet that lost track of its coins finds them again, at every address
+	// it ever used, a few at a time.
+	s := newSplitOn(t, e, "btc", false)
+	s.open()
+	s.ok(s.w.Settle("btc"))
+	s.mine(1)
+	_, err = s.w.Send(SendReq{Chain: "btc", Address: address(s.x.WalletScript("btc"), &cfg.Params), Sats: oneCoin / 10}, true)
+	s.ok(err)
+	s.mine(1)
+	had, wc := s.w.Balance("btc"), s.w.chains["btc"]
+	if had < oneCoin || len(wc.hd.shown) > 2 {
+		t.Fatalf("the wallet holds %d, and showed %d addresses", had, len(wc.hd.shown))
+	}
+	wc.cfg.Network, wc.coins = "signet", nil
+	for i := 0; i <= int(wc.hd.next)/scanOld; i++ {
+		wc.lastScan = time.Time{}
+		s.w.mu.Lock()
+		s.w.scan(wc, false)
+		s.w.mu.Unlock()
+	}
+	if got := s.w.Balance("btc"); got != had {
+		t.Fatalf("found %d of %d again", got, had)
+	}
+	for _, u := range wc.coins {
+		if wc.c.spent(u.op) {
+			t.Fatalf("a spent coin was added again: %v", u.op)
+		}
+	}
+	wc.coins = nil
+	if got, err := s.w.CheckCoins("btc"); err != nil || got != had {
+		t.Fatalf("Check for coins found %d of %d: %v", got, had, err)
+	}
 }

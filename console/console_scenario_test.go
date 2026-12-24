@@ -34,10 +34,16 @@ var (
 
 func TestMain(m *testing.M) {
 	code := m.Run()
+	stopEngines()
+	os.Exit(code)
+}
+
+// stopEngines stops the test chains' nodes, which would otherwise stay
+// behind when a test program ends.
+func stopEngines() {
 	for _, e := range engines_ {
 		e.Stop()
 	}
-	os.Exit(code)
 }
 
 func ethRPCURL() string {

@@ -259,7 +259,7 @@ func (w *Wallet) Send(r SendReq, send bool) (SendQuote, error) {
 	if r.All {
 		q.Most = sats
 	}
-	if v := wc.vault; v != nil && v.closed == "" {
+	if w.anyOpen(r.Chain, false) {
 		q.Warn = "Your vault is open. Coins left in your wallet let it speed up an exit if the network is busy, so keep a little here."
 	}
 	if wc.ours(script) {
@@ -268,15 +268,16 @@ func (w *Wallet) Send(r SendReq, send bool) (SendQuote, error) {
 	if !send {
 		return q, nil
 	}
-	if err := wc.c.send(tx); err != nil {
+	err = w.post(wc, tx, func() func() {
+		return w.addHistUndo(hEntry{Kind: "send", Chain: r.Chain, Sats: sats, Note: q.Address})
+	})
+	if err != nil {
 		return SendQuote{}, userErr("The network refused the payment: %v", err)
 	}
-	wc.learn(tx)
 	q.Txid = tx.TxHash().String()
 	if v := wc.vault; v != nil {
 		v.log("Sent %s from your wallet to %s (fee %s)", fmtCoin(sats, t), shortAddr(q.Address), fmtCoin(fee, t))
 	}
-	w.addHist(hEntry{Kind: "send", Chain: r.Chain, Sats: sats, Note: q.Address})
 	return q, nil
 }
 
@@ -315,10 +316,17 @@ func (w *Wallet) ethSend(r SendReq, send bool) (SendQuote, error) {
 	if !r.All && r.Sats <= 0 {
 		return SendQuote{}, userErr("Type how much to send.")
 	}
-	bal := we.c.balance(we.addr)
+	bal, err := we.c.free(we.addr) // what a waiting transaction needs can't be sent
+	if err != nil {
+		return SendQuote{}, userErr("Couldn't ask the %s node for your balance: %v", name, err)
+	}
 	if bal.Sign() == 0 {
+		if we.c.balance(we.addr).Sign() > 0 {
+			return SendQuote{}, errPromised
+		}
 		return SendQuote{}, userErr("Your wallet has no %s to send.", t)
 	}
+	held := new(big.Int).Sub(we.c.balance(we.addr), bal) // what waiting transactions need
 	tip, maxFee, err := we.c.feeCaps()
 	if err != nil {
 		return SendQuote{}, userErr("Couldn't ask the %s node for its fees: %v", name, err)
@@ -342,9 +350,9 @@ func (w *Wallet) ethSend(r SendReq, send bool) (SendQuote, error) {
 	feeWei := new(big.Int).Mul(gas, maxFee)
 	feeWei.Add(feeWei, we.c.postingFee())
 	keep := new(big.Int)
-	if v := we.vault; v != nil && v.closed == "" {
+	if w.anyOpen(we.id, false) {
 		kg := int64(sendKeepGas)
-		if v.pq != nil {
+		if w.anyOpen(we.id, true) {
 			kg = sendKeepGasPQ
 		}
 		keep.Mul(big.NewInt(kg), maxFee)
@@ -366,6 +374,9 @@ func (w *Wallet) ethSend(r SendReq, send bool) (SendQuote, error) {
 	} else {
 		q.Sats = r.Sats
 		if r.Sats > most {
+			if held.Sign() > 0 && r.Sats <= fromWei(new(big.Int).Add(room, held)) {
+				return SendQuote{}, errPromised
+			}
 			if keep.Sign() > 0 {
 				return SendQuote{}, userErr("You can send at most %s: the network fee and what's kept back for your vault come out of your wallet too.", fmtCoin(most, t))
 			}
@@ -379,15 +390,21 @@ func (w *Wallet) ethSend(r SendReq, send bool) (SendQuote, error) {
 	}
 	tx := map[string]string{"from": we.addr, "to": to, "value": "0x" + toWei(q.Sats).Text(16), "gas": "0x" + gas.Text(16),
 		"maxFeePerGas": "0x" + maxFee.Text(16), "maxPriorityFeePerGas": "0x" + tip.Text(16)}
-	hash, err := we.c.sendAs(tx, nil, &TxInfo{Label: "Sent from your wallet"}, "Sent from your wallet", "Payment refused")
+	undo := func() {}
+	before := func(string) error {
+		undo = w.addHistUndo(hEntry{Kind: "send", Chain: r.Chain, Sats: q.Sats, Note: to})
+		return w.saveNow()
+	}
+	hash, err := we.c.sendAs(tx, nil, &TxInfo{Label: "Sent from your wallet", before: before}, "Sent from your wallet", "Payment refused")
 	if err != nil {
+		undo()
+		w.save()
 		return SendQuote{}, userErr("The %s network refused the payment: %s", name, revertReason(err))
 	}
 	q.Txid = hash
 	if v := we.vault; v != nil {
 		v.Events = append(v.Events, fmt.Sprintf("Sent %s from your wallet to %s", fmtCoin(q.Sats, t), shortAddr(to)))
 	}
-	w.addHist(hEntry{Kind: "send", Chain: r.Chain, Sats: q.Sats, Note: to})
 	return q, nil
 }
 

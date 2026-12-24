@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -83,6 +84,8 @@ type IO struct {
 }
 
 type TxInfo struct {
+	before func(hash string) error // told the hash before it's sent, to save it (sendSigned)
+
 	Txid    string `json:"txid"`
 	Label   string `json:"label"`
 	Path    string `json:"path"`
@@ -178,6 +181,7 @@ type Snapshot struct {
 	Who         string       `json:"who,omitempty"`          // separate programs: the wallet's name
 	Bumpable    int          `json:"bumpable,omitempty"`     // separate programs: your transactions waiting for a block that can be sped up
 	FeeNote     string       `json:"feeNote,omitempty"`      // separate programs: the fee rate and where it came from (chain_btc_fees.go)
+	Earlier     string       `json:"earlier,omitempty"`      // separate programs, BTC/LTC: what's still to come from an earlier vault
 	MaxLock     int64        `json:"maxLock,omitempty"`      // separate programs, BTC/LTC: the most one deposit can lock after its fee
 	Book        *BookResp    `json:"book,omitempty"`         // separate programs: this coin's order book
 	Tower       string       `json:"tower,omitempty"`        // separate programs: the separate watchtower, in a line
@@ -245,17 +249,32 @@ func fmtUSD(cents int64) string {
 
 // eventLog is embedded by engines.
 type eventLog struct {
+	logMu  sync.Mutex // two tabs can do things at once
 	events []Event
+	last   int // the newest event's number: they keep counting when old ones are dropped
 }
 
+// eventsKeep is how many events a page shows at most.
+const eventsKeep = 300
+
 func (l *eventLog) add(height int64, kind, title, detail, txid string) {
+	l.logMu.Lock()
+	defer l.logMu.Unlock()
+	l.last++
 	l.events = append(l.events, Event{
-		ID: len(l.events) + 1, Height: height, Time: time.Now().Format("15:04:05"),
+		ID: l.last, Height: height, Time: time.Now().Format("15:04:05"),
 		Kind: kind, Title: title, Detail: detail, Txid: txid,
 	})
-	if len(l.events) > 300 {
-		l.events = l.events[len(l.events)-300:]
+	if n := len(l.events) - eventsKeep; n > 0 {
+		l.events = append([]Event(nil), l.events[n:]...)
 	}
+}
+
+// shown is the events for a snapshot.
+func (l *eventLog) shown() []Event {
+	l.logMu.Lock()
+	defer l.logMu.Unlock()
+	return append([]Event(nil), l.events...)
 }
 
 // tradeBook is the trading state both engine types keep. The cash balance

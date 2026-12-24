@@ -44,12 +44,10 @@ func (c *chainConn) sendAgain() (gone []*wire.MsgTx) {
 	}
 	var keep []*wire.MsgTx
 	for _, tx := range c.sent {
-		n, ok := c.seen(tx.TxHash())
-		if n > 0 {
+		if n, ok := c.seen(tx.TxHash()); n > 0 {
 			continue
-		}
-		if !ok {
-			if c.overtaken(tx) {
+		} else if !ok {
+			if c.missed(tx) {
 				gone = append(gone, tx)
 				continue
 			}
@@ -72,12 +70,84 @@ func (c *chainConn) overtaken(tx *wire.MsgTx) bool {
 	return false
 }
 
+// missed: tx was sent, but something else spent its coins first, so it will
+// never be in a block. (No answer from the node says nothing. The node is
+// asked again at the end: a block that came in between may have had tx, and
+// then it's tx itself that spent them.)
+func (c *chainConn) missed(tx *wire.MsgTx) bool {
+	return tx != nil && c.unknown(tx) && c.overtaken(tx) && c.unknown(tx)
+}
+
+// post sends a transaction of the wallet's own. What it changes is written
+// down first (mark, if any, which answers how to take it back) and saved, so
+// a wallet that stops right after sending still knows. If the node doesn't
+// answer, sendAgain sends it until it's in a block; if the node refuses it,
+// everything is taken back. (w.mu held.)
+func (w *Wallet) post(wc *wChain, tx *wire.MsgTx, mark func() func()) error {
+	if err := w.postOr(wc, tx, mark); err != errQuiet {
+		return err
+	}
+	return nil
+}
+
+// postOr is post for a caller that tells the user when the node didn't answer
+// (errQuiet; nothing is taken back then).
+func (w *Wallet) postOr(wc *wChain, tx *wire.MsgTx, mark func() func()) error {
+	coins, sent, spent := append([]utxo(nil), wc.coins...), wc.c.sent, map[wire.OutPoint]bool{}
+	for op := range wc.spent {
+		spent[op] = true
+	}
+	undo := func() {}
+	if mark != nil {
+		undo = mark()
+	}
+	wc.learn(tx)
+	wc.c.keepSent(tx)
+	back := func() {
+		undo()
+		wc.coins, wc.c.sent, wc.spent = coins, sent, spent
+	}
+	if err := w.saveNow(); err != nil {
+		back()
+		return err
+	}
+	err := wc.c.send(tx)
+	if err == nil || err == errQuiet {
+		return err
+	}
+	back()
+	w.save()
+	return err
+}
+
+// unlearn takes back what learn noted for a transaction that didn't happen:
+// the coins it paid the wallet never were, and those it spent are free again.
+func (wc *wChain) unlearn(tx *wire.MsgTx) {
+	for _, in := range tx.TxIn {
+		delete(wc.spent, in.PreviousOutPoint)
+	}
+	hash := tx.TxHash()
+	var coins []utxo
+	for _, u := range wc.coins {
+		if u.op.Hash != hash {
+			coins = append(coins, u)
+		}
+	}
+	wc.coins = coins
+}
+
 // spent: the node says for certain that op isn't there to spend. (unspent
 // also answers no when the node doesn't answer at all, so nothing final may
 // be concluded from that.)
 func (c *chainConn) spent(op wire.OutPoint) bool {
 	r, err := c.rpc.GetTxOut(&op.Hash, op.Index, true)
-	return err == nil && r == nil
+	if err != nil || r != nil {
+		return false
+	}
+	c.thereMu.Lock()
+	c.isGone(op, true) // stillThere
+	c.thereMu.Unlock()
+	return true
 }
 
 // sentRecs and sentLoad: the same list in a saved file.

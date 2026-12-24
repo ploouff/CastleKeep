@@ -347,6 +347,7 @@ func TestHiddenVaultSavedAndLoaded(t *testing.T) {
 	if xv == nil || !xv.def.hidden {
 		t.Fatal("the exchange lost the vault")
 	}
+	w2.Tick() // it hears from the exchange that its latest state is the newest (wallet_catchup.go)
 	s.ok(s.w.Admin("btc", "offline", 0))
 	s.w = w2
 	s.ok(w2.Exit("btc"))

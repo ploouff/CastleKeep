@@ -75,7 +75,15 @@ func signedHeaders(account string, key *btcec.PrivateKey) func(path string, body
 
 // call sends a request to the exchange, signed with the wallet's account key.
 func (w *Wallet) call(path string, req, resp any) error {
-	err := callHeaders("the exchange", httpClient, w.base, path, req, resp, signedHeaders(w.Account, w.acctKey))
+	if err := w.quietErr(); err != nil {
+		return err // it didn't answer the last time (wallet_exchanges.go)
+	}
+	client := httpClient
+	if w.many.Load() {
+		client = manyClient
+	}
+	err := callHeaders("the exchange", client, w.url(), path, req, resp, signedHeaders(w.Account, w.acctKey))
+	w.heard(err)
 	w.reads.sent(path)
 	return err
 }
@@ -291,6 +299,11 @@ func (x *Exchange) authorize(acct string, req any) error {
 		return leg(r.Chain, r.VaultID)
 	case SettleReq:
 		return vault(r.VaultID)
+	case LookReq:
+		if r.VaultID == "" {
+			return mine(r.Account)
+		}
+		return both(mine(r.Account), leg(r.Chain, r.VaultID))
 	case CapacityReq:
 		return vault(r.VaultID)
 	case CapacityCommitReq:

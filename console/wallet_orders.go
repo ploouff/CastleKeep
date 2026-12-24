@@ -16,17 +16,40 @@ import (
 type MyOrder struct {
 	Chain string
 	BookOrderView
+	Ex     string `json:",omitempty"` // the exchange it's at (wallet_exchanges.go), and its name if there are several
+	ExName string `json:",omitempty"`
 }
 
 // MyOrdersView is /api/orders' answer.
 type MyOrdersView struct {
 	Orders []MyOrder
 	Unread []string `json:",omitempty"` // coins whose orders couldn't be read just now (the exchange didn't answer)
+	Away   []string `json:",omitempty"` // with several exchanges: the ones that didn't answer
 }
 
 // MyOrders lists the wallet's open and waiting orders on every coin: by coin
 // (in the pages' order), newest first. Not with w.mu held: it calls the exchange.
 func (w *Wallet) MyOrders() MyOrdersView {
+	all := w.everywhere()
+	if len(all) == 1 {
+		return w.myOrders()
+	}
+	v := MyOrdersView{Orders: []MyOrder{}}
+	for _, e := range all {
+		o, name := e.myOrders(), e.about().Name
+		for i := range o.Orders {
+			o.Orders[i].Ex, o.Orders[i].ExName = e.key, name
+		}
+		v.Orders = append(v.Orders, o.Orders...)
+		if len(o.Unread) > 0 {
+			v.Away = append(v.Away, name)
+		}
+	}
+	return v
+}
+
+// myOrders is MyOrders at one exchange.
+func (w *Wallet) myOrders() MyOrdersView {
 	w.mu.Lock()
 	on := map[string]bool{}
 	for _, o := range w.orders {
@@ -50,7 +73,7 @@ func (w *Wallet) MyOrders() MyOrdersView {
 		var mine []MyOrder
 		for _, m := range b.Mine {
 			if m.Status == "open" || m.Status == "waiting" {
-				mine = append(mine, MyOrder{chain, m})
+				mine = append(mine, MyOrder{Chain: chain, BookOrderView: m})
 			}
 		}
 		sort.Slice(mine, func(i, j int) bool { return mine[i].ID > mine[j].ID })

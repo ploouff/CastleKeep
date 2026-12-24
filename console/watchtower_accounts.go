@@ -647,7 +647,7 @@ func (w *Wallet) AccountSignUp(towerURL, user, password, device string) (string,
 	name := strings.TrimSpace(user)
 	// The first copy holds the account setting, with the session filled in
 	// once the watchtower answers; the wallet's own file gets it then too.
-	b := &wBackup{url: towerURL, name: name, user: name, key: &backupKey{enc: key, ID: newToken() + newToken()[:16]}}
+	b := &wBackup{url: towerURL, name: name, user: name, key: &backupKey{enc: key, ID: newToken() + newToken()[:16]}, run: newRun()}
 	rec := w.record()
 	w.mu.Unlock()
 	rec.Backup = b.record()
@@ -655,7 +655,7 @@ func (w *Wallet) AccountSignUp(towerURL, user, password, device string) (string,
 	if err != nil {
 		return "", err
 	}
-	now := time.Now()
+	now := backupClock()
 	nonce, locked, err := b.key.lock(backupPayload{"wallet-backup", name, now.UTC().Format(time.RFC3339), data})
 	if err != nil {
 		return "", err
@@ -665,7 +665,8 @@ func (w *Wallet) AccountSignUp(towerURL, user, password, device string) (string,
 		Backup: b.key.ID, Seq: now.UnixMilli(), Nonce: nonce, Data: locked, Device: device}, &r); err != nil {
 		return "", err
 	}
-	b.key.Token, b.last = r.Session, now
+	b.key.Token, b.last = r.Session, time.Now()
+	b.known.Store(now.UnixMilli())
 	w.mu.Lock()
 	w.backup = b
 	w.save() // a copy with the real id and session follows by itself
@@ -687,6 +688,7 @@ type AccountCopy struct {
 	// TwoStepOff: signing in with the recovery code turned two-step sign-in off.
 	TwoStepOff bool
 	rec        wBackupRec
+	run        string // where that copy came from
 }
 
 // AccountSignIn signs in with the password and fetches the wallet.
@@ -747,7 +749,10 @@ func acctFetch(towerURL, user string, req AcctSignInReq, k acctKeys) (*AccountCo
 		return nil, userErr("The wallet the server keeps for this account can't be opened: %v", err)
 	}
 	c := &AccountCopy{User: r.User, Elsewhere: r.Elsewhere, Since: r.Since, TwoStepOff: r.TwoStepOff,
-		rec: wBackupRec{URL: towerURL, Name: r.User, User: r.User, ID: r.Backup, Token: r.Session, Key: key, TwoStep: r.TwoStep}}
+		rec: wBackupRec{URL: towerURL, Name: r.User, User: r.User, ID: r.Backup, Token: r.Session, Key: key, TwoStep: r.TwoStep, Num: r.Copy.Seq}}
+	if b := backupIn(p.Wallet); b != nil {
+		c.run = b.Run
+	}
 	c.Saved, _ = time.Parse(time.RFC3339, p.Saved)
 	if c.File, err = c.WithSession(p.Wallet); err != nil {
 		return nil, userErr("The server's copy doesn't hold a wallet file.")
@@ -762,9 +767,29 @@ func (c *AccountCopy) WithSession(file []byte) ([]byte, error) {
 	if err := json.Unmarshal(file, &m); err != nil || m["Chains"] == nil && m["Account"] == nil {
 		return nil, errors.New("not a wallet file")
 	}
-	rec, _ := json.Marshal(c.rec)
-	m["Backup"] = rec
-	return json.MarshalIndent(m, "", " ")
+	return withBackup(file, &c.rec)
+}
+
+// Is says whether a file kept on this device is this account's wallet, and
+// Newer whether it's at least as new as the server's copy (changes that
+// weren't sent before the page closed). The clocks of two devices needn't
+// agree, so it goes by where the server's copy came from and which copy the
+// file knew of; "at", when the file was saved, is only for files from before
+// those were kept.
+func (c *AccountCopy) Is(file []byte) bool {
+	b := backupIn(file)
+	return b != nil && b.ID == c.rec.ID
+}
+
+func (c *AccountCopy) Newer(file []byte, at time.Time) bool {
+	b := backupIn(file)
+	switch {
+	case b == nil || b.ID != c.rec.ID:
+		return false
+	case b.Run == "" && b.Num == 0:
+		return at.After(c.Saved)
+	}
+	return b.Run != "" && b.Run == c.run || b.Num >= c.rec.Num
 }
 
 // UserView is the page's view of the account (/api/user).
@@ -865,17 +890,31 @@ func (w *Wallet) AccountSignOut() error {
 	w.save()
 	data := w.lastSaved
 	b.paused = true // the sender stops; the last copy goes from here
+	b.line.Lock()
+	b.turn++ // an older one that is still waiting isn't sent after it
 	w.mu.Unlock()
 	if data != nil {
-		if _, err := sendBackup(b.url, b.key, b.name, data, false); err != nil {
-			w.mu.Lock()
-			b.paused = false
-			w.backupKick()
-			w.mu.Unlock()
-			return userErr("The newest copy of your wallet couldn't be sent, so you're still signed in (%v). Try again in a moment.", err)
-		}
+		err = b.put(data, false)
 	}
-	return backupCall(url, "/v1/account/signout", AcctSignOutReq{user, session}, nil)
+	b.line.Unlock()
+	goOn := func() {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if b.err == "" {
+			b.paused = false
+		}
+		b.data = w.lastSaved
+		w.backupKick()
+	}
+	if err != nil {
+		goOn()
+		return userErr("The newest copy of your wallet couldn't be sent, so you're still signed in (%v). Try again in a moment.", err)
+	}
+	if err := backupCall(url, "/v1/account/signout", AcctSignOutReq{user, session}, nil); err != nil {
+		goOn()
+		return err
+	}
+	return nil
 }
 
 // userAPI is the page's /api/user: GET for the account, POST to change the

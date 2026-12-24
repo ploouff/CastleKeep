@@ -26,7 +26,7 @@ instead, step 8.) Everything they send the exchange is signed by their wallet.
   [1. Log in to the server](#1-log-in-to-the-server), [2. Install the tools](#2-install-the-tools), [3. Get Castlekeep and the Bitcoin node](#3-get-castlekeep-and-the-bitcoin-node),
   [4. Run the four programs as services](#4-run-the-four-programs-as-services), [5. HTTPS in front (Caddy)](#5-https-in-front-caddy), [6. Your admin page](#6-your-admin-page),
   [7. Give the exchange and watchtower test coins](#7-give-the-exchange-and-watchtower-test-coins), [8. What your friends do](#8-what-your-friends-do)
-- **Already running:** [Updating](#updating), [Daily copies and putting one back](#daily-copies-of-the-exchanges-and-watchtowers-files)
+- **Already running:** [Updating](#updating), [Daily copies and putting one back](#daily-copies-of-the-exchanges-and-watchtowers-files), [A second exchange](#a-second-exchange-on-the-same-server-optional)
 - **Good to know:** [What shared mode does, and what it doesn't](#what-shared-mode-does-and-what-it-doesnt)
 
 ## What you need
@@ -413,6 +413,12 @@ Friends using the browser wallet get it with **Reload now**. A wallet run with
 update (`git pull`), when it asks the exchange to lock coins, or buys an EVM coin in a swap or on
 the order book.
 
+**The update that added several exchanges** needs nothing done by hand, and everything saved
+carries over: your exchange is called North from now on. A second one is
+[optional](#a-second-exchange-on-the-same-server-optional). It also has the fixes from a long bug
+hunt ([TESTING.md, AY](TESTING.md#ay-the-bug-hunt-separate-programs)). Some of them keep a stranger
+from stopping the watchtower or taking coins from the exchange, so don't put this update off.
+
 ## Daily copies of the exchange's and watchtower's files
 
 Once a day the exchange and the watchtower each copy their saved file into a `backups` folder
@@ -449,6 +455,49 @@ after the copy was made is not in it: wallets that traded since then hold newer 
 the exchange remembers (if the exchange ever published one of its older states, the wallet's
 watchtower would treat it as cheating and take the exchange's share), so go back only if the
 file can't be used at all.
+
+### A second exchange on the same server (optional)
+
+Your friends' wallets can use several exchanges and compare their prices. A second one needs a
+service, a line in Caddy, and faucet coins of its own (step 7 again, for its own addresses).
+Without this, nothing changes: a server with one exchange looks as it always did.
+
+1. The service:
+
+   ```
+   cat > /etc/systemd/system/castlekeep-exchange-south.service <<'EOF'
+   [Unit]
+   Description=Castlekeep exchange South (shared)
+   After=castlekeep-chains.service
+
+   [Service]
+   User=castlekeep
+   WorkingDirectory=/home/castlekeep/CastleKeep/console
+   ExecStart=/home/castlekeep/CastleKeep/console/castlekeep exchange -name South -port 9201 -shared -no-browser
+   Restart=on-failure
+
+   [Install]
+   WantedBy=multi-user.target
+   EOF
+   systemctl daemon-reload
+   systemctl enable --now castlekeep-exchange-south
+   ```
+2. In `/etc/caddy/Caddyfile`, after the block for `/exchange/*`, add these lines, then
+   `systemctl reload caddy`:
+
+   ```
+   	redir /x/south /x/south/
+   	handle_path /x/south/* {
+   		reverse_proxy 127.0.0.1:9201
+   	}
+   ```
+3. Its admin page is `https://castlekeep.example.com/x/south/?token=...`, with a token of its own:
+   `journalctl -u castlekeep-exchange-south | grep token`.
+4. Send faucet coins to its addresses (the **Funds** page there lists them). It uses the contract
+   the first exchange already put on each network.
+
+Wallets find it within a minute. `update.sh` restarts it too. Its file is `exchange-south.json`,
+with daily copies named `exchange-south-...`.
 
 ### Adding the browser wallet to a server you set up before
 

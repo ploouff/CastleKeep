@@ -221,9 +221,8 @@ func (c *chainConn) waiting(tx *wire.MsgTx) (fee, vb int64, ok bool) {
 // bumpable lists the user's transactions on this chain that are waiting for
 // a block and have an output the wallet can spend at once (w.mu held).
 func (wc *wChain) bumpable() []*wire.MsgTx {
-	v := wc.vault
 	var cands []*wire.MsgTx
-	if v != nil {
+	for _, v := range wc.vaults() {
 		cands = append(cands, v.fund, v.settleTx, v.closeTx, v.spliceTx)
 		for _, g := range v.gens {
 			cands = append(cands, g.exitTx, g.refundTx)
@@ -286,7 +285,7 @@ func (wc *wChain) payIndex(tx *wire.MsgTx) int {
 // (sat/vB). It spends the wallet's output of parent, plus wallet coins if
 // that output is too small to pay the fee (w.mu held). It returns the fee the
 // child pays.
-func (wc *wChain) bump(parent *wire.MsgTx, rate int64) (int64, error) {
+func (w *Wallet) bump(wc *wChain, parent *wire.MsgTx, rate int64) (int64, error) {
 	pfee, pv, ok := wc.c.waiting(parent)
 	if !ok {
 		return 0, userErr("That transaction isn't waiting for a block any more.")
@@ -332,12 +331,8 @@ func (wc *wChain) bump(parent *wire.MsgTx, rate int64) (int64, error) {
 	if err := wc.signInputs(child, prevs); err != nil {
 		return 0, err
 	}
-	if err := wc.c.send(child); err != nil {
-		return 0, err
-	}
 	wc.learn(parent)
-	wc.learn(child)
-	return fee, nil
+	return fee, w.post(wc, child, nil)
 }
 
 // SpeedUp speeds up every one of the user's waiting transactions on chain,
@@ -357,7 +352,7 @@ func (w *Wallet) SpeedUp(chain string) (string, error) {
 	n, total := 0, int64(0)
 	var last error
 	for _, tx := range txs {
-		fee, err := wc.bump(tx, wc.targetRate(tx))
+		fee, err := w.bump(wc, tx, wc.targetRate(tx))
 		if err != nil {
 			last = err
 			continue
@@ -408,7 +403,7 @@ func (w *Wallet) autoBump(wc *wChain) {
 			continue
 		}
 		wc.firstSeen[id] = -1 // once
-		if fee, err := wc.bump(tx, wc.targetRate(tx)); err == nil {
+		if fee, err := w.bump(wc, tx, wc.targetRate(tx)); err == nil {
 			v.log("Your watchtower sped up %s, which had waited %d blocks (extra fee %s)", id.String()[:12], h-first, fmtCoin(fee, wc.cfg.Info.Ticker))
 		}
 	}

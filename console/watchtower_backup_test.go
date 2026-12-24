@@ -262,3 +262,167 @@ func TestBackupWallet(t *testing.T) {
 		t.Fatalf("%d backups left on the watchtower", v.Backups)
 	}
 }
+
+// TestBackupClocks: devices whose clocks are wrong can still send copies, and
+// which of two copies is the newer one doesn't depend on them.
+func TestBackupClocks(t *testing.T) {
+	defer func(a, b, c time.Duration, d func() time.Time) {
+		backupWait, backupEvery, backupRetry, backupClock = a, b, c, d
+	}(backupWait, backupEvery, backupRetry, backupClock)
+	backupWait, backupEvery, backupRetry = time.Hour, time.Hour, time.Hour // only saveSafe sends
+	clock := func(d time.Duration) { backupClock = func() time.Time { return time.Now().Add(d) } }
+	tw, url := testTower(t)
+	open := func(file []byte) (*Wallet, string) {
+		t.Helper()
+		w, err := NewWallet("http://127.0.0.1:1", map[string]UTXOConfig{}, map[string]string{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.SetName("alice")
+		path := filepath.Join(t.TempDir(), "wallet-alice.json")
+		if file != nil {
+			if err := os.WriteFile(path, file, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := w.Load(path); err != nil {
+				t.Fatal(err)
+			}
+		}
+		w.SaveTo(path)
+		return w, path
+	}
+	change := func(w *Wallet, coin string, safe bool) error {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		w.favs = append(w.favs, coin)
+		if !safe {
+			w.save()
+			return nil
+		}
+		return w.saveSafe()
+	}
+	ok := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(path string) []byte {
+		t.Helper()
+		b, err := os.ReadFile(path)
+		ok(err)
+		return b
+	}
+
+	// An account made on a device an hour ahead, then used on one an hour behind.
+	clock(time.Hour)
+	a, aFile := open(nil)
+	_, err := a.AccountSignUp(url, "alice", testBackupPass, "Laptop")
+	ok(err)
+	ok(change(a, "btc", true))
+	clock(-time.Hour)
+	c, err := AccountSignIn(url, "alice", testBackupPass, "Phone")
+	ok(err)
+	b, bFile := open(c.File)
+	for _, coin := range []string{"ltc", "eth"} {
+		ok(change(b, coin, true))
+	}
+	if err := change(a, "sol", true); err == nil {
+		t.Fatal("the device that was signed out could still send")
+	}
+	// Back on the first: its own copy is saved later by its clock, but older.
+	clock(time.Hour)
+	c, err = AccountSignIn(url, "alice", testBackupPass, "Laptop")
+	ok(err)
+	if c.Newer(read(aFile), time.Now().Add(time.Hour)) || !c.Newer(read(bFile), time.Now().Add(-time.Hour)) {
+		t.Fatal("the wrong copy counts as the newer one")
+	}
+	a, aFile = open(c.File)
+	if got := strings.Join(a.favs, " "); got != "btc ltc eth" {
+		t.Fatalf("signed in with %q", got)
+	}
+	// Changes that were saved here but not sent yet aren't lost, whatever the clock.
+	ok(change(a, "pol", false))
+	clock(-time.Hour)
+	for i := 0; i < 2; i++ {
+		c, err = AccountSignIn(url, "alice", testBackupPass, "Laptop")
+		ok(err)
+		if !c.Is(read(aFile)) || !c.Newer(read(aFile), time.Time{}) {
+			t.Fatal("changes that weren't sent would be lost")
+		}
+		f, err := c.WithSession(read(aFile))
+		ok(err)
+		a, aFile = open(f)
+	}
+	ok(change(a, "avax", true))
+	c, err = AccountSignIn(url, "alice", testBackupPass, "Tablet")
+	ok(err)
+	if c.Newer(read(bFile), time.Now()) {
+		t.Fatal("an older copy counts as the newer one")
+	}
+	if a, _ = open(c.File); strings.Join(a.favs, " ") != "btc ltc eth pol avax" {
+		t.Fatalf("signed in with %q", a.favs)
+	}
+	other, _ := open(nil)
+	other.mu.Lock()
+	rec, _ := json.Marshal(other.record())
+	other.mu.Unlock()
+	if c.Is(rec) || c.Newer(rec, time.Now().Add(time.Hour)) {
+		t.Fatal("another wallet counts as this account's")
+	}
+
+	// The clock was two hours fast, and the program stopped after it sent a copy
+	// but before that copy's number was in the file. With the clock right again,
+	// that copy isn't another device's.
+	clock(2 * time.Hour)
+	ok(change(a, "sol", true))
+	ok(change(a, "ada", true))
+	clock(0)
+	b, _ = open(read(a.file))
+	ok(change(b, "dot", true))
+	ok(change(b, "xrp", true))
+	if err := change(a, "ltc", true); err == nil { // the same file in use twice is still noticed
+		t.Fatal("two programs with the same file replace each other's copies")
+	}
+	a = b
+
+	// Signing out while the server doesn't answer: still signed in, and the
+	// copies go on.
+	srv := a.backup.url
+	a.backup.url = "http://127.0.0.1:1"
+	if err := a.AccountSignOut(); err == nil {
+		t.Fatal("signed out without the server")
+	}
+	a.backup.url = srv
+	ok(change(a, "base", true))
+	ok(a.AccountSignOut())
+
+	// A plain backup, restored on a second device: the first one's next copy
+	// isn't newer, and it says so, until the user picks it.
+	clock(0)
+	p, _ := open(nil)
+	p.mu.Lock()
+	p.tower = url
+	p.mu.Unlock()
+	ok(p.BackupOn(testBackupPass))
+	ok(change(p, "btc", true))
+	clock(-time.Hour)
+	data, _, err := FetchBackup(url, "alice", testBackupPass)
+	ok(err)
+	q, _ := open(data)
+	ok(change(q, "ltc", true))
+	clock(time.Hour)
+	if err := change(p, "eth", true); err == nil || !strings.Contains(err.Error(), "newer copy") {
+		t.Fatalf("an older copy over a newer one: %v", err)
+	}
+	clock(-time.Hour)
+	p.BackupResume()
+	ok(change(p, "eth", true))
+	if data, _, err = FetchBackup(url, "alice", testBackupPass); err != nil || !strings.Contains(string(data), `"eth"`) {
+		t.Fatalf("the picked wallet's copy isn't the one kept: %v", err)
+	}
+	if err := change(q, "pol", true); err == nil {
+		t.Fatal("the other device could still send")
+	}
+	_ = tw
+}

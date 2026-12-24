@@ -322,13 +322,16 @@ func (a ReserveAsset) same(b ReserveAsset) bool {
 // reserveOut is the newest generation of a Bitcoin or Litecoin vault whose
 // output is still unspent, and its amount; nil when there's no deposit yet
 // or an exit has started.
-func reserveOut(c *chainConn, gens []*vgen) (*vgen, int64) {
+// (nil: none, it's in an exit or closed; an error: the node didn't answer.)
+func reserveOut(c *chainConn, gens []*vgen) (*vgen, int64, error) {
 	for i := len(gens) - 1; i >= 0; i-- {
 		if a, ok := c.unspent(gens[i].vaultOut); ok {
-			return gens[i], a
+			return gens[i], a, nil
+		} else if !c.spent(gens[i].vaultOut) {
+			return nil, 0, errors.New("the node isn't answering")
 		}
 	}
-	return nil, 0
+	return nil, 0, nil
 }
 
 // ------------------------------------------------------------------ exchange
@@ -340,6 +343,7 @@ type reservesCfg struct {
 	snaps  []*resSnap
 	last   time.Time                                      // the last look for changes
 	looked time.Time                                      // the last look at waiting records
+	err    string                                         // why the last look took no snapshot, if it couldn't
 	cheat  func(map[string]*ReserveLeaf, *[]ReserveAsset) // tests only: the exchange lies
 }
 
@@ -419,7 +423,9 @@ func (x *Exchange) reserveColumns() []string {
 // reserveCount is what the exchange owes each account now, and the open
 // vaults' coins (x.mu held). A vault counts while its coins are in it: from
 // its deposit until an exit or settlement spends it.
-func (x *Exchange) reserveCount() (map[string]*ReserveLeaf, []ReserveAsset) {
+// It fails if a chain can't be asked: a snapshot without that chain's vaults
+// would look to their owners as if they had been left out.
+func (x *Exchange) reserveCount() (map[string]*ReserveLeaf, []ReserveAsset, error) {
 	leaves := map[string]*ReserveLeaf{}
 	leaf := func(a string) *ReserveLeaf {
 		if leaves[a] == nil {
@@ -441,7 +447,10 @@ func (x *Exchange) reserveCount() (map[string]*ReserveLeaf, []ReserveAsset) {
 		if xc == nil || !v.opened || v.closed != "" || len(v.states) == 0 {
 			continue
 		}
-		g, amt := reserveOut(xc.c, v.gens)
+		g, amt, err := reserveOut(xc.c, v.gens)
+		if err != nil {
+			return nil, nil, userErr("The %s node isn't answering, so the vaults there can't be counted. The exchange tries again soon.", xc.cfg.Info.Name)
+		}
 		if g == nil {
 			continue
 		}
@@ -457,7 +466,10 @@ func (x *Exchange) reserveCount() (map[string]*ReserveLeaf, []ReserveAsset) {
 			}
 			e := xe.cv(v)
 			cv, err := e.readVaultID(v.id)
-			if err != nil || cv.closed || cv.exitStart != 0 || cv.amount <= 0 {
+			if err != nil {
+				return nil, nil, userErr("The %s node isn't answering, so the vaults there can't be counted. The exchange tries again soon.", evmName(id))
+			}
+			if cv.closed || cv.exitStart != 0 || cv.amount <= 0 {
 				continue
 			}
 			st := v.latest()
@@ -473,7 +485,7 @@ func (x *Exchange) reserveCount() (map[string]*ReserveLeaf, []ReserveAsset) {
 		})
 	}
 	sortAssets(assets)
-	return leaves, assets
+	return leaves, assets, nil
 }
 
 func sortAssets(a []ReserveAsset) {
@@ -499,7 +511,10 @@ func sortAssets(a []ReserveAsset) {
 // when nothing changed since the last one, or when no one is owed anything
 // and there was never a snapshot.
 func (x *Exchange) reservesSnap(now time.Time, force bool) (*resSnap, error) {
-	leaves, assets := x.reserveCount()
+	leaves, assets, err := x.reserveCount()
+	if err != nil {
+		return nil, err
+	}
 	if x.reserves.cheat != nil {
 		x.reserves.cheat(leaves, &assets)
 	}
@@ -646,8 +661,16 @@ func (x *Exchange) reservesTick(now time.Time) {
 	}
 	r.last = now
 	if _, err := x.reservesSnap(now, false); err != nil {
-		fmt.Println("Proof of reserves: couldn't take a snapshot:", err)
+		if msg := err.Error(); msg != r.err {
+			r.err = msg
+			fmt.Println("Proof of reserves: couldn't take a snapshot:", msg)
+		}
+		if every > time.Minute {
+			r.last = now.Add(time.Minute - every) // again in a minute
+		}
+		return
 	}
+	r.err = ""
 }
 
 // ReservesNow takes a snapshot now, even if nothing changed (admin page, tests).
@@ -848,8 +871,9 @@ type resCashSeen struct {
 type resOwn struct {
 	key, what string
 	latest    int
-	user      map[int]int64 // the wallet's side in each state it signed
-	asset     ReserveAsset  // what the list of vault coins should show
+	user      map[int]int64  // the wallet's side in each state it signed
+	asset     ReserveAsset   // what the list of vault coins should show
+	older     []ReserveAsset // or did, before the exchange added coins to the vault
 }
 
 // reservesOwn lists the wallet's vaults whose coins are in the vault (w.mu held).
@@ -860,14 +884,19 @@ func (w *Wallet) reservesOwn() []*resOwn {
 		if v == nil || v.closed != "" || len(v.states) == 0 || len(v.splices) > 0 { // (with splices: not sure which vault output it is)
 			continue
 		}
-		g, amt := reserveOut(wc.c, v.gens)
-		if g == nil {
+		g, amt, err := reserveOut(wc.c, v.gens)
+		if g == nil || err != nil {
 			continue
 		}
 		o := &resOwn{key: id + "/" + v.id, what: wc.cfg.Info.Name + " vault", latest: v.states[len(v.states)-1].Index, user: map[int]int64{},
 			asset: ReserveAsset{Chain: id, Tx: g.vaultOut.Hash.String(), Vout: g.vaultOut.Index, Sats: amt}}
 		for _, s := range v.states {
 			o.user[s.Index] = s.UserSats
+		}
+		for _, b := range v.gens {
+			if b.num < g.num {
+				o.older = append(o.older, ReserveAsset{Chain: id, Tx: b.vaultOut.Hash.String(), Vout: b.vaultOut.Index, Sats: b.vaultAmt})
+			}
 		}
 		out = append(out, o)
 	}
@@ -919,7 +948,7 @@ func (w *Wallet) CheckReserves() {
 func (w *Wallet) Reserves() ReservesView {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	v := ReservesView{Page: strings.TrimRight(w.base, "/") + "/reserves"}
+	v := ReservesView{Page: strings.TrimRight(w.url(), "/") + "/reserves"}
 	if w.res != nil {
 		v.On, v.Check, v.Err = w.res.on, w.res.check, w.res.err
 	}
@@ -1067,13 +1096,23 @@ func (w *Wallet) checkReserves(force bool) {
 				add(o.what, "bad", "The snapshot counts state #%d, which your wallet never signed.", e.State)
 			}
 		}
-		at := -1
+		at, was := -1, int64(0)
 		for i, a := range s.Assets {
 			if a.same(o.asset) {
 				at = i
 			}
+			for _, b := range o.older {
+				if a.same(b) && a.Sats == b.Sats {
+					was = a.Sats
+				}
+			}
+		}
+		if at >= 0 && s.Assets[at].Sats < o.asset.Sats {
+			was = s.Assets[at].Sats
 		}
 		switch {
+		case was > 0:
+			add(o.what+"'s coins", "skip", "Listed with %s. The exchange has added coins since, so the vault holds %s now; checked at the next one.", fmtCoin(was, tk), fmtCoin(o.asset.Sats, tk))
 		case at >= 0 && s.Assets[at].Sats == o.asset.Sats:
 			listed[at] = true
 			add(o.what+"'s coins", "ok", "%s on the chain, listed with the reserves.", fmtCoin(o.asset.Sats, tk))
@@ -1136,7 +1175,7 @@ func (w *Wallet) reservesRecordCheck(s ReservesSnap, list ReservesResp, add func
 	}
 	if we.exchAddr == "" {
 		var info EthInfoResp
-		if err := w.call("/v1/eth/info", EthChainReq{a.Chain}, &info); err != nil || info.ExchAddr == "" {
+		if err := w.call("/v1/eth/info", EthChainReq{a.Chain}, &info); err != nil || !evmAddrRe.MatchString(info.ExchAddr) {
 			add(what, "later", "Couldn't learn the exchange's address on %s.", name)
 			return
 		}

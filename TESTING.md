@@ -17,7 +17,7 @@ Each part stands on its own: pick what you want to try.
 | **Accounts and backups** | [M. The browser wallet](#m-the-browser-wallet-just-a-link)<br>[Z. Accounts](#z-accounts-browser-wallet)<br>[AP. Two-step sign-in](#ap-two-step-sign-in-browser-wallet-with-an-account)<br>[Q. Encrypted backup on the server](#q-encrypted-backup-on-the-server-browser-wallet) |
 | **The page** | [AQ. Pages](#aq-pages-every-version-of-the-wallet)<br>[AB. On a phone](#ab-on-a-phone)<br>[AG. Light or dark colours](#ag-light-or-dark-colours)<br>[AW. Your dollars and Settings](#aw-your-dollars-and-settings-every-version-of-the-wallet)<br>[AH. What's new](#ah-whats-new-wallet-page)<br>[AL. "Castlekeep was updated" bar](#al-castlekeep-was-updated-bar-wallet-page) |
 | **Networks** | [G. The other EVM chains](#g-the-other-evm-chains-polygon-base-bnb-chain-avalanche)<br>[F. Bitcoin signet](#f-bitcoin-signet-public-test-network)<br>[H. Public EVM test networks](#h-public-evm-test-networks-sepolia-amoy-base-sepolia-bnb-chain-testnet-fuji)<br>[O. Starter coins](#o-starter-coins-public-test-networks) |
-| **When something goes wrong** | [J. The separate watchtower](#j-the-separate-watchtower-while-your-wallet-is-closed)<br>[AR. Trades that get interrupted](#ar-trades-that-get-interrupted-separate-programs-and-browser-wallet)<br>[AU. Deposits, and networks that don't answer](#au-deposits-and-networks-that-dont-answer-separate-programs-and-browser-wallet) |
+| **When something goes wrong** | [J. The separate watchtower](#j-the-separate-watchtower-while-your-wallet-is-closed)<br>[AR. Trades that get interrupted](#ar-trades-that-get-interrupted-separate-programs-and-browser-wallet)<br>[AU. Deposits, and networks that don't answer](#au-deposits-and-networks-that-dont-answer-separate-programs-and-browser-wallet)<br>[AY. The bug hunt](#ay-the-bug-hunt-separate-programs) |
 | **A server and its admin pages** | [K. Shared mode](#k-shared-mode-a-server-friends-use)<br>[AI. Server health and activity](#ai-server-health-and-activity-admin-page)<br>[AJ. Accounts on the watchtower's page](#aj-accounts-on-the-watchtowers-page)<br>[AT. Pages on the admin and watchtower pages](#at-pages-on-the-admin-and-watchtower-pages)<br>[R. Proof of reserves](#r-proof-of-reserves-separate-programs-and-browser-wallet)<br>[W. Daily copies of the exchange's and watchtower's files](#w-daily-copies-of-the-exchanges-and-watchtowers-files)<br>[AK. Updating a server with one command](#ak-updating-a-server-with-one-command) |
 
 At the end: [What a failure looks like](#what-a-failure-looks-like).
@@ -152,10 +152,15 @@ go run . wallet -name bob -port 9301
    amount `0.3`, **Place sell order**. Both pages' book now shows 0.3 BTC at $64,000.
 4. **Bob buys above her price.** On Bob's page: **Buy**, price `64500`, amount `0.2`,
    **Place buy order**. It matches straight away at Alice's $64,000:
+   - Within a couple of seconds both wallets have signed their sides. Alice's share is 0.8 BTC
+     and her cash is $12,800 higher.
    - Bob's vault has a new state "Bought 0.2 BTC at $64,000 (order book)", and his cash is
      $12,800 lower.
-   - Within a couple of seconds Alice's wallet signs her side: her share is 0.8 BTC and her
-     cash is $12,800 higher.
+   - If $64,000 is under the coin's price, Alice's wallet signs first and Bob's follows (above it,
+     the other way round), so close Alice's window before step 4 and Bob's order says that it
+     waits for her. After 10 minutes without her, the match is undone and his order goes back in
+     the book. (`go test -run TestBookNoGiveaway -v` checks why: otherwise someone with two
+     accounts could sell to themselves for next to nothing and sign only the side that buys.)
    - The book shows 0.1 BTC left at $64,000, and the price is now $64,000.
 5. **Cancel.** On Alice's page, **Cancel** next to her order. The book is empty again.
 6. **Refused orders** (red message): selling more than your vault holds, buying with no
@@ -1096,6 +1101,118 @@ No automatic test covers the page's layout; check it by hand.
    getting-started guide and **Test tools**. In the browser wallet also a way to the **Account**
    page, and **Sign out**. Everything in it is remembered in this browser.
 4. On **Trade**, choosing **Buy** shows your cash above the button, with **Add test funds** beside it.
+
+## AX. Several exchanges (separate programs and browser wallet)
+
+Automatic tests, from `console`:
+```
+go test -run "TestTwoExchanges|TestExchangeList|TestExchangePass" -v
+```
+They run two exchanges against one wallet: locking, trading, orders and saving at both, picking
+the best price, one of them hanging or gone (with an exit there), each exchange only taking its
+own key, and a watchtower that covers both.
+
+By hand (with `go run . start`, which runs the exchanges North and South):
+
+1. **Trade** shows "What ... costs" with a row for each exchange. Add test funds, choose the other
+   row: the title of the vault, the chart and the cash in the corner change to that exchange. Add
+   test funds there too.
+2. Lock coins at both and mine a block. Type an amount to sell: each row says what you'd get, the
+   best one is marked, and a row where your vault holds too little says so.
+3. Tick **Pick the best price for me** and change the amount: the page moves to the best one.
+   Choosing a row yourself unticks it.
+4. **Home** says what you have at the other exchange, and **All your orders** and **History** say
+   where each order and trade was.
+5. **One disappears.** Run `go run . start -exchanges 1`, and in another window
+   `go run . exchange -name South`. Lock some coins at South, then close that window. The page says
+   South isn't answering and offers North. Trade at North as before. Then choose South, press
+   **Request exit**, mine a block, skip the exit window and press **Claim alone**.
+6. Start South again: within a few seconds your wallet uses it again.
+
+## AY. The bug hunt (separate programs)
+
+A robot runs two exchanges, three wallets and a watchtower on the local test chains, and presses
+the page's buttons at random: locking, trading, orders, swaps, sending, exits. On the way it loses
+requests and answers (also the nodes'), stops programs in the middle of a save, fills their disk,
+opens a wallet from an older copy of its file, sets its clock wrong, and does several things at
+the same moment. Every 60 steps it lets everything come to rest and
+checks that no coin and no cent appeared or vanished, that the wallet, the exchange and the chain
+agree, and at the end that every vault can be closed and every coin spent.
+
+The usual test run includes one short hunt. A longer one, from `console`:
+```
+set CASTLEKEEP_HUNT=10m
+set CASTLEKEEP_HUNT_LOG=%TEMP%\castlekeep-hunt
+go test -run TestHunt$ -timeout 60m
+```
+If it finds something, that folder has what happened step by step, and the programs' files as they
+were. `CASTLEKEEP_HUNT_SEED` starts with a chosen number, so you can try the same steps again.
+Close the window afterwards, or clear the settings with `set CASTLEKEEP_HUNT=`. Each hunt uses
+about 500 MB of memory.
+
+`TestHuntConsole` does the same with the all-in-one console (`go run .`): random actions with the
+exchange honest, offline or cheating, then every vault is left. With your watchtower on you may lose
+no more than the fees, and no coin may go missing. For longer: `set CASTLEKEEP_HUNT_CONSOLE=5m`.
+
+`TestHuntBook` is a small robot for the order book: two wallets place and cancel orders at random
+prices, and sign their fills or don't. At no moment may the two together be better off than at the
+start. For longer: `set CASTLEKEEP_HUNT_BOOK=5m`.
+
+`TestReorg` replaces the newest one to three Bitcoin blocks again and again while a wallet trades,
+as happens now and then on a real network: what was confirmed waits again, and in the end coins and
+cash must add up.
+
+`TestDamagedFiles` changes something in the three programs' files at random and opens them: a program
+says what's wrong with its file or starts with it, and never crashes.
+
+Two more robots send nonsense. `TestHostile` writes down two wallets' requests and sends them to
+the exchange and the watchtower again with fields changed at random (negative and huge amounts,
+other people's vaults, broken signatures), also as a stranger: nothing may crash, nobody may get
+richer, and a stranger may not change or see anything of anybody else's. `TestLies` is the other
+way round: an exchange and a watchtower whose answers have fields changed. The wallet may not crash
+or sign away more than you asked for, and it has to get your coins out with nobody's help. Both run
+for a few seconds in the usual test run; for longer:
+```
+set CASTLEKEEP_HOSTILE=5m
+go test -run "TestHostile|TestLies" -timeout 60m -v
+```
+
+The bugs it found each have a test: `go test -run "TestStoppedWhileSending|TestNodeNotAnswered|TestOrdersHoldCoins|TestOrdersEndWithVault" -v`
+runs the main ones (nearly all of them are in `hunt_found_test.go`).
+
+By hand, two things that changed because of it:
+
+1. **Coins in an order stay there.** Lock 1 ETH, place a limit order to sell 0.8 ETH well above the
+   price, then try to sell 0.5 ETH with **Trade now**: it's refused, and **Max** offers 0.2 ETH.
+   Cancel the order and all of it is free again.
+2. **Orders end with their vault.** Place a limit order, then press **Settle**: the order is gone
+   from **Your orders**, and a message says why.
+3. **An earlier vault isn't forgotten** (Bitcoin). Lock 1 BTC, add 1 BTC of buying capacity, mine
+   a block and buy 0.5 BTC. On the admin page set Bitcoin to **Offline**. Request an exit and mine a
+   block: your wallet publishes your newest state. Set the exchange to **Honest** again and lock 0.2 BTC into
+   a new vault straight away. The vault card says what's still to come from the earlier vault. Mine
+   7 blocks: a message says it was collected, and your wallet has it.
+   (`go test -run TestEarlierVault -v` checks this and two other cases.)
+4. **An older copy of your wallet catches up** (browser wallet without an account, Bitcoin). Lock
+   1 BTC and mine a block. On the **Account** page press **Download a backup**. Sell 0.2 BTC twice.
+   Then press **Sign out** (the gear in the top corner), and on the start screen use
+   **Load a backup** with that file; it asks before it replaces the wallet. The vault shows 0.6 BTC as yours and a message says that the copy was from before your
+   last trades. Trade and settle as usual. (`go test -run TestOldCopy -v` checks this and
+   many other cases: buying capacity, interrupted trades and swaps, the exchange or the watchtower not
+   answering, a vault opened after the copy (also one closed since), a second exchange, an exchange that lies.)
+5. **The server's copy goes first.** With an account or **Backup on the server** on, your wallet
+   sends its copy before each step that can't be undone, so signing in on another device a moment
+   after a trade has that trade. Stop the watchtower and try to sell: it's refused, with a message
+   that the server's copy couldn't be brought up to date. Start it again and the trade works.
+   (`go test -run "TestSafeCopy|TestBackupClocks" -v`; the second one also checks devices whose
+   clocks are wrong.)
+
+6. **Buying capacity that doesn't come** (automatic). The exchange says it added coins to your vault,
+   but never sends them, or puts coins of a kind in that could change the transaction after you
+   signed: your wallet refuses the second, and for the first it doesn't trade until its own node
+   sees the deposit in a block, and **Request exit** still works.
+   (`go test -run TestCapacity -v`. `TestTowerTalk` does the same with a watchtower that lies
+   about what your wallet gave it, and `TestTooManyRequests` with a server that is too busy to answer.)
 
 ## What a failure looks like
 

@@ -334,9 +334,7 @@ func TestDepositSentAgain(t *testing.T) {
 	if r := nodeCall(t, s.url, "eth_getTransactionByHash", hash); string(r) != "null" {
 		t.Fatalf("the node still knows it: %s", r)
 	}
-	raw := s.w.record().EVM["eth"].Vault.OpenRaw // what a restart reads back
-	delete(s.we.c.raws, hash)
-	s.we.c.keepRaw(hash, raw)
+	s.we.c.sentLoad(s.w.record().EVM["eth"].Sent) // what a restart reads back
 	s.tick()
 	s.tick()
 	s.mine()

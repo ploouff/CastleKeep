@@ -14,8 +14,11 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/btcsuite/btcd/btcjson"
 	"github.com/btcsuite/btcd/btcutil"
 	"github.com/btcsuite/btcd/chaincfg/chainhash"
 	"github.com/btcsuite/btcd/rpcclient"
@@ -31,6 +34,18 @@ type chainConn struct {
 
 	sent     []*wire.MsgTx // sent by this program and not in a block yet; saved (chain_btc_again.go)
 	sentLook time.Time
+
+	thereMu sync.Mutex
+	gone    map[wire.OutPoint]bool // coins the node said aren't there when last asked (stillThere)
+	quiet   atomic.Int64           // questions the node didn't answer
+}
+
+// heard counts the questions the node didn't answer, and passes err on.
+func (c *chainConn) heard(err error) error {
+	if err != nil && !saidNo(err) {
+		c.quiet.Add(1)
+	}
+	return err
 }
 
 // dialChain connects to a node's RPC: host:port for a node on this computer,
@@ -59,10 +74,21 @@ func (c *chainConn) height() int64 { h, _ := c.rpc.GetBlockCount(); return h }
 // how many confirmations it has.
 func (c *chainConn) seen(txid chainhash.Hash) (confs int64, ok bool) {
 	r, err := c.rpc.GetRawTransactionVerbose(&txid)
-	if err != nil {
+	if c.heard(err) != nil {
 		return 0, false
 	}
 	return int64(r.Confirmations), true
+}
+
+// unknown: the node says for certain that it doesn't have tx, in a block or
+// waiting. (seen and isSeen also answer no when the node doesn't answer at
+// all, so nothing final may be concluded from that.)
+func (c *chainConn) unknown(tx *wire.MsgTx) bool { return c.unknownID(tx.TxHash()) }
+
+func (c *chainConn) unknownID(id chainhash.Hash) bool {
+	_, err := c.rpc.GetRawTransactionVerbose(&id)
+	var e *btcjson.RPCError
+	return errors.As(err, &e) && e.Code == btcjson.ErrRPCNoTxInfo
 }
 
 func (c *chainConn) confs(tx *wire.MsgTx) int64 {
@@ -83,20 +109,76 @@ func (c *chainConn) isSeen(tx *wire.MsgTx) bool {
 
 func (c *chainConn) unspent(op wire.OutPoint) (int64, bool) {
 	r, err := c.rpc.GetTxOut(&op.Hash, op.Index, true)
-	if err != nil || r == nil {
+	if c.heard(err) != nil || r == nil {
 		return 0, false
 	}
 	a, _ := btcutil.NewAmount(r.Value)
 	return int64(a), true
 }
 
-// send broadcasts tx; a refusal comes back as an error in plain words.
+// isGone notes what the node said about a coin. (thereMu held.)
+func (c *chainConn) isGone(op wire.OutPoint, gone bool) {
+	if !gone {
+		delete(c.gone, op)
+		return
+	}
+	if c.gone == nil {
+		c.gone = map[wire.OutPoint]bool{}
+	}
+	c.gone[op] = true
+}
+
+// stillThere is unspent for a coin the program keeps in its own list: if the
+// node doesn't answer, what it said last counts (or the list, if it was never
+// asked), so a coin doesn't seem gone for a moment (and "send everything"
+// doesn't leave it behind).
+func (c *chainConn) stillThere(op wire.OutPoint) bool {
+	r, err := c.rpc.GetTxOut(&op.Hash, op.Index, true)
+	c.thereMu.Lock()
+	defer c.thereMu.Unlock()
+	if err != nil {
+		return !c.gone[op]
+	}
+	c.isGone(op, r == nil)
+	return r != nil
+}
+
+// errQuiet: the node didn't answer, so it isn't clear whether it has a
+// transaction.
+var errQuiet = errors.New("the node didn't answer")
+
+// saidNo: the node answered, with an error. (Anything else is a line that
+// broke, or a server in between that couldn't reach the node.)
+func saidNo(err error) bool {
+	var e *btcjson.RPCError
+	return errors.As(err, &e)
+}
+
+// send broadcasts tx. A refusal comes back as an error in plain words. If the
+// node doesn't answer, it may have tx or not: that's errQuiet, and sendAgain
+// sends tx until it's in a block, so whoever sent it must not take back what
+// it noted about it.
 func (c *chainConn) send(tx *wire.MsgTx) error {
-	if _, err := c.rpc.SendRawTransaction(tx, true); err != nil {
-		return userErr("Rejected by the node: %s", cleanNodeErr(err))
+	id := tx.TxHash()
+	for try := 0; try < 2; try++ {
+		_, err := c.rpc.SendRawTransaction(tx, true)
+		if err == nil || saidNo(err) && (strings.Contains(err.Error(), "already have transaction") || strings.Contains(err.Error(), "transaction already exists")) {
+			c.keepSent(tx)
+			return nil
+		}
+		if saidNo(err) {
+			return userErr("Rejected by the node: %s", cleanNodeErr(err))
+		}
+		if _, err = c.rpc.GetRawTransactionVerbose(&id); err == nil {
+			c.keepSent(tx)
+			return nil // only the answer got lost
+		}
+		if !saidNo(err) {
+			break
+		}
 	}
 	c.keepSent(tx)
-	return nil
+	return errQuiet
 }
 
 func txHex(tx *wire.MsgTx) string {
@@ -129,6 +211,7 @@ type OpenKeysReq struct {
 	Hidden                bool   `json:",omitempty"`
 	UserChain             []byte `json:",omitempty"`
 	UserAnchor, UserSweep []byte `json:",omitempty"`
+	NoDust                bool   `json:",omitempty"` // the wallet knows OpenKeysResp.NoDust
 }
 type OpenKeysResp struct {
 	VaultID          string
@@ -138,6 +221,7 @@ type OpenKeysResp struct {
 	MuSig2           bool   // the vault output has both keys combined (MuSig2), so settling looks like a normal payment (vault_btc_musig.go)
 	Hidden           bool   `json:",omitempty"` // a hidden-key vault: ExchChain instead of ExchPub
 	ExchChain        []byte `json:",omitempty"`
+	NoDust           bool   `json:",omitempty"` // a tiny share of the exchange goes to the user, so every state can be published (vaultDef.split)
 }
 type OpenStartReq struct {
 	VaultID string
@@ -235,6 +319,7 @@ type CashResp struct {
 	CashCents int64
 	Seq       int64 // how many times the cash has changed (exchange_reserves.go)
 	Added     int64 `json:",omitempty"` // /v1/cash: how much was added
+	Hold      int64 `json:",omitempty"` // what the account's orders and unfinished buys set aside
 }
 
 type AdminReq struct {
@@ -246,12 +331,16 @@ type AdminReq struct {
 
 type apiErr struct{ Error string }
 
+// bodyMost is the largest request a program reads: room for a wallet's backup
+// (backupMax, in base64). The exchange has its own, lower limit (app_limits.go).
+const bodyMost = 3 << 20
+
 // handle wraps fn as a JSON POST endpoint. Errors made with userErr are
 // shown to the other side as they are.
 func handle[Req, Resp any](fn func(Req) (Resp, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req Req
-		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+		if err := json.NewDecoder(io.LimitReader(r.Body, bodyMost)).Decode(&req); err != nil {
 			w.WriteHeader(http.StatusBadRequest)
 			json.NewEncoder(w).Encode(apiErr{"Bad request: " + err.Error()})
 			return

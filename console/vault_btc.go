@@ -22,7 +22,9 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
 
@@ -41,6 +43,7 @@ type vaultDef struct {
 	delay, d2        int64
 	anchors          bool // exit requests carry an anchor output for each side (vaults opened since chain_btc_fees.go)
 	musig            bool // the vault output has the MuSig2 combined key: settle and splice use the key path (vault_btc_musig.go)
+	noDust           bool // an exchange's share too small for the network to pass on goes to the user (split; vaults opened since)
 	ms, dl           txscript.TapLeaf
 	V, E             *tapOutput
 
@@ -158,9 +161,21 @@ func (d *vaultDef) buildGen(num int, out wire.OutPoint, amt, userDep, exchDep in
 		g.exitTx.AddTxOut(wire.NewTxOut(anchorAmt, d.userAnchor))
 		g.exitTx.AddTxOut(wire.NewTxOut(anchorAmt, d.exchPay))
 	}
-	g.refundTx, _, _, _, _ = splitPayout(g.exitOut(), g.exitAmt, userDep, exchDep, d.userPay, d.exchPay)
+	g.refundTx, _, _, _, _ = d.split(g.exitOut(), g.exitAmt, userDep, exchDep, d.userPay, d.exchPay)
 	g.refundTx.TxIn[0].Sequence = uint32(d.delay)
 	return g
+}
+
+// split is splitPayout under this vault's rules. The network doesn't pass on a
+// transaction with an output as small as sendDust, so a state that leaves the
+// exchange so little could never be published: it goes to the user instead.
+// (The user's share never comes out that small: see splitPayout.)
+func (d *vaultDef) split(prev wire.OutPoint, amt, user, exch int64, us, xs []byte) (tx *wire.MsgTx, ui int, ua int64, ei int, ea int64) {
+	tx, ui, ua, ei, ea = splitPayout(prev, amt, user, exch, us, xs)
+	if d.noDust && ui >= 0 && ei >= 0 && ea <= sendDust {
+		return splitPayout(prev, amt, user+exch, 0, us, xs)
+	}
+	return
 }
 
 func (g *vgen) exitOut() wire.OutPoint { return wire.OutPoint{Hash: g.exitTx.TxHash(), Index: 0} }
@@ -244,8 +259,8 @@ func (d *vaultDef) buildState(g *vgen, idx, gen int, label string, user, exch in
 	if s.U, err = d.revOutput(kcU, idx, d.user, d.exch, uHash); err != nil {
 		return nil, err
 	}
-	s.etx, _, _, s.rIdx, s.rAmt = splitPayout(g.exitOut(), g.exitAmt, user, exch, d.userPay, s.R.pk)
-	s.utx, s.uIdx, s.uAmt, _, _ = splitPayout(g.exitOut(), g.exitAmt, user, exch, s.U.pk, d.exchPay)
+	s.etx, _, _, s.rIdx, s.rAmt = d.split(g.exitOut(), g.exitAmt, user, exch, d.userPay, s.R.pk)
+	s.utx, s.uIdx, s.uAmt, _, _ = d.split(g.exitOut(), g.exitAmt, user, exch, s.U.pk, d.exchPay)
 	return s, nil
 }
 
@@ -487,7 +502,7 @@ func (d *vaultDef) signedRefund(g *vgen) *wire.MsgTx {
 
 // settleTx is the cooperative close: the vault output pays the latest split directly.
 func (d *vaultDef) settleTx(g *vgen, s *pstate) *wire.MsgTx {
-	tx, _, _, _, _ := splitPayout(g.vaultOut, g.vaultAmt, s.UserSats, s.ExchSats, d.userPay, d.exchPay)
+	tx, _, _, _, _ := d.split(g.vaultOut, g.vaultAmt, s.UserSats, s.ExchSats, d.userPay, d.exchPay)
 	return tx
 }
 
@@ -522,6 +537,18 @@ func (d *vaultDef) buildSplice(g *vgen, ins []spliceIn, change []byte, sats int6
 		tx.AddTxOut(wire.NewTxOut(ch, change))
 	}
 	return tx, txscript.NewMultiPrevOutFetcher(prevs), nil
+}
+
+// spliceNumber goes into a splice's lock time, where it changes nothing but
+// the transaction's number: a time long past, different for every request. If
+// the exchange forgets a request (it was restarted) and gets the same one
+// again, the new splice would otherwise be the very same transaction, with
+// two different states signed for it. Only one of them would ever be given up,
+// so the wallet doesn't sign such a pair (Capacity).
+var spliceNumber = func() uint32 {
+	var b [4]byte
+	rand.Read(b[:])
+	return 500_000_000 + binary.BigEndian.Uint32(b[:])%1_000_000_000 // 1985 to 2017
 }
 
 // checkSplice is the user's check that a splice the exchange built does

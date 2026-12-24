@@ -184,9 +184,14 @@ func runSave(t *testing.T, chain string) {
 		before := e.share(e.bob)
 		_, err = e.bob.PlaceOrder(chain, "buy", p, 20_000_000)
 		e.ok(err)
-		e.expectShare("Bob", e.bob, before+20_000_000)
+		e.expectShare("Bob", e.bob, before) // her price is under the coin's, so she signs first (exchange_book_pairs.go)
+		e.restart(dir, root)
+		e.bob.Tick() // his side still waits
+		e.expectShare("Bob", e.bob, before)
 		e.alice.Tick() // Alice's restarted wallet signs her side against her saved order
 		e.expectShare("Alice", e.alice, aliceShare-20_000_000)
+		e.bob.Tick()
+		e.expectShare("Bob", e.bob, before+20_000_000)
 	})
 
 	t.Run("RestartAgainMidway", func(t *testing.T) {
@@ -259,7 +264,7 @@ func TestKeptChainRestarts(t *testing.T) {
 	c, err := dialChain(e.RPCAddr())
 	e.ok(t, err)
 	tag := c.tag()
-	if _, err := e.Faucet(make([]byte, 34), unit); err != nil { // any script will do
+	if _, err := e.Faucet(append([]byte{0x51, 0x20}, xonly(e.miner)...), unit); err != nil { // any address will do
 		t.Fatal(err)
 	}
 	e.Mine(1)
@@ -275,7 +280,7 @@ func TestKeptChainRestarts(t *testing.T) {
 	if got := e.Snapshot().Height; got != h {
 		t.Fatalf("height %d after the restart, want %d", got, h)
 	}
-	if _, err := e.Faucet(make([]byte, 34), unit); err != nil {
+	if _, err := e.Faucet(append([]byte{0x51, 0x20}, xonly(e.miner)...), unit); err != nil {
 		t.Fatalf("the faucet after a restart: %v", err)
 	}
 }

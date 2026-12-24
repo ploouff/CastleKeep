@@ -1,14 +1,12 @@
 package main
 
 // Signing EVM transactions locally (EIP-1559, type 2), the way a public
-// network needs them. On the local test nodes the programs normally let the
-// node send "as" an account (impersonation); public test networks such as
-// Sepolia or Amoy don't allow that, so each program must sign its own
-// transactions with its own key and send them with eth_sendRawTransaction.
+// network needs them: each separate program signs its own transactions with
+// its own key and sends them with eth_sendRawTransaction, on the local test
+// nodes too. (The one-program console lets its node send "as" an account.)
 //
-// This is switched on per engine (signLocal). The tests run the separate
-// programs this way on Hardhat with impersonation switched off, so every
-// transaction really is signed here.
+// It knows a transaction's hash before sending it, so it can save what it's
+// about to do first and send the same one again (chain_evm_again.go).
 //
 // Test networks only. Not audited.
 
@@ -69,10 +67,13 @@ func hexBytes(s string) []byte {
 type signerFunc func(addr string) *btcec.PrivateKey
 
 // sendSigned signs tx (from, to, value, data, gas as hex strings) with key
-// and sends it. It returns the transaction hash.
-func (e *EthEngine) sendSigned(tx map[string]string, key *btcec.PrivateKey) (string, error) {
+// and sends it. It returns the transaction hash. before (if any) is told the
+// hash first, to write down and save what's about to be sent; nothing is sent
+// if it fails. With an error and a hash, the node didn't answer: it may have
+// the transaction, which is sent again later (chain_evm_again.go).
+func (e *EthEngine) sendSigned(tx map[string]string, key *btcec.PrivateKey, before func(hash string) error) (string, error) {
 	from := tx["from"]
-	nonce, err := e.callStr("eth_getTransactionCount", from, "pending")
+	nonce, err := e.nextNonce(from)
 	if err != nil {
 		return "", err
 	}
@@ -92,7 +93,7 @@ func (e *EthEngine) sendSigned(tx map[string]string, key *btcec.PrivateKey) (str
 		value = hexBig(v)
 	}
 	fields := [][]byte{
-		rlpInt(e.chainID), rlpInt(hexBig(nonce)), rlpInt(tip), rlpInt(maxFee), rlpInt(hexBig(tx["gas"])),
+		rlpInt(e.chainID), rlpInt(new(big.Int).SetUint64(nonce)), rlpInt(tip), rlpInt(maxFee), rlpInt(hexBig(tx["gas"])),
 		rlpBytes(to), rlpInt(value), rlpBytes(hexBytes(tx["data"])), rlpList(),
 	}
 	digest := keccak([]byte{0x02}, rlpList(fields...))
@@ -103,13 +104,30 @@ func (e *EthEngine) sendSigned(tx map[string]string, key *btcec.PrivateKey) (str
 		rlpInt(new(big.Int).SetBytes(sig[0:32])),
 		rlpInt(new(big.Int).SetBytes(sig[32:64])))
 	rawTx := append([]byte{0x02}, rlpList(signed...)...)
-	hash, err := e.callStr("eth_sendRawTransaction", "0x"+hex.EncodeToString(rawTx))
-	if err != nil {
+	raw := "0x" + hex.EncodeToString(rawTx)
+	t := readSent(raw)
+	if left, err := e.free(from); err != nil {
 		return "", err
+	} else if bal := e.balance(from); left.Cmp(t.cost) < 0 && bal.Cmp(t.cost) >= 0 {
+		return "", errPromised
 	}
-	e.keepRaw(hash, "0x"+hex.EncodeToString(rawTx))
-	if want := "0x" + hex.EncodeToString(keccak(rawTx)); !strings.EqualFold(hash, want) {
-		return "", fmt.Errorf("the node returned hash %s for transaction %s", hash, want)
+	e.out.keep(t)
+	if before != nil {
+		if err := before(t.hash); err != nil {
+			e.out.drop(t.hash)
+			return "", err
+		}
+	}
+	hash, err := e.callStr("eth_sendRawTransaction", raw)
+	if nodeQuiet(err) {
+		return t.hash, err
+	}
+	if err == nil && !strings.EqualFold(hash, t.hash) {
+		err = fmt.Errorf("the node returned hash %s for transaction %s", hash, t.hash)
+	}
+	if err != nil {
+		e.out.drop(t.hash)
+		return "", err
 	}
 	e.cache.forget() // what this program reads next should include it
 	return hash, nil

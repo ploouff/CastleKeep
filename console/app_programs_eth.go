@@ -59,10 +59,10 @@ func (x *Exchange) evmAdminView(xe *xEth, out *XStateResp) {
 
 // walletEthEngine lets the usual page drive the wallet's Ethereum.
 type walletEthEngine struct {
-	w            *Wallet
-	id           string // eth, pol, base, bnb or avax
-	info         ChainInfo
-	chains, exch string
+	w      *Wallet
+	id     string // eth, pol, base, bnb or avax
+	info   ChainInfo
+	chains string
 	eventLog
 	copied   int
 	copiedOf *wEthVault // whose Events they are
@@ -113,7 +113,7 @@ func (e *walletEthEngine) Do(r ActionReq) error {
 			break
 		}
 		if err = call(e.chains, "/mine", MineReq{Chain: e.id, N: r.N, Secs: r.Secs}, nil); err == nil {
-			call(e.exch, "/v1/tick", empty{}, nil)
+			w.tickExchanges()
 			w.Tick()
 			ok = "Moved the " + e.info.Name + " test chain forward"
 		}
@@ -156,9 +156,7 @@ func (e *walletEthEngine) Do(r ActionReq) error {
 	case "price":
 		err = w.Admin(e.id, "", r.Price)
 	case "watchtower":
-		w.mu.Lock()
-		w.WT = r.On
-		w.mu.Unlock()
+		w.watchtowerOn(r.On)
 		ok = map[bool]string{true: "Your watchtower is on", false: "Your watchtower is off"}[r.On]
 	case "steal":
 		err = userErr("In the separate programs the exchange's keys live in the exchange server, so the wallet can't make it try. The one-program console has this demo.")
@@ -222,12 +220,12 @@ func (e *walletEthEngine) warm() {
 
 func (e *walletEthEngine) Snapshot() (out Snapshot) {
 	e.warm()
-	s := Snapshot{Chain: e.info, Available: true, Ready: true, Progress: "Ready", Watchtower: e.w.WT, HasUserWT: true, Txs: []*TxInfo{}, Exchange: e.exch}
+	s := Snapshot{Chain: e.info, Available: true, Ready: true, Progress: "Ready", Watchtower: e.w.WT, HasUserWT: true, Txs: []*TxInfo{}, Exchange: e.w.url()}
 	var info InfoResp
 	if err := e.w.look("/v1/info", InfoReq{e.id}, &info); err == nil {
 		s.Price, s.Mode, s.PriceLive, s.PriceNote = info.Price, info.Mode, info.Live, info.Note
 	} else {
-		s.ExchDown = exchDown(err, e.exch)
+		s.ExchDown = e.w.downText(err)
 	}
 	var cr CashResp
 	if e.w.look("/v1/cashbalance", CashReq{e.w.Account}, &cr) == nil {
@@ -268,7 +266,7 @@ func (e *walletEthEngine) Snapshot() (out Snapshot) {
 	}
 	v := we.vault
 	if v == nil {
-		s.Events = e.events
+		s.Events = e.shown()
 		return s
 	}
 	if e.copiedOf != v { // a new vault: its steps start at the beginning
@@ -277,7 +275,7 @@ func (e *walletEthEngine) Snapshot() (out Snapshot) {
 	for ; e.copied < len(v.Events); e.copied++ {
 		e.add(s.Height, "sign", v.Events[e.copied], "", "")
 	}
-	s.Events = e.events
+	s.Events = e.shown()
 	c = we.cv(v)
 	cv, _ := c.readVaultID(v.id)
 	vv := &VaultView{Locked: cv.amount, BestState: -1, PublishedState: -1, ClockTotal: we.delay, States: []StateView{},

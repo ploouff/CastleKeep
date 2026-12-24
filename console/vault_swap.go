@@ -95,6 +95,11 @@ func (x *Exchange) swapLeg(l SwapLeg, account, side string, sats, cost int64, la
 		} else if sats > last.UserSats {
 			return SwapOfferLeg{}, nil, userErr("You only have %s in the %s vault.", fmtCoin(last.UserSats, xe.ticker), xe.ticker)
 		}
+		if fill == nil {
+			if err := x.freeToTrade(xe.id, l.VaultID, side, sats, map[string]int64{"sell": last.UserSats, "buy": last.ExchSats}[side], xe.ticker); err != nil {
+				return SwapOfferLeg{}, nil, err
+			}
+		}
 		st := &ethState{Index: len(v.states), Label: label, UserSats: user, ExchSats: exch}
 		off := SwapOfferLeg{Eth: &EthStateOffer{l.VaultID, st.Index, label, user, exch, 0}}
 		return off, func(on bool) {
@@ -129,6 +134,11 @@ func (x *Exchange) swapLeg(l SwapLeg, account, side string, sats, cost int64, la
 		user, exch = last.UserSats+sats, last.ExchSats-sats
 	} else if sats > last.UserSats {
 		return SwapOfferLeg{}, nil, userErr("You only have %s in the %s vault.", fmtCoin(last.UserSats, t), t)
+	}
+	if fill == nil {
+		if err := x.freeToTrade(v.chain, v.id, side, sats, map[string]int64{"sell": last.UserSats, "buy": last.ExchSats}[side], t); err != nil {
+			return SwapOfferLeg{}, nil, err
+		}
 	}
 	g := v.gen()
 	rs, rh := newSecret()

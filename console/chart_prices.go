@@ -287,7 +287,7 @@ func (x *Exchange) saveCandles(at time.Time, now bool) {
 	sort.Strings(live)
 	data, err := json.Marshal(candlesSave{2, perDollar, x.candles, x.histFrom, live})
 	if err == nil {
-		err = writeFile(filepath.Join(filepath.Dir(x.file), candlesFile), data)
+		err = writeFile(candlesFor(x.file), data)
 	}
 	if err != nil {
 		fmt.Println("Couldn't save the price history:", err)
@@ -296,13 +296,13 @@ func (x *Exchange) saveCandles(at time.Time, now bool) {
 
 // loadCandles reads candles.json beside path, if there is one (x.mu held).
 func (x *Exchange) loadCandles(path string) {
-	data, err := readStored(filepath.Join(filepath.Dir(path), candlesFile))
+	data, err := readStored(candlesFor(path))
 	if err != nil {
 		return
 	}
 	var s candlesSave
 	if json.Unmarshal(data, &s) != nil || s.PriceUnit != perDollar {
-		fmt.Println("The price history in", candlesFile, "couldn't be read; it starts again.")
+		fmt.Println("The price history in", filepath.Base(candlesFor(path)), "couldn't be read; it starts again.")
 		return
 	}
 	x.candles, x.histFrom = s.Coins, s.From
@@ -571,9 +571,15 @@ func (s kraken) candles(sym string, iv candleIv, from, to int64) ([]candle, erro
 	return out, nil
 }
 
-// realSources is where the exchange program gets real-world prices.
-func realSources() []priceSource {
-	return []priceSource{coinbase{"https://api.exchange.coinbase.com"}, kraken{"https://api.kraken.com"}}
+// realSources is where the exchange program gets real-world prices: the first
+// one, or the other if it doesn't answer. With kraken set that one comes first,
+// so a second exchange's prices aren't the same.
+func realSources(krakenFirst bool) []priceSource {
+	c, k := coinbase{"https://api.exchange.coinbase.com"}, kraken{"https://api.kraken.com"}
+	if krakenFirst {
+		return []priceSource{k, c}
+	}
+	return []priceSource{c, k}
 }
 
 // ------------------------------------------------------------------ the feed

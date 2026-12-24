@@ -126,6 +126,10 @@ func (x *Exchange) scan(xc *xChain) {
 	}
 }
 
+// How many of the wallet's older addresses scan looks at each time, and when
+// the user presses "Check for coins".
+const scanOld, scanOldNow = 2, 40
+
 // scan picks up coins sent to the wallet on signet (w.mu held).
 func (w *Wallet) scan(wc *wChain, now bool) int64 {
 	if wc.cfg.Network != "signet" || (!now && time.Since(wc.lastScan) < 15*time.Second) {
@@ -136,12 +140,26 @@ func (w *Wallet) scan(wc *wChain, now bool) int64 {
 	// The address shown for receiving (and the first key's) every time; the
 	// receive addresses shown before now and then, in case coins are sent to
 	// one again. Change and vault payouts the wallet learns as it sends or
-	// sees them.
+	// sees them; all the same, a few of its other addresses are looked at each
+	// time, round and round, so coins it lost track of (an older version could
+	// forget some when it was closed at the wrong moment) turn up again.
 	scripts := [][]byte{wc.pay, wc.hd.receive()}
 	if now || wc.scans%8 == 1 {
 		for _, i := range wc.hd.shown {
 			scripts = append(scripts, wc.hd.script(i))
 		}
+	}
+	old := scanOld
+	if now {
+		old = scanOldNow
+	}
+	for n := old; n > 0; n-- {
+		// (Also some it hasn't handed out yet, as far as its file knows.)
+		if wc.oldAt >= wc.hd.next+hdLookahead {
+			wc.oldAt = 0
+		}
+		scripts = append(scripts, wc.hd.script(wc.oldAt))
+		wc.oldAt++
 	}
 	var added int64
 	done := map[string]bool{}
@@ -151,6 +169,13 @@ func (w *Wallet) scan(wc *wChain, now bool) int64 {
 		}
 		done[string(s)] = true
 		for _, u := range wc.c.coinsTo(s, &wc.cfg.Params) {
+			if indexCoin(wc.coins, u.op) >= 0 {
+				continue
+			}
+			if wc.spent[u.op] || wc.c.spent(u.op) {
+				wc.hd.used(s) // long gone, but the address isn't new any more
+				continue
+			}
 			if wc.addCoin(u.op, u.amt, s) {
 				added += u.amt
 			}

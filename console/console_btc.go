@@ -77,6 +77,7 @@ type UTXOEngine struct {
 	userWT   bool  // the user's watchtower: sweeps revoked states with their secret
 	exchBase int64 // the exchange's starting stock; the UI shows the change from it
 	vault    *Vault
+	owed     []*Vault // earlier vaults whose published state still owes the exchange its delayed share
 	eventLog
 	txs         map[string]*TxInfo
 	txSeq       int
@@ -160,8 +161,15 @@ func (e *UTXOEngine) start() error {
 		// The public signet: no mining here; the address index finds coins
 		// that people send to the exchange and the wallets.
 		args = append([]string{"--signet", "--addrindex"}, args[1:len(args)-1]...)
-	} else if e.cfg.AddrIndex {
-		args = append(args, "--addrindex")
+	} else {
+		if e.cfg.Info.ID == "btc" {
+			// As strict as signet's nodes about what they pass on. (Litecoin's
+			// smallest payment is ten times Bitcoin's: the vaults don't know that.)
+			args = append(args, "--rejectnonstd")
+		}
+		if e.cfg.AddrIndex {
+			args = append(args, "--addrindex")
+		}
 	}
 	e.node = exec.Command(e.cfg.NodePath, args...)
 	if err := e.node.Start(); err != nil {
@@ -538,6 +546,15 @@ func (e *UTXOEngine) lock(sats int64) error {
 	if e.vault != nil && e.vault.closeTxid == "" {
 		return userErr("You already have an open vault. Settle or exit it first.")
 	}
+	if v := e.vault; v != nil && v.publishedBy != "" && v.sweepTxid == "" {
+		// A new vault takes the last one's place, so its last payout comes first.
+		if v.publishedBy == "user" && v.published.uIndex >= 0 {
+			return userErr("Your share of your last vault isn't in your wallet yet: it's collected by itself after %d more blocks. Mine them first.", max(1, v.penaltyDelay-e.confs(v.closeTxid)))
+		}
+		if v.publishedBy == "exchange" && v.published.revealed && v.published.rIndex >= 0 && e.userWT {
+			return userErr("Your watchtower is still taking back what the exchange's old state gave it. Mine a block first.")
+		}
+	}
 	if sats < 100_000 {
 		return userErr("Lock at least 0.001 %s.", t)
 	}
@@ -582,6 +599,9 @@ func (e *UTXOEngine) lock(sats int64) error {
 		"Locked "+e.fmt(sats)+" into a new vault", "Vault deposit rejected"); err != nil {
 		e.vault = prevVault
 		return nil
+	}
+	if p := prevVault; p != nil && p.publishedBy == "exchange" && p.sweepTxid == "" && p.published.rIndex >= 0 {
+		e.owed = append(e.owed, p)
 	}
 	v.fundTxid = tx.TxHash().String()
 	v.presignExit()
@@ -1058,7 +1078,17 @@ func (e *UTXOEngine) userWatch() {
 // exchangeCollect: the exchange takes its share of a state it published
 // after D2 blocks, if nobody swept it with the revocation secret first.
 func (e *UTXOEngine) exchangeCollect() {
-	v := e.vault
+	e.collectFor(e.vault)
+	left := e.owed[:0]
+	for _, v := range e.owed {
+		if e.collectFor(v); v.sweepTxid == "" {
+			left = append(left, v)
+		}
+	}
+	e.owed = left
+}
+
+func (e *UTXOEngine) collectFor(v *Vault) {
 	if v == nil || v.publishedBy != "exchange" || v.sweepTxid != "" || e.mode == "offline" {
 		return
 	}
@@ -1116,7 +1146,7 @@ func (e *UTXOEngine) Snapshot() Snapshot {
 	defer e.mu.Unlock()
 	s := Snapshot{Chain: e.cfg.Info, Available: e.available, Unavailable: e.unavailable,
 		Ready: e.ready, Progress: e.progress, InitErr: e.initErr,
-		Price: e.price, Mode: e.mode, CashCents: e.acct.Cash(), Events: e.events,
+		Price: e.price, Mode: e.mode, CashCents: e.acct.Cash(), Events: e.shown(),
 		Watchtower: e.userWT, HasUserWT: true}
 	if !e.ready {
 		return s

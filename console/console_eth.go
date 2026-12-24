@@ -93,7 +93,8 @@ type EthEngine struct {
 	signLocal bool // sign transactions here and send them raw (chain_evm_sign.go)
 	public    bool // a public test network: reads are cached briefly (chain_evm_public.go)
 	cache     rpcCache
-	raws      map[string]string    // transactions signed here that aren't in a block yet, as they were sent (chain_evm_public.go)
+	out       *outbox              // transactions signed here that aren't in a block yet (chain_evm_again.go)
+	sender    string               // the address they're from
 	looked    map[string]time.Time // when lost last asked for one
 	signer    signerFunc           // the keys this engine may sign with
 	client    string               // "anvil" or "hardhat"
@@ -162,7 +163,12 @@ func ethAddress(k *btcec.PrivateKey) string {
 
 func selector(sig string) []byte { return keccak([]byte(sig))[:4] }
 
+// word is b as the contract reads it: 32 bytes. (Whatever is longer is cut:
+// numbers and addresses are checked where they come in.)
 func word(b []byte) []byte {
+	if len(b) > 32 {
+		b = b[len(b)-32:]
+	}
 	out := make([]byte, 32)
 	copy(out[32-len(b):], b)
 	return out
@@ -444,10 +450,13 @@ func (e *EthEngine) sendRaw(tx map[string]string, info *TxInfo, okTitle, badTitl
 func (e *EthEngine) sendAs(tx map[string]string, err error, info *TxInfo, okTitle, badTitle string) (string, error) {
 	info.Seq = e.txSeq
 	e.txSeq++
-	var hash string
+	hash, detail := "", "Sent. Mine a block to confirm it."
 	if err == nil {
 		if k := e.signerFor(tx["from"]); k != nil {
-			hash, err = e.sendSigned(tx, k)
+			hash, err = e.sendSigned(tx, k, info.before)
+			if hash != "" && nodeQuiet(err) {
+				err, detail = nil, "The node didn't answer. The same transaction is sent again until it's in a block."
+			}
 		} else {
 			hash, err = e.callStr("eth_sendTransaction", tx)
 		}
@@ -464,7 +473,7 @@ func (e *EthEngine) sendAs(tx map[string]string, err error, info *TxInfo, okTitl
 	info.Txid = hash
 	info.Status = "mempool"
 	e.txs[hash] = info
-	e.log("ok", okTitle, "Sent. Mine a block to confirm it.", hash)
+	e.log("ok", okTitle, detail, hash)
 	return hash, nil
 }
 
@@ -492,7 +501,7 @@ func (e *EthEngine) receipt(hash string) int {
 	if e.public {
 		e.cache.forget() // it's in a block now: what was read before that is out of date
 	}
-	delete(e.raws, hash)
+	e.out.drop(hash)
 	delete(e.looked, hash)
 	if rc.Status == "0x1" {
 		if t != nil {
@@ -1189,7 +1198,7 @@ func (e *EthEngine) Snapshot() Snapshot {
 	defer e.mu.Unlock()
 	s := Snapshot{Chain: e.cfg.Info, Available: e.available, Unavailable: e.unavailable,
 		Ready: e.ready, Progress: e.progress, InitErr: e.initErr, Price: e.price, Mode: e.mode,
-		CashCents: e.acct.Cash(), Events: e.events, Watchtower: e.userWT, HasUserWT: true}
+		CashCents: e.acct.Cash(), Events: e.shown(), Watchtower: e.userWT, HasUserWT: true}
 	if !e.ready {
 		return s
 	}
@@ -1279,7 +1288,7 @@ func (e *EthEngine) Endpoint() EthEndpoint {
 func newEthLight(ep EthEndpoint) *EthEngine {
 	id, _ := new(big.Int).SetString(ep.ChainID, 10)
 	return &EthEngine{url: ep.URL, contract: ep.Contract, pqContract: ep.PQContract, client: ep.Client, chainID: id,
-		cfg: EthConfig{ExitDelay: ep.ExitDelay}, txs: map[string]*TxInfo{}, ready: true, signLocal: ep.SignLocally || ep.Public, public: ep.Public}
+		cfg: EthConfig{ExitDelay: ep.ExitDelay}, txs: map[string]*TxInfo{}, ready: true, signLocal: true, out: &outbox{}, public: ep.Public}
 }
 
 // FundAddress adds test ETH to an address and lets the node send from it.
