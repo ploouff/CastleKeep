@@ -17,21 +17,21 @@ type splitAll struct {
 func newSplitAll(t *testing.T) *splitAll {
 	btc := engine(t, "btc").(*UTXOEngine)
 	ltc := engine(t, "ltc").(*UTXOEngine)
-	ee := engine(t, "eth").(*EthEngine)
+	ee := engine(t, third).(*EthEngine)
 	cfgs := map[string]UTXOConfig{"btc": btc.cfg, "ltc": ltc.cfg}
 	rpc := map[string]string{"btc": btc.RPCAddr(), "ltc": ltc.RPCAddr()}
 	x, err := NewExchange(cfgs, rpc)
 	if err != nil {
 		t.Fatal(err)
 	}
-	xa := x.AttachEth(ee.Endpoint(), ee.cfg.DefaultPrice)
+	xa := x.AttachEVM(third, ee.Endpoint(), ee.cfg.DefaultPrice)
 	srv := httptest.NewServer(x.Handler())
 	t.Cleanup(srv.Close)
 	w, err := NewWallet(srv.URL, cfgs, rpc)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wa := w.AttachEth(ee.Endpoint())
+	wa := w.AttachEVM(third, ee.Endpoint())
 	for id, e := range map[string]*UTXOEngine{"btc": btc, "ltc": ltc} {
 		op, err := e.Faucet(x.WalletScript(id), 10*unit)
 		if err != nil {
@@ -178,8 +178,23 @@ func TestSplitSwap(t *testing.T) {
 		}
 	})
 
+	t.Run("BadSignatureAfterTheSale", func(t *testing.T) { // (no cash: the selling side goes first)
+		s.t = t
+		eth, btc, cash := s.share("eth"), s.share("btc"), s.x.Cash(s.w.Account)
+		s.x.swapHook = func() { s.x.tamperSwapBuy = true }
+		s.refused(s.w.Swap("eth", "btc", 500_000), "Only half of the swap happened")
+		s.x.swapHook = nil
+		s.expectShare("eth", eth-500_000)
+		s.expectShare("btc", btc)
+		if got := s.x.Cash(s.w.Account); got != cash+orderCost(500_000, dollars(3000)) {
+			t.Fatalf("cash %s after %s", fmtUSD(got), fmtUSD(cash))
+		}
+		s.ok(s.w.Order("btc", "sell", 1000)) // it goes on trading
+	})
+
 	t.Run("BadSignatureOnBuyingSideNothingSigned", func(t *testing.T) {
 		s.t = t
+		s.w.AddCash() // (enough for the buying side to go first)
 		nb, ne := s.states("btc"), s.states("eth")
 		s.x.SetTamper()
 		s.refused(s.w.Swap("eth", "btc", 500_000), "doesn't check out")

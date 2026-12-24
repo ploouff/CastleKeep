@@ -13,10 +13,12 @@ package main
 // Test networks only.
 
 import (
+	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -65,15 +67,25 @@ func runWeb(args []string) {
 	go func() {
 		err := webBuild(*src, app.dir, *loader, func(s string) { fmt.Println(s) })
 		stamp, _ := os.ReadFile(filepath.Join(app.dir, stampFile))
+		source, serr := sourceID(*src)
 		app.mu.Lock()
 		app.built, app.err = err == nil, err
-		app.stamp = shortStamp(string(stamp))
+		app.stamp, app.source = shortStamp(string(stamp)), source
 		app.mu.Unlock()
 		if err != nil {
 			fmt.Println("Couldn't build the browser wallet:", err)
 			return
 		}
 		fmt.Println("The browser wallet is ready.")
+		ext, err := makeExtension(app.dir, source) // app_extension.go
+		if err = errors.Join(serr, err); err != nil {
+			fmt.Println("Couldn't pack the browser extension:", err)
+		} else {
+			app.mu.Lock()
+			app.ext = ext
+			app.mu.Unlock()
+			fmt.Println("The browser extension is at /extension; its fingerprint is", ext.print)
+		}
 		if *shared {
 			fmt.Println("Open your server's main address, e.g. https://castlekeep.example.com/ (Caddy sends it here).")
 		} else {
@@ -95,7 +107,7 @@ func runWeb(args []string) {
 		os.Exit(1)
 	}
 	// The wallet is a few MB: a slow connection gets ten minutes for it.
-	srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: time.Minute,
+	srv := &http.Server{Handler: ownPagesOrExtension(*shared, h), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: time.Minute,
 		WriteTimeout: 10 * time.Minute, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10}
 	fmt.Println("Page:", addr, "(it says so while the wallet is still being built)")
 	srv.Serve(ln)
@@ -112,7 +124,9 @@ func (a *webApp) handler(pass map[string]string) (http.Handler, error) {
 		w.Header().Set("Cache-Control", "no-cache")
 		io.WriteString(w, bootJS)
 	})
-	mux.HandleFunc("/version", versionHandler(a.version)) // app_version.go
+	mux.HandleFunc("/version", versionHandler(a.version, a.sourceName)) // app_version.go
+	mux.HandleFunc("/extension", a.extensionHelp)
+	mux.HandleFunc("/extension.zip", a.extensionZip)
 	mux.HandleFunc("/"+loaderFile, a.file(loaderFile, "text/javascript; charset=utf-8"))
 	mux.HandleFunc("/"+wasmFile, a.file(wasmFile, "application/wasm"))
 	for prefix, to := range pass {
@@ -165,6 +179,8 @@ func evmPass(chains string) http.Handler {
 		}
 		p := &httputil.ReverseProxy{Director: func(q *http.Request) {
 			q.URL.Scheme, q.URL.Host, q.URL.Path, q.URL.RawPath, q.Host = u.Scheme, u.Host, u.Path, u.RawPath, u.Host
+			q.Header.Del("Origin") // this program checked where it came from (app_own_pages.go)
+			q.Header.Del("Sec-Fetch-Site")
 		}}
 		p.ServeHTTP(w, r)
 	})
@@ -206,11 +222,13 @@ func exchangePass(chains string) http.Handler {
 }
 
 type webApp struct {
-	dir   string
-	mu    sync.Mutex
-	built bool
-	err   error
-	stamp string // what the wallet was built from (sourceStamp), for /version; app_version.go
+	dir    string
+	mu     sync.Mutex
+	built  bool
+	err    error
+	stamp  string     // what the wallet was built from (sourceStamp), for /version; app_version.go
+	source string     // the same whichever Go built it (sourceID), for the extension
+	ext    *extension // app_extension.go
 }
 
 // page is the usual wallet page with boot.js added, which loads the wallet
@@ -238,7 +256,7 @@ func (a *webApp) page(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	b, _ := webFS.ReadFile("web/index.html")
-	io.WriteString(w, withVersion(string(b), a.version(), "\n<script src=\"boot.js\"></script>")) // app_version.go
+	servePage(w, withVersion(string(b), a.version(), "\n<script src=\"boot.js\"></script>")) // app_own_pages.go, app_version.go
 }
 
 // version is the build stamp of the wallet being served, "" until it is built.
@@ -249,6 +267,13 @@ func (a *webApp) version() string {
 		return ""
 	}
 	return a.stamp
+}
+
+// sourceName is sourceID of the wallet being served.
+func (a *webApp) sourceName() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.source
 }
 
 // file serves one of the built files, compressed if the browser takes that.
@@ -290,9 +315,7 @@ func (a *webApp) file(name, kind string) http.HandlerFunc {
 // site or sniffed as another type.
 func securityHeaders(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("X-Frame-Options", "DENY")
-		w.Header().Set("Referrer-Policy", "no-referrer")
+		pageHeaders(w.Header())
 		h.ServeHTTP(w, r)
 	})
 }
@@ -323,7 +346,12 @@ func webBuild(src, dir, loader string, say func(string)) error {
 	}
 	say("Building the browser wallet with " + strings.TrimSpace(string(version)) + " (a minute or two the first time)…")
 	tmp := filepath.Join(dir, wasmFile+".tmp")
-	cmd := exec.Command(goCmd, "build", "-trimpath", "-ldflags=-s -w", "-o", tmp, ".")
+	overlay, clean, err := unixPages(src)
+	if err != nil {
+		return err
+	}
+	defer clean()
+	cmd := exec.Command(goCmd, "build", "-trimpath", "-buildvcs=false", "-overlay", overlay, "-ldflags=-s -w -buildid=", "-o", tmp, ".")
 	cmd.Dir = src
 	cmd.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm", "CGO_ENABLED=0")
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -349,6 +377,55 @@ func webBuild(src, dir, loader string, say func(string)) error {
 		return err
 	}
 	return os.WriteFile(filepath.Join(dir, stampFile), []byte(stamp), 0o644)
+}
+
+// unixPages lets the build read the embedded pages and contracts with Linux's
+// line endings also when this copy of the source has Windows' (git gives it
+// those there): the wallet then comes out the same, byte for byte, everywhere
+// (app_extension.go). It answers a list for go build -overlay.
+func unixPages(src string) (list string, clean func(), err error) {
+	tmp, err := os.MkdirTemp("", "castlekeep-build-")
+	if err != nil {
+		return "", nil, err
+	}
+	clean = func() { os.RemoveAll(tmp) }
+	defer func() {
+		if err != nil {
+			clean()
+		}
+	}()
+	use := map[string]string{}
+	for _, folder := range []string{"web", "contract"} {
+		files, err := os.ReadDir(filepath.Join(src, folder))
+		if err != nil {
+			return "", nil, err
+		}
+		for _, f := range files {
+			if f.IsDir() {
+				continue
+			}
+			at, err := filepath.Abs(filepath.Join(src, folder, f.Name()))
+			if err != nil {
+				return "", nil, err
+			}
+			b, err := os.ReadFile(at)
+			if err != nil {
+				return "", nil, err
+			}
+			if u := bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n")); len(u) != len(b) && !bytes.Contains(b, []byte{0}) {
+				use[at] = filepath.Join(tmp, folder+"-"+f.Name())
+				if err := os.WriteFile(use[at], u, 0o644); err != nil {
+					return "", nil, err
+				}
+			}
+		}
+	}
+	b, err := json.Marshal(map[string]any{"Replace": use})
+	if err != nil {
+		return "", nil, err
+	}
+	list = filepath.Join(tmp, "overlay.json")
+	return list, clean, os.WriteFile(list, b, 0o644)
 }
 
 // goTool is the go command: the one on the PATH, or the one this program was
@@ -428,10 +505,20 @@ func sourceStamp(src, goVersion string) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		if goVersion == "" {
+			b = bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n"))
+		}
 		fmt.Fprintf(h, "%s %d\n", f, len(b))
 		h.Write(b)
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// sourceID names the sources alone: the same with another Go, and with Windows'
+// or Linux's line endings. An extension compares it with its server's.
+func sourceID(src string) (string, error) {
+	s, err := sourceStamp(src, "")
+	return shortStamp(s), err
 }
 
 func allExist(dir string, names ...string) bool {

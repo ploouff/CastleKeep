@@ -157,6 +157,8 @@ func TestStarterCoinsEVM(t *testing.T) {
 	expectRefused(t, err, "already had its starter coins")
 	_, err = x.starterGive(StarterReq{Account: "friend", Chain: "eth", Addr: "not an address"}, "")
 	expectRefused(t, err, "isn't an address")
+	_, err = x.starterGive(StarterReq{Account: "friend", Chain: "eth", Addr: s.ee.Endpoint().Contract}, "")
+	expectRefused(t, err, "not to a contract's")
 	// The exchange keeps back enough for its own gas: with exactly the
 	// starter amount left, it refuses.
 	s.ok(func() error { _, err := x.starterSet(StarterSetReq{Chain: "eth", Sats: i64(unit)}); return err }())

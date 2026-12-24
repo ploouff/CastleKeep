@@ -64,6 +64,7 @@ func DefaultLimits() Limits {
 type guard struct {
 	Limits
 	addr, acct, fresh *limiter
+	books             *limiter      // books of one-time keys, per account (ethBook)
 	slots             chan struct{} // gateway calls in flight
 }
 
@@ -72,6 +73,7 @@ func newGuard(l Limits) *guard {
 		addr:  newLimiter(l.PerAddress, l.PerAddressBurst),
 		acct:  newLimiter(l.PerAccount, l.PerAccountBurst),
 		fresh: newLimiter(float64(l.NewPerAddressPerDay)/86400, float64(l.NewPerAddressPerDay)),
+		books: newLimiter(1.0/60, 10), // (each takes a fifth of a second of the server's time)
 	}
 	if l.NodeCalls > 0 {
 		g.slots = make(chan struct{}, l.NodeCalls)

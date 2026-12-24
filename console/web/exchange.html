@@ -137,7 +137,7 @@ a.tile:hover{border-color:var(--steel)}
     <p class="muted" style="margin:8px 0 0">Wallets: different wallets that talked to the exchange that day (kept for the last 8 days). Trades count each match between a wallet and someone else (another wallet or the exchange's own quotes), each Trade now and each side of a swap.</p>
   </section>
   <section class="panel" data-on="funds"><h2>Funds</h2>
-    <p class="muted">How much of each test coin the exchange holds. Its wallet pays for people buying, for starter coins and, on the EVM networks, for gas. Its side of open vaults comes back to it when they close. New coins show up a few minutes after they're sent.</p>
+    <p class="muted">How much of each test coin the exchange holds. Its wallet pays for people buying, for starter coins and, on Solana and the Ethereum-style networks, for network fees. Its side of open vaults comes back to it when they close. New coins show up a few minutes after they're sent.</p>
     <div class="scroll"><table><thead><tr><th>Network</th><th>Exchange's wallet</th><th>Its side of open vaults</th><th>Starter coins</th><th>Status</th><th>Address</th></tr></thead><tbody id="funds"></tbody></table></div>
     <p class="muted" id="fundsTotal" style="margin:8px 0 0"></p>
   </section>
@@ -313,7 +313,7 @@ async function refresh() {
         const status = c.Note ? `<span class="warn">${esc(c.Note)}</span>` : `<span class="ok">Ready</span>`;
         const addr = c.Address ? `<span class="mono" style="word-break:break-all">${esc(c.Address)}</span>
           <div class="row" style="margin-top:4px"><button class="btn sm" data-copy="${esc(c.Address)}">${copied === c.Address && Date.now() - copiedAt < 2500 ? "Copied" : "Copy"}</button>
-          ${c.Explorer ? `<a href="${esc(c.Explorer)}/address/${esc(c.Address)}" target="_blank" rel="noopener">Explorer</a>` : ""}
+          ${c.Explorer ? `<a href="${esc(c.Explorer)}/address/${esc(c.Address)}${c.ID === "sol" ? "?cluster=devnet" : ""}" target="_blank" rel="noopener">Explorer</a>` : ""}
           ${c.Faucet ? `<a href="${esc(c.Faucet)}" target="_blank" rel="noopener">Get more (faucet)</a>` : ""}</div>`
           : `<span class="muted">Private test chain</span>`;
         return `<tr><td style="white-space:nowrap">${label(c.ID)}</td><td class="amt">${esc(coin(c.Wallet, t))}</td>

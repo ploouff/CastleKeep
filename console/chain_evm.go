@@ -40,6 +40,11 @@ var evmChains = []evmChain{
 	{"avax", "Avalanche", "AVAX", 43113, 2, 30, "#E84142", "A", "Fuji", "https://api.avax-test.network/ext/bc/C/rpc", "https://testnet.snowtrace.io", 43114},
 }
 
+// evmAll lists every coin that works like an EVM chain in the separate
+// programs: those, and Solana (chain_sol_engine.go). Dollars are attached with
+// Ethereum.
+func evmAll() []evmChain { return append(append([]evmChain{}, evmChains...), solChain()) }
+
 func evmByID(id string) (evmChain, bool) {
 	for _, c := range evmChains {
 		if c.ID == id {
@@ -48,6 +53,9 @@ func evmByID(id string) (evmChain, bool) {
 	}
 	if id == usdID {
 		return usdChain(), true
+	}
+	if id == solID {
+		return solChain(), true
 	}
 	return evmChain{}, false
 }
@@ -63,6 +71,10 @@ func evmConfig(c evmChain, anvilPath, hardhatDir, rpcURL string) EthConfig {
 	model := "CastleVault smart contract: both sides sign every state, during an exit only a newer state can replace an older one, and the exchange can lock " + t + " so you can buy from it."
 	if c.ID != "eth" {
 		model = "The same CastleVault contract as on Ethereum, on a local " + c.Name + " test chain (chain ID " + fmt.Sprint(c.ChainID) + ", as on its public test network)."
+	}
+	if c.ID == solID {
+		model = "The CastleVault program, with the same rules as the contract on Ethereum: both sides sign every state, and during an exit only a newer state can replace an older one. " +
+			"This local chain is a small stand-in for Solana with the program's rules written out in Go (Solana's own test chain can't skip time)."
 	}
 	return EthConfig{
 		Info: ChainInfo{ID: c.ID, Name: c.Name, Ticker: t, ClockUnit: "seconds", BlockMinutes: c.BlockSecs / 60,
@@ -150,8 +162,11 @@ func chainOrder(id string) int {
 			return 2 + i
 		}
 	}
+	if id == solID {
+		return 2 + len(evmChains)
+	}
 	if id == usdID {
-		return 2 + len(evmChains) // dollars come last
+		return 3 + len(evmChains) // dollars come last
 	}
 	return 100
 }

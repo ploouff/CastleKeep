@@ -960,39 +960,56 @@ func TestOldCopySwap(t *testing.T) {
 	e := newFinish(t)
 	e.ready("btc", "eth")
 	file := filepath.Join(e.dir, "wallet.json")
-	for _, dir := range [][2]string{{"btc", "eth"}, {"eth", "btc"}} {
+	for i, dir := range [][2]string{{"btc", "eth"}, {"eth", "btc"}, {"btc", "eth"}, {"eth", "btc"}} {
 		from, to := dir[0], dir[1]
+		poor := i >= 2 // the sale goes first
+		first, last := to, from
+		if poor {
+			first, last = from, to
+		}
 		sats := map[string]int64{"btc": 100_000, "eth": 1_000_000}[from]
 		for _, since := range []string{"waiting", "finished", "given up"} {
-			what := from + " to " + to + ", " + since
+			what := from + " to " + to + ", " + since + map[bool]string{true: ", no cash"}[poor]
+			if poor {
+				e.x.mu.Lock()
+				e.x.cash[e.w.Account] = 0
+				e.x.mu.Unlock()
+			}
 			f0, t0 := e.agree(from), e.agree(to)
 			got := coinsFor(orderCost(sats, e.price(from)), e.price(to))
-			e.line.lose(commitPath(to), 2, false) // the buying side's answer
+			e.line.lose(commitPath(first), 2, false) // the first side's answer
 			e.unfinished(e.w.Swap(from, to, sats))
 			copied, err := os.ReadFile(file)
 			e.ok(err)
-			more := int64(0)
+			sold, bought := sats, got
 			switch since {
 			case "finished":
 				e.w.Tick()
-				more = sats / 10
-				e.ok(e.trade(from, "sell", more))
-				more += sats
-			case "waiting":
-				more = sats
-			case "given up":
-				if isEVM(from) {
-					e.x.evm[from].vaults[e.w.evm[from].vault.key()].pend = nil
+				more := map[string]int64{"btc": 10_000, "eth": 100_000}[last]
+				e.ok(e.trade(last, "sell", more))
+				if last == from {
+					sold += more
 				} else {
-					e.x.vaults[e.w.chains[from].vault.id].pend = nil
+					bought -= more
+				}
+			case "given up":
+				if last == from {
+					sold = 0
+				} else {
+					bought = 0
+				}
+				if isEVM(last) {
+					e.x.evm[last].vaults[e.w.evm[last].vault.key()].pend = nil
+				} else {
+					e.x.vaults[e.w.chains[last].vault.id].pend = nil
 				}
 			}
 			e.ok(os.WriteFile(file, copied, 0o600))
 			e.restartWallet()
 			told := e.said("Only half of a swap happened")
 			e.w.Tick()
-			if a, b := e.agree(from), e.agree(to); a != f0-more || b < t0+got-1 || b > t0+got+1 {
-				t.Fatalf("%s: shares %d and %d, want %d and %d", what, a, b, f0-more, t0+got)
+			if a, b := e.agree(from), e.agree(to); a != f0-sold || b < t0+bought-1 || b > t0+bought+1 {
+				t.Fatalf("%s: shares %d and %d, want %d and %d", what, a, b, f0-sold, t0+bought)
 			}
 			if n := e.said("Only half of a swap happened") - told; e.w.swap != nil || n != map[bool]int{true: 1}[since == "given up"] {
 				t.Fatalf("%s: swap left: %v, told %d times", what, e.w.swap != nil, n)
@@ -1290,4 +1307,80 @@ func TestTooManyRequests(t *testing.T) {
 	if !s.w.towerAsked || len(s.w.towerKnew) != 1 {
 		t.Fatalf("the watchtower's answer: asked %v, %d", s.w.towerAsked, len(s.w.towerKnew))
 	}
+}
+
+// TestManyVaultsLooked: among many vaults of other wallets the exchange still
+// finds one that nobody registered, and it remembers how far it looked.
+func TestManyVaultsLooked(t *testing.T) {
+	most, back := ownedMost, ownersBack
+	ownedMost, ownersBack = 4, 3
+	t.Cleanup(func() { ownedMost, ownersBack = most, back })
+	e := newFinish(t)
+	c := e.ee
+	crowd := func(n int) {
+		t.Helper()
+		for i := 0; i < n; i++ {
+			_, err := c.callStr("eth_sendTransaction", map[string]string{"from": c.faucetAddr, "to": e.x.evm[third].c.contract, "value": "0x3e8", "gas": "0x493e0",
+				"data": calldata("open(address,uint64)", wordAddr(e.x.evm[third].addr), wordU(60))})
+			e.ok(err)
+		}
+		_, err := c.call("evm_mine")
+		e.ok(err)
+	}
+	next := func() int64 {
+		b, err := c.ethCallTo(e.x.evm[third].c.contract, calldata("nextId()"))
+		e.ok(err)
+		return new(big.Int).SetBytes(b).Int64()
+	}
+	at := func() int64 { return e.x.evm[third].ownersAt[strings.ToLower(e.x.evm[third].c.contract)] }
+	for i := 0; at() != next(); i++ { // first the vaults that earlier tests left on this chain
+		if i > 500 {
+			t.Fatalf("%d of %d", at(), next())
+		}
+		e.x.evm[third].scanned = time.Time{}
+		e.x.Tick()
+	}
+	crowd(13)
+	we := e.w.evm[third]
+	we.seek = seek{seeking: true}
+	e.w.mu.Lock()
+	err := e.w.ethFind(we)
+	e.w.mu.Unlock()
+	if err != nil || we.seeking || at() != next() {
+		t.Fatalf("still looking: %v, %d of %d", err, at(), next())
+	}
+	// By itself, a few at a time.
+	crowd(6)
+	e.x.evm[third].scanned = time.Time{}
+	e.x.Tick()
+	if got := next() - at(); got != 2 {
+		t.Fatalf("%d left to look at, want 2", got)
+	}
+	e.x.evm[third].scanned = time.Time{}
+	e.x.Tick()
+	e.ok(e.x.saveNow())
+	e.restartExchange()
+	if xe := e.x.evm[third]; at() != next() || len(xe.owners) < 19 {
+		t.Fatalf("after a restart at %d of %d, %d known", at(), next(), len(xe.owners))
+	}
+	// A vault whose wallet never got to register it is found among them.
+	e.line.lose("/v1/eth/open", 1, true)
+	e.w.EthOpen(third, unit/2, false)
+	e.line.lose("", 0, false)
+	e.mineAll()
+	v := we.vault
+	if v == nil {
+		t.Fatal("no vault")
+	}
+	crowd(5)
+	key := v.key()
+	we.vault, we.seek = nil, seek{seeking: true}
+	e.w.mu.Lock()
+	err = e.w.ethFind(we)
+	e.w.mu.Unlock()
+	if err != nil || we.vault == nil || we.vault.key() != key {
+		t.Fatalf("not found: %v, %+v", err, we.vault)
+	}
+	e.mineAll()
+	e.agree(third)
 }

@@ -72,7 +72,8 @@ func main() {
 	}
 	// The separate programs: go run . chains | exchange | wallet | watchtower,
 	// or go run . start for all of them in one window (app_start.go), and
-	// go run . web for the browser wallet's page (app_web.go).
+	// go run . web for the browser wallet's page (app_web.go), and go run .
+	// extension for the browser extension (app_extension.go).
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "chains":
@@ -92,6 +93,9 @@ func main() {
 			return
 		case "web":
 			runWeb(os.Args[2:])
+			return
+		case "extension":
+			runExtension(os.Args[2:])
 			return
 		}
 	}
@@ -177,7 +181,7 @@ func main() {
 	if !*noBrowser {
 		openBrowser(url)
 	}
-	if err := http.Serve(ln, mux); err != nil {
+	if err := http.Serve(ln, ownPages(mux)); err != nil {
 		stopAll()
 		panic(err)
 	}
@@ -193,11 +197,9 @@ func consoleMux(engines []Engine, account func() AccountView, swapFn func(from, 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		b, _ := webFS.ReadFile("web/index.html")
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-cache")
-		w.Write([]byte(withVersion(string(b), pageVersion(), ""))) // app_version.go
+		servePage(w, withVersion(string(b), pageVersion(), "")) // app_own_pages.go, app_version.go
 	})
-	mux.HandleFunc("/version", versionHandler(pageVersion))
+	mux.HandleFunc("/version", versionHandler(pageVersion, nil))
 	mux.HandleFunc("/api/chains", func(w http.ResponseWriter, r *http.Request) {
 		type entry struct {
 			ChainInfo

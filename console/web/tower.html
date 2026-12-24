@@ -121,7 +121,7 @@ a.tile:hover{border-color:var(--steel)}
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const names = {btc: "Bitcoin", ltc: "Litecoin", eth: "Ethereum", pol: "Polygon", base: "Base", bnb: "BNB Chain", avax: "Avalanche", usd: "Dollars"};
+const names = {btc: "Bitcoin", ltc: "Litecoin", eth: "Ethereum", pol: "Polygon", base: "Base", bnb: "BNB Chain", avax: "Avalanche", sol: "Solana", usd: "Dollars"};
 const token = () => new URLSearchParams(location.search).get("token") || "";
 // ---- pages: the end of the address says which one is open (#/accounts), so
 // Back, a reload and a bookmark keep the place (and the token before it).
@@ -205,6 +205,7 @@ async function load() {
       ["Chains", esc((v.Chains || []).map(c => names[c] || c).join(", ") || "none")],
       ["Last look at the chains", ago],
       ["Daily copies", esc(v.Daily)],
+      ["Its fee address on Solana", v.SolAddr ? `<span class="mono">${esc(v.SolAddr)}</span><br><span class="muted">Its own test coins, only for network fees.</span>` : ""],
       ["Its fee address on the EVM chains", v.FeeAddr ? `<span class="mono">${esc(v.FeeAddr)}</span><br><span class="muted">Its own test coins, only for gas.</span>` : ""],
       ["Backups and passwords", v.Backups ? "Each backup is locked with its wallet's password. Passwords aren't kept here, only a check value made from each." : ""],
     ].filter(([, text]) => text).map(([k, text]) => `<div><b>${k}</b>${text}</div>`).join(""));

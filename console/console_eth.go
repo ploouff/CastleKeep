@@ -25,7 +25,7 @@ import (
 	"golang.org/x/crypto/sha3"
 )
 
-//go:embed contract/CastleVault.bin
+//go:embed contract/CastleVault2.bin
 var castleVaultBin string
 
 const weiPerUnit = 10_000_000_000 // 1e10 wei = 0.00000001 ETH
@@ -41,7 +41,9 @@ type EthConfig struct {
 	DefaultPrice int64
 	Contract     string // reuse this deployed contract if it is still on the node
 	PQ           bool   // also put CastleVaultPQ on the node (the separate programs; chain_evm_quantum.go)
-	PQContract   string // reuse this deployed CastleVaultPQ if it is still on the node
+	PQContract   string // reuse this deployed CastleVaultPQ2 if it is still on the node
+	OldContract  string // and the versions before them, for the vaults there (chain_evm_versions.go)
+	OldPQ        string
 	USDContract  string // Ethereum: and this CastleVaultUSD (it comes with PQ too)
 }
 
@@ -95,6 +97,9 @@ type EthEngine struct {
 	public    bool // a public test network: reads are cached briefly (chain_evm_public.go)
 	cache     rpcCache
 	shared    *rpcCache            // another engine's cache on the same node, used instead (reads)
+	sol       *solBack             // it's on Solana (chain_sol_engine.go)
+	older     *EthEngine           // the contract before this one, where older vaults are (chain_evm_versions.go)
+	bin       string               // the code of this engine's contract, if it isn't the usual (vaultBin)
 	dollars   bool                 // its vaults hold dollars, on CastleVaultUSD (chain_evm_dollars.go)
 	out       *outbox              // transactions signed here that aren't in a block yet (chain_evm_again.go)
 	sender    string               // the address they're from
@@ -107,7 +112,8 @@ type EthEngine struct {
 	userAddr, exchAddr string
 	faucetAddr         string
 	contract           string
-	pqContract         string // CastleVaultPQ, if this node has it (chain_evm_quantum.go)
+	pqContract         string // CastleVaultPQ2, if this node has it (chain_evm_quantum.go)
+	oldContract, oldPQ string // CastleVault and CastleVaultPQ, if this node has them (chain_evm_versions.go)
 	usdContract        string // CastleVaultUSD, on Ethereum (chain_evm_dollars.go)
 	exchStart          *big.Int
 	exchReceived       int64
@@ -293,6 +299,12 @@ func (e *EthEngine) ask(client *http.Client, method string, params []any) (json.
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		return nil, nodeErr{err}
 	}
+	if out.Error != nil && e.sol != nil {
+		var d struct{ Err json.RawMessage }
+		if json.Unmarshal(out.Error.Data, &d) == nil && len(d.Err) > 0 && string(d.Err) != "null" {
+			return nil, solRefusal(d.Err)
+		}
+	}
 	if out.Error != nil {
 		msg := out.Error.Message
 		if len(out.Error.Data) > 0 {
@@ -322,6 +334,10 @@ func hexBig(s string) *big.Int {
 }
 
 func (e *EthEngine) height() int64 {
+	if e.sol != nil {
+		slot, _ := e.solNow()
+		return int64(slot)
+	}
 	if e.public { // the same question chainTime asks, so one request does for both
 		r, err := e.call("eth_getBlockByNumber", "latest", false)
 		if err != nil {
@@ -341,6 +357,10 @@ func (e *EthEngine) height() int64 {
 }
 
 func (e *EthEngine) chainTime() int64 {
+	if e.sol != nil {
+		_, now := e.solNow()
+		return now
+	}
 	r, err := e.call("eth_getBlockByNumber", "latest", false)
 	if err != nil {
 		return 0
@@ -362,6 +382,9 @@ type keyLook struct {
 // on the chain. Once shown it stays shown, so a yes is kept; a no is asked
 // again after 15 seconds (keeping requests to public nodes down).
 func (e *EthEngine) keyShown(addr string) bool {
+	if e.sol != nil {
+		return true // an address on Solana is a public key
+	}
 	e.keysMu.Lock()
 	k := e.keys[addr]
 	e.keysMu.Unlock()
@@ -392,6 +415,9 @@ func (e *EthEngine) balance(addr string) *big.Int {
 // balanceOf is balance, for callers that must tell an empty address from a
 // node that doesn't answer.
 func (e *EthEngine) balanceOf(addr string) (*big.Int, error) {
+	if e.sol != nil {
+		return e.solBalance(addr)
+	}
 	s, err := e.callStr("eth_getBalance", addr, "latest")
 	if err != nil {
 		return nil, err
@@ -416,6 +442,10 @@ var revertRe = []*regexp.Regexp{
 
 func revertReason(err error) string {
 	s := err.Error()
+	var sol *solRefused
+	if errors.As(err, &sol) && s != "" {
+		return strings.ToUpper(s[:1]) + strings.TrimSuffix(s[1:], ".") + "."
+	}
 	for _, re := range revertRe {
 		if m := re.FindStringSubmatch(s); m != nil {
 			r := strings.TrimSpace(m[1])
@@ -441,6 +471,9 @@ func (e *EthEngine) send(from string, value *big.Int, data string, info *TxInfo,
 func (e *EthEngine) sendRaw(tx map[string]string, info *TxInfo, okTitle, badTitle string) (string, error) {
 	// Simulate against the latest block first so the contract's refusal shows
 	// up straight away, the same way a Bitcoin node rejects a bad spend.
+	if e.sol != nil {
+		return e.sendAs(tx, nil, info, okTitle, badTitle) // (the node checks it when it's sent)
+	}
 	gas, err := e.callStr("eth_estimateGas", tx, "latest")
 	if err == nil {
 		tx["gas"] = "0x" + new(big.Int).Div(new(big.Int).Mul(hexBig(gas), big.NewInt(13)), big.NewInt(10)).Text(16)
@@ -492,15 +525,23 @@ func (e *EthEngine) receipt(hash string) int {
 	if r, ok := e.reads().final(hash); ok {
 		return r
 	}
-	r, err := e.call("eth_getTransactionReceipt", hash)
-	if err != nil || string(r) == "null" {
-		return 0
-	}
 	var rc struct {
 		Status      string `json:"status"`
 		BlockNumber string `json:"blockNumber"`
 	}
-	json.Unmarshal(r, &rc)
+	if e.sol != nil {
+		r, slot := e.solReceipt(hash)
+		if r == 0 {
+			return 0
+		}
+		rc.Status, rc.BlockNumber = map[int]string{1: "0x1", -1: "0x0"}[r], fmt.Sprintf("0x%x", slot)
+	} else {
+		r, err := e.call("eth_getTransactionReceipt", hash)
+		if err != nil || string(r) == "null" {
+			return 0
+		}
+		json.Unmarshal(r, &rc)
+	}
 	t := e.txs[hash]
 	if e.public {
 		e.reads().forget() // it's in a block now: what was read before that is out of date
@@ -602,8 +643,16 @@ func (e *EthEngine) start() error {
 
 	// Deploy the contract, unless a kept one (cfg.Contract) is still on the node.
 	if e.cfg.Contract != "" {
-		if code, err := e.callStr("eth_getCode", e.cfg.Contract, "latest"); err == nil && len(code) > 2 {
+		if e.codeIs(e.cfg.Contract, castleVaultBin) {
 			e.contract = e.cfg.Contract
+		}
+	}
+	for _, o := range []struct {
+		at, bin string
+		is      *string
+	}{{e.cfg.OldContract, castleVaultOldBin, &e.oldContract}, {e.cfg.OldPQ, castleVaultPQOldBin, &e.oldPQ}} {
+		if o.at != "" && e.codeIs(o.at, o.bin) {
+			*o.is = o.at
 		}
 	}
 	if e.contract == "" {
@@ -670,25 +719,7 @@ func (e *EthEngine) Stop() {
 
 // ------------------------------------------------------------------ on-chain vault
 
-type chainVault struct {
-	exitStart, bestNonce int64
-	bestUser             int64
-	hasBest, closed      bool
-}
-
-func (e *EthEngine) readVault() (chainVault, error) {
-	// vaults(id): user, exchange, amount, userDeposit, exchangeDeposit,
-	// exitDelay, exitStart, bestNonce, bestUser, hasBest, closed
-	b, err := e.ethCall(calldata("vaults(uint256)", wordInt(e.vault.id)))
-	if err != nil || len(b) < 11*32 {
-		return chainVault{}, errors.New("couldn't read the vault")
-	}
-	w := func(i int) *big.Int { return new(big.Int).SetBytes(b[i*32 : (i+1)*32]) }
-	return chainVault{
-		exitStart: w(6).Int64(), bestNonce: w(7).Int64(), bestUser: fromWei(w(8)),
-		hasBest: w(9).Sign() != 0, closed: w(10).Sign() != 0,
-	}, nil
-}
+func (e *EthEngine) readVault() (ethChainVault, error) { return e.readVaultID(e.vault.id) }
 
 func (e *EthEngine) vaultStatus() string {
 	v := e.vault
@@ -1191,9 +1222,14 @@ func (e *EthEngine) watchtower() {
 				fmt.Sprintf("It's submitting state #%d, which both sides signed later. The contract will replace the old one.", latest.Index), "")
 			v.userLast = latest.Index
 			v.userPend = e.submit("user", latest)
-		case !cv.hasBest && latest.UserSats > v.userDeposit:
-			e.log("info", "Your watchtower is submitting your latest state",
-				fmt.Sprintf("Without it, each side would just get its deposit back and you'd lose the %s you bought.", e.fmt(latest.UserSats-v.userDeposit)), "")
+		case !cv.hasBest && latest.UserSats <= v.userDeposit && v.exchPend != "" && e.receipt(v.exchPend) == 0:
+			// The exchange's submission is in the next block: answered then.
+		case cv.needs(latest.Index, latest.UserSats, leastFor(v.states)):
+			why := "Without it, the exchange could send in an older one that pays you less at the last moment, too late for an answer."
+			if latest.UserSats > v.userDeposit {
+				why = fmt.Sprintf("Without it, each side would just get its deposit back and you'd lose the %s you bought.", e.fmt(latest.UserSats-v.userDeposit))
+			}
+			e.log("info", "Your watchtower is submitting your latest state", why, "")
 			v.userLast = latest.Index
 			v.userPend = e.submit("user", latest)
 		}
@@ -1272,15 +1308,20 @@ func (e *EthEngine) Snapshot() Snapshot {
 // ------------------------------------------------------------------ for the separate programs
 
 // EthEndpoint is what the separate exchange and wallet programs need to use
-// the same node and contract.
+// the same node and contract. (In JSON the names "Contract" and "PQContract"
+// are still the first versions', so a wallet program from before the second
+// ones keeps using the vault it has.)
 type EthEndpoint struct {
-	URL, Contract, Client string
-	PQContract            string `json:",omitempty"` // CastleVaultPQ, the quantum-resistant vault (chain_evm_quantum.go)
-	USDContract           string `json:",omitempty"` // CastleVaultUSD, the dollar vault (chain_evm_dollars.go); Ethereum only
-	ChainID               string // decimal
-	ExitDelay             int64
-	SignLocally           bool // each program signs its own transactions (public networks; chain_evm_sign.go)
-	Public                bool // a public test network (chain_evm_public.go): no mining, no faucet
+	URL, Client string
+	Contract    string `json:"Contract2,omitempty"`   // CastleVault2
+	PQContract  string `json:"PQContract2,omitempty"` // CastleVaultPQ2, the quantum-resistant vault (chain_evm_quantum.go)
+	OldContract string `json:"Contract"`              // the versions before them, for vaults opened there (chain_evm_versions.go)
+	OldPQ       string `json:"PQContract,omitempty"`
+	USDContract string `json:",omitempty"` // CastleVaultUSD, the dollar vault (chain_evm_dollars.go); Ethereum only
+	ChainID     string // decimal
+	ExitDelay   int64
+	SignLocally bool // each program signs its own transactions (public networks; chain_evm_sign.go)
+	Public      bool // a public test network (chain_evm_public.go): no mining, no faucet
 }
 
 func (e *EthEngine) Endpoint() EthEndpoint {
@@ -1290,14 +1331,14 @@ func (e *EthEngine) Endpoint() EthEndpoint {
 	if e.chainID != nil {
 		id = e.chainID.String()
 	}
-	return EthEndpoint{URL: e.url, Contract: e.contract, PQContract: e.pqContract, USDContract: e.usdContract, Client: e.client, ChainID: id, ExitDelay: e.cfg.ExitDelay, SignLocally: e.signLocal, Public: e.public}
+	return EthEndpoint{URL: e.url, Contract: e.contract, PQContract: e.pqContract, USDContract: e.usdContract, OldContract: e.oldContract, OldPQ: e.oldPQ, Client: e.client, ChainID: id, ExitDelay: e.cfg.ExitDelay, SignLocally: e.signLocal, Public: e.public}
 }
 
 // newEthLight is a bare EthEngine used only for its RPC, contract and
 // signing helpers by the separate programs. It holds no keys of its own.
 func newEthLight(ep EthEndpoint) *EthEngine {
 	id, _ := new(big.Int).SetString(ep.ChainID, 10)
-	return &EthEngine{url: ep.URL, contract: ep.Contract, pqContract: ep.PQContract, client: ep.Client, chainID: id,
+	return &EthEngine{url: ep.URL, contract: ep.Contract, pqContract: ep.PQContract, oldContract: ep.OldContract, oldPQ: ep.OldPQ, client: ep.Client, chainID: id,
 		cfg: EthConfig{ExitDelay: ep.ExitDelay}, txs: map[string]*TxInfo{}, ready: true, signLocal: true, out: &outbox{}, public: ep.Public}
 }
 
@@ -1306,6 +1347,13 @@ func newEthLight(ep EthEndpoint) *EthEngine {
 // unlocking; the state and settle signatures are made with each program's
 // own key, and those are what the contract checks before moving money.)
 func (e *EthEngine) FundAddress(addr string, units int64) error {
+	if e.sol != nil {
+		a, err := parseSolAddr(addr)
+		if err != nil {
+			return err
+		}
+		return e.sol.sim.give(a, uint64(units)*lamportsPerUnit)
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	bal := new(big.Int).Add(e.balance(addr), toWei(units))
@@ -1318,6 +1366,9 @@ func (e *EthEngine) FundAddress(addr string, units int64) error {
 
 // MineEth mines n blocks, or one block secs seconds later.
 func (e *EthEngine) MineEth(n int, secs int64) error {
+	if e.sol != nil {
+		return e.sol.sim.mine(n, secs)
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.mine(n, secs)
@@ -1329,12 +1380,20 @@ type ethChainVault struct {
 	amount, userDep, exchDep, exitDelay, exitStart int64
 	bestNonce, bestUser                            int64
 	hasBest, closed                                bool
+	gone                                           bool // Solana: over, and its account is gone too
 }
 
 func vaultRead(id *big.Int) string { return calldata("vaults(uint256)", wordInt(id)) }
 
 func (e *EthEngine) readVaultID(id *big.Int) (ethChainVault, error) {
-	b, err := e.ethCall(vaultRead(id))
+	if e.sol != nil {
+		return e.solReadVault(id)
+	}
+	return e.readVaultAt(e.contract, id)
+}
+
+func (e *EthEngine) readVaultAt(contract string, id *big.Int) (ethChainVault, error) {
+	b, err := e.ethCallTo(contract, vaultRead(id))
 	if err != nil || len(b) < 11*32 {
 		return ethChainVault{}, errors.New("couldn't read the vault")
 	}
@@ -1360,6 +1419,9 @@ func recoverAddr(digest, sig []byte) string {
 
 // settleCall is the calldata for settle() with both settle signatures.
 func (e *EthEngine) settleCall(id *big.Int, nonce, userUnits int64, userSig, exchSig []byte) string {
+	if e.sol != nil {
+		return e.solSettleData(id, nonce, userUnits, userSig, exchSig)
+	}
 	return calldata("settle(uint256,uint64,uint256,(uint8,bytes32,bytes32),(uint8,bytes32,bytes32))",
 		wordInt(id), wordU(nonce), wordInt(toWei(userUnits)), sigWords(userSig), sigWords(exchSig))
 }
@@ -1375,7 +1437,19 @@ func submitData(id *big.Int, nonce, userUnits int64, userSig, exchSig []byte) st
 }
 
 // openedID reads the vault number from the Opened event in an open() receipt.
-func (e *EthEngine) openedID(txHash string) *big.Int {
+// guess is the number the wallet expected (Solana: its address is right, and
+// the slot it was opened in is added).
+func (e *EthEngine) openedID(txHash string, guess *big.Int) *big.Int {
+	if e.sol != nil {
+		at, _ := solVaultOf(guess)
+		if r, slot := e.solReceipt(txHash); r == 1 {
+			return solVaultID(at, uint64(slot))
+		}
+		if v, _, err := e.solVaultNow(solVaultID(at, 0)); err == nil && v != nil {
+			return solVaultID(at, v.Opened)
+		}
+		return nil
+	}
 	r, err := e.call("eth_getTransactionReceipt", txHash)
 	if err != nil {
 		return nil

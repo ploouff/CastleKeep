@@ -25,6 +25,19 @@ import (
 	"time"
 )
 
+// changeChanges changes something in one line of a changes file, with the
+// right checksum for it: the program has to stand that too.
+func (h *hostile) changeChanges(file []byte) []byte {
+	lines := strings.Split(strings.TrimSuffix(string(file), "\n"), "\n")
+	id := strings.TrimPrefix(lines[0], changesHead)
+	n := h.rnd.Intn(len(lines) - 1)
+	part := strings.SplitN(lines[n+1], " ", 3)
+	data, _ := json.Marshal(h.change(loadJSON([]byte(part[2]))))
+	line, _ := changeLine(id, n, data, nil)
+	lines[n+1] = strings.TrimSuffix(string(line), "\n")
+	return []byte(strings.Join(lines, "\n") + "\n")
+}
+
 var stackFunc = regexp.MustCompile(`(?m)^\s+\S*/([a-z_]+\.go:\d+)`)
 
 func TestDamagedFiles(t *testing.T) {
@@ -69,17 +82,23 @@ func TestDamagedFiles(t *testing.T) {
 	tw.Tick()
 	e.w.Tick()
 	files := map[string][]byte{}
-	for _, name := range []string{"exchange.json", "wallet.json", "tower.json"} {
+	for _, name := range []string{"exchange.json", "exchange.json" + changesName, "wallet.json", "tower.json", "tower.json" + changesName} {
 		b, err := os.ReadFile(filepath.Join(e.dir, name))
 		e.ok(err)
 		files[name] = b
 	}
+	// And each as one file, without changes beside it.
+	alone := map[string][]byte{"wallet.json": files["wallet.json"]}
+	alone["exchange.json"], err = e.x.fileData(e.x.parts(true), "")
+	e.ok(err)
+	alone["tower.json"], err = json.Marshal(tw.record(true))
+	e.ok(err)
 	e.w.SaveTo(filepath.Join(e.dir, "unused.json"))
 	names := []string{"exchange.json", "wallet.json", "tower.json"}
 
 	h := &hostile{t: t, rnd: rand.New(rand.NewSource(seed)), pool: map[string][]any{}}
 	for _, n := range names {
-		h.learn(files[n])
+		h.learn(alone[n])
 	}
 	nobody := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "{}", 500) }))
 	t.Cleanup(nobody.Close)
@@ -87,8 +106,15 @@ func TestDamagedFiles(t *testing.T) {
 	tries := 0
 	for end := time.Now().Add(long); time.Now().Before(end); tries++ {
 		name := names[h.rnd.Intn(3)]
-		data := files[name]
-		if h.rnd.Intn(15) == 0 {
+		data, changes := alone[name], files[name+changesName]
+		if name == "wallet.json" || h.rnd.Intn(3) == 0 {
+			changes = nil
+		} else if data = files[name]; h.rnd.Intn(2) == 0 {
+			changes = h.changeChanges(changes)
+		}
+		if changes != nil && h.rnd.Intn(2) == 0 {
+			// the file is as it was
+		} else if h.rnd.Intn(15) == 0 {
 			data = data[:h.rnd.Intn(len(data))]
 		} else {
 			v := loadJSON(data)
@@ -100,6 +126,9 @@ func TestDamagedFiles(t *testing.T) {
 		}
 		path := filepath.Join(t.TempDir(), name)
 		e.ok(os.WriteFile(path, data, 0o600))
+		if changes != nil {
+			e.ok(os.WriteFile(changesFile(path), changes, 0o600))
+		}
 		func() {
 			at := "loading"
 			defer func() {

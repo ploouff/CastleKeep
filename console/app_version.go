@@ -26,6 +26,7 @@ import (
 // VersionResp is /version's answer.
 type VersionResp struct {
 	Version string
+	Source  string `json:",omitempty"` // the browser wallet's sources (sourceID, app_web.go)
 }
 
 var pageVer = sync.OnceValue(func() string {
@@ -52,14 +53,18 @@ func withVersion(page, v, extra string) string {
 }
 
 // versionHandler answers /version with v(), or 503 while there is none.
-func versionHandler(v func() string) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
+func versionHandler(v, source func() string) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		s := v()
 		if s == "" {
 			http.Error(w, "No version yet: the page is being prepared.", http.StatusServiceUnavailable)
 			return
 		}
-		writeJSON(w, VersionResp{s})
+		r := VersionResp{Version: s}
+		if source != nil {
+			r.Source = source()
+		}
+		writeJSON(w, r)
 	}
 }

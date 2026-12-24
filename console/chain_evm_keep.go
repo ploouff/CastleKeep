@@ -125,7 +125,7 @@ func startKeptEVM(c evmChain, hardhatDir, file string, port int) (*keptEVM, erro
 		return nil, fmt.Errorf("port %d is taken (needed for %s)", port, c.Name)
 	}
 	k.URL = "http://" + ln.Addr().String()
-	k.srv = &http.Server{Handler: http.HandlerFunc(k.serve)}
+	k.srv = &http.Server{Handler: ownPages(http.HandlerFunc(k.serve))} // app_own_pages.go
 	go k.srv.Serve(ln)
 	return k, nil
 }

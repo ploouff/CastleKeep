@@ -1,6 +1,6 @@
 package main
 
-// Calls to CastleVaultPQ (contract/CastleVaultPQ.sol), the quantum-resistant
+// Calls to CastleVaultPQ2 (contract/CastleVaultPQ2.sol), the quantum-resistant
 // vault on the EVM chains. It has CastleVault's calls, but every signature
 // that moves the vault is a one-time hash-based signature (vault_eth_quantum_keys.go), and
 // requesting an exit needs one too. It sits next to CastleVault: vaults on
@@ -14,10 +14,12 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"regexp"
+	"strconv"
 	"strings"
 )
 
-//go:embed contract/CastleVaultPQ.bin
+//go:embed contract/CastleVaultPQ2.bin
 var castleVaultPQBin string
 
 // abiBytes is a `bytes` argument (encoded after the fixed-size ones).
@@ -63,6 +65,7 @@ func pqLight(c *EthEngine) *EthEngine {
 	q := newEthLight(EthEndpoint{URL: c.url, Contract: c.pqContract, Client: c.client, ChainID: id,
 		ExitDelay: c.cfg.ExitDelay, SignLocally: c.signLocal, Public: c.public})
 	q.signer, q.out, q.sender, q.shared = c.signer, c.out, c.sender, c.reads()
+	withOlder(q, c.oldPQ, castleVaultPQOldBin) // chain_evm_versions.go
 	return q
 }
 
@@ -109,12 +112,33 @@ func (e *EthEngine) verifyOnChain(key, msg, sig []byte) (bool, error) {
 // codeIs reports whether addr holds exactly the code a deployment of bin
 // leaves on the chain (that code is part of the compiled .bin).
 func (e *EthEngine) codeIs(addr, bin string) bool {
-	code, err := e.callStr("eth_getCode", addr, "latest")
-	code = strings.ToLower(strings.TrimPrefix(code, "0x"))
-	if err != nil || len(code) < 200 {
-		return false
+	if e.sol != nil {
+		ok, _ := e.solCode(addr)
+		return ok
 	}
-	return strings.Contains(strings.ToLower(strings.TrimSpace(bin)), code)
+	code, err := e.callStr("eth_getCode", addr, "latest")
+	want := chainCode(bin)
+	return err == nil && want != "" && strings.ToLower(strings.TrimPrefix(code, "0x")) == want
+}
+
+var chainCodeRe = regexp.MustCompile(`61([0-9a-f]{4})8061([0-9a-f]{4})5f395ff3fe`)
+
+// chainCode is what a contract's compiled code (hex) leaves on the chain. The
+// first part only runs once, and ends by saying how long the rest is and where
+// it starts. All of it must match: with a piece missing, a contract could take
+// coins and then fail to pay them out.
+func chainCode(bin string) string {
+	bin = strings.ToLower(strings.TrimSpace(bin))
+	m := chainCodeRe.FindStringSubmatch(bin)
+	if m == nil {
+		return ""
+	}
+	size, _ := strconv.ParseInt(m[1], 16, 32)
+	from, _ := strconv.ParseInt(m[2], 16, 32)
+	if 2*(from+size) > int64(len(bin)) {
+		return ""
+	}
+	return bin[2*from : 2*(from+size)]
 }
 
 func (e *EthEngine) pqCodeOK(addr string) bool { return e.codeIs(addr, castleVaultPQBin) }

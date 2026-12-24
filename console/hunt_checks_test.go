@@ -46,29 +46,65 @@ func newLedger(h *hunt) *huntLedger {
 		h.ok(err)
 		l.next[c], l.outs[c], l.spent[c] = n+1, map[wire.OutPoint]*wire.TxOut{}, map[wire.OutPoint]*wire.MsgTx{}
 	}
-	for _, pq := range []bool{false, true} {
-		l.evm[h.contract(pq)] = h.nextID(pq)
+	if third == solID {
+		h.watchSolana()
+		return l
+	}
+	for _, k := range huntKinds() {
+		l.evm[h.contract(k)] = h.nextID(k)
 	}
 	return l
 }
 
-func (h *hunt) contract(pq bool) string {
+// huntKinds are the contracts: "" and "q" for the third chain's vaults, and
+// usdID for dollars.
+func huntKinds() []string {
+	if third != "eth" {
+		return []string{"", "q"}
+	}
+	return []string{"", "q", usdID}
+}
+
+// huntKind is where a coin's vault is.
+func huntKind(c string, pq bool) string {
+	if c == usdID {
+		return usdID
+	}
+	return map[bool]string{true: "q"}[pq]
+}
+
+// huntCoin is the coin of a kind of contract.
+func huntCoin(kind string) string {
+	if kind == usdID {
+		return usdID
+	}
+	return third
+}
+
+func (h *hunt) contract(kind string) string {
 	ep := h.ee.Endpoint()
-	if pq {
+	switch kind {
+	case "q":
 		return ep.PQContract
+	case usdID:
+		return ep.USDContract
 	}
 	return ep.Contract
 }
 
 // light reads the vault contract straight from the node.
-func (h *hunt) light(pq bool) *EthEngine {
+func (h *hunt) light(kind string) *EthEngine {
 	ep := h.ee.Endpoint()
-	ep.Contract = h.contract(pq)
-	return newEthLight(ep)
+	ep.Contract = h.contract(kind)
+	e := lightFor(third, ep)
+	if kind == usdID {
+		return usdLight(e, ep.Contract)
+	}
+	return e
 }
 
-func (h *hunt) nextID(pq bool) int64 {
-	b, err := h.light(pq).ethCall(calldata("nextId()"))
+func (h *hunt) nextID(kind string) int64 {
+	b, err := h.light(kind).ethCall(calldata("nextId()"))
 	h.ok(err)
 	return new(big.Int).SetBytes(b).Int64()
 }
@@ -125,7 +161,7 @@ func (h *hunt) rest(why string) {
 	h.spells = map[string]*huntSpell{}
 	h.startAll()
 	for _, x := range h.xs {
-		for _, c := range huntChains {
+		for _, c := range huntCoins() {
 			x.x.admin(AdminReq{Chain: c, Mode: "honest"})
 		}
 	}
@@ -137,6 +173,7 @@ func (h *hunt) rest(why string) {
 		for _, w := range h.ws {
 			for _, e := range w.w.everywhere() {
 				e.mu.Lock()
+				e.intoNext = time.Time{}
 				for k := range e.asked {
 					e.asked[k].At -= askedFor + 1
 				}
@@ -201,9 +238,9 @@ func (h *hunt) pressAgain() {
 
 // exiting: an exit is under way on this EVM vault. Which split it pays shows
 // at its end, and with that whether an unfinished trade happened.
-func (h *hunt) exiting(key string) bool {
-	pq, id, _ := parseEthVault(key)
-	cv, err := h.light(pq).readVaultID(id)
+func (h *hunt) exiting(c, key string) bool {
+	pq, id, _ := parseEthVault(c, key)
+	cv, err := h.light(huntKind(c, pq)).readVaultID(id)
 	return err == nil && cv.exitStart != 0
 }
 
@@ -216,6 +253,9 @@ func (h *hunt) leftOver() string {
 			e.mu.Lock()
 			if e.swap != nil {
 				add("%s: a swap (%+v)", who, *e.swap)
+			}
+			if e.intoVault != 0 {
+				add("%s: %d cents on their way to the dollar vault", who, e.intoVault)
 			}
 			if len(e.asked) > 0 {
 				add("%s: %d orders asked for", who, len(e.asked))
@@ -240,7 +280,7 @@ func (h *hunt) leftOver() string {
 			}
 			for c, we := range e.evm {
 				if v := we.vault; v != nil && v.closed == "" {
-					if v.wait != nil && !h.exiting(v.key()) {
+					if v.wait != nil && !h.exiting(c, v.key()) {
 						add("%s: a trade on %s (%s)", who, c, v.wait.why)
 					}
 					if v.capPending || v.capUnsure {
@@ -270,7 +310,7 @@ func (h *hunt) leftOver() string {
 		}
 		for c, xe := range x.x.evm {
 			for id, v := range xe.vaults {
-				if !v.closed && v.pend != nil && v.pend.kind != "open" && !h.exiting(id) {
+				if !v.closed && v.pend != nil && v.pend.kind != "open" && !h.exiting(c, id) {
 					add("%s: an offer (%s) on %s vault %s", x.name, v.pend.kind, c, id)
 				}
 			}
@@ -303,6 +343,7 @@ func (h *hunt) check() {
 			who := w.name + " at " + h.xs[at].name
 			key := map[bool]string{true: "", false: e.key}[at == 0]
 			cash, coins := int64(0), map[string]int64{}
+			swaps := int64(0)
 			for _, n := range hist {
 				if n.At != key {
 					continue
@@ -311,12 +352,33 @@ func (h *hunt) check() {
 				case "cash":
 					cash += n.Cents
 				case "buy":
-					cash -= n.Cents
-					coins[n.Chain] += n.Sats
+					if coins[n.Chain] += n.Sats; n.With == usdID {
+						coins[usdID] -= n.Cents * usdCent
+						if n.Note == "swap" {
+							swaps++
+						}
+					} else {
+						cash -= n.Cents
+					}
 				case "sell":
+					if coins[n.Chain] -= n.Sats; n.With == usdID {
+						coins[usdID] += n.Cents * usdCent
+					} else {
+						cash += n.Cents
+					}
+				case "movein":
+					cash -= n.Cents
+					coins[usdID] += n.Sats
+				case "moveout":
 					cash += n.Cents
-					coins[n.Chain] -= n.Sats
+					coins[usdID] -= n.Sats
 				}
+			}
+			// A swap of dollars for as many coins as they buy can leave a cent,
+			// which is cash then. The history only has what the coins cost.
+			if over := x.cash[e.Account] - cash; over > 0 && over <= swaps {
+				cash += over
+				coins[usdID] -= over * usdCent
 			}
 			if got := x.cash[e.Account]; got != cash && !w.old {
 				h.wrong("%s: the exchange says %d cents, the wallet's history adds up to %d", who, got, cash)
@@ -324,9 +386,9 @@ func (h *hunt) check() {
 			if x.cash[e.Account] < 0 {
 				h.wrong("%s: cash below zero: %d", who, x.cash[e.Account])
 			}
-			for _, c := range huntChains {
+			for _, c := range huntCoins() {
 				var got int64
-				if c == "eth" {
+				if huntEVM(c) {
 					for _, v := range x.evm[c].vaults {
 						if v.account == e.Account {
 							var l []string
@@ -404,16 +466,16 @@ func huntStates(v *xVault) (out []*pstate) {
 
 // same checks that both sides hold the same newest state of an open vault.
 func (h *hunt) same(who string, e *Wallet, x *Exchange, c string) {
-	if c == "eth" {
+	if huntEVM(c) {
 		v := e.evm[c].vault
 		if v == nil || v.closed != "" {
 			return
 		}
 		xv := x.evm[c].vaults[v.key()]
-		if xv == nil && len(v.states) == 0 && (v.exitTx != "" || h.exiting(v.key())) { // (an older copy of its file doesn't know of the exit itself)
+		if xv == nil && len(v.states) == 0 && (v.exitTx != "" || h.exiting(c, v.key())) { // (an older copy of its file doesn't know of the exit itself)
 			return // its owner left before the exchange had registered it, which needs nobody
 		}
-		if xv != nil && len(v.states) == 0 && len(xv.states) == 0 && h.exiting(v.key()) {
+		if xv != nil && len(v.states) == 0 && len(xv.states) == 0 && h.exiting(c, v.key()) {
 			return // the same, with only the exchange's half of that done
 		}
 		if xv == nil {
@@ -428,7 +490,7 @@ func (h *hunt) same(who string, e *Wallet, x *Exchange, c string) {
 		if len(v.states) != len(xv.states) || a.UserSats != b.UserSats || a.ExchSats != b.ExchSats {
 			h.wrong("%s: %s vault %s is at state #%d (%d/%d) for the wallet, #%d (%d/%d) for the exchange", who, c, v.key(), len(v.states)-1, a.UserSats, a.ExchSats, len(xv.states)-1, b.UserSats, b.ExchSats)
 		}
-		cv, err := h.light(v.pq != nil).readVaultID(v.id)
+		cv, err := h.light(huntKind(c, v.pq != nil)).readVaultID(v.id)
 		h.ok(err)
 		if cv.amount != a.UserSats+a.ExchSats {
 			h.wrong("%s: %s vault %s holds %d, its newest state splits %d", who, c, v.key(), cv.amount, a.UserSats+a.ExchSats)
@@ -494,6 +556,9 @@ func (h *hunt) orders(who string, e *Wallet, x *Exchange, old bool) {
 			if o.live() && !open(o) {
 				h.wrong("%s: order #%d on %s is %s, but its vault is closed", who, o.id, c, o.status)
 			}
+			if id, err := e.vaultID(usdID); o.pay != "" && (o.live() || waits[o] > 0) && (err != nil || id != o.pay) {
+				h.wrong("%s: order #%d on %s is %s, but the dollar vault that pays for it is closed", who, o.id, c, o.status)
+			}
 			if waits[o] > 0 && open(o) {
 				h.wrong("%s: order #%d on %s has a fill of %d that isn't signed", who, o.id, c, waits[o])
 			}
@@ -540,12 +605,12 @@ func (h *hunt) payouts(last bool) {
 			h.paidOut(key, user, exch, s.UserSats, s.ExchSats, v.closed+" "+v.sweepKind)
 		}
 	}
-	for _, pq := range []bool{false, true} {
-		for id, p := range h.evmPaid(pq) {
+	for _, kind := range huntKinds() {
+		for id, p := range h.evmPaid(kind) {
 			for _, x := range h.xs {
-				v := x.x.evm["eth"].vaults[ethVaultKey(pq, big.NewInt(id))]
-				key := x.name + "/eth/" + ethVaultKey(pq, big.NewInt(id))
-				if v == nil || l.paid[key] || len(v.states) == 0 || !strings.EqualFold(p.exch, x.x.evm["eth"].addr) {
+				v := x.x.evm[huntCoin(kind)].vaults[id]
+				key := x.name + "/" + huntCoin(kind) + "/" + id
+				if v == nil || l.paid[key] || len(v.states) == 0 || !strings.EqualFold(p.exch, x.x.evm[third].addr) {
 					continue
 				}
 				l.paid[key] = true
@@ -630,14 +695,22 @@ type huntPaid struct {
 }
 
 // evmPaid reads what the contract paid out, from its events.
-func (h *hunt) evmPaid(pq bool) map[int64]huntPaid {
-	c := h.light(pq)
-	out := map[int64]huntPaid{}
+func (h *hunt) evmPaid(kind string) map[string]huntPaid {
+	out := map[string]huntPaid{}
+	if third == solID {
+		for key, p := range h.solPaid {
+			if kind == "" {
+				out[key] = p
+			}
+		}
+		return out
+	}
+	c := h.light(kind)
 	for _, ev := range []struct {
 		name string
 		at   int // the word with the user's amount
 	}{{"Settled(uint256,uint64,uint256,uint256)", 1}, {"Finalized(uint256,uint256,uint256)", 0}} {
-		r, err := c.call("eth_getLogs", map[string]any{"fromBlock": "0x0", "toBlock": "latest", "address": h.contract(pq), "topics": []string{"0x" + fmt.Sprintf("%x", keccak([]byte(ev.name)))}})
+		r, err := c.call("eth_getLogs", map[string]any{"fromBlock": "0x0", "toBlock": "latest", "address": h.contract(kind), "topics": []string{"0x" + fmt.Sprintf("%x", keccak([]byte(ev.name)))}})
 		h.ok(err)
 		var logs []struct {
 			Topics []string
@@ -646,7 +719,7 @@ func (h *hunt) evmPaid(pq bool) map[int64]huntPaid {
 		h.ok(json.Unmarshal(r, &logs))
 		for _, g := range logs {
 			id, _ := new(big.Int).SetString(strings.TrimPrefix(g.Topics[1], "0x"), 16)
-			if id.Int64() < h.ledger.evm[h.contract(pq)] {
+			if id.Int64() < h.ledger.evm[h.contract(kind)] {
 				continue
 			}
 			word := func(i int) int64 {
@@ -655,7 +728,7 @@ func (h *hunt) evmPaid(pq bool) map[int64]huntPaid {
 			}
 			cv, err := c.readVaultID(id)
 			h.ok(err)
-			out[id.Int64()] = huntPaid{cv.user, cv.exchange, word(ev.at), word(ev.at + 1), ev.name[:strings.IndexByte(ev.name, '(')]}
+			out[ethVaultKey(kind == "q", id)] = huntPaid{cv.user, cv.exchange, word(ev.at), word(ev.at + 1), ev.name[:strings.IndexByte(ev.name, '(')]}
 		}
 	}
 	return out
@@ -728,37 +801,37 @@ func (h *hunt) unowned(tell, last bool) (missing int) {
 // contracts checks that every open vault in the contracts is known to its
 // wallet and its exchange.
 func (h *hunt) contracts(last bool) {
-	for _, pq := range []bool{false, true} {
-		c := h.light(pq)
-		for id := h.ledger.evm[h.contract(pq)]; id < h.nextID(pq); id++ {
-			cv, err := c.readVaultID(big.NewInt(id))
+	for _, kind := range huntKinds() {
+		c := h.light(kind)
+		for _, id := range h.vaultIDs(kind) {
+			cv, err := c.readVaultID(id)
 			h.ok(err)
 			if cv.closed {
 				continue
 			}
-			key := ethVaultKey(pq, big.NewInt(id))
+			key, coin := ethVaultKey(kind == "q", id), huntCoin(kind)
 			who := "nobody"
 			for _, w := range h.ws {
-				if !strings.EqualFold(w.w.EthAddress("eth"), cv.user) {
+				if !strings.EqualFold(w.w.EthAddress(coin), cv.user) {
 					continue
 				}
 				who = w.name
 				found := false
 				for _, e := range w.w.everywhere() {
-					if v := e.evm["eth"].vault; v != nil && v.key() == key && v.closed == "" {
+					if v := e.evm[coin].vault; v != nil && v.key() == key && v.closed == "" {
 						found = true
 					}
 				}
 				reg := false // an exchange that knows it can tell the wallet about it
 				for _, x := range h.xs {
-					reg = reg || x.x.evm["eth"].vaults[key] != nil
+					reg = reg || x.x.evm[coin].vaults[key] != nil
 				}
 				if !found && (reg || !w.far) {
-					h.wrong("%s has forgotten its open vault %s of %d on eth", w.name, key, cv.amount)
+					h.wrong("%s has forgotten its open vault %s of %d on %s", w.name, key, cv.amount, coin)
 				}
 			}
 			if last {
-				h.wrong("vault %s on eth (%s's) is still open at the end", key, who)
+				h.wrong("vault %s on %s (%s's) is still open at the end", key, coin, who)
 			}
 		}
 	}
@@ -769,13 +842,16 @@ func (h *hunt) contracts(last bool) {
 func (h *hunt) reserves() {
 	on := true
 	eth := "eth"
+	if third == solID {
+		eth = ""
+	}
 	time.Sleep(time.Second)
 	for _, x := range h.xs {
 		if _, err := x.x.reservesSet(ReservesSetReq{On: &on, Chain: &eth, Now: true}); err != nil {
 			h.say("no snapshot at %s: %v", x.name, err)
 		}
 	}
-	h.blocks("eth", 1, 0)
+	h.blocks(third, 1, 0)
 	h.tick()
 }
 
@@ -807,7 +883,7 @@ func (h *hunt) finish() {
 	}
 	for _, w := range h.ws {
 		for at := range h.xs {
-			for _, c := range huntChains {
+			for _, c := range huntCoins() {
 				key := h.vaultKey(w, at, c)
 				if key == "" {
 					continue
@@ -824,7 +900,7 @@ func (h *hunt) finish() {
 		}
 		for _, w := range h.ws {
 			for at := range h.xs {
-				for _, c := range huntChains {
+				for _, c := range huntCoins() {
 					if key := h.vaultKey(w, at, c); key != "" {
 						if out := h.do(w, at, ActionReq{Chain: c, Action: "claim"}); round > 0 && out != "" {
 							h.do(w, at, ActionReq{Chain: c, Action: "exit"})
@@ -844,7 +920,7 @@ func (h *hunt) finish() {
 	}
 	for _, w := range h.ws {
 		for at := range h.xs {
-			for _, c := range huntChains {
+			for _, c := range huntCoins() {
 				if key := h.vaultKey(w, at, c); key != "" {
 					h.wrong("%s couldn't close %s", w.name, key)
 				}

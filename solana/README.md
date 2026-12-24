@@ -1,64 +1,62 @@
-# Castlekeep on Solana (design sketch)
+# Castlekeep on Solana
 
-> **Not compiled or tested.** This folder is a design and a first draft of the program.
-> Solana's build tools couldn't run in the environment where it was written, and on
-> Windows they need WSL. Treat every line as unreviewed until it has tests.
+The vault program for Solana. The wallet, the exchange and the watchtower use it (separate programs and
+browser wallet). On your computer they run on a small stand-in for Solana, written in Go, that follows the same
+rules and can skip time; the program itself has run on a private Solana chain, also with the whole wallet and
+exchange on it (`TestSolanaPublic`). It hasn't been on a public network. Test networks only. Not audited.
 
-## How Castlekeep maps onto Solana
+| Path | What it is |
+| --- | --- |
+| `programs/castlevault/src/lib.rs` | The vault program |
+| `programs/castlevault/tests/vault.rs` | Its tests, on a simulated Solana |
+| `programs/accepts-anything/` | For the tests only: a program that says yes to anything |
+| `build.sh` | Builds it, runs the tests, puts the result in `console/contract/CastleVaultSOL.so` |
+| `../console/chain_sol*.go` | Castlekeep's side in Go: addresses and transactions, the wallet and exchange, the stand-in chain, and the public set-up |
 
-Solana has no Bitcoin-style scripts. Like Ethereum, it runs programs (Solana's word for
-smart contracts), written in Rust, usually with the Anchor framework. The design follows
-the Ethereum version, because that version already closes the "old state" gap.
+## The rules
 
-| Castlekeep idea | Bitcoin / Litecoin | Ethereum | Solana (this sketch) |
-| --- | --- | --- | --- |
-| Where the coins sit | Taproot output | `CastleVault` contract balance | A program-owned account (PDA) per vault |
-| Both must sign | 2-of-2 script | Two ECDSA signatures checked with `ecrecover` | Both parties co-sign the `settle` transaction |
-| Signed trade states | User pre-signs | Both sign, newest nonce wins | Both sign (Ed25519), newest nonce wins |
-| Checking state signatures | Script | `ecrecover` | Solana's built-in Ed25519 program, checked via the Instructions sysvar |
-| Exit window | 144 / 576 blocks | 24 hours (block timestamps) | 24 hours (`Clock` sysvar) |
+The same as the Ethereum contract (`console/contract/CastleVault.sol`):
 
-### Instructions
-
-| Instruction | Who | What it does |
+| Step | Who | What it does |
 | --- | --- | --- |
-| `open(vault_id, exchange, exit_delay, amount)` | User | Creates the vault account and moves SOL into it |
-| `settle(user_amount)` | User **and** exchange co-sign | Pays out immediately |
-| `request_exit()` | User or exchange | Starts the window |
-| `submit_state(nonce, user_amount)` | Anyone (watchtowers) | Records a both-signed state; only a higher nonce replaces an older one |
-| `finalize()` | Anyone | After the window, pays the newest state, or everything to the user if none |
+| `open` | User | Locks SOL in a new vault with one exchange |
+| `fund` | Exchange | Adds its own SOL, so the user can buy it |
+| `settle` | Anyone, with both signatures on a settle message | Ends the vault at once with that split |
+| `request_exit` | User or exchange | Starts the exit window |
+| `submit_state` | Anyone, with both signatures on a state | Only a newer state replaces an older one |
+| `finalize` | Anyone, after the window | The newest state counts; with none, both get their deposits back |
+| `pay` | Anyone, once it's ended | Pays one side, to its own address |
+| `remove` | Anyone, one more window later | Removes the vault; its deposit goes back to the user |
 
-### The tricky part: verifying signatures
+What's different from Ethereum, and why:
 
-A Solana program can't cheaply check a signature over arbitrary bytes itself. Instead,
-the transaction that calls `submit_state` also includes two calls to Solana's built-in
-Ed25519 program, one for each signer. The runtime rejects the whole transaction if
-either signature is invalid. `submit_state` then reads the transaction's other
-instructions (through the Instructions sysvar) to confirm:
+- **Signatures.** A Solana program can't check a signature cheaply. The transaction calls Solana's own
+  Ed25519 program right before the vault's step, and the vault checks that this call has exactly the
+  expected layout, keys and message. A looser check is a known way to fool programs, so the tests try to.
+- **Numbers used again.** A vault's account holds a small deposit (about 0.002 SOL). To give it back,
+  the account has to go, and then the same number could be opened again. Every signed message has the
+  slot the vault was opened in, so old signatures mean nothing to a new vault.
+- **Each side is paid by its own step.** On Solana a payment that can't be made undoes the whole
+  transaction. This way one side can't hold up the other side's money.
 
-- those calls checked **the vault's user key and exchange key**, and
-- the signed bytes are **exactly this state's message** (vault, id, nonce, user amount), and
-- the offsets point inside the same instruction, so nobody can point them at other data.
+## Building it (Windows)
 
-Getting that last check wrong is a known source of real Solana exploits, which is why
-this needs careful tests and outside review before anything else.
+1. Install WSL: open Command Prompt as administrator, run `wsl --install`, and restart.
+2. In Ubuntu, install a C compiler (`build-essential`, `pkg-config`, `libssl-dev`), Rust (rustup.rs), Solana's
+   tools (docs.anza.xyz) and the builder: `cargo install cargo-build-sbf --locked`. The first build
+   downloads another 530 MB. Used here: Rust 1.100.1, Solana's tools 4.5.2, cargo-build-sbf 4.6.0.
+3. In Ubuntu, in this folder: `sh build.sh`. The tests take a second once they're built.
 
-## Trying it (Windows)
+`SEED=123 cargo test -p castlevault random_steps` runs the random test with other steps.
 
-1. **Install WSL** (Windows Subsystem for Linux): open PowerShell as administrator and
-   run `wsl --install`, then restart. The Solana tools run inside it.
-2. **Inside WSL, install** Rust, the Solana CLI and Anchor by following the official
-   installation guide on Solana's documentation site.
-3. **Create an Anchor project**, replace its `programs/<name>/src/lib.rs` with the file in
-   this folder, and update `declare_id!` with your program ID (`anchor keys list`).
-4. **Build and test** with `anchor build` and `anchor test`, which runs a local validator.
-   Write tests for every scenario the console already covers: normal trade, exchange
-   disappears, undo a sale, malicious old state, attempted theft. Add one more: a
-   transaction whose Ed25519 offsets point at the wrong data must be refused.
+From `console`, on Windows, this starts private Solana chains in WSL, takes vaults through their lives, compares the
+stand-in with the real program, and lets the exchange put the program on a chain by itself (about four minutes, because the
+shortest exit window is a real one). It expects Ubuntu with a user called `castlekeep`; those parts are
+skipped without the tools:
 
-Connecting Solana to the console would then need a Go Solana engine like the Ethereum
-one: a local validator, keypairs for both parties, and transaction building that
-includes the Ed25519 instructions.
+```
+go test -run "TestSolana|Solana$" -v -timeout 20m
+```
 
 ## Other coins worth considering
 

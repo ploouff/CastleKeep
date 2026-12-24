@@ -373,18 +373,24 @@ func TestPostingFee(t *testing.T) {
 // TestTipFloor: a public node may suggest a tip of nearly nothing. The wallet
 // offers a little more, so a busy block doesn't leave it out.
 func TestTipFloor(t *testing.T) {
+	suggested := "0x2"
 	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		var q struct {
 			Method string `json:"method"`
 		}
 		json.NewDecoder(r.Body).Decode(&q)
 		res := map[string]any{"eth_getBlockByNumber": map[string]string{"baseFeePerGas": "0x32dcd5a"},
-			"eth_maxPriorityFeePerGas": "0x2", "eth_gasPrice": "0x32dcd5c"}[q.Method]
+			"eth_maxPriorityFeePerGas": suggested, "eth_gasPrice": "0x32dcd5c"}[q.Method]
 		json.NewEncoder(rw).Encode(map[string]any{"jsonrpc": "2.0", "id": 1, "result": res})
 	}))
 	defer srv.Close()
 	tip, most, err := (&EthEngine{url: srv.URL, public: true}).feeCaps()
 	if err != nil || tip.Cmp(minTip) != 0 || most.Cmp(new(big.Int).Add(minTip, big.NewInt(2*0x32dcd5a))) != 0 {
 		t.Fatalf("tip %v, at most %v (%v)", tip, most, err)
+	}
+	// And one that asks for a fortune doesn't get it.
+	suggested = "0xde0b6b3a7640000" // a whole coin per unit of gas
+	if tip, _, err := (&EthEngine{url: srv.URL, public: true}).feeCaps(); err != nil || tip.Cmp(tipMost) != 0 {
+		t.Fatalf("a tip of %v (%v)", tip, err)
 	}
 }

@@ -9,7 +9,8 @@ package main
 // Bitcoin and Litecoin: one transaction from the wallet's coins, change to
 // a new address, the fee at the current rate for its size (chain_btc_fees.go). EVM
 // chains: a plain transfer from the wallet's address; while a vault is open
-// it keeps back enough for the gas of leaving it alone.
+// it keeps back enough for the gas of leaving it alone. Dollars (usdSendTo)
+// are a call to their token, with its fee in the network's own coin.
 //
 // Test networks only: addresses for a main network are refused.
 
@@ -54,6 +55,7 @@ type SendQuote struct {
 	Kind    string // "SegWit address", "Taproot address", "address" (EVM)...
 	Sats    int64  // what arrives
 	Fee     int64  // the network fee (EVM: the most it can be)
+	FeeIn   string `json:",omitempty"` // the coin the fee is in, if not this one (then Total is without it)
 	Total   int64  // what leaves the wallet
 	Left    int64  // what stays in the wallet
 	Most    int64  // the most that can be sent (what Max fills in)
@@ -299,25 +301,28 @@ func (w *Wallet) ethSend(r SendReq, send bool) (SendQuote, error) {
 	if we == nil {
 		return SendQuote{}, userErr("Unknown chain.")
 	}
-	if we.id == usdID {
-		return SendQuote{}, userErr("Dollars can't be sent out of the wallet yet. Move them into a vault to use them.")
+	t, name := we.ticker, evmName(we.id)
+	to := ""
+	var err error
+	if we.c.sol != nil {
+		to, err = solAddress(r.Address)
+	} else {
+		to, err = evmAddress(r.Address, name)
 	}
-	t, name := we.ticker, r.Chain
-	if c, ok := evmByID(r.Chain); ok {
-		name = c.Name
-	}
-	to, err := evmAddress(r.Address, name)
 	if err != nil {
 		return SendQuote{}, err
 	}
 	switch {
 	case strings.EqualFold(to, we.addr):
 		return SendQuote{}, userErr("That's your own wallet's address.")
-	case we.c.contract != "" && strings.EqualFold(to, we.c.contract), we.q != nil && we.q.contract != "" && strings.EqualFold(to, we.q.contract):
-		return SendQuote{}, userErr("That's the vault contract's address. To put coins in a vault, use Lock on the Trade page.")
+	case w.ownContract(we.id, to):
+		return SendQuote{}, userErr("That's one of the vault contracts' addresses. To put coins in a vault, use Lock on the Trade page.")
 	}
 	if !r.All && r.Sats <= 0 {
 		return SendQuote{}, userErr("Type how much to send.")
+	}
+	if we.id == usdID {
+		return w.usdSendTo(we, to, r, send)
 	}
 	bal, err := we.c.free(we.addr) // what a waiting transaction needs can't be sent
 	if err != nil {
@@ -328,6 +333,9 @@ func (w *Wallet) ethSend(r SendReq, send bool) (SendQuote, error) {
 			return SendQuote{}, errPromised
 		}
 		return SendQuote{}, userErr("Your wallet has no %s to send.", t)
+	}
+	if we.c.sol != nil {
+		return w.solSendTo(we, to, bal, r, send)
 	}
 	held := new(big.Int).Sub(we.c.balance(we.addr), bal) // what waiting transactions need
 	tip, maxFee, err := we.c.feeCaps()
@@ -353,13 +361,7 @@ func (w *Wallet) ethSend(r SendReq, send bool) (SendQuote, error) {
 	feeWei := new(big.Int).Mul(gas, maxFee)
 	feeWei.Add(feeWei, we.c.postingFee())
 	keep := new(big.Int)
-	if w.anyOpen(we.id, false) {
-		kg := int64(sendKeepGas)
-		if w.anyOpen(we.id, true) {
-			kg = sendKeepGasPQ
-		}
-		keep.Mul(big.NewInt(kg), maxFee)
-	}
+	keep.Mul(big.NewInt(w.exitGas(we.id)), maxFee)
 	room := new(big.Int).Sub(bal, feeWei)
 	room.Sub(room, keep)
 	most := max(0, fromWei(room)) // whole units: what's under one stays
@@ -391,18 +393,121 @@ func (w *Wallet) ethSend(r SendReq, send bool) (SendQuote, error) {
 	if !send {
 		return q, nil
 	}
-	tx := map[string]string{"from": we.addr, "to": to, "value": "0x" + toWei(q.Sats).Text(16), "gas": "0x" + gas.Text(16),
-		"maxFeePerGas": "0x" + maxFee.Text(16), "maxPriorityFeePerGas": "0x" + tip.Text(16)}
+	return w.evmPay(we, q, map[string]string{"from": we.addr, "to": to, "value": "0x" + toWei(q.Sats).Text(16), "gas": "0x" + gas.Text(16),
+		"maxFeePerGas": "0x" + maxFee.Text(16), "maxPriorityFeePerGas": "0x" + tip.Text(16)})
+}
+
+// exitGas is the gas to keep back for leaving this network's open vaults
+// alone: a dollar vault's comes out of the same coin as Ethereum's (w.mu held).
+func (w *Wallet) exitGas(chain string) (gas int64) {
+	if chain == usdID {
+		chain = "eth"
+	}
+	switch {
+	case w.anyOpen(chain, true):
+		gas = sendKeepGasPQ
+	case w.anyOpen(chain, false):
+		gas = sendKeepGas
+	}
+	if chain == "eth" && w.anyOpen(usdID, false) {
+		gas += sendKeepGas
+	}
+	return gas
+}
+
+// ownContract: the address is one of Castlekeep's contracts on this network,
+// at any exchange. What's sent there is lost (w.mu held).
+func (w *Wallet) ownContract(chain, to string) bool {
+	for _, e := range w.allHeld() {
+		for _, id := range []string{chain, "eth", usdID} {
+			we := e.evm[id]
+			if we == nil || id != chain && (chain != "eth" && chain != usdID) {
+				continue
+			}
+			if we.isContract(to) || id == usdID && we.c.contract != "" && strings.EqualFold(to, tokenOf(we.c.contract)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// usdSendTo quotes or sends dollars from the wallet's address (w.mu held).
+// They get there when a dollar vault is settled or left.
+func (w *Wallet) usdSendTo(we *wEth, to string, r SendReq, send bool) (SendQuote, error) {
+	if we.c.contract == "" {
+		return SendQuote{}, userErr("Dollars aren't ready yet. Try again in a moment.")
+	}
+	if !r.All {
+		if err := wholeCents(usdID, r.Sats); err != nil {
+			return SendQuote{}, err
+		}
+	}
+	free, err := we.c.freeDollars(we.addr)
+	if err != nil {
+		return SendQuote{}, userErr("Couldn't ask the network for your dollars. Try again in a moment.")
+	}
+	most := fromWei(free) / usdCent * usdCent
+	if has := we.c.coins(we.addr); most == 0 || !r.All && r.Sats > most {
+		switch {
+		case has > most && (r.All || r.Sats <= has):
+			return SendQuote{}, userErr("An earlier transaction of yours is still waiting for a block and needs those dollars. Try again once it's confirmed.")
+		case w.anyOpen(usdID, false):
+			return SendQuote{}, userErr("Your wallet has %s outside your vault. To send the dollars in the vault, settle it first: then they're in your wallet.", fmtCoin(most, "USD"))
+		case most == 0:
+			return SendQuote{}, userErr("Your wallet has no dollars to send. Move some into a dollar vault and settle it: then they're in your wallet.")
+		}
+		return SendQuote{}, userErr("You can send at most %s.", fmtCoin(most, "USD"))
+	}
+	sats := r.Sats
+	if r.All {
+		sats = most
+	}
+	tip, maxFee, err := we.c.feeCaps()
+	if err != nil {
+		return SendQuote{}, userErr("Couldn't ask the network for its fees. Try again in a moment.")
+	}
+	data := calldata("transfer(address,uint256)", wordAddr(to), wordInt(toWei(sats)))
+	g, err := we.c.callStr("eth_estimateGas", map[string]string{"from": we.addr, "to": tokenOf(we.c.contract), "data": data}, "latest")
+	if err != nil {
+		return SendQuote{}, userErr("The network wouldn't take that payment: %s", revertReason(err))
+	}
+	gas := mulDiv(hexBig(g), 13, 10)
+	feeWei := new(big.Int).Mul(gas, maxFee)
+	feeWei.Add(feeWei, we.c.postingFee())
+	keep := new(big.Int).Mul(big.NewInt(w.exitGas(usdID)), maxFee)
+	bal, err := we.c.free(we.addr)
+	if err != nil {
+		return SendQuote{}, userErr("Couldn't ask the network for your balance. Try again in a moment.")
+	}
+	fee := fromWei(feeWei) + 1
+	if need := new(big.Int).Add(feeWei, keep); bal.Cmp(need) < 0 {
+		return SendQuote{}, userErr("Sending dollars needs up to %s of test ETH in your wallet for Ethereum's network fee%s, and it has %s.", fmtCoin(fromWei(need)+1, "ETH"),
+			map[bool]string{true: " and for leaving your open vault alone", false: ""}[keep.Sign() > 0], fmtCoin(fromWei(bal), "ETH"))
+	}
+	q := SendQuote{Chain: usdID, Address: to, Kind: "address on Ethereum", Sats: sats, Fee: fee, FeeIn: "ETH", Total: sats, Left: fromWei(free) - sats, Most: most,
+		Note: "The network fee comes out of your ETH, not your dollars; what isn't used stays there",
+		Warn: "They're test dollars: whoever gets them needs a Castlekeep wallet to see them."}
+	if !send {
+		return q, nil
+	}
+	return w.evmPay(we, q, map[string]string{"from": we.addr, "to": tokenOf(we.c.contract), "data": data, "gas": "0x" + gas.Text(16),
+		"maxFeePerGas": "0x" + maxFee.Text(16), "maxPriorityFeePerGas": "0x" + tip.Text(16)})
+}
+
+// evmPay sends a payment out of the wallet and writes it down (w.mu held).
+func (w *Wallet) evmPay(we *wEth, q SendQuote, tx map[string]string) (SendQuote, error) {
+	t, to := we.ticker, q.Address
 	undo := func() {}
 	before := func(string) error {
-		undo = w.addHistUndo(hEntry{Kind: "send", Chain: r.Chain, Sats: q.Sats, Note: to})
+		undo = w.addHistUndo(hEntry{Kind: "send", Chain: q.Chain, Sats: q.Sats, Note: to})
 		return w.saveNow()
 	}
 	hash, err := we.c.sendAs(tx, nil, &TxInfo{Label: "Sent from your wallet", before: before}, "Sent from your wallet", "Payment refused")
 	if err != nil {
 		undo()
 		w.save()
-		return SendQuote{}, userErr("The %s network refused the payment: %s", name, revertReason(err))
+		return SendQuote{}, userErr("The %s network refused the payment: %s", evmName(we.id), revertReason(err))
 	}
 	q.Txid = hash
 	if v := we.vault; v != nil {
@@ -461,5 +566,9 @@ func sendText(q SendQuote, ticker, then string) string {
 	if isEVM(q.Chain) {
 		fee += " at most"
 	}
-	return fmt.Sprintf("Sent %s to %s (%s %s). %s", fmtCoin(q.Sats, ticker), shortAddr(q.Address), fee, fmtCoin(q.Fee, ticker), then)
+	in := ticker
+	if q.FeeIn != "" {
+		in = q.FeeIn
+	}
+	return fmt.Sprintf("Sent %s to %s (%s %s). %s", fmtCoin(q.Sats, ticker), shortAddr(q.Address), fee, fmtCoin(q.Fee, in), then)
 }

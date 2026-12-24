@@ -67,8 +67,11 @@ func (s *splitEth) skipDay() {
 // within: the wallet changed by want, less at most ethGas of gas.
 func (s *splitEth) within(what string, want int64) {
 	s.t.Helper()
-	got := s.w.EthBalance(s.chain) - s.start
-	if got > want || got < want-ethGas {
+	got, gas := s.w.EthBalance(s.chain)-s.start, int64(ethGas)
+	if s.chain == solID {
+		gas = solUnits(solVaultRent + 20*solSignFee) // the vault's account comes back later (solTidy)
+	}
+	if got > want || got < want-gas {
 		s.t.Fatalf("%s: wallet change %s, want %s minus gas", what, fmtCoin(got, s.x.evm[s.chain].ticker), fmtCoin(want, s.x.evm[s.chain].ticker))
 	}
 	s.t.Logf("%s: wallet change %s", what, fmtCoin(got, s.x.evm[s.chain].ticker))
@@ -96,6 +99,7 @@ func TestSplitPolygon(t *testing.T)   { runSplitEVM(t, "pol", false) }
 func TestSplitBase(t *testing.T)      { runSplitEVM(t, "base", false) }
 func TestSplitBNBChain(t *testing.T)  { runSplitEVM(t, "bnb", false) }
 func TestSplitAvalanche(t *testing.T) { runSplitEVM(t, "avax", false) }
+func TestSplitSolana(t *testing.T)    { runSplitEVM(t, "sol", false) }
 
 // The same runs with quantum-resistant vaults (CastleVaultPQ).
 func TestSplitEthereumQuantum(t *testing.T)  { runSplitEVM(t, "eth", true) }

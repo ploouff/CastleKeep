@@ -65,6 +65,7 @@ type TowerBreach struct {
 	Index     int
 	StateTxid string // the exchange's copy of the revoked state
 	Sweep     string // takes the exchange's share with its revocation secret and pays the user (hex, signed)
+	Exit      string `json:",omitempty"` // the exit request the state follows: until that's on the chain, the state can't be
 	Sent      string `json:",omitempty"` // the watchtower's own note: the sweep it sent
 }
 
@@ -80,10 +81,13 @@ type TowerEVMVault struct {
 	PQ                       bool `json:",omitempty"` // on CastleVaultPQ: the signatures are one-time hash-based ones (vault_eth_quantum.go)
 	Index                    int
 	UserSats                 int64
+	Least                    int64 // the least any state so far gives the user (ethChainVault.needs)
 	UserSig, ExchSig         []byte
 	Done                     bool
 	Pend                     string `json:",omitempty"` // the watchtower's submission waiting for a block
 	Note                     string `json:",omitempty"` // its last problem, so it's only reported once
+
+	seen, exiting bool // its contract was checked and it was looked at; an exit is under way (app_look_ahead.go)
 }
 
 // TowerUpdate is everything a wallet's watchtower needs. The first update
@@ -102,6 +106,7 @@ type TowerStatus struct {
 	LastCheck int64         // unix time of its last look at the chains (0: not yet)
 	Chains    []string      // the chains it watches
 	FeeAddr   string        // its fee address on the EVM chains
+	SolAddr   string        `json:",omitempty"` // and on Solana
 	FeeLow    []string      // EVM chains where it has too little for fees
 	Events    []string      // what it did for this wallet, newest last
 	Newest    []TowerNewest `json:",omitempty"` // the Bitcoin and Litecoin states it has (wallet_catchup.go)
@@ -123,6 +128,7 @@ type towerChain struct {
 	cfg     UTXOConfig
 	c       *chainConn
 	checked int64 // the height it last looked at
+	due     bool  // there was a new block: it looks this round
 }
 
 type towerEVM struct {
@@ -130,23 +136,44 @@ type towerEVM struct {
 	c          *EthEngine
 	public     bool
 	known      map[string]knownCode // contracts looked at (isVaults)
+
+	// the round of looking at the vaults (app_look_ahead.go)
+	looked   int64
+	ahead    map[string]ethChainVault
+	turn     turns
+	shortest int64 // the shortest exit window seen, in seconds
+	direct   int   // new vaults read with the lock held, this round
+}
+
+// knownAs is the name of a contract in known.
+func (te *towerEVM) knownAs(addr string, pq bool) string {
+	if te.c.sol == nil { // (capitals matter there)
+		addr = strings.ToLower(addr)
+	}
+	if pq {
+		return "q" + addr
+	}
+	return addr
 }
 
 // isVaults: addr has the code of the vault contract. Wallets name the
 // contract their vault is on, and the watchtower believes no other one (nor
 // pays gas for it). (t.mu held.)
 func (te *towerEVM) isVaults(addr string, pq bool) bool {
-	key, bin := strings.ToLower(addr), te.c.vaultBin()
+	key, bin, old := te.knownAs(addr, pq), te.c.vaultBin(), castleVaultOldBin // (either version: chain_evm_versions.go)
+	if te.c.sol != nil || te.c.dollars {
+		old = ""
+	}
 	if pq {
-		key, bin = "q"+key, castleVaultPQBin
+		bin, old = castleVaultPQBin, castleVaultPQOldBin
 	}
 	k, ok := te.known[key]
 	if ok && (k.yes || time.Since(k.at) < time.Hour) {
 		return k.yes
 	}
-	yes := te.c.codeIs(addr, bin)
+	yes := te.c.codeIs(addr, bin) || old != "" && te.c.codeIs(addr, old)
 	if !yes {
-		if _, err := te.c.callStr("eth_getCode", addr, "latest"); err != nil {
+		if err := te.c.canRead(addr); err != nil {
 			return false // the node isn't answering: ask again next time
 		}
 	}
@@ -156,6 +183,9 @@ func (te *towerEVM) isVaults(addr string, pq bool) bool {
 	te.known[key] = knownCode{yes, time.Now()}
 	return yes
 }
+
+// addr is the watchtower's fee address on this network (t.mu held).
+func (te *towerEVM) addr(t *Tower) string { return te.c.addrOf(t.key) }
 
 type knownCode struct {
 	yes bool
@@ -168,9 +198,12 @@ type towerWallet struct {
 	UTXO      map[string]*TowerUTXOVault // by chain/vault
 	EVM       map[string]*TowerEVMVault
 	Events    []string
+
+	touched bool // it may have changed since the last save
 }
 
 func (tw *towerWallet) log(f string, a ...any) {
+	tw.touched = true
 	tw.Events = append(tw.Events, time.Now().Format("2006-01-02 15:04")+"  "+fmt.Sprintf(f, a...))
 	if n := len(tw.Events); n > 200 {
 		tw.Events = tw.Events[n-200:]
@@ -186,10 +219,12 @@ type Tower struct {
 	addr      string
 	wallets   map[string]*towerWallet // by wallet account
 	lastCheck time.Time
+	rounds    sync.Mutex        // Tick: one at a time
 	failed    map[string]string // txid -> last refusal, so each is reported once
 
 	file, saveErr string
-	lastSaved     []byte
+	saved         *towerSave  // what's in the file and its changes
+	log           changeLog   // app_save_changes.go
 	daily         dailyCopies // daily copies of its file (app_save_daily.go)
 
 	// shared mode (app_shared.go): its page lists every wallet, so it needs the admin token
@@ -228,19 +263,19 @@ func (t *Tower) AttachEVM(chain string, ep EthEndpoint) string {
 	if c, ok := evmByID(chain); ok {
 		ticker = c.Ticker
 	}
-	te := &towerEVM{id: chain, ticker: ticker, c: newEthLight(ep), public: ep.Public}
+	te := &towerEVM{id: chain, ticker: ticker, c: lightFor(chain, ep), public: ep.Public}
 	te.c.signer = func(a string) *btcec.PrivateKey {
-		if strings.EqualFold(a, t.addr) {
+		if strings.EqualFold(a, te.addr(t)) {
 			return t.key
 		}
 		return nil
 	}
-	te.c.sender = t.addr
+	te.c.sender = te.addr(t)
 	t.evm[chain] = te
 	if chain == "eth" {
 		t.attachUSD(te, ep) // chain_evm_dollars.go
 	}
-	return t.addr
+	return te.c.sender
 }
 
 // FeeAddress is where the watchtower's fees on the EVM chains come from.
@@ -277,6 +312,9 @@ func (t *Tower) wallet(a TowerAuth, register bool) (*towerWallet, error) {
 		return nil, userErr("Bad wallet id or token.")
 	}
 	tw := t.wallets[a.Wallet]
+	if tw != nil {
+		tw.touched = true
+	}
 	if tw == nil {
 		if !register {
 			return nil, nil
@@ -397,6 +435,11 @@ func checkTowerUTXO(v *TowerUTXOVault) error {
 		if err != nil {
 			return userErr("Revoked state #%d has a bad id.", b.Index)
 		}
+		if b.Exit != "" {
+			if _, err := chainhash.NewHashFromStr(b.Exit); err != nil {
+				return userErr("Revoked state #%d has a bad exit request id.", b.Index)
+			}
+		}
 		tx, err := parseTxHex(b.Sweep)
 		if err != nil || len(tx.TxIn) != 1 || tx.TxIn[0].PreviousOutPoint.Hash != *st {
 			return userErr("The penalty sweep for state #%d doesn't spend that state.", b.Index)
@@ -410,13 +453,21 @@ func checkTowerEVM(v *TowerEVMVault) error {
 	if v != nil && v.PQ {
 		n = pqSigLen
 	}
+	if v != nil && v.Chain == solID {
+		n = 64
+	}
 	if v == nil || !isEVM(v.Chain) || len(v.UserSig) != n || len(v.ExchSig) != n || v.Index < 0 || v.UserSats < 0 {
 		return userErr("An EVM vault in the update is malformed.")
 	}
-	if _, ok := vaultNumber(v.VaultID); !ok {
+	if _, ok := vaultNumber(v.Chain, v.VaultID); !ok {
 		return userErr("An EVM vault in the update has a bad number.")
 	}
-	if v.Contract != "" && !evmAddrRe.MatchString(v.Contract) {
+	good := evmAddrRe.MatchString(v.Contract)
+	if v.Chain == solID {
+		_, err := parseSolAddr(v.Contract)
+		good = err == nil && !v.PQ
+	}
+	if v.Contract != "" && !good {
 		return userErr("An EVM vault in the update has a bad contract address.")
 	}
 	return nil
@@ -450,14 +501,17 @@ func mergeTowerUTXO(tw *towerWallet, in *TowerUTXOVault) {
 			old.Agreed, old.Marks[1] = g.Agreed, g.Marks[1]
 		}
 	}
-	known := map[string]bool{}
+	known := map[string]*TowerBreach{}
 	for _, b := range have.Breaches {
-		known[b.StateTxid] = true
+		known[b.StateTxid] = b
 	}
 	for _, b := range in.Breaches {
-		if !known[b.StateTxid] {
-			have.Breaches = append(have.Breaches, &TowerBreach{Index: b.Index, StateTxid: b.StateTxid, Sweep: b.Sweep})
-			known[b.StateTxid] = true
+		if old := known[b.StateTxid]; old == nil {
+			old = &TowerBreach{Index: b.Index, StateTxid: b.StateTxid, Exit: b.Exit, Sweep: b.Sweep}
+			have.Breaches = append(have.Breaches, old)
+			known[b.StateTxid] = old
+		} else if old.Exit == "" {
+			old.Exit = b.Exit // from a wallet that didn't say yet
 		}
 	}
 	have.Done = have.Done || in.Done
@@ -483,7 +537,7 @@ func mergeTowerEVM(tw *towerWallet, in *TowerEVMVault) {
 		have.Contract = in.Contract
 	}
 	if in.Index >= have.Index {
-		have.Index, have.UserSats, have.UserSig, have.ExchSig = in.Index, in.UserSats, in.UserSig, in.ExchSig
+		have.Index, have.UserSats, have.Least, have.UserSig, have.ExchSig = in.Index, in.UserSats, in.Least, in.UserSig, in.ExchSig
 	}
 	have.Done = have.Done || in.Done
 }
@@ -491,8 +545,12 @@ func mergeTowerEVM(tw *towerWallet, in *TowerEVMVault) {
 // Tick is the watchtower's look at the chains. Bitcoin and Litecoin vaults
 // are checked once per new block; EVM vaults on every tick.
 func (t *Tower) Tick() {
+	t.rounds.Lock() // one at a time
+	defer t.rounds.Unlock()
+	use := t.lookAhead(time.Now())
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	use()
 	ids := make([]string, 0, len(t.wallets))
 	for id := range t.wallets {
 		ids = append(ids, id)
@@ -500,11 +558,9 @@ func (t *Tower) Tick() {
 	sort.Strings(ids)
 	for _, tc := range t.chains {
 		tc.c.sendAgain()
-		h := tc.c.height()
-		if h == tc.checked {
+		if !tc.due {
 			continue
 		}
-		tc.checked = h
 		quiet := tc.c.quiet.Load()
 		for _, id := range ids {
 			tw := t.wallets[id]
@@ -517,6 +573,7 @@ func (t *Tower) Tick() {
 		if tc.c.quiet.Load() != quiet {
 			tc.checked = -1 // the node missed a question: look again next time, not only at the next block
 		}
+		tc.c.ahead = nil // from here on it asks the node itself
 	}
 	for _, te := range t.evm {
 		if te.id != usdID { // (dollars share Ethereum's transactions)
@@ -525,20 +582,22 @@ func (t *Tower) Tick() {
 		now := int64(-1)
 		for _, id := range ids {
 			tw := t.wallets[id]
-			for _, v := range tw.EVM {
+			for key, v := range tw.EVM {
 				if v.Chain != te.id || v.Done || v.Index < 0 {
 					continue
 				}
-				if now < 0 {
-					now = te.c.chainTime()
+				cv, ok := te.ahead[id+"/"+key]
+				if v.seen && !ok {
+					continue // another one's turn, or the node didn't answer
 				}
-				carryOn("the watchtower, at a vault on "+te.id, func() { t.watchEVM(tw, te, v, now) })
+				carryOn("the watchtower, at a vault on "+te.id, func() { t.watchEVM(tw, te, v, cv, ok, &now) })
 			}
 		}
 	}
 	t.lastCheck = time.Now()
 	t.save()
-	t.daily.copyDaily(t.file, time.Now())
+	t.fold(time.Now())
+	t.daily.copyDaily(t.file, time.Now(), func() ([]byte, error) { return json.Marshal(t.record(true)) })
 }
 
 // sendOnce broadcasts tx and reports a refusal only the first time. (t.mu held.)
@@ -566,6 +625,15 @@ func (t *Tower) watchUTXO(tw *towerWallet, tc *towerChain, v *TowerUTXOVault) {
 	for _, b := range v.Breaches {
 		if b.Sent != "" {
 			continue
+		}
+		if b.Exit != "" {
+			exit, err := chainhash.NewHashFromStr(b.Exit)
+			if err != nil {
+				continue
+			}
+			if n, ok := c.seen(*exit); !ok || n == 0 {
+				continue // the state can't be there without it
+			}
 		}
 		h, err := chainhash.NewHashFromStr(b.StateTxid)
 		if err != nil {
@@ -616,57 +684,75 @@ func (t *Tower) watchUTXO(tw *towerWallet, tc *towerChain, v *TowerUTXOVault) {
 	}
 }
 
-func (t *Tower) watchEVM(tw *towerWallet, te *towerEVM, v *TowerEVMVault, now int64) {
-	if v.Contract != "" {
+// watchEVM looks at one vault. cv is what the contract said about it just now
+// (if have; a new vault's contract is checked first), now the chain's time
+// (-1: not asked yet).
+func (t *Tower) watchEVM(tw *towerWallet, te *towerEVM, v *TowerEVMVault, cv ethChainVault, have bool, now *int64) {
+	id, ok := vaultNumber(v.Chain, v.VaultID)
+	if at := te.contractOf(v, id, ok); at != "" {
 		was := te.c.contract
-		te.c.contract = v.Contract
+		te.c.contract = at
 		defer func() { te.c.contract = was }() // it's this vault's, not the next one's
 	}
-	id, ok := vaultNumber(v.VaultID)
 	if te.c.contract == "" || !ok || !te.isVaults(te.c.contract, v.PQ) {
 		return
 	}
-	cv, err := te.c.readVaultID(id)
-	if err != nil {
-		return
+	if !have {
+		if te.direct++; te.direct > publicMost {
+			return // the next round reads it without the lock
+		}
+		var err error
+		if cv, err = te.c.readVaultID(id); err != nil {
+			return
+		}
 	}
+	v.seen = true
+	if cv.exitDelay > 0 && (te.shortest == 0 || cv.exitDelay < te.shortest) {
+		te.shortest = cv.exitDelay
+	}
+	v.exiting = cv.exitStart != 0
 	name := evmName(te.id)
 	if cv.closed {
-		v.Done = true
+		v.Done, tw.touched = true, true
 		return
 	}
-	if cv.exitStart == 0 || now >= cv.exitStart+cv.exitDelay {
+	if cv.exitStart == 0 {
+		return
+	}
+	if *now < 0 {
+		*now = te.c.chainTime()
+	}
+	if *now >= cv.exitStart+cv.exitDelay {
 		return
 	}
 	if v.Pend != "" && te.c.failed(v.Pend) {
-		v.Pend = "" // it didn't happen: submit again
+		v.Pend, tw.touched = "", true // it didn't happen: submit again
 	}
 	if v.Pend != "" && te.c.receipt(v.Pend) == 0 {
 		return // its submission is waiting for a block
 	}
-	need := (cv.hasBest && cv.bestNonce < int64(v.Index)) || (!cv.hasBest && v.UserSats > cv.userDep)
-	if !need {
+	if !cv.needs(v.Index, v.UserSats, v.Least) {
 		return
 	}
-	hash, err := te.c.send(t.addr, nil, ethSubmit(v.PQ, id, &ethState{Index: v.Index, UserSats: v.UserSats, userSig: v.UserSig, exchSig: v.ExchSig}),
+	hash, err := te.c.send(te.addr(t), nil, te.c.submitFor(v.PQ, id, &ethState{Index: v.Index, UserSats: v.UserSats, userSig: v.UserSig, exchSig: v.ExchSig}),
 		&TxInfo{Label: "Watchtower submits"}, "submitted", "refused")
 	if err != nil {
 		note := revertReason(err)
-		if fromWei(te.c.balance(t.addr)) < towerFeeMin {
-			note = fmt.Sprintf("it has too little test %s for fees at %s", te.ticker, t.addr)
+		if fromWei(te.c.balance(te.addr(t))) < towerFeeMin {
+			note = fmt.Sprintf("it has too little test %s for fees at %s", te.ticker, te.addr(t))
 		}
 		if note != v.Note {
 			v.Note = note
-			tw.log("%s: couldn't submit your newest state #%d of vault #%s: %s", name, v.Index, v.VaultID, note)
+			tw.log("%s: couldn't submit your newest state #%d of vault #%s: %s", name, v.Index, vaultName(id), note)
 		}
 		return
 	}
-	v.Pend, v.Note = hash, ""
+	v.Pend, v.Note, tw.touched = hash, "", true
 	what := "no state"
 	if cv.hasBest {
 		what = fmt.Sprintf("older state #%d", cv.bestNonce)
 	}
-	tw.log("%s: an exit of vault #%s is under way and the contract held %s, so it submitted your newest state #%d.", name, v.VaultID, what, v.Index)
+	tw.log("%s: an exit of vault #%s is under way and the contract held %s, so it submitted your newest state #%d.", name, vaultName(id), what, v.Index)
 }
 
 func shortID(s string) string {
@@ -716,12 +802,15 @@ func (t *Tower) statusFor(tw *towerWallet) TowerStatus {
 		}
 		s.Vaults++
 		s.Ready++
-		if te := t.evm[v.Chain]; te != nil && fromWei(te.c.balance(t.addr)) < towerFeeMin {
+		if te := t.evm[v.Chain]; te != nil && fromWei(te.c.balance(te.addr(t))) < towerFeeMin {
 			s.FeeLow = append(s.FeeLow, v.Chain)
 		}
 	}
 	if len(t.evm) > 0 {
 		s.FeeAddr = t.addr
+	}
+	if te := t.evm[solID]; te != nil {
+		s.SolAddr = te.addr(t)
 	}
 	s.Events = tw.Events
 	if n := len(s.Events); n > 20 {
@@ -734,6 +823,7 @@ func (t *Tower) statusFor(tw *towerWallet) TowerStatus {
 
 type TowerView struct {
 	FeeAddr   string
+	SolAddr   string `json:",omitempty"` // its fee address on Solana
 	Chains    []string
 	LastCheck int64
 	Wallets   []TowerWalletView
@@ -760,6 +850,9 @@ func (t *Tower) View() TowerView {
 	out := TowerView{Backups: len(t.backups), Accounts: len(t.accounts), Daily: t.daily.view(t.file), AccountList: t.accountsView()}
 	if len(t.evm) > 0 {
 		out.FeeAddr = t.addr
+	}
+	if te := t.evm[solID]; te != nil {
+		out.SolAddr = te.addr(t)
 	}
 	if !t.lastCheck.IsZero() {
 		out.LastCheck = t.lastCheck.Unix()
@@ -812,7 +905,7 @@ func (t *Tower) View() TowerView {
 			if _, ok := t.evm[v.Chain]; !ok {
 				st += " (this watchtower isn't running that chain)"
 			}
-			name := "#" + v.VaultID
+			name := "#" + vaultLabel(v.Chain, v.VaultID)
 			if v.PQ {
 				name = "quantum-resistant #" + v.VaultID
 			}
@@ -843,19 +936,103 @@ type towerSave struct {
 	Backups    map[string]*backupRec  `json:",omitempty"` // encrypted wallet backups (watchtower_backup.go)
 	Accounts   map[string]*accountRec `json:",omitempty"` // accounts (watchtower_accounts.go)
 	Sent       map[string][]string    `json:",omitempty"` // by chain: transactions not in a block yet (chain_btc_again.go)
+	Changes    string                 `json:",omitempty"` // the changes file that goes with it (app_save_changes.go)
 }
 
 func (t *Tower) SaveTo(path string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.file = path
+	t.file, t.log = path, changeLog{}
 	t.save()
 }
 
+// save writes what changed, if anything did (t.mu held; app_save_changes.go).
 func (t *Tower) save() {
 	if t.file == "" {
 		return
 	}
+	var err error
+	if t.saveErr == "" && t.log.goes(t.file) {
+		if err = t.saveChanges(); err == nil {
+			return
+		}
+	}
+	t.saveAll(t.record(true), err)
+}
+
+func (t *Tower) saveChanges() error {
+	now := t.record(false)
+	cs, err := changesBetween(t.saved, now)
+	if err != nil {
+		return err
+	}
+	if len(cs) > 0 {
+		if err := t.log.add(cs, nil); err != nil {
+			return err
+		}
+	}
+	t.saved = now
+	if checkSaves {
+		if missed, err := changesBetween(now, t.record(true)); err != nil || len(missed) > 0 {
+			panic(fmt.Sprintf("the watchtower's save missed something: %v %+v", err, missed))
+		}
+	}
+	return nil
+}
+
+func (t *Tower) saveAll(s *towerSave, was error) {
+	err := t.log.begin(t.file, func(id string) ([]byte, error) {
+		s := *s
+		s.Version, s.Changes = changesVersion, id
+		return json.Marshal(s)
+	})
+	if err != nil {
+		if was != nil {
+			err = was
+		}
+		if msg := err.Error(); msg != t.saveErr {
+			t.saveErr = msg
+			fmt.Println("Couldn't save the watchtower's data:", msg)
+		}
+		return
+	}
+	t.saved, t.saveErr = s, ""
+}
+
+// fold puts the changes into the file when it's time to (t.mu held).
+func (t *Tower) fold(now time.Time) {
+	if t.saveErr != "" || !t.log.goes(t.file) || !t.log.due(now) {
+		return
+	}
+	s := t.record(true)
+	if missed, _ := changesBetween(t.saved, s); len(missed) > 0 {
+		fmt.Printf("A mistake in the program: %d changes weren't saved right away (%s). They are now.\n", len(missed), strings.Join(missed[0].P, "/"))
+	}
+	t.saveAll(s, nil)
+}
+
+// SaveAndStop leaves one complete file behind when the program stops. It
+// keeps the watchtower locked, so nothing changes after it.
+func (t *Tower) SaveAndStop() {
+	t.mu.Lock()
+	if t.file == "" {
+		return
+	}
+	data, err := json.Marshal(t.record(true))
+	if err == nil {
+		err = writeStored(t.file, data)
+	}
+	if err != nil {
+		fmt.Println("Couldn't put the watchtower's data into one file:", err) // (the file and its changes are still there)
+		return
+	}
+	os.Remove(changesFile(t.file))
+}
+
+// record is everything the watchtower keeps, as it is now (t.mu held): its
+// own copy, so what changes later shows. Wallets nobody touched since the
+// last save keep the copy made then; all makes every copy again.
+func (t *Tower) record(all bool) *towerSave {
 	sent := map[string][]string{}
 	for id, tc := range t.chains {
 		if recs := tc.c.sentRecs(); len(recs) > 0 {
@@ -867,21 +1044,51 @@ func (t *Tower) save() {
 			sent[id] = recs
 		}
 	}
-	data, err := json.MarshalIndent(towerSave{saveVersion, keyRec(t.key), t.wallets, t.adminToken, t.backups, t.accounts, sent}, "", " ")
-	if err == nil && t.saveErr == "" && string(data) == string(t.lastSaved) {
-		return
-	}
-	if err == nil {
-		err = writeFile(t.file, data)
-	}
-	if err != nil {
-		if msg := err.Error(); msg != t.saveErr {
-			t.saveErr = msg
-			fmt.Println("Couldn't save the watchtower's data:", msg)
+	s := &towerSave{Version: saveVersion, Key: keyRec(t.key), Wallets: make(map[string]*towerWallet, len(t.wallets)), AdminToken: t.adminToken,
+		Backups: make(map[string]*backupRec, len(t.backups)), Accounts: make(map[string]*accountRec, len(t.accounts)), Sent: sent}
+	for id, tw := range t.wallets {
+		if !all && !tw.touched && t.saved != nil && t.saved.Wallets[id] != nil {
+			s.Wallets[id] = t.saved.Wallets[id]
+			continue
 		}
-		return
+		s.Wallets[id] = tw.copy()
+		if !all {
+			tw.touched = false
+		}
 	}
-	t.lastSaved, t.saveErr = data, ""
+	for id, b := range t.backups {
+		b := *b
+		s.Backups[id] = &b
+	}
+	for id, a := range t.accounts {
+		a := *a
+		s.Accounts[id] = &a
+	}
+	return s
+}
+
+func (tw *towerWallet) copy() *towerWallet {
+	out := *tw
+	out.UTXO, out.EVM = make(map[string]*TowerUTXOVault, len(tw.UTXO)), make(map[string]*TowerEVMVault, len(tw.EVM))
+	for k, v := range tw.UTXO {
+		v := *v
+		v.Gens, v.Breaches = copies(v.Gens), copies(v.Breaches)
+		out.UTXO[k] = &v
+	}
+	for k, v := range tw.EVM {
+		v := *v
+		out.EVM[k] = &v
+	}
+	return &out
+}
+
+func copies[T any](from []*T) []*T {
+	all, out := make([]T, len(from)), make([]*T, len(from))
+	for i, p := range from {
+		all[i] = *p
+		out[i] = &all[i]
+	}
+	return out
 }
 
 // Load reads a saved watchtower. Call it after NewTower and AttachEVM.
@@ -897,8 +1104,11 @@ func (t *Tower) Load(path string) (bool, error) {
 	if err := json.Unmarshal(data, &s); err != nil {
 		return false, fmt.Errorf("%s is damaged: %v", path, err)
 	}
-	if s.Version != saveVersion {
+	if s.Version != saveVersion && s.Version != changesVersion {
 		return false, fmt.Errorf("%s was saved by a different version", path)
+	}
+	if err := readChanges(path, s.Changes, nil, func(cs []change) error { return makeChanges(&s, cs) }); err != nil {
+		return false, err
 	}
 	k, err := s.Key.key()
 	if err != nil {
@@ -918,7 +1128,7 @@ func (t *Tower) Load(path string) (bool, error) {
 		}
 	}
 	for id, te := range t.evm {
-		te.c.sender = t.addr
+		te.c.sender = te.addr(t)
 		if id != usdID {
 			te.c.sentLoad(s.Sent[id])
 		}
@@ -1086,7 +1296,7 @@ func (w *Wallet) towerUpdate() TowerUpdate {
 			}
 			for _, s := range v.states {
 				if s.revoked && s.rSecret != nil && s.rIdx >= 0 {
-					tv.Breaches = append(tv.Breaches, &TowerBreach{Index: s.Index, StateTxid: s.etx.TxHash().String(), Sweep: txHex(v.penaltySweep(s))})
+					tv.Breaches = append(tv.Breaches, &TowerBreach{Index: s.Index, StateTxid: s.etx.TxHash().String(), Exit: v.gens[s.Gen].exitTx.TxHash().String(), Sweep: txHex(v.penaltySweep(s))})
 				}
 			}
 			u.UTXO = append(u.UTXO, tv)
@@ -1100,7 +1310,7 @@ func (w *Wallet) towerUpdate() TowerUpdate {
 		}
 		l := v.latest()
 		u.EVM = append(u.EVM, &TowerEVMVault{Chain: id, VaultID: v.id.String(), Contract: we.cv(v).contract, PQ: v.pq != nil, Index: l.Index,
-			UserSats: l.UserSats, UserSig: l.userSig, ExchSig: l.exchSig, Done: v.closed != ""})
+			UserSats: l.UserSats, Least: v.least(), UserSig: l.userSig, ExchSig: l.exchSig, Done: v.closed != ""})
 	}
 	return u
 }
@@ -1230,7 +1440,11 @@ func (w *Wallet) towerNote(chain string) string {
 	}
 	for _, c := range st.FeeLow {
 		if c == chain {
-			s += fmt.Sprintf(" It needs a little test %s for fees at %s.", evmTicker(chain), st.FeeAddr)
+			at := st.FeeAddr
+			if chain == solID {
+				at = st.SolAddr
+			}
+			s += fmt.Sprintf(" It needs a little test %s for fees at %s.", evmTicker(chain), at)
 		}
 	}
 	if n := len(st.Events); n > 0 {

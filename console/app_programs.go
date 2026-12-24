@@ -22,6 +22,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -150,8 +151,12 @@ func runChains(args []string) {
 	}
 	publics := map[string]*publicEVM{}
 	if testnets {
-		for _, c := range evmChains {
+		for _, c := range evmAll() {
 			if !use[c.ID] {
+				continue
+			}
+			if c.ID == solID && !solDevnetOn {
+				fmt.Println("Solana's public test network isn't switched on in this version: Solana only runs on private test chains.")
 				continue
 			}
 			url := c.RPC
@@ -180,6 +185,7 @@ func runChains(args []string) {
 				ec.ExitDelay = delay
 				ethFile := filepath.Join(*data, "eth.json")
 				ec.Contract, ec.PQ, ec.PQContract, ec.USDContract = keptContract(ethFile), true, keptPQContract(ethFile), keptUSDContract(ethFile)
+				ec.OldContract, ec.OldPQ = keptOld(ethFile) // chain_evm_versions.go
 				ee := NewEthEngine(ec)
 				ee.Start()
 				go rememberContract(ee, ethFile)
@@ -202,11 +208,18 @@ func runChains(args []string) {
 			ec.ExitDelay = delay
 			cf := filepath.Join(*data, "evm-"+c.ID+".json")
 			ec.Contract, ec.PQ, ec.PQContract, ec.USDContract = keptContract(cf), true, keptPQContract(cf), keptUSDContract(cf)
+			ec.OldContract, ec.OldPQ = keptOld(cf) // chain_evm_versions.go
 			k.Eng = NewEthEngine(ec)
 			k.Eng.Start()
 			go rememberContract(k.Eng, cf)
 			evms[c.ID] = k.Eng
 			kept = append(kept, k)
+		}
+	}
+	var sol *solLocal // Solana's stand-in chain (chain_sol_local.go)
+	if !signet {
+		if sol, err = startSolLocal(filepath.Join(*data, "sol.json"), *port+10+len(evmChains)); err != nil {
+			fmt.Println("Couldn't start Solana:", err)
 		}
 	}
 	sig := make(chan os.Signal, 1)
@@ -253,6 +266,9 @@ func runChains(args []string) {
 		for _, p := range publics {
 			out = append(out, p.status())
 		}
+		if sol != nil {
+			out = append(out, sol.status(delay))
+		}
 		sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 		return out, nil
 	}))
@@ -269,6 +285,16 @@ func runChains(args []string) {
 	m.Handle("/faucet", localOnly(*shared, handle(func(r FaucetReq) (FaucetResp, error) {
 		if p, ok := publics[r.Chain]; ok {
 			return FaucetResp{}, userErr("%s is a public test network: get coins from a %s faucet instead.", p.c.Network, p.c.Network)
+		}
+		if r.Chain == solID && sol != nil {
+			if r.Sats <= 0 || r.Sats > 25*unit {
+				return FaucetResp{}, userErr("Ask for up to 25 SOL.")
+			}
+			to, err := parseSolAddr(r.Addr)
+			if err != nil {
+				return FaucetResp{}, err
+			}
+			return FaucetResp{Amt: r.Sats}, sol.sim.give(to, uint64(r.Sats)*lamportsPerUnit)
 		}
 		if ee, ok := evms[r.Chain]; ok {
 			if r.Sats <= 0 || r.Sats > 25*unit {
@@ -290,7 +316,22 @@ func runChains(args []string) {
 		if p, ok := publics[r.Chain]; ok {
 			return empty{}, userErr("Blocks come by themselves on %s; there's nothing to mine.", p.c.Network)
 		}
+		// Before a skip in time, a block with what already waits: over a real
+		// day it would be in one, and an exit window is much of what's skipped.
+		if r.Chain == solID && sol != nil {
+			if r.Secs > 0 {
+				if err := sol.sim.mine(1, 0); err != nil {
+					return empty{}, err
+				}
+			}
+			return empty{}, sol.sim.mine(r.N, r.Secs)
+		}
 		if ee, ok := evms[r.Chain]; ok {
+			if r.Secs > 0 {
+				if err := ee.MineEth(1, 0); err != nil {
+					return empty{}, err
+				}
+			}
 			return empty{}, ee.MineEth(r.N, r.Secs)
 		}
 		e, ok := engines[r.Chain]
@@ -337,7 +378,7 @@ func runChains(args []string) {
 	if !underStart() {
 		fmt.Println("Press Ctrl+C here to stop the nodes.")
 	}
-	serveHTTP(ln, perAddress(func() *guard { return gd }, m))
+	serveHTTP(ln, ownPagesUnless(*shared, perAddress(func() *guard { return gd }, m)))
 }
 
 // waitChains waits until the chains service reports every chain ready. It
@@ -376,6 +417,11 @@ func readChains(url string) (cfgs map[string]UTXOConfig, rpc map[string]string, 
 			continue // a chain that couldn't start is left out
 		}
 		if isEVM(c.ID) {
+			if c.Eth != nil { // (the chains program checks its node; this is in case it isn't ours)
+				if id, err := strconv.ParseInt(c.Eth.ChainID, 10, 64); err == nil && mainNets[id] != "" {
+					return nil, nil, nil, "", fmt.Errorf("%s is on %s's MAIN network, where coins are real. Castlekeep only runs on test networks", url, mainNets[id])
+				}
+			}
 			eps[c.ID] = c.Eth
 		} else {
 			rpc[c.ID] = gatewayURL(url, c)
@@ -431,6 +477,7 @@ var faucetFor = map[string]string{
 	"eth":  "https://sepolia-faucet.pk910.de/",
 	"base": "https://portal.cdp.coinbase.com/products/faucet",
 	"avax": "https://build.avax.network/console/primary-network/faucet",
+	"sol":  "https://faucet.solana.com/",
 }
 
 // signetExplorer is a block explorer for Bitcoin's public signet.
@@ -550,7 +597,7 @@ func runExchange(args []string) {
 		fmt.Println("Couldn't connect to the test nodes:", err)
 		os.Exit(1)
 	}
-	for _, c := range evmChains {
+	for _, c := range evmAll() {
 		if ep := eps[c.ID]; ep != nil {
 			x.AttachEVM(c.ID, *ep, dollars(c.Price))
 			if ep.Public {
@@ -603,6 +650,7 @@ func runExchange(args []string) {
 	x.StartPrices(realSources(*prices == "kraken")...)
 	x.DefaultReserves() // hourly proof of reserves (exchange_reserves.go), unless the operator set it
 	x.SaveTo(file)
+	onStop(x.SaveAndStop)
 	adminQuery := ""
 	if *shared {
 		adminQuery = "?token=" + x.Shared()
@@ -621,8 +669,7 @@ func runExchange(args []string) {
 	m.HandleFunc("/reserves", reservesPage) // the public proof of reserves page
 	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		b, _ := exchangeFS.ReadFile("web/exchange.html")
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Write(b)
+		servePage(w, string(b))
 	})
 	ln, url := listen(*port)
 	go x.announce(*chains, url, exchangePath(*name)) // so wallets find it (exchange_list.go)
@@ -640,7 +687,7 @@ func runExchange(args []string) {
 	if !*noBrowser {
 		openBrowser(url + "/" + adminQuery)
 	}
-	serveHTTP(ln, m)
+	serveHTTP(ln, ownPagesUnless(*shared, m))
 }
 
 // ------------------------------------------------------------------ watchtower
@@ -692,7 +739,7 @@ func runWatchtower(args []string) {
 		fmt.Println("Couldn't connect to the test nodes:", err)
 		os.Exit(1)
 	}
-	for _, c := range evmChains {
+	for _, c := range evmAll() {
 		if ep := eps[c.ID]; ep != nil {
 			t.AttachEVM(c.ID, *ep)
 		}
@@ -700,6 +747,7 @@ func runWatchtower(args []string) {
 	file := netFile(*data, "watchtower.json", onPublic(cfgs, eps))
 	startFile(file, *fresh, t.Load)
 	t.SaveTo(file)
+	onStop(t.SaveAndStop)
 	pageQuery := ""
 	if *shared {
 		pageQuery = "?token=" + t.Shared()
@@ -708,20 +756,20 @@ func runWatchtower(args []string) {
 		t.SetLimits(l)
 	}
 	// Its own coins, only to pay gas when it submits a state on an EVM chain.
-	for _, c := range evmChains {
+	for _, c := range evmAll() {
 		te := t.evm[c.ID]
 		if te == nil {
 			continue
 		}
 		if te.public {
 			fmt.Printf("%s: send a little test %s (0.01 is plenty) to the watchtower's fee address %s, from a faucet for %s. It pays the gas when it submits a state for you.\n",
-				c.netName(), c.Ticker, t.FeeAddress(), c.Network)
+				c.netName(), c.Ticker, te.addr(t), c.Network)
 			continue
 		}
-		if fromWei(te.c.balance(t.FeeAddress())) >= towerFeeMin {
+		if fromWei(te.c.balance(te.addr(t))) >= towerFeeMin {
 			continue // funded on an earlier run
 		}
-		if err := call(*chains, "/faucet", FaucetReq{Chain: c.ID, Addr: t.FeeAddress(), Sats: unit}, nil); err != nil {
+		if err := call(*chains, "/faucet", FaucetReq{Chain: c.ID, Addr: te.addr(t), Sats: unit}, nil); err != nil {
 			fmt.Printf("Couldn't get test %s for its fees: %v\n", c.Ticker, err)
 		}
 	}
@@ -734,8 +782,7 @@ func runWatchtower(args []string) {
 	m.Handle("/v1/", t.Handler())
 	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		b, _ := towerFS.ReadFile("web/tower.html")
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Write(b)
+		servePage(w, string(b))
 	})
 	ln, url := listen(*port)
 	fmt.Println("Castlekeep watchtower (test networks only)")
@@ -753,7 +800,7 @@ func runWatchtower(args []string) {
 	if !*noBrowser {
 		openBrowser(url + "/" + pageQuery)
 	}
-	serveHTTP(ln, m)
+	serveHTTP(ln, ownPagesUnless(*shared, m))
 }
 
 // ------------------------------------------------------------------ wallet
@@ -805,7 +852,7 @@ func runWallet(args []string) {
 		fmt.Println("Couldn't connect to the test nodes:", err)
 		os.Exit(1)
 	}
-	for _, c := range evmChains {
+	for _, c := range evmAll() {
 		if ep := eps[c.ID]; ep != nil {
 			w.AttachEVM(c.ID, *ep)
 			if ep.Public {
@@ -863,7 +910,7 @@ func runWallet(args []string) {
 	if !*noBrowser {
 		openBrowser(url)
 	}
-	http.Serve(ln, page)
+	http.Serve(ln, ownPages(page)) // app_own_pages.go
 }
 
 // walletEngines makes the page's engines for each chain the wallet uses. On
@@ -888,7 +935,7 @@ func walletEngines(w *Wallet, cfgs map[string]UTXOConfig, eps map[string]*EthEnd
 		}
 		engines = append(engines, we)
 	}
-	for _, c := range evmChains {
+	for _, c := range evmAll() {
 		if eps[c.ID] == nil {
 			continue
 		}
@@ -1260,7 +1307,7 @@ func rememberContract(ee *EthEngine, file string) {
 		time.Sleep(time.Second)
 	}
 	ep := ee.Endpoint()
-	if err := saveContract(file, evmContracts{ep.Contract, ep.PQContract, ep.USDContract}); err != nil {
+	if err := saveContract(file, evmContracts{ep.Contract, ep.PQContract, ep.USDContract, ep.OldContract, ep.OldPQ}); err != nil {
 		fmt.Println("Couldn't save the contract address:", err)
 	}
 }

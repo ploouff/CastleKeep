@@ -16,9 +16,9 @@ Each part stands on its own: pick what you want to try.
 | **Your wallet and vaults** | [AO. Sending coins out](#ao-sending-coins-out-separate-programs-and-browser-wallet)<br>[V. History](#v-history-wallet-page)<br>[AA. Network fees](#aa-network-fees-bitcoin-and-litecoin-separate-programs)<br>[P. Hidden-key vaults](#p-hidden-key-vaults-bitcoin-and-litecoin-separate-programs)<br>[N. Quantum-resistant vaults](#n-quantum-resistant-vaults-evm-chains-separate-programs)<br>[I. MuSig2 settlements](#i-musig2-settlements-bitcoin-and-litecoin) |
 | **Accounts and backups** | [M. The browser wallet](#m-the-browser-wallet-just-a-link)<br>[Z. Accounts](#z-accounts-browser-wallet)<br>[AP. Two-step sign-in](#ap-two-step-sign-in-browser-wallet-with-an-account)<br>[Q. Encrypted backup on the server](#q-encrypted-backup-on-the-server-browser-wallet) |
 | **The page** | [AQ. Pages](#aq-pages-every-version-of-the-wallet)<br>[AB. On a phone](#ab-on-a-phone)<br>[AG. Light or dark colours](#ag-light-or-dark-colours)<br>[AW. Your dollars and Settings](#aw-your-dollars-and-settings-every-version-of-the-wallet)<br>[AH. What's new](#ah-whats-new-wallet-page)<br>[AL. "Castlekeep was updated" bar](#al-castlekeep-was-updated-bar-wallet-page) |
-| **Networks** | [G. The other EVM chains](#g-the-other-evm-chains-polygon-base-bnb-chain-avalanche)<br>[F. Bitcoin signet](#f-bitcoin-signet-public-test-network)<br>[H. Public EVM test networks](#h-public-evm-test-networks-sepolia-amoy-base-sepolia-bnb-chain-testnet-fuji)<br>[O. Starter coins](#o-starter-coins-public-test-networks) |
-| **When something goes wrong** | [J. The separate watchtower](#j-the-separate-watchtower-while-your-wallet-is-closed)<br>[AR. Trades that get interrupted](#ar-trades-that-get-interrupted-separate-programs-and-browser-wallet)<br>[AU. Deposits, and networks that don't answer](#au-deposits-and-networks-that-dont-answer-separate-programs-and-browser-wallet)<br>[AY. The bug hunt](#ay-the-bug-hunt-separate-programs) |
-| **A server and its admin pages** | [K. Shared mode](#k-shared-mode-a-server-friends-use)<br>[AI. Server health and activity](#ai-server-health-and-activity-admin-page)<br>[AJ. Accounts on the watchtower's page](#aj-accounts-on-the-watchtowers-page)<br>[AT. Pages on the admin and watchtower pages](#at-pages-on-the-admin-and-watchtower-pages)<br>[R. Proof of reserves](#r-proof-of-reserves-separate-programs-and-browser-wallet)<br>[W. Daily copies of the exchange's and watchtower's files](#w-daily-copies-of-the-exchanges-and-watchtowers-files)<br>[AK. Updating a server with one command](#ak-updating-a-server-with-one-command) |
+| **Networks** | [G. The other EVM chains](#g-the-other-evm-chains-polygon-base-bnb-chain-avalanche)<br>[F. Bitcoin signet](#f-bitcoin-signet-public-test-network)<br>[H. Public EVM test networks](#h-public-evm-test-networks-sepolia-amoy-base-sepolia-bnb-chain-testnet-fuji)<br>[O. Starter coins](#o-starter-coins-public-test-networks)<br>[BC. Solana](#bc-solana-separate-programs-and-browser-wallet) |
+| **When something goes wrong** | [J. The separate watchtower](#j-the-separate-watchtower-while-your-wallet-is-closed)<br>[AR. Trades that get interrupted](#ar-trades-that-get-interrupted-separate-programs-and-browser-wallet)<br>[AU. Deposits, and networks that don't answer](#au-deposits-and-networks-that-dont-answer-separate-programs-and-browser-wallet)<br>[AY. The bug hunt](#ay-the-bug-hunt-separate-programs)<br>[BE. The attack review](#be-the-attack-review-separate-programs) |
+| **A server and its admin pages** | [K. Shared mode](#k-shared-mode-a-server-friends-use)<br>[AI. Server health and activity](#ai-server-health-and-activity-admin-page)<br>[AJ. Accounts on the watchtower's page](#aj-accounts-on-the-watchtowers-page)<br>[AT. Pages on the admin and watchtower pages](#at-pages-on-the-admin-and-watchtower-pages)<br>[R. Proof of reserves](#r-proof-of-reserves-separate-programs-and-browser-wallet)<br>[W. Daily copies of the exchange's and watchtower's files](#w-daily-copies-of-the-exchanges-and-watchtowers-files)<br>[AK. Updating a server with one command](#ak-updating-a-server-with-one-command)<br>[BF. Many friends at once](#bf-many-friends-at-once-separate-programs) |
 
 At the end: [What a failure looks like](#what-a-failure-looks-like).
 
@@ -1218,11 +1218,12 @@ By hand, two things that changed because of it:
 
 Automatic tests, from `console`:
 ```
-go test -run "TestUSDContract|TestDollar" -v
+go test -run "TestUSDContract|TestDollar|TestSendDollars|TestAttackDollarFill" -v
 ```
 They try the contract's rules on their own, then moving money in and out, buying and selling with it,
 leaving without the exchange, the watchtower against an old state, lost answers and restarts, an
 older copy of the wallet, a shared server, the proof of reserves, two exchanges, and a public network's setup.
+Also limit orders paid from the vault, with lost answers and restarts at every step, and sending dollars.
 
 By hand (with `go run . start`):
 
@@ -1237,6 +1238,12 @@ By hand (with `go run . start`):
    **Pay out after the window** and mine. **Wallet** shows the dollars at your own address. Your cash at the
    exchange had no such way out.
 6. Set it back to **Honest**. The vault card offers to lock those dollars in a new vault.
+7. **A limit order with dollars.** With dollars in a vault, go to **Bitcoin** and **Place a limit order**: choose **Buy**, a price
+   under the market and **Pay with: Dollar vault**. Under **Your orders** it says **dollar vault**, and those dollars
+   can't be moved out while it waits. Edit its price to over the market: it fills, and the dollars go down.
+   A **Sell** order with **Get paid in: Dollar vault** brings the money into the vault a moment after it fills.
+8. **Send dollars.** Settle the dollar vault and mine. On **Wallet > Dollars**, type someone's address (theirs is
+   on the same page of their wallet), an amount, **Check**, then **Send**. The network fee comes out of your test ETH.
 
 ## BA. PIN lock, deleting an account, messages and the clean look (wallet page)
 
@@ -1263,6 +1270,77 @@ On the server, as root: `sh /home/castlekeep/CastleKeep/add-exchange.sh South` (
 new exchange's admin link. Its **Funds** page lists the addresses that need test coins. Once they arrive,
 **Trade** on the server's page shows a row for each exchange. Running the command again changes nothing and
 prints the link again.
+
+## BC. Solana (separate programs and browser wallet)
+
+Automatic tests:
+```
+go test -run "TestSolana|Solana$" -v -timeout 20m
+```
+`TestSolanaSame`, `TestSolanaVault` and `TestSolanaPublic` need Solana's own tools in WSL (`solana/README.md`) and are
+skipped without them. The rest runs anywhere.
+
+1. Start the separate programs (part C, or `Start Castlekeep.bat`) and open the **Solana** tab.
+2. On **Wallet**, get 1 test SOL, and mine a block (**Test tools** on).
+3. On **Trade**, lock `1`, mine, sell `0.6`, and buy a little back. It works like Ethereum.
+4. Turn the exchange offline, press **Request exit**, mine, then **Skip 1 day** and take your coins.
+5. Mine a few more blocks after another **Skip 1 day**: the 0.002 SOL the vault took on the chain comes back to your wallet.
+6. **Vault details** shows the vault's own address: on Solana each vault has one.
+
+The chain behind it is a stand-in for Solana (`console/README.md`, "About the Solana chain here").
+
+## BD. The browser extension (browser wallet)
+
+Automatic tests (the last one opens Edge or Chrome, hidden, with an empty profile of its own):
+```
+go test -run "TestExtension" -v
+```
+
+1. Build it, in the `console` folder: `go run . extension`. It prints a folder and a fingerprint.
+2. In Chrome or Edge type `chrome://extensions` (`edge://extensions`) in the address bar, turn on **Developer mode**,
+   press **Load unpacked** and pick that folder. Castlekeep opens in a tab.
+3. Start the programs (part C) and the page program (`go run . web`) in other windows. Type `127.0.0.1:9500` as the
+   server and allow it.
+4. Make an account, lock, trade, and reload the tab: it opens the same wallet again.
+5. Change something small in the source, for example a word in `web/index.html`, and restart `go run . web`. The extension
+   says its server runs another version, and stays as it was. Undo the change afterwards.
+6. Build it twice: the fingerprint is the same.
+
+## BE. The attack review (separate programs)
+
+A round of trying to cheat Castlekeep on purpose, on private test chains: as a user, as the exchange, as a stranger on
+the network, as another website and as another wallet. What was found is fixed, and each fix has a test that tries
+the attack again:
+```
+go test -run "TestAttack" -v -timeout 20m
+```
+That doesn't make Castlekeep safe for real money: it's a prototype, and nobody independent has checked it.
+
+## BF. Many friends at once (separate programs)
+
+Automatic tests:
+```
+go test -run "TestManyWallets|TestNodeDown|TestTurns|TestTowerAsks|TestTidyBooks|TestChanges" -v
+```
+To see how long things take with 300 wallets that trade without a break for 20 seconds (it needs about a minute;
+Command Prompt):
+```
+set CASTLEKEEP_LOAD=300
+set CASTLEKEEP_LOAD_SECS=20
+go test -run TestManyWallets -v
+set CASTLEKEEP_LOAD=
+set CASTLEKEEP_LOAD_SECS=
+```
+The table shows how long a trade, an order and a page took: half of them, 95% of them, and the longest. On the PC it was
+written on, a trade took about 11 seconds before this and 0.3 to 0.5 seconds after it. With 100 wallets it's a few
+hundredths of a second.
+
+By hand:
+
+1. Start the separate programs and trade a little. Beside `exchange.json` there's now an `exchange.json.changes`.
+2. Stop them with Ctrl+C: it's gone, and everything is in `exchange.json`.
+3. Start them again, trade, and end the exchange's program in the Task Manager (**End task**) instead. Both files stay;
+   start it again, and nothing is missing.
 
 ## What a failure looks like
 

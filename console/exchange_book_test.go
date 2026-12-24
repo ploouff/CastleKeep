@@ -156,6 +156,7 @@ func TestBookEthereumQuantum(t *testing.T) {
 var bookPQ, bookHidden bool
 
 func TestBookPolygon(t *testing.T) { runBook(t, "pol") }
+func TestBookSolana(t *testing.T)  { runBook(t, "sol") }
 
 func runBook(t *testing.T, chain string) {
 	e := newBookEnv(t, chain)

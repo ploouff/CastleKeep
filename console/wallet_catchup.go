@@ -43,6 +43,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"maps"
 	"math/big"
 	"net/http"
 	"sort"
@@ -191,46 +192,38 @@ func (x *Exchange) lookEVM(r LookReq) (LookResp, error) {
 func offerMark(index int, user int64) []byte { return []byte(fmt.Sprintf("%d/%d", index, user)) }
 
 // ownedMost is how many vaults one request makes the exchange look at.
-const ownedMost = 25
+var ownedMost = 25
 
 // lookOwned finds a wallet's vaults with this exchange in the contracts that
 // the exchange hasn't registered: their wallet stopped before it could.
 func (xe *xEth) lookOwned(owner string) (keys []string, more bool, err error) {
-	if xe.owners == nil {
-		xe.owners, xe.ownersAt = map[string]string{}, map[bool]int64{}
+	if xe.c.sol != nil {
+		vaults, err := xe.c.solOwned(map[int]string{8: owner, 40: xe.addr})
+		if err != nil {
+			return nil, false, userErr("The exchange couldn't read its Solana node. Try again in a moment.")
+		}
+		for at, v := range vaults {
+			key := solVaultID(at, v.Opened).String()
+			if have := xe.vaults[key]; v.Status != 0 || have != nil && (len(have.states) > 0 || have.closed) {
+				continue
+			}
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		if len(keys) > ownedMost {
+			keys, more = keys[:ownedMost], true
+		}
+		return keys, more, nil
 	}
-	for _, pq := range []bool{false, true} {
-		c := map[bool]*EthEngine{false: xe.c, true: xe.q}[pq]
-		if c == nil || c.contract == "" {
-			continue
-		}
-		b, err := c.ethCall(calldata("nextId()"))
-		if err != nil || len(b) < 32 {
-			return nil, false, userErr("The exchange couldn't read the contract. Try again in a moment.")
-		}
-		next := new(big.Int).SetBytes(b[:32]).Int64()
-		for n := 0; xe.ownersAt[pq] < next; n++ {
-			if n == ownedMost {
-				more = true
-				break
-			}
-			id := big.NewInt(xe.ownersAt[pq])
-			cv, err := c.readVaultID(id)
-			if err != nil {
-				return nil, false, userErr("The exchange couldn't read the contract. Try again in a moment.")
-			}
-			if strings.EqualFold(cv.exchange, xe.addr) && !cv.closed {
-				xe.owners[ethVaultKey(pq, id)] = cv.user
-			}
-			xe.ownersAt[pq]++
-		}
+	if more, err = xe.scanOwners(); err != nil {
+		return nil, false, userErr("The exchange couldn't read the contract. Try again in a moment.")
 	}
 	for key, user := range xe.owners {
 		if v := xe.vaults[key]; !strings.EqualFold(user, owner) || v != nil && (len(v.states) > 0 || v.closed) {
 			continue // (without a state its wallet stopped in the middle of registering it)
 		}
-		pq, id, _ := parseEthVault(key)
-		cv, err := map[bool]*EthEngine{false: xe.c, true: xe.q}[pq].readVaultID(id)
+		pq, id, _ := parseEthVault(xe.id, key)
+		cv, err := map[bool]*EthEngine{false: xe.c, true: xe.q}[pq].at(id).readVaultID(id)
 		if err != nil {
 			return nil, false, userErr("The exchange couldn't read the contract. Try again in a moment.")
 		}
@@ -242,6 +235,95 @@ func (xe *xEth) lookOwned(owner string) (keys []string, more bool, err error) {
 	}
 	sort.Strings(keys)
 	return keys, more, nil
+}
+
+// ownersBack is how far the exchange goes back over what it had looked at
+// before it stopped: a public network can still change its last few blocks.
+var ownersBack = int64(50)
+
+// scanOwners reads whose the vaults in the contracts are, from where it got
+// to (up to ownedMost in each at a time). The exchange also does it by itself
+// now and then, and saves how far it got, so a wallet that asks doesn't wait
+// for every vault anyone ever opened. more: it isn't at the end yet.
+func (xe *xEth) scanOwners() (more bool, err error) {
+	xe.scanned = time.Now()
+	if xe.owners == nil {
+		xe.owners, xe.ownersAt = map[string]string{}, map[string]int64{}
+	}
+	if xe.goBack {
+		for k, n := range xe.ownersAt {
+			least := int64(0)
+			if n >= firstVault {
+				least = firstVault
+			}
+			xe.ownersAt[k] = max(least, n-ownersBack)
+		}
+		xe.goBack = false
+	}
+	for _, where := range []struct {
+		c     *EthEngine
+		pq    bool
+		first int64
+	}{{xe.c, false, firstVault}, {xe.q, true, firstVault}, {xe.c.older, false, 0}, {xe.q.older, true, 0}} {
+		c, pq := where.c, where.pq
+		if c == nil || c.contract == "" {
+			continue
+		}
+		at := strings.ToLower(c.contract)
+		if xe.ownersAt[at] == 0 && !c.dollars {
+			xe.ownersAt[at] = where.first
+		}
+		b, err := c.ethCall(calldata("nextId()"))
+		if err != nil || len(b) < 32 {
+			return false, errOwners
+		}
+		next := new(big.Int).SetBytes(b[:32]).Int64()
+		for n := 0; xe.ownersAt[at] < next; n++ {
+			if n == ownedMost {
+				more = true
+				break
+			}
+			id := big.NewInt(xe.ownersAt[at])
+			cv, err := c.readVaultID(id)
+			if err != nil || hexBig(cv.user).Sign() == 0 { // (a public node can be a block behind the one that knew the number)
+				return false, errOwners
+			}
+			if strings.EqualFold(cv.exchange, xe.addr) && !cv.closed {
+				xe.owners[ethVaultKey(pq, id)] = cv.user
+			}
+			xe.ownersAt[at]++
+		}
+	}
+	return more, nil
+}
+
+var errOwners = errors.New("couldn't read the vaults in the contract")
+
+// ownersSave and ownersLoad: what scanOwners found, in the exchange's file.
+func (xe *xEth) ownersSave() (owners map[string]string, at map[string]int64) {
+	for key, user := range xe.owners {
+		if v := xe.vaults[key]; v == nil || len(v.states) == 0 && !v.closed {
+			if owners == nil {
+				owners = map[string]string{}
+			}
+			owners[key] = user
+		}
+	}
+	return owners, maps.Clone(xe.ownersAt)
+}
+
+func (xe *xEth) ownersLoad(owners map[string]string, at map[string]int64) {
+	if len(at) == 0 {
+		return
+	}
+	xe.owners, xe.ownersAt = map[string]string{}, map[string]int64{}
+	for k, v := range owners {
+		xe.owners[k] = v
+	}
+	for k, n := range at {
+		xe.ownersAt[k] = n
+	}
+	xe.goBack = true
 }
 
 // isSeenID: the node knows the transaction that made this output.
@@ -598,13 +680,19 @@ func (w *Wallet) takeOver(wc *wChain, v *wVault, r LookResp) error {
 // after the file's newest state there.
 func (w *Wallet) swapMissed(chain string, user int64) {
 	s := w.swap
-	if s == nil || s.From != chain {
+	if s == nil {
 		return
 	}
-	if user == s.Want {
-		w.tradeDone(chain, tradeNote{Kind: "swap-sell", Side: "sell", Price: s.PriceFrom, Sats: s.Sats, With: s.To})
+	last, _, want := s.second()
+	if last != chain {
+		return
 	}
-	w.swap = nil // (or it was given up, and the user told so)
+	if user == want {
+		w.tradeDone(chain, s.note(s.SellFirst))
+	} else if s.half() { // it was given up, and the user told so
+		w.halfHist(s)
+	}
+	w.swap = nil
 }
 
 // swapStill: the file has a swap whose selling side on this coin isn't signed
@@ -613,14 +701,18 @@ func (w *Wallet) swapMissed(chain string, user int64) {
 // leave the vault waiting for an answer that never comes.
 func (w *Wallet) swapStill(chain string, same func(s *wSwap) bool) bool {
 	s := w.swap
-	if s == nil || s.From != chain {
+	if s == nil {
+		return false
+	}
+	if last, _, _ := s.second(); last != chain {
 		return false
 	}
 	if same(s) {
 		return true
 	}
 	w.swap = nil
-	w.notify(chain, fmt.Sprintf("Only half of a swap happened: you bought %s with your cash, but the %s wasn't sold.", fmtCoin(s.Got, w.tickerOf(s.To)), fmtCoin(s.Sats, w.tickerOf(s.From))))
+	w.halfHist(s)
+	w.notify(chain, "Only half of a swap happened: "+w.halfText(s))
 	return false
 }
 
@@ -966,7 +1058,8 @@ func (w *Wallet) ethCatchUp(we *wEth, v *wEthVault) error {
 	v.expect(r.Fund)
 	v.sure = true
 	if v.wait == nil && !w.swapStill(we.id, func(s *wSwap) bool {
-		return s.Sell.Eth != nil && bytes.Equal(r.Offer, offerMark(s.Sell.Eth.Nonce, s.Sell.Eth.UserSats))
+		_, off, _ := s.second()
+		return off.Eth != nil && bytes.Equal(r.Offer, offerMark(off.Eth.Nonce, off.Eth.UserSats))
 	}) && len(r.Offer) > 0 {
 		v.offered, v.copied = true, true
 		w.dropNow(we.id)
@@ -1006,6 +1099,7 @@ func (w *Wallet) ethTakeOver(we *wEth, v *wEthVault, r LookResp) error {
 	if !we.mySigOK(v, l) || !we.exchSigOK(v, "castlekeep-state", l.Index, l.UserSats, l.exchSig) {
 		return bad(fmt.Sprintf("state #%d isn't signed by both of you", l.Index))
 	}
+	v.unproven = v.unproven || len(states) > have+2 // only the newest one is checked
 	missed := len(states) - have - 1
 	if p := v.wait; p != nil && p.Off.Nonce < len(states) && states[p.Off.Nonce].UserSats == p.Off.UserSats {
 		w.tradeDone(we.id, p.Note) // only the exchange's answer was missing
@@ -1025,9 +1119,9 @@ func (w *Wallet) ethTakeOver(we *wEth, v *wEthVault, r LookResp) error {
 // mySigOK: the wallet did sign this state itself.
 func (we *wEth) mySigOK(v *wEthVault, s *ethState) bool {
 	if v.pq == nil {
-		return strings.EqualFold(recoverAddr(we.c.digest("castlekeep-state", v.id, int64(s.Index), s.UserSats), s.userSig), we.addr)
+		return we.cv(v).signedBy(we.addr, "castlekeep-state", v.id, int64(s.Index), s.UserSats, s.userSig)
 	}
-	return pqVerify(v.pq.book.Key(), we.q.message("castlekeep-state", v.id, int64(s.Index), s.UserSats), s.userSig)
+	return pqVerify(v.pq.book.Key(), we.cv(v).message("castlekeep-state", v.id, int64(s.Index), s.UserSats), s.userSig)
 }
 
 // ethSureOf is sureOf for an EVM vault.
@@ -1052,7 +1146,7 @@ func (w *Wallet) ethFind(we *wEth) error {
 	if !we.seeking || we.vault != nil && we.vault.closed == "" {
 		return nil
 	}
-	if we.c.contract == "" || we.c.public && !we.checked {
+	if (we.c.contract == "" || we.c.public && !we.checked) && !we.olderReady(false) {
 		return nil // not ready to look yet
 	}
 	if time.Since(we.soughtAt) < lookAgain {
@@ -1063,6 +1157,15 @@ func (w *Wallet) ethFind(we *wEth) error {
 	return we.seekErr
 }
 
+// olderReady: the contract before this one is known, and it's the real one.
+func (we *wEth) olderReady(pq bool) bool {
+	o := we.c.older
+	if pq {
+		o = we.q.older
+	}
+	return o != nil && o.contract != "" && (!we.c.public || o.codeOK(o.contract))
+}
+
 func (w *Wallet) ethFindVault(we *wEth) error {
 	// A payment from this address that waits for a block can be a deposit
 	// that nobody can see yet.
@@ -1070,10 +1173,16 @@ func (w *Wallet) ethFindVault(we *wEth) error {
 		return laterErr{userErr("Your wallet is still looking for your vaults: a payment of yours is waiting for a block. Try again in a moment.")}
 	}
 	var all LookResp
-	if err := w.call("/v1/vault/look", LookReq{Account: w.Account, Chain: we.id, Have: -1, Owner: we.addr}, &all); tooOld(err) {
-		return nil
-	} else if err != nil {
-		return err
+	for i := 0; i < 8; i++ { // (the exchange looks at some of the contract's vaults each time)
+		all = LookResp{}
+		if err := w.call("/v1/vault/look", LookReq{Account: w.Account, Chain: we.id, Have: -1, Owner: we.addr}, &all); tooOld(err) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		if !all.More || len(all.Vaults)+len(all.New) > 0 {
+			break
+		}
 	}
 	if len(all.Vaults)+len(all.New) == 0 && !all.More {
 		return nil
@@ -1083,17 +1192,23 @@ func (w *Wallet) ethFindVault(we *wEth) error {
 		if err := w.call("/v1/eth/info", EthChainReq{we.id}, &info); err != nil {
 			return err
 		}
-		if !evmAddrRe.MatchString(info.ExchAddr) {
+		if !we.c.addrOK(info.ExchAddr) {
 			return userErr("The exchange's address on %s doesn't look right.", evmName(we.id))
 		}
 		we.exchAddr = info.ExchAddr
 	}
 	for i, key := range append(all.Vaults, all.New...) {
-		pq, id, ok := parseEthVault(key)
+		pq, id, ok := parseEthVault(we.id, key)
 		if !ok || we.vault != nil && we.vault.key() == key {
 			continue
 		}
-		if pq && !we.pqReady() {
+		ready := we.c.contract != "" && (!we.c.public || we.checked)
+		if onOldContract(id) && we.c.older != nil {
+			ready = we.olderReady(pq)
+		} else if pq {
+			ready = we.pqReady()
+		}
+		if !ready {
 			return laterErr{userErr("Your wallet is still looking for your vaults. Try again in a moment.")}
 		}
 		r := LookResp{Index: -1}
@@ -1107,7 +1222,7 @@ func (w *Wallet) ethFindVault(we *wEth) error {
 			return err
 		}
 		if err != nil {
-			fmt.Printf("The exchange has a vault of yours on %s (#%s) that this wallet can't open: %v\n", evmName(we.id), id, err)
+			fmt.Printf("The exchange has a vault of yours on %s (#%s) that this wallet can't open: %v\n", evmName(we.id), vaultName(id), err)
 			continue
 		}
 		we.vault = v
@@ -1124,9 +1239,9 @@ func (w *Wallet) ethFindVault(we *wEth) error {
 // ethVaultFrom also says how much of the vault is the user's.
 func (w *Wallet) ethVaultFrom(we *wEth, pq bool, id *big.Int, r LookResp) (*wEthVault, int64, error) {
 	v := &wEthVault{looks: looks{sure: true}, id: id, userLast: -1, openTx: "found", mined: true}
-	c := we.c
+	c := we.c.at(id)
 	if pq {
-		c = we.q
+		c = we.q.at(id)
 	}
 	cv, err := c.readVaultID(id)
 	switch {

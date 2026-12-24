@@ -328,6 +328,15 @@ trade, settle. The page works on a phone too.
 - Orders are signed while the page is open. Your server's watchtower keeps protecting the
   vault while it's closed.
 
+**Or as a browser extension** (Chrome, Edge or Brave on a computer): the same wallet, but its code
+is on the friend's computer, so your server can't change what runs. Send them
+`https://castlekeep.example.com/extension`: it has the download and the steps. They type your
+server's address once and the browser asks whether the extension may talk to it. An account signs in there as
+anywhere else. The extension doesn't update by itself: after you update the server it says so, and they
+get the new one from the same page. The page shows the download's fingerprint; it's also in
+`journalctl -u castlekeep-web`. Anyone can check it by building the extension from the source
+with the same version of Go (`go run . extension` in `console`), which gives the same file byte for byte.
+
 **Or on their own computer** (the wallet program, closer to the real thing; see "What shared mode does, and
 what it doesn't" below):
 
@@ -427,6 +436,23 @@ works as before, and it tries again by itself once more arrives. Until it's done
 **Dollars** tab. A friend needs a little Sepolia ETH in their own wallet to open a dollar vault, for the gas.
 A second exchange now takes [one command](#a-second-exchange-on-the-same-server-optional).
 
+**The update that closed the holes from the attack review** (with the browser extension, limit
+orders paid from the dollar vault, and room for many more friends at once) shouldn't be put off: until
+it's in, someone who knows how could cheat a friend or the exchange out of test coins, or slow the
+programs down ([TESTING.md, BE](TESTING.md#be-the-attack-review-separate-programs)). Everything saved carries over. What's different
+afterwards:
+
+- The exchange puts new versions of its two contracts on each EVM test network by itself. That takes a
+  little test coin on each: **Funds** on the admin page says where there isn't enough, and it tries again
+  once more arrives. Vaults on the old contracts keep working until they're closed; new ones go on the new contracts.
+- While it runs, the exchange writes what changed into a second file beside its own,
+  `exchange.json.changes` (the watchtower: `watchtower.json.changes`). The two belong together. When the program is
+  stopped the usual way (`systemctl stop`), it puts everything back into the one file, so stop it before you
+  copy, move or replace that file. An older version of the program refuses the pair, so stop this
+  version properly before going back to an older one.
+- A friend's wallet that's older than the exchange is asked to update when it swaps. The browser wallet
+  gets the new version with **Reload now**.
+
 ## Daily copies of the exchange's and watchtower's files
 
 Once a day the exchange and the watchtower each copy their saved file into a `backups` folder
@@ -463,6 +489,10 @@ after the copy was made is not in it: wallets that traded since then hold newer 
 the exchange remembers (if the exchange ever published one of its older states, the wallet's
 watchtower would treat it as cheating and take the exchange's share), so go back only if the
 file can't be used at all.
+
+(`exchange.json.changes`, beside the file while the program runs, holds the newest changes. It's gone after
+`systemctl stop`. If the server lost power instead, it may still be there: leave it. The program works out by itself
+whether it belongs to `exchange.json`, and moves it aside if it doesn't. The daily copies are complete without it.)
 
 ### A second exchange on the same server (optional)
 

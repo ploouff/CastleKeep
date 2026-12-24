@@ -138,22 +138,29 @@ func (sf *sealedFile) open(key []byte) ([]byte, error) {
 // readSaved reads a save file, opening it with *k if it is sealed. It returns
 // os.ErrNotExist (wrapped) if there is no file.
 func readSaved(path string, k *sealKey) ([]byte, error) {
+	data, _, err := readWhole(path, k)
+	return data, err
+}
+
+// readWhole is readSaved, and also gives the key the file is sealed with
+// (nil: it isn't). Its changes are sealed with the same one.
+func readWhole(path string, k *sealKey) ([]byte, *sealKey, error) {
 	data, err := readStored(path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	sf, sealed := asSealed(data)
 	if !sealed {
-		return data, nil
+		return data, nil, nil
 	}
 	if k == nil {
-		return nil, fmt.Errorf("%s is protected with a password", path)
+		return nil, nil, fmt.Errorf("%s is protected with a password", path)
 	}
 	if k.key != nil && bytes.Equal(k.salt, sf.Salt) {
-		return sf.open(k.key) // stretched already
+		plain, err := sf.open(k.key) // stretched already
+		return plain, k, err
 	}
-	plain, _, err := unseal(sf, k.pass)
-	return plain, err
+	return unseal(sf, k.pass)
 }
 
 // sealIfSet seals data when the program has a password.
@@ -258,6 +265,11 @@ func passwordFor(path, what string, protect, remove bool) (read, save *sealKey, 
 		aside := path + ".unprotected-" + time.Now().Format("20060102-150405")
 		if err := os.WriteFile(aside, data, 0o600); err != nil {
 			return nil, nil, fmt.Errorf("couldn't keep a copy of the old file: %v", err)
+		}
+		if more, err := os.ReadFile(changesFile(path)); err == nil {
+			if err := os.WriteFile(changesFile(aside), more, 0o600); err != nil {
+				return nil, nil, fmt.Errorf("couldn't keep a copy of the old file's changes: %v", err)
+			}
 		}
 		fmt.Println("Your old file (keys in plain text) was copied to", aside)
 		fmt.Println("Delete that copy yourself once you're happy the password works.")

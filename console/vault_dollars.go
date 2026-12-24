@@ -17,14 +17,20 @@ package main
 //   - Settling or leaving the vault pays the dollars to the user's own address.
 //
 // Dollars have no order book, price chart or market maker, and moving them
-// costs no fee. Amounts are whole cents. Limit orders use the cash at the
-// exchange, not the dollars in the vault.
+// costs no fee. Amounts are whole cents.
+//
+//   - A limit order to buy a coin can be paid from the vault: the dollars it
+//     needs are set aside there, and each fill is a swap in which they're signed
+//     over first (exchange_book.go). After a limit order to sell, the wallet
+//     moves the money into the vault by itself, if asked to (moveInTick).
 //
 // Test networks only. Not audited.
 
 import (
 	"fmt"
 	"math/big"
+	"strings"
+	"time"
 )
 
 // wholeCents: dollars only move in whole cents, so no fraction gets lost.
@@ -139,6 +145,61 @@ func (w *Wallet) SellToDollars(chain string, sats int64) (string, error) {
 		return sold + ". The money is on the exchange, not in your vault yet: " + err.Error(), nil
 	}
 	return sold + ". The money is moving into your vault", nil
+}
+
+// moveInTick moves the money from sales that should end up in the dollar vault
+// there. It runs after each of the wallet's ticks, without the wallet's lock.
+func (w *Wallet) moveInTick() {
+	w.mu.Lock()
+	cents, b := w.intoVault, w.buys[usdID]
+	if cents <= 0 || b != nil && b.End == "" || time.Now().Before(w.intoNext) {
+		w.mu.Unlock()
+		return
+	}
+	w.intoNext = time.Now().Add(buyRetry)
+	o := w.buyLookVault(usdID)
+	why, busy := o.payFrom()
+	if why != "" {
+		if !busy { // it was settled or left since: the money stays where it is
+			w.intoVault = 0
+			w.notify(usdID, fmt.Sprintf("The %s from your limit orders stays on the exchange: your dollar vault isn't open.", fmtCash(cents)))
+			w.save()
+		}
+		w.mu.Unlock()
+		return
+	}
+	w.mu.Unlock()
+	var cash CashResp
+	if w.look("/v1/cashbalance", CashReq{w.Account}, &cash) != nil {
+		return
+	}
+	move := min(cents, cash.CashCents-cash.Hold) // (some of it may have been spent since)
+	var how string
+	var err error
+	if move > 0 {
+		how, err = w.BuyWith(BuyReq{Chain: usdID, Sats: move * usdCent})
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if err != nil && !isUnfinished(err) {
+		w.intoNext = time.Now().Add(time.Minute)
+		return
+	}
+	w.intoVault -= cents
+	if strings.HasPrefix(how, "Moved") { // done at once (otherwise buyDone says it)
+		w.notify(usdID, how+".")
+	}
+	w.save()
+}
+
+// markDollars marks the wallet's own sales whose money goes to the dollar vault,
+// which the exchange doesn't know about (w.mu held).
+func (w *Wallet) markDollars(mine []BookOrderView) {
+	for i := range mine {
+		if o := w.orders[mine[i].ID]; o != nil && o.With != "" {
+			mine[i].With = o.With
+		}
+	}
 }
 
 // usdInfo is what the page knows about dollars.
