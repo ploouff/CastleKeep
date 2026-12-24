@@ -23,7 +23,9 @@ import (
 type evmSent struct {
 	hash, raw string
 	nonce     uint64
-	cost      *big.Int  // the most it can take from the sender: what it pays plus its gas at the highest fee
+	cost      *big.Int // the most it can take from the sender: what it pays plus its gas at the highest fee
+	to        string   // who it calls, and with what (empty on Solana)
+	data      []byte
 	missing   int       // looks in a row at which the node didn't know it, though its number was used
 	gone      time.Time // another transaction took its number, so it can't happen any more
 }
@@ -117,6 +119,9 @@ func (e *EthEngine) sentLoad(raws []string) {
 
 // readSent reads a signed transaction (sendSigned) back; nil if it isn't one.
 func readSent(raw string) *evmSent {
+	if strings.HasPrefix(raw, "sol:") {
+		return solSent(raw)
+	}
 	b := hexBytes(raw)
 	if len(b) < 2 || b[0] != 2 {
 		return nil
@@ -138,7 +143,8 @@ func readSent(raw string) *evmSent {
 	}
 	n := func(i int) *big.Int { return new(big.Int).SetBytes(f[i]) }
 	cost := new(big.Int).Mul(n(3), n(4))
-	return &evmSent{hash: "0x" + hex.EncodeToString(keccak(b)), raw: raw, nonce: n(1).Uint64(), cost: cost.Add(cost, n(6))}
+	return &evmSent{hash: "0x" + hex.EncodeToString(keccak(b)), raw: raw, nonce: n(1).Uint64(), cost: cost.Add(cost, n(6)),
+		to: "0x" + hex.EncodeToString(f[5]), data: f[7]}
 }
 
 // rlpRead takes the first item off b: its content, and what follows it.
@@ -215,6 +221,9 @@ func (e *EthEngine) nextNonce(from string) (uint64, error) {
 // inLine is how many transactions from an address the node knows that aren't
 // in a block yet.
 func (e *EthEngine) inLine(addr string) (int64, error) {
+	if e.sol != nil {
+		return 0, nil // (they don't wait for each other)
+	}
 	var n [2]int64
 	for i, at := range []string{"latest", "pending"} {
 		s, err := e.callStr("eth_getTransactionCount", addr, at)
@@ -234,13 +243,12 @@ var errPromised = userErr("An earlier transaction of yours is still waiting for 
 // balance in the newest block (and Hardhat's stops making blocks for good if
 // two waiting transactions together spend more than there is).
 func (e *EthEngine) free(addr string) (*big.Int, error) {
-	waiting := e.out.from(0)
-	if len(waiting) > 0 {
-		s, err := e.callStr("eth_getTransactionCount", addr, "latest")
-		if err != nil {
-			return nil, err
-		}
-		waiting = e.out.from(hexBig(s).Uint64())
+	if e.sol != nil {
+		return e.solFree(addr)
+	}
+	waiting, err := e.waitingFrom(addr)
+	if err != nil {
+		return nil, err
 	}
 	bal, err := e.balanceOf(addr)
 	if err != nil {
@@ -258,6 +266,18 @@ func (e *EthEngine) free(addr string) (*big.Int, error) {
 	return left, nil
 }
 
+// waitingFrom is what an address has sent that isn't in the newest block.
+func (e *EthEngine) waitingFrom(addr string) ([]*evmSent, error) {
+	if len(e.out.from(0)) == 0 {
+		return nil, nil
+	}
+	s, err := e.callStr("eth_getTransactionCount", addr, "latest")
+	if err != nil {
+		return nil, err
+	}
+	return e.out.from(hexBig(s).Uint64()), nil
+}
+
 // look writes down when a transaction was last looked for.
 func (e *EthEngine) look(hash string, at time.Time) {
 	if e.looked == nil {
@@ -273,6 +293,9 @@ func (e *EthEngine) look(hash string, at time.Time) {
 func (e *EthEngine) lost(hash string) bool {
 	if hash == "" {
 		return false
+	}
+	if e.sol != nil {
+		return e.solLost(hash)
 	}
 	t := e.out.get(hash)
 	if t != nil && !t.gone.IsZero() {

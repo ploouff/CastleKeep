@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"path/filepath"
 	"runtime"
@@ -65,6 +66,18 @@ func (x *Exchange) statsFor(t time.Time) *dayStats {
 		d.Cents = map[string]int64{}
 	}
 	return d
+}
+
+// statsRecord copies the days for the exchange's file (x.mu held).
+func (x *Exchange) statsRecord() map[string]*dayStats {
+	if x.stats == nil {
+		return nil
+	}
+	out := make(map[string]*dayStats, len(x.stats))
+	for k, d := range x.stats {
+		out[k] = &dayStats{maps.Clone(d.Trades), maps.Clone(d.Sats), maps.Clone(d.Cents), d.Active}
+	}
+	return out
 }
 
 // statsTrim drops days older than statsKeep, and the accounts of days older
@@ -362,6 +375,13 @@ func (x *Exchange) chainHeights() []XChainHealth {
 			continue
 		}
 		asks = append(asks, ask{id, e.public, func() (int64, error) {
+			if e.sol != nil {
+				raw, err := e.rpc("getSlot", []any{map[string]string{"commitment": e.sol.node.level()}})
+				if err != nil {
+					return 0, err
+				}
+				return strconv.ParseInt(string(raw), 10, 64)
+			}
 			raw, err := e.rpc("eth_blockNumber", []any{})
 			if err != nil {
 				return 0, err

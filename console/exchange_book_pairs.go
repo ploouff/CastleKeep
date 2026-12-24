@@ -110,7 +110,13 @@ func (x *Exchange) undoWaiting(chain string, b *book, now time.Time) {
 		if o.status != "open" {
 			continue
 		}
-		if o.side == "buy" && x.cash[o.account] < x.cashReserved(o.account)+x.cashHeld(o.account, "", false) {
+		if o.pay != "" {
+			if v := x.evm[usdID]; v != nil && v.vaults[o.pay] != nil && len(v.vaults[o.pay].states) > 0 && v.vaults[o.pay].latest().UserSats < x.dollarsHeld(o.pay)*usdCent {
+				o.status = "cancelled"
+				o.note += " There aren't enough dollars free in your vault to put it back in the book."
+				continue
+			}
+		} else if o.side == "buy" && x.cash[o.account] < x.cashReserved(o.account)+x.cashHeld(o.account, "", false) {
 			o.status = "cancelled" // it set aside less at the price it had matched at
 			o.note += " There isn't enough cash free to put it back in the book."
 			continue

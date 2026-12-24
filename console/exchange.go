@@ -35,6 +35,12 @@ type xChain struct {
 	spent    map[wire.OutPoint]bool // coins this exchange spent in transactions that may still be waiting for a block
 	spare    *int64                 // what it can still add to vaults, as last looked up (spareLook)
 	spareAt  time.Time
+
+	// the round of looking at the vaults (app_look_ahead.go)
+	looked int64           // the block at which every vault was last looked at
+	due    map[string]bool // the vaults looked at this round (nil: the node didn't answer)
+	down   bool            // it didn't answer the last round
+	turn   turns
 }
 
 // spendable: the coin is unspent and not already spent by one of the
@@ -93,6 +99,11 @@ type xVault struct {
 	// the user's copy, so the wallet handed over its secret for each. Kept
 	// with the secret in case one is published after all.
 	dropped []*pstate
+
+	// its record in the file (app_save.go)
+	rec     *xVaultRec
+	mark    vaultMark
+	touched bool // asked for since the record was made
 }
 
 type xPending struct {
@@ -101,6 +112,7 @@ type xPending struct {
 	side      string
 	sats      int64
 	cost      int64
+	after     string // it comes after this sale, which pays for it (saleOf, vault_swap.go); "" once that's signed
 	at        time.Time
 	st        *pstate
 	gen       *vgen
@@ -124,11 +136,14 @@ type Exchange struct {
 	evm      map[string]*xEth // EVM chains by ID (eth, pol, base, bnb, avax)
 	books    map[string]*book
 	orderSeq int
-	firing   bool // fireTriggers is running (exchange_book.go)
+	firing   bool      // fireTriggers is running (exchange_book.go)
+	tidied   time.Time // when finished orders were last cleared out (tidyBooks)
 
 	// saving (app_save.go)
+	rounds        sync.Mutex // Tick: one at a time
 	file, saveErr string
-	lastSaved     []byte
+	saved         *xParts       // what's in the file and its changes (app_save.go)
+	log           changeLog     // app_save_changes.go
 	notice        *Announcement // the operator's message to the wallets (exchange_announce.go); saved
 	seal          *sealKey      // password for the file (app_save_password.go); nil: plain text
 	kept          xSave         // saved chains this run doesn't use, written back unchanged
@@ -143,13 +158,14 @@ type Exchange struct {
 	starter starterCfg // starter coins for new wallets (exchange_starter.go); saved
 	maker   makerCfg   // the exchange's own quotes and moving prices (exchange_maker.go); saved
 
-	cashSeq  map[string]int64     // account -> how many times its cash changed (exchange_reserves.go); saved
-	reserves reservesCfg          // proof of reserves snapshots (exchange_reserves.go); saved
-	daily    dailyCopies          // daily copies of its file (app_save_daily.go)
-	stats    map[string]*dayStats // trades and active wallets per UTC day (exchange_health.go); saved
-	health   healthState          // the admin page's health panel (exchange_health.go)
-	feed     feedCfg              // real-world prices (chart_prices.go); the setting saved
-	swapHook func()               // tests: runs at the start of each swap (x.mu held)
+	cashSeq       map[string]int64     // account -> how many times its cash changed (exchange_reserves.go); saved
+	reserves      reservesCfg          // proof of reserves snapshots (exchange_reserves.go); saved
+	daily         dailyCopies          // daily copies of its file (app_save_daily.go)
+	stats         map[string]*dayStats // trades and active wallets per UTC day (exchange_health.go); saved
+	health        healthState          // the admin page's health panel (exchange_health.go)
+	feed          feedCfg              // real-world prices (chart_prices.go); the setting saved
+	tamperSwapBuy bool                 // tests: a bad signature from swapBuy, once
+	swapHook      func()               // tests: runs at the start of each swap (x.mu held)
 
 	countHook func()               // tests: runs whenever a trade is counted (x.mu held)
 	candles   map[string]candleSet // price history per coin (chart_prices.go); saved in candles.json
@@ -212,6 +228,7 @@ func (x *Exchange) Handler() http.Handler {
 	m.Handle("/v1/eth/pq/book", authed(x, x.ethBook))
 	m.Handle("/v1/eth/pq/pages", authed(x, x.ethPages))
 	m.Handle("/v1/swap", authed(x, x.swap))
+	m.Handle("/v1/swap/buy", authed(x, x.swapBuy))
 	m.Handle("/v1/book/place", authed(x, x.place))
 	m.Handle("/v1/book/cancel", authed(x, x.cancel))
 	m.Handle("/v1/book", authed(x, x.bookView))
@@ -252,7 +269,12 @@ func (x *Exchange) vault(id string) (*xVault, *xChain, error) {
 	if !ok {
 		return nil, nil, userErr("Unknown vault.")
 	}
-	return v, x.chains[v.chain], nil
+	xc := x.chains[v.chain]
+	if xc.down {
+		return nil, nil, downErr(fmt.Sprintf("The exchange can't reach its %s node right now. It tries again every few seconds.", xc.cfg.Info.Name))
+	}
+	v.touched = true
+	return v, xc, nil
 }
 
 func newID() string {
@@ -378,6 +400,12 @@ func (x *Exchange) tradable(v *xVault, xc *xChain) error {
 	if n, _ := xc.c.seen(g.vaultOut.Hash); n == 0 {
 		return userErr("The latest deposit into this vault hasn't confirmed yet: it needs a block first.")
 	}
+	// The wallet says where its deposit is and how much it holds, so look. (A
+	// transaction's number covers its outputs: once is enough.)
+	if !g.there && !xc.c.pays(g.vaultOut, g.vaultAmt, v.def.vaultScript(g.num)) {
+		return userErr("The exchange can't find this vault's deposit: %s paid to the vault's address.", fmtCoin(g.vaultAmt, xc.cfg.Info.Ticker))
+	}
+	g.there = true
 	for _, gg := range v.gens {
 		if xc.c.isSeen(gg.exitTx) {
 			return userErr("Trading is frozen while an exit request is in progress.")
@@ -472,6 +500,9 @@ func (x *Exchange) commit(r CommitReq) (CommitResp, error) {
 	p := v.pend
 	if p == nil || p.kind != "order" || p.st.Index != r.Index {
 		return CommitResp{}, userErr("There's no matching order waiting for your signature.")
+	}
+	if p.after != "" {
+		return CommitResp{}, userErr(saleFirst)
 	}
 	g, prev := v.gen(), v.latest()
 	if !v.def.statePath(g).userOK(p.st.etx, r.UserSigE) {
@@ -607,7 +638,7 @@ var spareEvery = 15 * time.Second
 // spareLook does it for the coins whose turn it is (x.mu held).
 func (x *Exchange) spareLook(now time.Time) {
 	for _, xc := range x.chains {
-		if now.Sub(xc.spareAt) < spareEvery {
+		if xc.due == nil || now.Sub(xc.spareAt) < spareEvery {
 			continue
 		}
 		xc.spareAt = now
@@ -836,11 +867,17 @@ func (x *Exchange) capacityFinish(r CapacityFinishReq) (CommitResp, error) {
 
 // Tick is the exchange's watchtower. It runs after every block.
 func (x *Exchange) Tick() {
-	x.evmWarm()
+	x.rounds.Lock() // one at a time
+	defer x.rounds.Unlock()
+	use := x.lookAhead(time.Now())
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	use()
 	x.spareLook(time.Now())
 	for _, xc := range x.chains {
+		if xc.due == nil {
+			continue // its node isn't answering
+		}
 		x.scan(xc)
 		for _, tx := range xc.c.sendAgain() {
 			for _, in := range tx.TxIn {
@@ -850,8 +887,7 @@ func (x *Exchange) Tick() {
 		xc.pruneSpent()
 	}
 	for _, v := range x.vaults {
-		if v.opened && len(v.gens) > 0 {
-			xc := x.chains[v.chain]
+		if xc := x.chains[v.chain]; xc.due != nil && v.opened && len(v.gens) > 0 && (xc.due[v.id] || !v.quiet()) {
 			if v.spliceTx != nil && !v.spliceFinished && v.closed == "" && !xc.c.isSeen(v.spliceTx) {
 				xc.c.send(v.spliceTx) // the program stopped before sending it, or the node forgot it
 			}
@@ -859,17 +895,22 @@ func (x *Exchange) Tick() {
 			x.regain(v, xc)
 		}
 	}
+	for _, xc := range x.chains {
+		xc.c.ahead = nil // from here on it asks the node itself
+	}
 	x.ethTick()
 	x.endOrders() // orders of vaults that can't trade any more (exchange_book.go)
 	x.makerTick(time.Now())
 	x.expireOrders(time.Now()) // orders whose time is up (exchange_book.go)
+	x.tidyBooks(time.Now())
 	for chain := range x.books {
 		x.fireTriggers(chain) // stop orders (exchange_book.go); usually already started by the price change itself
 	}
 	x.reservesTick(time.Now())
 	x.pricesTick(time.Now())
 	x.save()
-	x.daily.copyDaily(x.file, time.Now())
+	x.fold(time.Now())
+	x.daily.copyDaily(x.file, time.Now(), func() ([]byte, error) { return x.fileData(x.parts(true), "") })
 }
 
 func (x *Exchange) watch(v *xVault, xc *xChain) {

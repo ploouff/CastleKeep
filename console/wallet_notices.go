@@ -125,6 +125,16 @@ func (w *Wallet) orderNews() {
 		if err := w.look("/v1/book", BookReq{chain, w.Account}, &b); err != nil {
 			continue
 		}
+		listed := map[int]bool{}
+		for _, m := range b.Mine {
+			listed[m.ID] = true
+		}
+		for _, o := range w.orders {
+			if o.Chain == chain && o.Left > 0 && o.Seen != "cancelled" && !listed[o.ID] {
+				o.Seen = "cancelled" // it ended long ago (tidyBooks), or the exchange lost it
+				w.notify(chain, fmt.Sprintf("%s isn't at the exchange any more.", orderName(o)))
+			}
+		}
 		for _, m := range b.Mine {
 			o := w.orders[m.ID]
 			if o == nil || o.Seen == m.Status {

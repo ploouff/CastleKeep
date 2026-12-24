@@ -70,6 +70,10 @@ func (w *Wallet) myOrders() MyOrdersView {
 			v.Unread = append(v.Unread, chain)
 			continue
 		}
+		b.Mine = append([]BookOrderView(nil), b.Mine...) // (look keeps the answer)
+		w.mu.Lock()
+		w.markDollars(b.Mine)
+		w.mu.Unlock()
 		var mine []MyOrder
 		for _, m := range b.Mine {
 			if m.Status == "open" || m.Status == "waiting" {

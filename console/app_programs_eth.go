@@ -54,7 +54,7 @@ func (x *Exchange) evmAdminView(xe *xEth, out *XStateResp) {
 			st = "settling"
 		}
 		l := v.latest()
-		out.Vaults = append(out.Vaults, XVaultView{xe.id + "-" + id, v.account, xe.id, st, l.UserSats, l.ExchSats, len(v.states), v.events})
+		out.Vaults = append(out.Vaults, XVaultView{xe.id + "-" + vaultLabel(xe.id, id), v.account, xe.id, st, l.UserSats, l.ExchSats, len(v.states), v.events})
 	}
 }
 
@@ -245,8 +245,8 @@ func (e *walletEthEngine) Snapshot() (out Snapshot) {
 	s.Who, s.Book = e.w.Name, e.w.bookSnapshot(e.id)
 	if e.id != usdID {
 		s.Starter = e.w.starterView(e.id, e.info.Public)
-		s.CanSend = true
 	}
+	s.CanSend = true
 	e.w.mu.Lock()
 	defer e.w.mu.Unlock()
 	s.Tower, s.Unfinished = e.w.towerNote(e.id), e.w.unfinishedNote(e.id)
@@ -270,8 +270,10 @@ func (e *walletEthEngine) Snapshot() (out Snapshot) {
 	s.KeyShown = &shown
 	s.PQReady = we.pqReady()
 	s.Mempool = we.ownWaiting("")
-	if e.info.Public {
+	if e.info.Public || e.id == usdID {
 		s.ReceiveAddr = we.addr
+	}
+	if e.info.Public {
 		if we.setupNote != "" && we.setupNote != e.lastNote {
 			e.add(s.Height, "info", "Setting up "+e.info.Name, we.setupNote, "")
 		}
@@ -299,6 +301,20 @@ func (e *walletEthEngine) Snapshot() (out Snapshot) {
 			{"During the " + durText(we.delay) + " exit window", "submitState(...)\nrequire(nonce > bestNonce)   // only a newer state wins"},
 			{"After the window", "finalize(id)\npays the newest submitted state, or refunds each side its own deposit if nobody submitted one"},
 		}}
+	if c.sol != nil {
+		at, _ := solVaultOf(v.id)
+		if len(v.states) == 0 { // not in a block yet: the address may still change
+			vv.Address = c.contract + " (the program; the vault gets its own address here once it is in a block)"
+		} else {
+			vv.Address = at.String() + " (program " + c.contract + ")"
+		}
+		rule := "a signature check from each side right before this step\n(Solana's own Ed25519 program), on this vault, this number and this split"
+		vv.Scripts = []Labelled{
+			{"Settle now: both sign a separate settle message for the latest state", "settle(vault, nonce, userAmount)\n" + rule},
+			{"During the " + durText(we.delay) + " exit window", "submitState(vault, nonce, userAmount)\n" + rule + "\nrequire(nonce > bestNonce)   // only a newer state wins"},
+			{"After the window", "finalize(vault)\npays the newest submitted state, or refunds each side its own deposit if nobody submitted one"},
+		}
+	}
 	if p := v.pq; p != nil {
 		vv.Address = c.contract + " (quantum-resistant vault #" + v.id.String() + ")"
 		vv.PQ = &PQView{Used: p.book.next, TheirUsed: p.theirMax + 1, Total: pqExitPage}

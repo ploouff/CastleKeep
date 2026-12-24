@@ -767,6 +767,9 @@ func (x *Exchange) reservesSet(r ReservesSetReq) (XReservesView, error) {
 		if *r.Chain != "" && x.evm[*r.Chain] == nil {
 			return XReservesView{}, userErr("The exchange doesn't run that chain.")
 		}
+		if x.evm[solID] != nil && *r.Chain == solID {
+			return XReservesView{}, userErr("Snapshots can't be recorded on Solana. Pick one of the Ethereum-style networks.")
+		}
 		x.reserves.Chain = *r.Chain
 	}
 	if r.On != nil {
@@ -808,7 +811,16 @@ func (x *Exchange) reservesRecord() *reservesRec {
 	if !x.reserves.set && len(x.reserves.snaps) == 0 {
 		return nil
 	}
-	return &reservesRec{On: x.reserves.On, Chain: x.reserves.Chain, Snaps: x.reserves.snaps}
+	r := &reservesRec{On: x.reserves.On, Chain: x.reserves.Chain}
+	for _, s := range x.reserves.snaps {
+		s := *s
+		if a := s.Pub.Anchor; a != nil { // (the only part that still changes)
+			now := *a
+			s.Pub.Anchor = &now
+		}
+		r.Snaps = append(r.Snaps, &s)
+	}
+	return r
 }
 
 func (x *Exchange) reservesLoad(r *reservesRec) {
@@ -821,8 +833,7 @@ func (x *Exchange) reservesLoad(r *reservesRec) {
 // reservesPage serves the public page.
 func reservesPage(w http.ResponseWriter, r *http.Request) {
 	b, _ := exchangeFS.ReadFile("web/reserves.html")
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Write(b)
+	servePage(w, string(b))
 }
 
 // ------------------------------------------------------------------ wallet

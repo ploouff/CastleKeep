@@ -21,6 +21,8 @@ package main
 //     starts nothing new on that coin, and says so on the page. An exit is
 //     always possible: on Bitcoin and Litecoin the new state is already signed
 //     by the exchange, and on an EVM chain the older one still counts.
+//   - signs a swap's two sides one after the other, and keeps the second one
+//     until it's signed too (vault_swap.go).
 //   - drops an offer it won't finish. On Bitcoin and Litecoin the exchange has
 //     then already signed the user's copy, so the wallet hands over its secret
 //     for it: published after all, it's swept like any old state.
@@ -35,6 +37,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -45,6 +48,9 @@ import (
 // the answer to its own (never before), and the exchange's part of a splice
 // once it has signed itself. An older one is asked to update.
 const safeProto = 2
+
+// swapProto says a wallet can sign a swap's selling side first (vault_swap.go).
+const swapProto = 3
 
 const oldWallet = "This wallet is older than the exchange, which now finishes trades in a safer order. Update the wallet (git pull) and try again."
 
@@ -164,13 +170,13 @@ func vaultKey(chain, id string) string { return chain + "/" + id }
 // skip; without fills, the order book's own count (cashReserved) has those.
 func (x *Exchange) cashHeld(account, skip string, fills bool) (cents int64) {
 	for _, v := range x.vaults {
-		if p := v.pend; p != nil && p.kind == "order" && v.account == account && paysSide(p.side) && (fills || p.leg == nil) && vaultKey(v.chain, v.id) != skip {
+		if p := v.pend; p != nil && p.kind == "order" && p.after == "" && v.account == account && paysSide(p.side) && (fills || p.leg == nil) && vaultKey(v.chain, v.id) != skip {
 			cents += p.cost
 		}
 	}
 	for chain, xe := range x.evm {
 		for id, v := range xe.vaults {
-			if p := v.pend; p != nil && p.kind == "order" && v.account == account && paysSide(p.side) && (fills || p.leg == nil) && vaultKey(chain, id) != skip {
+			if p := v.pend; p != nil && p.kind == "order" && p.after == "" && v.account == account && paysSide(p.side) && (fills || p.leg == nil) && vaultKey(chain, id) != skip {
 				cents += p.cost
 			}
 		}
@@ -221,6 +227,7 @@ func (x *Exchange) recordTrade(v *xVault, p *xPending) {
 	v.states = append(v.states, p.st)
 	v.pend = nil
 	x.tradeCash(v.account, p.side, p.cost, p.leg)
+	x.saleSigned(p.side, saleOf(v.chain, v.id, p.st.Index))
 	v.log("State #%d signed: %s", p.st.Index, p.st.Label)
 	if p.leg == nil { // (a fill from the book was counted when it matched)
 		x.candleTrade(v.chain, p.st.UserSats-was)
@@ -246,7 +253,7 @@ func (x *Exchange) committed(v *xVault, prev *pstate, r CommitReq) (CommitResp, 
 }
 
 // ethRecord makes a signed EVM state the vault's newest, with its cash.
-func (x *Exchange) ethRecord(xe *xEth, v *xEthVault, p *xEthPend) {
+func (x *Exchange) ethRecord(xe *xEth, id string, v *xEthVault, p *xEthPend) {
 	var was int64
 	if len(v.states) > 0 {
 		was = v.latest().UserSats
@@ -255,6 +262,7 @@ func (x *Exchange) ethRecord(xe *xEth, v *xEthVault, p *xEthPend) {
 	v.pend = nil
 	if p.kind == "order" {
 		x.tradeCash(v.account, p.side, p.cost, p.leg)
+		x.saleSigned(p.side, saleOf(xe.id, id, p.st.Index))
 	}
 	v.log("State #%d signed: %s", p.st.Index, p.st.Label)
 	if p.kind == "order" && p.leg == nil {
@@ -347,7 +355,8 @@ type xPendRec struct {
 	Side       string
 	Sats, Cost int64
 	State      stateRec
-	Leg        int `json:",omitempty"` // which of the coin's order book fills it's for, from 1
+	Leg        int    `json:",omitempty"` // which of the coin's order book fills it's for, from 1
+	After      string `json:",omitempty"`
 }
 
 type xEthPendRec struct {
@@ -355,6 +364,7 @@ type xEthPendRec struct {
 	Cost       int64
 	State      *ethStateRec `json:",omitempty"`
 	Leg        int          `json:",omitempty"`
+	After      string       `json:",omitempty"`
 }
 
 func (x *Exchange) legNo(chain string, leg *fillLeg) int {
@@ -380,7 +390,7 @@ func (x *Exchange) pendRecord(v *xVault) *xPendRec {
 	if p == nil || p.kind != "order" { // a splice isn't saved: its nonces never are (vault_btc_musig.go)
 		return nil
 	}
-	return &xPendRec{p.side, p.sats, p.cost, stateRecOf(p.st), x.legNo(v.chain, p.leg)}
+	return &xPendRec{p.side, p.sats, p.cost, stateRecOf(p.st), x.legNo(v.chain, p.leg), p.after}
 }
 
 func droppedRecs(ss []*pstate) (out []stateRec) {
@@ -402,7 +412,7 @@ func (v *xVault) loadOffers(p *xPendRec, dropped []stateRec) error {
 		if err != nil {
 			return err
 		}
-		v.pend = &xPending{kind: "order", side: p.Side, sats: p.Sats, cost: p.Cost, st: st}
+		v.pend = &xPending{kind: "order", side: p.Side, sats: p.Sats, cost: p.Cost, st: st, after: p.After}
 	}
 	for _, sr := range dropped {
 		st, err := load(sr)
@@ -419,7 +429,7 @@ func (x *Exchange) ethPendRecord(chain string, v *xEthVault) *xEthPendRec {
 	if p == nil {
 		return nil
 	}
-	r := &xEthPendRec{Kind: p.kind, Side: p.side, Cost: p.cost, Leg: x.legNo(chain, p.leg)}
+	r := &xEthPendRec{Kind: p.kind, Side: p.side, Cost: p.cost, Leg: x.legNo(chain, p.leg), After: p.after}
 	if p.st != nil {
 		st := ethStateRecOf(p.st)
 		r.State = &st
@@ -431,7 +441,7 @@ func (r *xEthPendRec) load() *xEthPend {
 	if r == nil {
 		return nil
 	}
-	p := &xEthPend{kind: r.Kind, side: r.Side, cost: r.Cost}
+	p := &xEthPend{kind: r.Kind, side: r.Side, cost: r.Cost, after: r.After}
 	if r.State != nil {
 		p.st = r.State.load()
 	}
@@ -482,25 +492,26 @@ func (w *Wallet) tradeDone(chain string, n tradeNote) {
 			w.notify(chain, fmt.Sprintf("Your trade is finished: you %s %s at %s.", map[string]string{"buy": "bought", "sell": "sold"}[n.Side], fmtCoin(n.Sats, t), fmtPrice(n.Price)))
 		}
 	case "fill":
+		if n.With != "" {
+			defer w.swapBought() // paid from the dollar vault
+		}
 		if o := w.orders[n.Order]; o != nil {
 			o.Left -= n.Sats
-			w.noteTrade(chain, n.Side, n.Price, n.Sats, fmt.Sprintf("order #%d", o.ID), "")
+			if o.Side == "sell" && o.With == usdID {
+				w.intoVault += orderCost(n.Sats, n.Price) // the money goes on into the dollar vault (moveInTick)
+			}
+			w.noteTrade(chain, n.Side, n.Price, n.Sats, fmt.Sprintf("order #%d", o.ID), n.With)
 			w.noteFill(o, FillOffer{OrderID: o.ID, Side: n.Side, Price: n.Price, Sats: n.Sats}) // wallet_notices.go
 		}
 	case "swap-buy":
 		w.noteTrade(chain, "buy", n.Price, n.Sats, "swap", n.With)
-		if w.swap != nil {
-			w.swap.Bought = true
-		}
+		w.swapBought()
 		if n.Buy { // a one-step buy, paid from the dollar vault
 			w.buyDone(chain, n.Price, n.Sats)
 		}
 	case "swap-sell":
 		w.noteTrade(chain, "sell", n.Price, n.Sats, "swap", n.With)
-		if s := w.swap; s != nil && s.Late {
-			w.notify(chain, fmt.Sprintf("Your swap is finished: %s for %s.", fmtCoin(s.Sats, w.tickerOf(s.From)), fmtCoin(s.Got, w.tickerOf(s.To))))
-		}
-		w.swap = nil
+		w.swapSold()
 	case "capacity":
 		if we := w.evm[chain]; we != nil && we.vault != nil {
 			we.vault.capPending, we.vault.capUnsure = false, false
@@ -1023,16 +1034,123 @@ func (w *Wallet) spliceStuck(chain string, v *wVault) error {
 
 // ---- swaps
 
-// wSwap is a swap that isn't finished: the buying side is signed first, then
-// the selling side.
+// wSwap is a swap that isn't finished. One side is signed, then the other
+// (vault_swap.go says which goes first).
 type wSwap struct {
 	From, To           string
 	Sats, Got          int64
 	PriceFrom, PriceTo int64
 	Sell               SwapOfferLeg // the exchange's offer for the selling side
 	Want               int64        // the wallet's share of From after it
+	Buy                SwapOfferLeg // the same for the buying side
+	WantBuy            int64        `json:",omitempty"`
+	SellFirst          bool         `json:",omitempty"`
 	Bought             bool         // the buying side is finished
+	Sold               bool         `json:",omitempty"` // the selling side is
 	Late               bool         `json:",omitempty"`
+	Order              int          `json:",omitempty"` // it's a fill of this order, paid from the dollar vault
+	OneStep            bool         `json:",omitempty"` // it's the trade of a one-step buy (wallet_buy.go)
+}
+
+// halfHist puts the history right once only half of a swap with dollars
+// happened: a swap's entry says the dollars moved too.
+func (w *Wallet) halfHist(s *wSwap) {
+	first, side, sats, price := s.From, "sell", s.Sats, s.PriceFrom
+	if !s.SellFirst {
+		first, side, sats, price = s.To, "buy", s.Got, s.PriceTo
+	}
+	if first == usdID {
+		w.noteTrade(usdID, side, price, sats, "", "")
+		return
+	}
+	hist, at := w.first().hist, ""
+	if w.main != nil {
+		at = w.key
+	}
+	for i := len(hist) - 1; i >= 0; i-- {
+		if e := &hist[i]; e.At == at && e.Chain == first && e.Kind == side && e.Sats == sats && e.Note == "swap" && e.With == usdID {
+			e.Note, e.With = "Trade now", ""
+			return
+		}
+	}
+}
+
+// second is the side that's signed last: its coin, the exchange's offer for
+// it and the wallet's share after it.
+func (s *wSwap) second() (chain string, off SwapOfferLeg, want int64) {
+	if s.SellFirst {
+		return s.To, s.Buy, s.WantBuy
+	}
+	return s.From, s.Sell, s.Want
+}
+
+// half: the first side is finished.
+func (s *wSwap) half() bool { return s.Bought || s.Sold }
+
+// note is what's written down once a side is finished.
+func (s *wSwap) note(buy bool) tradeNote {
+	switch {
+	case !buy:
+		return tradeNote{Kind: "swap-sell", Side: "sell", Price: s.PriceFrom, Sats: s.Sats, With: s.To}
+	case s.Order != 0:
+		return tradeNote{Kind: "fill", Side: "buy", Price: s.PriceTo, Sats: s.Got, With: s.From, Order: s.Order}
+	}
+	return tradeNote{Kind: "swap-buy", Side: "buy", Price: s.PriceTo, Sats: s.Got, With: s.From, Buy: s.OneStep}
+}
+
+// halfText is what happened if the second side never does.
+func (w *Wallet) halfText(s *wSwap) string {
+	sold, bought := fmtCoin(s.Sats, w.tickerOf(s.From)), fmtCoin(s.Got, w.tickerOf(s.To))
+	switch {
+	case !s.SellFirst:
+		return fmt.Sprintf("you bought %s with your cash, but the %s wasn't sold.", bought, sold)
+	case s.From == usdID:
+		return fmt.Sprintf("the %s you paid is cash on the exchange now, but the %s wasn't bought.", sold, bought)
+	}
+	return fmt.Sprintf("you sold %s for cash, but the %s wasn't bought.", sold, bought)
+}
+
+func (w *Wallet) swapBought() {
+	if s := w.swap; s != nil {
+		if s.Bought = true; s.SellFirst {
+			w.swapDone()
+		}
+	}
+}
+
+func (w *Wallet) swapSold() {
+	if s := w.swap; s != nil {
+		if s.Sold = true; !s.SellFirst {
+			w.swapDone()
+		}
+	}
+}
+
+func (w *Wallet) swapDone() {
+	s := w.swap
+	if s.Late && s.Order == 0 && !s.OneStep { // (those say so themselves)
+		w.notify(s.From, fmt.Sprintf("Your swap is finished: %s for %s.", fmtCoin(s.Sats, w.tickerOf(s.From)), fmtCoin(s.Got, w.tickerOf(s.To))))
+	}
+	w.swap = nil
+}
+
+// swapStart signs both sides of a new swap, one after the other. What's left
+// to do is kept (and saved along with the first signature), so a swap that
+// stops in the middle carries on. (w.mu held.)
+func (w *Wallet) swapStart(s *wSwap) error {
+	w.swap = s
+	err := w.swapSide(!s.SellFirst)
+	if isUnfinished(err) {
+		s.Late = true
+		return err
+	}
+	if err != nil {
+		w.swap = nil // nothing was traded
+		w.dropNow(s.To)
+		w.dropNow(s.From)
+		return err
+	}
+	return w.swapRest()
 }
 
 // swapFinish carries on with a swap that stopped in the middle (w.mu held).
@@ -1041,28 +1159,66 @@ func (w *Wallet) swapFinish() error {
 	if s == nil {
 		return nil
 	}
-	if !s.Bought {
-		if err := w.finishVault(s.To); err != nil {
+	last, _, _ := s.second()
+	if !s.half() {
+		first := s.To
+		if s.SellFirst {
+			first = s.From
+		}
+		if err := w.finishVault(first); err != nil {
 			return err
 		}
-		if !s.Bought { // the vault closed, or the program stopped, before it was signed
+		if !s.half() { // the vault closed, or the program stopped, before it was signed
 			w.swap = nil
 			return nil
 		}
 	}
-	if err := w.finishVault(s.From); err != nil { // the selling side is signed but not answered
+	if err := w.finishVault(last); err != nil { // the second side is signed but not answered
 		return err
 	}
 	if w.swap == nil {
 		return nil
 	}
-	return w.swapSell()
+	return w.swapRest()
 }
 
-// swapSell signs a swap's selling side, once the buying side is finished.
-func (w *Wallet) swapSell() error {
+// swapSide signs one side of the swap.
+func (w *Wallet) swapSide(buy bool) error {
 	s := w.swap
-	err := w.swapAgree(s.From, s.Sell, s.Want, tradeNote{Kind: "swap-sell", Side: "sell", Price: s.PriceFrom, Sats: s.Sats, With: s.To})
+	if !buy {
+		return w.swapAgree(s.From, s.Sell, s.Want, s.note(false))
+	}
+	off := s.Buy
+	if s.SellFirst && off.UTXO != nil && len(off.UTXO.ExchSigU) == 0 {
+		// The exchange kept its signature back until the sale was signed.
+		id, err := w.vaultID(s.To)
+		if err != nil {
+			return err
+		}
+		var r SwapBuyResp
+		if err := w.call("/v1/swap/buy", SwapBuyReq{w.Account, s.To, id, off.UTXO.Index}, &r); refused(err) && !tooOften(err) {
+			return err
+		} else if err != nil {
+			return unfinishedErr{fmt.Sprintf("You sold the %s, but the exchange's answer for the %s didn't arrive. Your wallet keeps asking. (%v)", fmtCoin(s.Sats, w.tickerOf(s.From)), fmtCoin(s.Got, w.tickerOf(s.To)), err), err}
+		}
+		u := *off.UTXO
+		u.ExchSigU = r.ExchSigU
+		off.UTXO = &u
+	}
+	return w.swapAgree(s.To, off, s.WantBuy, s.note(true))
+}
+
+// swapRest signs a swap's second side, once the first is finished.
+func (w *Wallet) swapRest() error {
+	s := w.swap
+	err := w.swapSide(s.SellFirst)
+	have, left := "You have the "+fmtCoin(s.Got, w.tickerOf(s.To)), fmt.Sprintf("the %s isn't sold yet", fmtCoin(s.Sats, w.tickerOf(s.From)))
+	if s.SellFirst {
+		have, left = "You sold the "+fmtCoin(s.Sats, w.tickerOf(s.From)), fmt.Sprintf("the %s isn't bought yet", fmtCoin(s.Got, w.tickerOf(s.To)))
+		if s.From == usdID {
+			have = "You paid the " + fmtCoin(s.Sats, "USD")
+		}
+	}
 	switch {
 	case err == nil || w.swap == nil:
 		return err
@@ -1071,19 +1227,23 @@ func (w *Wallet) swapSell() error {
 		return err
 	case isLater(err): // the wallet's file or the server's copy of it (saveSafe)
 		s.Late = true
-		return unfinishedErr{fmt.Sprintf("You have the %s, but the %s isn't sold yet. Your wallet tries again by itself. (%v)",
-			fmtCoin(s.Got, w.tickerOf(s.To)), fmtCoin(s.Sats, w.tickerOf(s.From)), err), err}
+		return unfinishedErr{fmt.Sprintf("%s, but %s. Your wallet tries again by itself. (%v)", have, left, err), err}
 	case w.tower != "" && w.towerErr != "":
 		s.Late = true
-		return unfinishedErr{fmt.Sprintf("You have the %s, but selling the %s waits for your watchtower, which can't be reached. Your wallet tries again by itself. (%v)",
-			fmtCoin(s.Got, w.tickerOf(s.To)), fmtCoin(s.Sats, w.tickerOf(s.From)), err), err}
+		return unfinishedErr{fmt.Sprintf("%s, but %s: that waits for your watchtower, which can't be reached. Your wallet tries again by itself. (%v)", have, left, err), err}
 	}
-	// It can't be signed, now or later: then it was a purchase with cash.
+	// It can't be signed, now or later: then it was only a purchase, or a sale.
 	w.swap = nil
-	w.dropNow(s.From)
-	msg := fmt.Sprintf("Only half of the swap happened: you bought %s with your cash, but the %s wasn't sold. %s",
-		fmtCoin(s.Got, w.tickerOf(s.To)), fmtCoin(s.Sats, w.tickerOf(s.From)), dot(err.Error()))
-	if s.Late {
+	w.halfHist(s)
+	last, _, _ := s.second()
+	w.dropNow(last)
+	msg := fmt.Sprintf("Only half of the swap happened: %s %s", w.halfText(s), dot(err.Error()))
+	if s.Order != 0 {
+		msg = fmt.Sprintf("A fill of order #%d stopped halfway: %s %s", s.Order, w.halfText(s), dot(err.Error()))
+	}
+	if s.OneStep && s.SellFirst { // (trying again would pay a second time)
+		w.buyEnd(s.To, strings.TrimSuffix(msg, "."), false)
+	} else if s.Late {
 		w.notify(s.From, msg)
 	}
 	return userErr("%s", msg)
@@ -1139,14 +1299,39 @@ func (w *Wallet) checkAsked(now time.Time) {
 	}
 }
 
+// Finished orders the wallet keeps in its file.
+var (
+	wOrdersMost = 500 // it clears some out when there are more orders than this
+	wOrdersKeep = 300 // the newest finished ones that stay
+)
+
+// tidyOrders forgets the wallet's oldest finished orders (what they did stays
+// in its history).
+func (w *Wallet) tidyOrders() {
+	if len(w.orders) <= wOrdersMost {
+		return
+	}
+	var over []int
+	for id, o := range w.orders {
+		if o.Left <= 0 || o.Seen == "cancelled" {
+			over = append(over, id)
+		}
+	}
+	sort.Ints(over)
+	for i := 0; i < len(over)-wOrdersKeep; i++ {
+		delete(w.orders, over[i])
+	}
+}
+
 // addOrder remembers an order the exchange has placed.
 func (w *Wallet) addOrder(id int, chain string, s OrderSpec, seen string) *wOrder {
 	if w.orders == nil {
 		w.orders = map[int]*wOrder{}
 	}
 	o := &wOrder{ID: id, Chain: chain, Side: s.Side, Price: s.Price, Sats: s.Sats, Left: s.Sats,
-		Trigger: s.Trigger, Above: s.Above, Trail: s.Trail, Link: s.Link, Until: s.Until, Seen: seen}
+		Trigger: s.Trigger, Above: s.Above, Trail: s.Trail, Link: s.Link, Until: s.Until, Seen: seen, With: s.With}
 	w.orders[id] = o
+	w.tidyOrders()
 	if p := w.orders[s.Link]; p != nil && s.Link != 0 {
 		p.Link = id
 	}

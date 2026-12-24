@@ -238,21 +238,24 @@ async function accounts(out) {
 })().catch(e => { console.log("FAILED " + (e && e.message ? e.message : e)); realProcess.exit(1); });
 `
 
-func TestBrowserWallet(t *testing.T) {
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("Node isn't installed, so the browser wallet isn't tested")
-	}
+// browserSite is a Bitcoin test chain with a shared exchange, the chains'
+// gateway and a watchtower at one address, with the wallet page and the wallet
+// built for the browser (in dir).
+type browserSite struct {
+	dir  string
+	app  *webApp
+	e    *UTXOEngine
+	tw   *Tower
+	site *httptest.Server
+}
+
+func newBrowserSite(t *testing.T) *browserSite {
 	dir := t.TempDir()
 	app := &webApp{dir: dir}
 	if err := webBuild(".", dir, "", func(s string) { t.Log(s) }); err != nil {
 		t.Fatal(err)
 	}
 	app.built = true
-	if err := os.WriteFile(filepath.Join(dir, "run.js"), []byte(nodeRunner), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
 	e := engine(t, "btc").(*UTXOEngine)
 	cfgs := map[string]UTXOConfig{"btc": e.cfg}
 	x, err := NewExchange(cfgs, map[string]string{"btc": e.RPCAddr()})
@@ -296,8 +299,21 @@ func TestBrowserWallet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	site := httptest.NewServer(h)
+	site := httptest.NewServer(ownPagesAnd(extensionOrigin(), h))
 	t.Cleanup(site.Close)
+	return &browserSite{dir, app, e, tw, site}
+}
+
+func TestBrowserWallet(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node isn't installed, so the browser wallet isn't tested")
+	}
+	s := newBrowserSite(t)
+	dir, tw, site := s.dir, s.tw, s.site
+	if err := os.WriteFile(filepath.Join(dir, "run.js"), []byte(nodeRunner), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	t.Run("Page", func(t *testing.T) {
 		for path, want := range map[string]string{"/": `<script src="boot.js">`, "/boot.js": "castlekeepWallet", "/wasm_exec.js": "Go"} {

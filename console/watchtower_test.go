@@ -255,6 +255,7 @@ func TestTowerRules(t *testing.T) {
 
 func TestTowerEthereum(t *testing.T)        { runTowerEVM(t, "eth", false) }
 func TestTowerBase(t *testing.T)            { runTowerEVM(t, "base", false) }
+func TestTowerSolana(t *testing.T)          { runTowerEVM(t, "sol", false) }
 func TestTowerEthereumQuantum(t *testing.T) { runTowerEVM(t, "eth", true) }
 
 func runTowerEVM(t *testing.T, chain string, pq bool) {

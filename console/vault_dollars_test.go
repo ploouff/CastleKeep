@@ -70,7 +70,7 @@ func TestUSDContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	refused("somebody else sends the permit", xa, data, "")
-	id := c.openedID(send("open with 300 (permit)", ua, data))
+	id := c.openedID(send("open with 300 (permit)", ua, data), nil)
 	if id == nil {
 		t.Fatal("no Opened event")
 	}
@@ -115,7 +115,7 @@ func TestUSDContract(t *testing.T) {
 	if data, err = c.openUSD(uKey, xa, 60, 0); err != nil {
 		t.Fatal(err)
 	}
-	id = c.openedID(send("open empty", ua, data))
+	id = c.openedID(send("open empty", ua, data), nil)
 	send("fund (exchange adds 50)", xa, calldata("fund(uint256,uint256)", wordInt(id), wordInt(toWei(50*unit))))
 	us, xs := sig(c.settleDigest(id, 1, 50*unit))
 	send("settle", ua, c.settleCall(id, 1, 50*unit, us, xs))
@@ -126,7 +126,7 @@ func TestUSDContract(t *testing.T) {
 	if data, err = c.openUSD(uKey, xa, 60, 70*unit); err != nil {
 		t.Fatal(err)
 	}
-	id = c.openedID(send("open with 70", ua, data))
+	id = c.openedID(send("open with 70", ua, data), nil)
 	send("fund (exchange adds 30)", xa, calldata("fund(uint256,uint256)", wordInt(id), wordInt(toWei(30*unit))))
 	send("requestExit", ua, calldata("requestExit(uint256)", wordInt(id)))
 	if err := ee.MineEth(0, 61); err != nil {
@@ -194,7 +194,7 @@ func TestDollarVault(t *testing.T) {
 	e.refused(err, "whole cents")
 	_, err = e.w.Buy(usdID, (cash+1)*usdCent, 0)
 	e.refused(err, "")
-	if s := page[usdID].Snapshot(); !s.Ready || !s.CanBuy || s.CanSend || s.Starter != nil || s.Book != nil || s.Price != perDollar || s.Vault != nil {
+	if s := page[usdID].Snapshot(); !s.Ready || !s.CanBuy || !s.CanSend || s.Starter != nil || s.Book != nil || s.Price != perDollar || s.Vault != nil {
 		t.Fatalf("the page: %+v", s)
 	}
 
@@ -293,7 +293,7 @@ func TestDollarVault(t *testing.T) {
 	_, err = e.w.PlaceOrder(usdID, "buy", 100*unit, dollars(1))
 	e.refused(err, "")
 	_, err = e.w.Send(SendReq{Chain: usdID, Address: e.x.evm["eth"].addr, Sats: unit}, true)
-	e.refused(err, "can't be sent")
+	e.refused(err, "settle it first")
 	_, err = e.x.admin(AdminReq{Chain: usdID, Price: dollars(2)})
 	if err == nil {
 		t.Fatal("the price of a dollar was changed")
@@ -415,7 +415,10 @@ func TestDollarsInterrupted(t *testing.T) {
 	_, err := e.w.Buy("btc", 200_000, 0)
 	e.ok(err)
 	e.until("btc", 6)
-	for _, path := range []string{"/v1/swap", "/v1/order/commit", "/v1/eth/commit"} {
+	for i, path := range []string{"/v1/swap", "/v1/order/commit", "/v1/eth/commit", "/v1/swap", "/v1/order/commit", "/v1/eth/commit", "/v1/swap/buy"} {
+		if i == 3 { // without cash on the exchange the dollars go first
+			e.setCash(0)
+		}
 		for _, request := range []bool{true, false} {
 			who := restarts[turn%len(restarts)]
 			turn++

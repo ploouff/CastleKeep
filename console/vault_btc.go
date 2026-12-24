@@ -144,6 +144,8 @@ type vgen struct {
 	// signatures, filled in as they are exchanged
 	exitSigU, exitSigX     []byte
 	refundSigU, refundSigX []byte
+
+	there bool // the exchange: vaultOut is on the chain and pays the vault vaultAmt (tradable)
 }
 
 func (d *vaultDef) buildGen(num int, out wire.OutPoint, amt, userDep, exchDep int64) *vgen {

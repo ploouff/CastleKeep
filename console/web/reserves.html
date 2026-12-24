@@ -116,9 +116,18 @@ function render() {
   });
   const quiet = s.Columns.slice(1).filter((c, i) => !s.Sums[i + 1] && !held[c]).map(nm);
   const ex = R.Explorers || {};
+  // On Solana every vault has an address of its own: the vault's number less
+  // its last 64 bits, which say when it opened.
+  const solVault = id => {
+    let n = BigInt(id) >> 64n, out = "";
+    const zeros = (n.toString(16).padStart(64, "0").match(/^(00)*/)[0].length) / 2;
+    for (; n > 0n; n /= 58n) out = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"[Number(n % 58n)] + out;
+    return "1".repeat(zeros) + out;
+  };
   const assetRows = (s.Assets || []).map(a => {
-    const where = a.Tx ? `${a.Tx}:${a.Vout}` : `${a.Contract} vault ${a.ID}`;
-    const link = ex[a.Chain] ? (a.Tx ? `${ex[a.Chain]}/tx/${a.Tx}` : `${ex[a.Chain]}/address/${a.Contract}`) : "";
+    const sol = a.Chain === "sol" && /^\d+$/.test(a.ID || "");
+    const where = a.Tx ? `${a.Tx}:${a.Vout}` : sol ? solVault(a.ID) : `${a.Contract} vault ${a.ID}`;
+    const link = ex[a.Chain] ? (a.Tx ? `${ex[a.Chain]}/tx/${a.Tx}` : `${ex[a.Chain]}/address/${sol ? where + "?cluster=devnet" : a.Contract}`) : "";
     return `<tr><td>${esc(nm(a.Chain))}</td><td class="mono">${link ? `<a href="${esc(link)}" target="_blank" rel="noopener">${esc(where)}</a>` : esc(where)}</td><td class="num">${coin(a.Sats, esc(tk(a.Chain)))}</td></tr>`;
   }).join("");
   $("now").innerHTML = `

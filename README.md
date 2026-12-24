@@ -1,6 +1,6 @@
 # Castlekeep
 
-**Trade crypto on an exchange without the exchange ever holding your coins.** Working on Bitcoin, Litecoin, Ethereum, Polygon, Base, BNB Chain and Avalanche test chains, with a Solana design.
+**Trade crypto on an exchange without the exchange ever holding your coins.** Working on Bitcoin, Litecoin, Ethereum, Polygon, Base, BNB Chain, Avalanche and Solana test chains.
 
 Castlekeep is a prototype for self-custodial exchange settlement. Instead of depositing
 BTC into an exchange's wallet, you lock it into a Bitcoin vault that needs **both your key
@@ -73,9 +73,10 @@ Exit output    (reached by an exit request both sides pre-sign when the vault op
 | `Start Castlekeep.bat` | Windows: double-click to run the test chains, two exchanges, a watchtower and your wallet in one window (`go run . start`). |
 | `Join a server.bat` | Windows: double-click to run your wallet against a friend's server. Asks for your name and the server's address the first time. |
 | Browser wallet | `go run . web` serves a page where the wallet itself runs inside the browser (Go built for WebAssembly), so on a server friends only need a link. See [SERVER.md](SERVER.md). |
-| [`console/contract/`](console/contract/) | `CastleVault.sol`, the Ethereum smart contract, and its versions for quantum-resistant and dollar vaults. |
+| Browser extension | `go run . extension` packs the same browser wallet as an extension for Chrome, Edge or Brave, so its code is on your own computer instead of being sent by the server at every visit. |
+| [`console/contract/`](console/contract/) | `CastleVault.sol`, the Ethereum smart contract, and its versions for quantum-resistant and dollar vaults, and the Solana program. |
 | [`prototype/`](prototype/) | The original Bitcoin command-line version that runs four scenarios and checks every result. |
-| [`solana/`](solana/) | A Solana design and draft program (not yet compiled or tested), plus notes on other coins. |
+| [`solana/`](solana/) | The Solana vault program and its tests, plus notes on other coins. |
 
 Every accept or reject comes from a real test node (btcd, ltcd, or an Ethereum dev node
 running the contract), not from the app's own logic.
@@ -89,14 +90,15 @@ running the contract), not from the app's own logic.
 | Bitcoin, Litecoin: hidden keys | The same rules as older SegWit scripts (P2WSH), new keys for every output, so only hashes are on the chain until coins move (separate programs and browser wallet; tick "Hidden keys" when locking) | Same revocation design as Bitcoin |
 | Ethereum | Smart contract where only a newer signed state can replace an older one, plus exchange-funded buying | **Closed** |
 | Polygon, Base, BNB Chain, Avalanche | The same contract as Ethereum, each on its own local test chain, or on its public test network | **Closed** |
-| Solana | Program design following the Ethereum model | Design only |
+| Solana | A vault program with the Ethereum contract's rules (separate programs and browser wallet; private test chain only) | **Closed** |
 
 All chains share **one test account**: the Home page of the console shows every coin
 (wallet plus vault share), one cash balance and the total value. You can also
-**swap** one coin for another in a single order: the exchange signs the new state for the
-coin you buy first, then you sign the sale. It is two vault states on two chains, not one
-transaction (and not a hash-locked "atomic swap"), so each side is protected by its own
-chain's rules as usual.
+**swap** one coin for another in a single order: two vault states on two chains, one signed
+after the other. If your cash on the exchange covers the coin you buy, that side goes first and the cash is set
+aside meanwhile. If it doesn't, your sale goes first, because it pays for the rest. It is not one
+transaction (and not a hash-locked "atomic swap"): if it stops between the two, your wallet finishes it
+later, or you have the sale's money as cash.
 
 Everything runs on local test chains by default. The separate programs can also run on
 public test networks, where coins come from faucets and have no value: Bitcoin's signet,
@@ -178,8 +180,10 @@ This is a proof of concept, not a product.
   costs a little more. The separate wallet now uses a new SegWit address for every coin it
   receives or gets back as change; coins at its first (Taproot) address still spend.
 - **The browser wallet keeps its keys in the browser's storage, in plain text unless you set a PIN**, and trusts
-  the server to send the real wallet program every time the page opens. Clearing the
-  browser's data loses the wallet unless you downloaded a backup or use an account.
+  the server to send the real wallet program every time the page opens. The browser extension
+  (`go run . extension`) doesn't: its code only changes when you change it, though it has to come from
+  somewhere you trust once. Clearing the browser's data, or removing the extension, loses the wallet
+  unless you downloaded a backup or use an account.
 - **An account is only as strong as its password.** With an account (a username and a
   password, no email) the server keeps a copy of the wallet locked with a key made from the
   password, and a check value to sign in with. Anyone who copies the server's data can try
@@ -220,11 +224,13 @@ This is a proof of concept, not a product.
 - [x] Indicators on the price chart: moving averages, Bollinger bands and RSI, each with a line saying what it shows
 - [x] For the server's operator: one command to update (`update.sh`), server health and activity on the admin page, and the accounts on the watchtower's page (unlock, delete), both split into pages with a menu
 - [x] Several exchanges with one wallet: it compares their prices (fees included), can pick the best by itself, and carries on with the others when one stops answering; one command adds another to a server (`add-exchange.sh`)
-- [x] Dollars in a vault: a test dollar on Ethereum's test network with its own vault contract, to buy and sell coins with, which the exchange can't move alone
+- [x] Dollars in a vault: a test dollar on Ethereum's test network with its own vault contract, to buy and sell coins with, to pay for limit orders and to send to someone else, which the exchange can't move alone
 - [x] A PIN lock for the browser wallet, deleting an account, and messages from the operator to every wallet
 - [x] Two looks: short and tidy with Test tools off, everything explained with it on
 - [x] Save the exchange, wallets and test chains between runs
-- [ ] Compile and test the Solana program
+- [x] The Solana vault program, tested on a private Solana chain
+- [x] Solana in the wallet, the exchange and the watchtower
+- [ ] Solana on its public test network (built and tried on a private chain, not switched on)
 - [x] Polygon, Base, BNB Chain and Avalanche (the Ethereum contract on local test chains)
 - [x] Public EVM test networks: Sepolia, Amoy, Base Sepolia, BNB Chain testnet, Fuji (separate programs; the exchange deploys the contract)
 - [x] Run on signet, Bitcoin's public test network (separate programs, Bitcoin only)
@@ -235,6 +241,7 @@ This is a proof of concept, not a product.
 - [x] Shared mode for a server friends can use (signed requests, an operator token, a gateway to the Bitcoin node, limits on requests, accounts, vaults and orders) and a step-by-step guide: [SERVER.md](SERVER.md)
 - [x] One command for the separate programs (`go run . start`), one address for a friend's server (`-server`), and a tidier page: one-row account bar, lock box in the vault, a message after every action
 - [x] A wallet that runs in the browser, so friends of a server only need a link (`go run . web`)
+- [x] The same wallet as a browser extension, so the server can't change its code (`go run . extension`)
 - [x] Starter coins: the server can give each new wallet a little test coin, so friends don't need a faucet (off until the operator turns it on)
 - [x] Quantum-resistant vaults on the EVM chains: hash-based one-time keys checked by a second contract (separate programs and browser wallet; our own build)
 - [x] Hidden-key vaults on Bitcoin and Litecoin: older SegWit scripts with new keys for every step, and a new wallet address for every use, so keys stay off the chain until coins move (separate programs and browser wallet)

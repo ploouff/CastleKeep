@@ -17,6 +17,7 @@ func TestSaveBitcoin(t *testing.T)  { runSave(t, "btc") }
 func TestSaveLitecoin(t *testing.T) { runSave(t, "ltc") }
 func TestSaveEthereum(t *testing.T) { runSave(t, "eth") }
 func TestSaveBase(t *testing.T)     { runSave(t, "base") }
+func TestSaveSolana(t *testing.T)   { runSave(t, "sol") }
 func TestSaveEthereumQuantum(t *testing.T) {
 	bookPQ = true
 	defer func() { bookPQ = false }()

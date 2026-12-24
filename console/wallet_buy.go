@@ -145,7 +145,7 @@ func (o *buyVault) free() int64 { return max(0, o.exch-o.hold.Buy) }
 func (w *Wallet) buyLook(chain string) buyVault {
 	o := w.buyLookVault(chain)
 	var b BookResp
-	if o.open && chain != usdID && w.look("/v1/book", BookReq{chain, w.Account}, &b) == nil && b.Hold != nil {
+	if o.open && (chain != usdID || w.dollarOrders()) && w.look("/v1/book", BookReq{chain, w.Account}, &b) == nil && b.Hold != nil {
 		o.hold = *b.Hold
 	}
 	return o
@@ -285,8 +285,8 @@ func (w *Wallet) buyPlan(r BuyReq) (BuyQuote, *wBuy, error) {
 	free := max(0, cash.CashCents-cash.Hold)
 	cant := "" // why the dollar vault can't pay now
 	if r.With != "" {
-		from := w.buyLookVault(r.With)
-		free = from.user / usdCent
+		from := w.buyLook(r.With)
+		free = max(0, from.user-from.hold.Sell) / usdCent
 		cant, _ = from.payFrom()
 	}
 	q.Can = min(has+adds, coinsFor(free, q.Most))
@@ -304,7 +304,9 @@ func (w *Wallet) buyPlan(r BuyReq) (BuyQuote, *wBuy, error) {
 		b.New = true
 		if b.Lock = buyDeposit(q.Fee); r.Chain == usdID {
 			we := w.evm[usdID]
-			b.Lock = we.c.coins(we.addr) / usdCent * usdCent // the dollars in the wallet come along
+			if has, err := we.c.freeDollars(we.addr); err == nil {
+				b.Lock = fromWei(has) / usdCent * usdCent // the dollars in the wallet come along
+			}
 		}
 		q.Lock, q.New, b.At = b.Lock, true, "lock"
 		q.Blocks++
@@ -375,12 +377,15 @@ func (w *Wallet) buyCoins(chain string, lock int64) error {
 		return w.usdGas(w.evm[chain])
 	}
 	if we := w.evm[chain]; we != nil {
-		_, maxFee, err := we.c.feeCaps()
-		if err != nil {
-			return userErr("Couldn't ask the network for its fees. Try again in a moment.")
+		gas := lamportsWei(solVaultRent + solKeep) // (Solana)
+		if we.c.sol == nil {
+			_, maxFee, err := we.c.feeCaps()
+			if err != nil {
+				return userErr("Couldn't ask the network for its fees. Try again in a moment.")
+			}
+			gas = new(big.Int).Mul(big.NewInt(buyGas), maxFee)
+			gas.Add(gas, new(big.Int).Mul(we.c.postingFee(), big.NewInt(4)))
 		}
-		gas := new(big.Int).Mul(big.NewInt(buyGas), maxFee)
-		gas.Add(gas, new(big.Int).Mul(we.c.postingFee(), big.NewInt(4)))
 		bal, err := we.c.free(we.addr)
 		if err != nil {
 			return userErr("Couldn't ask the network for your balance. Try again in a moment.")

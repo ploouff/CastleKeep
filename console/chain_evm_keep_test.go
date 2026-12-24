@@ -49,7 +49,7 @@ func TestKeptEVMChainRestarts(t *testing.T) {
 		Height   int64
 		Hash     string
 		Contract string
-		Vault    chainVault
+		Vault    ethChainVault
 		Amount   int64
 		Receipt  int
 		Time     int64
@@ -68,7 +68,7 @@ func TestKeptEVMChainRestarts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		l.Vault = chainVault{exitStart: cv.exitStart, bestNonce: cv.bestNonce, bestUser: cv.bestUser, hasBest: cv.hasBest, closed: cv.closed}
+		l.Vault = cv
 		l.Amount = cv.amount
 		l.Receipt = ec.receipt(openTx)
 		return l

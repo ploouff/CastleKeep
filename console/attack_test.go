@@ -1,0 +1,523 @@
+package main
+
+// Attacks tried on purpose while reading the code the way a thief would
+// (2026-12-25). Each test does what the attacker would do and checks it
+// doesn't work.
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/btcsuite/btcd/btcec/v2"
+	"github.com/btcsuite/btcd/wire"
+)
+
+// A signed request may only touch the signer's own account. The exchange used
+// to skip that check when the request couldn't be read as a whole, and then
+// answer it anyway if only its end was bad: "{...the victim's...} x".
+func TestAttackBadRequestEnding(t *testing.T) {
+	s := newSplit(t, "btc")
+	s.x.Shared()
+	s.open()
+	_, err0 := s.w.AddCash()
+	s.ok(err0)
+	mallory, err := NewWallet(s.w.base, nil, nil)
+	s.ok(err)
+	mallory.SetName("mallory")
+	s.ok(mallory.call("/v1/cashbalance", CashReq{mallory.Account}, &CashResp{}))
+
+	good := `{"Account":"` + s.w.Account + `"}`
+	for _, end := range []string{" x", "{}", "]", "\x00", " " + good, ","} {
+		for _, path := range []string{"/v1/cashbalance", "/v1/cash", "/v1/starter"} {
+			body := []byte(good + end)
+			code, out := rawPost(t, s.w.base+path, body, signedHeaders(mallory.Account, mallory.acctKey)(path, body))
+			if code == http.StatusOK || strings.Contains(out, "CashCents") {
+				t.Errorf("%s with %q after the victim's request: %d %s", path, end, code, out)
+			}
+		}
+	}
+	// Spaces and a new line at the end are fine, as any program may send them.
+	body := []byte(`{"Account":"` + mallory.Account + `"}` + " \r\n")
+	if code, out := rawPost(t, s.w.base+"/v1/cashbalance", body, signedHeaders(mallory.Account, mallory.acctKey)("/v1/cashbalance", body)); code != http.StatusOK {
+		t.Errorf("a good request: %d %s", code, out)
+	}
+}
+
+// The exchange must see the deposit itself: it used to check only that the
+// transaction a wallet named was in a block, not that it pays the vault, or
+// how much. So 0.01 locked (or any transaction at all) could be sold as 50.
+func TestAttackFakeDeposit(t *testing.T) {
+	s := newSplit(t, "btc")
+	xc, wc := s.x.chains["btc"], s.w.chains["btc"]
+	// sellAs opens a vault the way a wallet does, says it locked amt, and
+	// sells half of that.
+	sellAs := func(amt int64, deposit func(def *vaultDef) wire.OutPoint) error {
+		k, _ := btcec.NewPrivateKey()
+		pay := s.w.WalletScript("btc")
+		var keys OpenKeysResp
+		s.ok(s.w.call("/v1/open/keys", OpenKeysReq{Account: s.w.Account, Chain: "btc", UserPub: xonly(k), UserPay: pay, NoDust: true}, &keys))
+		def, err := newVaultDef(xonly(k), keys.ExchPub, pay, keys.ExchPay, keys.Delay, keys.D2)
+		s.ok(err)
+		def.anchors, def.noDust = keys.Anchors, keys.NoDust
+		s.ok(def.setMuSig2(keys.MuSig2))
+		out := deposit(def)
+		u, uh := newSecret()
+		var st OpenStartResp
+		if err := s.w.call("/v1/open/start", OpenStartReq{keys.VaultID, amt, out, uh}, &st); err != nil {
+			return err
+		}
+		g := def.buildGen(0, out, amt, amt, 0)
+		s0, err := def.buildState(g, 0, 0, "Opening balance", amt, 0, st.RHash, uh)
+		s.ok(err)
+		s.ok(s.w.call("/v1/open/finish", OpenFinishReq{keys.VaultID, def.vaultPath(g).sign(g.exitTx, k), def.refundPath(g).sign(g.refundTx, k), def.statePath(g).sign(s0.etx, k)}, nil))
+		s.mine(1)
+		_, uh2 := newSecret()
+		var off StateOffer
+		if err := s.w.call("/v1/order", OrderReq{keys.VaultID, "sell", amt / 2, uh2}, &off); err != nil {
+			return err
+		}
+		n, err := def.buildState(g, 1, 0, off.Label, off.UserSats, off.ExchSats, off.RHash, uh2)
+		s.ok(err)
+		return s.w.call("/v1/order/commit", CommitReq{keys.VaultID, 1, def.statePath(g).sign(n.etx, k), u}, &CommitResp{})
+	}
+	pay := func(script []byte, sats int64) wire.OutPoint {
+		tx, err := wc.buildDeposit(script, sats)
+		s.ok(err)
+		s.ok(xc.c.send(tx))
+		wc.learn(tx)
+		return wire.OutPoint{Hash: tx.TxHash(), Index: 0}
+	}
+	for _, c := range []struct {
+		what    string
+		amt     int64
+		deposit func(d *vaultDef) wire.OutPoint
+	}{
+		{"0.01 locked, said to be 50", 50 * unit, func(d *vaultDef) wire.OutPoint { return pay(d.vaultScript(0), unit/100) }},
+		{"a payment to someone else", unit / 10, func(d *vaultDef) wire.OutPoint { return pay(xc.pay, unit/10) }},
+		{"an output that isn't there", unit / 10, func(d *vaultDef) wire.OutPoint {
+			op := pay(d.vaultScript(0), unit/10)
+			op.Index = 7
+			return op
+		}},
+	} {
+		before := s.x.Cash(s.w.Account)
+		if err := sellAs(c.amt, c.deposit); err == nil {
+			t.Errorf("%s: sold for %s", c.what, fmtUSD(s.x.Cash(s.w.Account)-before))
+		} else {
+			expectRefused(t, err, "deposit")
+		}
+	}
+	// The same steps with an honest deposit do work.
+	before := s.x.Cash(s.w.Account)
+	s.ok(sellAs(unit/10, func(d *vaultDef) wire.OutPoint { return pay(d.vaultScript(0), unit/10) }))
+	if s.x.Cash(s.w.Account) == before {
+		t.Fatal("an honest sale brought nothing")
+	}
+}
+
+// Any website open in the same browser can send requests to a program on this
+// computer. The wallet did what they said: "send my coins to this address".
+func TestAttackOtherWebsite(t *testing.T) {
+	asked := 0
+	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { asked++ })
+	for _, x := range []struct {
+		what, method, host string
+		head               map[string]string
+		ok                 bool
+	}{
+		{"the wallet's own page", "POST", "127.0.0.1:9300", map[string]string{"Origin": "http://127.0.0.1:9300", "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors"}, true},
+		{"the same, opened as localhost", "POST", "localhost:9300", map[string]string{"Origin": "http://localhost:9300"}, true},
+		{"reading its own page", "GET", "127.0.0.1:9300", map[string]string{"Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors"}, true},
+		{"the address bar", "GET", "127.0.0.1:9300", map[string]string{"Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate"}, true},
+		{"a link on another page", "GET", "127.0.0.1:9300", map[string]string{"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate"}, true},
+		{"another program", "POST", "127.0.0.1:9200", nil, true},
+		{"IPv6", "POST", "[::1]:9200", nil, true},
+		{"another website", "POST", "127.0.0.1:9300", map[string]string{"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site", "Content-Type": "text/plain"}, false},
+		{"another website, an old browser", "POST", "127.0.0.1:9300", map[string]string{"Origin": "https://evil.example"}, false},
+		{"another program's page on this computer", "POST", "127.0.0.1:9300", map[string]string{"Origin": "http://127.0.0.1:3000", "Sec-Fetch-Site": "same-site"}, false},
+		{"a page that hides who it is", "POST", "127.0.0.1:9300", map[string]string{"Origin": "null"}, false},
+		{"a browser extension", "POST", "127.0.0.1:9300", map[string]string{"Origin": "chrome-extension://abcdefgh"}, false},
+		{"a form on another page", "POST", "127.0.0.1:9300", map[string]string{"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate"}, false},
+		{"reading from another page", "GET", "127.0.0.1:9300", map[string]string{"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "no-cors"}, false},
+		{"a website that points its name here", "GET", "evil.example:9300", map[string]string{"Sec-Fetch-Site": "same-origin"}, false},
+		{"the same, sending", "POST", "evil.example:9300", map[string]string{"Origin": "http://evil.example:9300", "Sec-Fetch-Site": "same-origin"}, false},
+		{"a name that only starts like this computer's", "POST", "127.0.0.1.evil.example", nil, false},
+		{"a name that only ends like it", "POST", "evillocalhost", nil, false},
+	} {
+		r := httptest.NewRequest(x.method, "/api/action", strings.NewReader(`{"action":"send"}`))
+		r.Host = x.host
+		for k, v := range x.head {
+			r.Header.Set(k, v)
+		}
+		asked = 0
+		rec := httptest.NewRecorder()
+		ownPages(inner).ServeHTTP(rec, r)
+		if (asked == 1) != x.ok || !x.ok && rec.Code != http.StatusForbidden {
+			t.Errorf("%s: let through %v (%d), want %v", x.what, asked == 1, rec.Code, x.ok)
+		}
+	}
+	// Every program that listens goes through it.
+	files, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	serves := regexp.MustCompile(`http\.Serve\(|serveHTTP\(ln|http\.Server\{`)
+	n := 0
+	for _, f := range files {
+		if !strings.HasSuffix(f.Name(), ".go") || strings.HasSuffix(f.Name(), "_test.go") {
+			continue
+		}
+		b, err := os.ReadFile(f.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, line := range strings.Split(string(b), "\n") {
+			if !serves.MatchString(line) || strings.HasPrefix(line, "func serveHTTP") || strings.Contains(line, "Handler: h, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: time.Minute,") && f.Name() == "app_limits.go" {
+				continue
+			}
+			n++
+			if !strings.Contains(line, "ownPages") {
+				t.Errorf("%s:%d answers other websites too: %s", f.Name(), i+1, strings.TrimSpace(line))
+			}
+		}
+	}
+	if n < 6 {
+		t.Errorf("only %d places found where a program listens", n)
+	}
+}
+
+// Text that finds its way into a page can't run there: only our own scripts do.
+func TestPagePolicy(t *testing.T) {
+	for _, name := range []string{"web/index.html", "web/exchange.html", "web/tower.html", "web/reserves.html"} {
+		b, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		page := string(b)
+		rec := httptest.NewRecorder()
+		servePage(rec, page)
+		p := rec.Header().Get("Content-Security-Policy")
+		if n := strings.Count(page, "<script"); n == 0 || strings.Count(p, "'sha256-") != n {
+			t.Errorf("%s: %d scripts, but the policy names %d", name, n, strings.Count(p, "'sha256-"))
+		}
+		scripts, _, _ := strings.Cut(p[strings.Index(p, "script-src"):], ";")
+		if strings.Contains(scripts, "unsafe-inline") || strings.Contains(scripts, "'unsafe-eval'") || strings.Contains(scripts, "https:") || strings.Contains(scripts, "wasm") {
+			t.Errorf("%s: %s", name, scripts)
+		}
+		if m := regexp.MustCompile(`(?i)<[a-z][^>]*\son[a-z]+\s*=`).FindString(page); m != "" {
+			t.Errorf("%s has a script in an attribute, which the policy stops: %s", name, m)
+		}
+		if rec.Header().Get("X-Frame-Options") != "DENY" || rec.Header().Get("Referrer-Policy") != "no-referrer" {
+			t.Errorf("%s: headers %v", name, rec.Header())
+		}
+		with := pagePolicy(withVersion(page, "x", "\n<script src=\"boot.js\"></script>"))
+		if !strings.Contains(with, "'wasm-unsafe-eval'") {
+			t.Errorf("%s with the wallet in it: %s", name, with)
+		}
+		if pagePolicy(strings.ReplaceAll(strings.ReplaceAll(page, "\r\n", "\n"), "\n", "\r\n")) != p {
+			t.Errorf("%s: another policy with Windows line ends", name)
+		}
+	}
+}
+
+// Settling pays the split of that moment. The wallet used to send its
+// signature on it with the request: an exchange could refuse, keep it, let the
+// user buy more, and then close the vault with the old split. It mustn't leave
+// the wallet first, and once both signatures exist nothing newer may be signed.
+func TestAttackKeptSettleSignature(t *testing.T) {
+	for _, chain := range []string{"eth", "sol"} {
+		t.Run(chain, func(t *testing.T) {
+			s := newSplitEth(t, chain)
+			s.open()
+			s.ok(s.w.EthOrder(chain, "sell", 60_000_000))
+			// The exchange says no, and keeps what it got.
+			var got []EthSettleReq
+			s.w.base = keepsRequests(t, s.w.base, "/v1/eth/settle", func(body []byte) {
+				var r EthSettleReq
+				json.Unmarshal(body, &r)
+				got = append(got, r)
+			}, true)
+			if err := s.w.EthSettle(chain); err == nil {
+				t.Fatal("settled without the exchange")
+			}
+			if len(got) != 1 || len(got[0].UserSig) != 0 {
+				t.Fatalf("the exchange got our settle signature before giving its own: %+v", got)
+			}
+			s.ok(s.w.EthOrder(chain, "buy", 10_000_000)) // nothing was signed, so trading goes on
+		})
+	}
+	t.Run("eth, not in a block", func(t *testing.T) {
+		s := newSplitEth(t, "eth")
+		s.open()
+		s.ok(s.w.EthOrder("eth", "sell", 60_000_000))
+		s.ok(s.w.EthSettle("eth"))
+		v := s.w.evm["eth"].vault
+		v.closeTx, v.closed = "", "" // as if the node had said it failed
+		for id := range s.x.evm["eth"].vaults {
+			s.x.evm["eth"].vaults[id].settling = false // and this exchange doesn't mind
+		}
+		s.refused(s.w.EthOrder("eth", "buy", 10_000_000), "started settling")
+		s.refused(s.w.EthCapacity("eth", 10_000_000), "started settling")
+		if !settlingKept.Match(s.copyFile()) {
+			t.Error("not kept in the wallet's file")
+		}
+	})
+	t.Run("btc, not in a block", func(t *testing.T) {
+		s := newSplit(t, "btc")
+		s.open()
+		s.ok(s.w.Order("btc", "sell", 60_000_000))
+		s.ok(s.w.Settle("btc"))
+		s.vault().reopen()
+		for _, v := range s.x.vaults {
+			v.settling = false
+		}
+		s.refused(s.w.Order("btc", "buy", 10_000_000), "started settling")
+		s.refused(s.w.Capacity("btc", 10_000_000), "started settling")
+		if !settlingKept.Match(s.copyFile()) {
+			t.Error("not kept in the wallet's file")
+		}
+	})
+}
+
+var settlingKept = regexp.MustCompile(`"Settling": ?true`)
+
+// keepsRequests passes requests on to base, and shows those for path to see.
+// With no set it answers them with a no itself.
+func keepsRequests(t *testing.T, base, path string, see func([]byte), no bool) string {
+	u, err := url.Parse(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	on := httputil.NewSingleHostReverseProxy(u)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == path {
+			b, _ := io.ReadAll(r.Body)
+			see(b)
+			if no {
+				writeErr(w, http.StatusBadRequest, "Not today.")
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(b))
+		}
+		on.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+// An exit's window ends with nobody having sent in a state: the contract then
+// pays the deposits back. If the newest state pays the user less than that,
+// their watchtower used to leave it. But a dishonest exchange can wait for the
+// last moment and send in an older state that pays the user even less, when
+// it's too late to answer. So the newest state goes in at once if there's any
+// older one like that.
+func TestAttackLastMoment(t *testing.T) {
+	for _, how := range []struct {
+		chain     string
+		pq, tower bool
+	}{{"eth", false, false}, {"eth", false, true}, {"eth", true, false}, {"sol", false, false}, {"sol", false, true}} {
+		name := how.chain
+		if how.pq {
+			name += ", quantum"
+		}
+		if how.tower {
+			name += ", watchtower"
+		}
+		t.Run(name, func(t *testing.T) {
+			s := newSplitEth(t, how.chain)
+			s.pq = how.pq
+			var tw *Tower
+			if how.tower {
+				var err error
+				tw, err = NewTower(nil, nil)
+				s.ok(err)
+				s.ok(s.ee.FundAddress(tw.AttachEVM(how.chain, s.ee.Endpoint()), unit))
+				srv := httptest.NewServer(tw.Handler())
+				t.Cleanup(srv.Close)
+				s.w.UseTower(srv.URL)
+			}
+			s.open()
+			s.ok(s.w.EthOrder(how.chain, "sell", 80_000_000)) // #1: the user has 0.2 of the 1 locked
+			s.ok(s.w.EthOrder(how.chain, "buy", 70_000_000))  // #2: and 0.9
+			s.ok(s.w.Admin(how.chain, "offline", 0))          // "gone"
+			s.ok(s.w.EthExit(how.chain))
+			for i := 0; i < 3; i++ {
+				s.ok(s.ee.MineEth(1, 0))
+				if tw != nil {
+					tw.Tick() // the wallet is closed
+				} else {
+					s.w.Tick()
+				}
+			}
+			// Just before the window ends, the exchange sends in state #1.
+			s.ok(s.ee.MineEth(1, 86400-60))
+			xe := s.x.evm[how.chain]
+			var v *xEthVault
+			for _, v = range xe.vaults {
+			}
+			c := xe.cv(v)
+			c.send(xe.addr, nil, c.submitFor(v.pq != nil, v.id, v.states[1]), &TxInfo{Label: "old state"}, "submitted", "refused")
+			s.ok(s.ee.MineEth(1, 0))
+			if cv, err := c.readVaultID(v.id); err != nil || !cv.hasBest || cv.bestNonce != 2 {
+				t.Fatalf("the contract holds state #%d, want #2 (%v)", cv.bestNonce, err)
+			}
+			s.finish()
+			s.within("the newest split", -10_000_000)
+		})
+	}
+}
+
+// Each book of one-time keys takes the server a million hashes, so an account
+// can't ask for them without end.
+func TestAttackManyBooks(t *testing.T) {
+	s := newSplitEth(t, "eth")
+	s.x.Shared()
+	n := 0
+	for ; n < 30; n++ {
+		if err := s.w.call("/v1/eth/pq/book", EthBookReq{s.w.Account, "eth"}, &EthBookResp{}); err != nil {
+			s.refused(err, "Too many new quantum-resistant vaults")
+			break
+		}
+	}
+	if n != 10 {
+		t.Fatalf("%d books made", n)
+	}
+	s.ok(s.w.call("/v1/cashbalance", CashReq{s.w.Account}, &CashResp{})) // the rest still works
+}
+
+// A wallet opened from an old copy hears from the exchange which trades it
+// missed. Only the newest one's signatures are checked, so the exchange could
+// say an old split paid the user more than it did, and send in the real one at
+// the last moment. The wallet doesn't go by what it was told there.
+func TestAttackOldCopyLastMoment(t *testing.T) {
+	askAtOnce(t)
+	s := newSplitEth(t, "eth")
+	s.open()
+	early := s.copyFile()
+	s.ok(s.w.EthOrder("eth", "sell", 80_000_000)) // #1: 0.2
+	s.ok(s.w.EthOrder("eth", "buy", 70_000_000))  // #2: 0.9
+	var xv *xEthVault
+	for _, xv = range s.x.evm["eth"].vaults {
+	}
+	real := xv.states[1].UserSats
+	xv.states[1].UserSats = 95_000_000 // the lie
+	s.from2(early, func(w *Wallet) { w.AttachEVM("eth", s.ee.Endpoint()) })
+	s.mine(1)
+	xv.states[1].UserSats = real
+	v := s.w.evm["eth"].vault
+	if len(v.states) != 3 || v.states[1].UserSats != 95_000_000 {
+		t.Fatalf("the lie didn't arrive: %d states", len(v.states))
+	}
+	s.from2(s.copyFile(), func(w *Wallet) { w.AttachEVM("eth", s.ee.Endpoint()) }) // (still so after a restart)
+	s.ok(s.w.Admin("eth", "offline", 0))
+	s.ok(s.w.EthExit("eth"))
+	s.mine(2)
+	v = s.w.evm["eth"].vault
+	if cv, err := s.w.evm["eth"].cv(v).readVaultID(v.id); err != nil || !cv.hasBest || cv.bestNonce != 2 {
+		t.Fatalf("the contract holds state #%d, want #2 (%v)", cv.bestNonce, err)
+	}
+}
+
+// A wallet could be altered to sign only the half of a swap it likes: the
+// coins it gets, and not the ones that pay for them.
+func TestAttackHalfSwap(t *testing.T) {
+	e := newFinish(t)
+	e.ready("btc", third)
+	x, w := e.x, e.w
+	cash := func(c int64) {
+		x.mu.Lock()
+		x.cash[w.Account] = c
+		x.mu.Unlock()
+	}
+	leg := func(chain string) SwapLeg {
+		l := SwapLeg{Chain: chain}
+		if isEVM(chain) {
+			l.VaultID = w.evm[chain].vault.key()
+			return l
+		}
+		v := w.chains[chain].vault
+		w.mu.Lock()
+		h, err := w.nextHash(chain, v)
+		w.mu.Unlock()
+		e.ok(err)
+		l.VaultID, l.UHash = v.id, h
+		return l
+	}
+	for _, dir := range [][2]string{{"btc", third}, {third, "btc"}} {
+		from, to := dir[0], dir[1]
+		sats := map[string]int64{"btc": 100_000, third: 1_000_000}[from]
+		req := SwapReq{Account: w.Account, From: leg(from), To: leg(to), Sats: sats, Proto: swapProto, PriceFrom: e.price(from), PriceTo: e.price(to)}
+
+		// Without the cash for it: the coins only come after the sale.
+		cash(0)
+		var r SwapResp
+		old := req
+		old.Proto = safeProto
+		e.refused(w.call("/v1/swap", old, &r), "older than the exchange")
+		e.ok(w.call("/v1/swap", req, &r))
+		if !r.SellFirst {
+			t.Fatalf("%s to %s: the exchange lets a wallet without cash buy first", from, to)
+		}
+		if isEVM(to) {
+			we := w.evm[to]
+			sig, err := w.ethSign(we, we.vault, "castlekeep-state", r.Buy.Eth.Nonce, r.Buy.Eth.UserSats)
+			e.ok(err)
+			e.refused(w.call("/v1/eth/commit", EthCommitReq{we.vault.key(), r.Buy.Eth.Nonce, sig, to}, nil), "selling side comes first")
+		} else {
+			v := w.chains[to].vault
+			if len(r.Buy.UTXO.ExchSigU) != 0 {
+				t.Fatal("the exchange signed the coins over before the sale")
+			}
+			e.refused(w.call("/v1/swap/buy", SwapBuyReq{w.Account, to, v.id, r.Buy.UTXO.Index}, nil), "selling side comes first")
+			g := v.gen()
+			st, err := v.def.buildState(g, r.Buy.UTXO.Index, len(v.gens)-1, "", r.Buy.UTXO.UserSats, r.Buy.UTXO.ExchSats, r.Buy.UTXO.RHash, hash32(v.next))
+			e.ok(err)
+			e.refused(w.call("/v1/order/commit", CommitReq{v.id, st.Index, v.def.statePath(g).sign(st.etx, v.key), v.latest().uSecret}, nil), "selling side comes first")
+		}
+		w.mu.Lock()
+		w.dropNow(from)
+		w.dropNow(to)
+		w.mu.Unlock()
+
+		// With it: buying is all it can do, and the cash for it is gone.
+		cost := orderCost(coinsFor(orderCost(sats, e.price(from)), e.price(to)), e.price(to))
+		cash(cost)
+		req.From, req.To = leg(from), leg(to)
+		r = SwapResp{}
+		e.ok(w.call("/v1/swap", req, &r))
+		if r.SellFirst {
+			t.Fatalf("%s to %s: the sale goes first although there's cash", from, to)
+		}
+		free := func() int64 {
+			x.mu.Lock()
+			defer x.mu.Unlock()
+			return x.cash[w.Account] - x.cashHeld(w.Account, "", true)
+		}
+		if n := free(); n != 0 {
+			t.Fatalf("%s still free while the swap waits", fmtUSD(n))
+		}
+		w.mu.Lock()
+		var v0 int64
+		if isEVM(to) {
+			v0 = w.evm[to].vault.latest().UserSats
+		} else {
+			v0 = w.chains[to].vault.latest().UserSats
+		}
+		err := w.swapAgree(to, r.Buy, v0+r.Got, tradeNote{Kind: "swap-buy", Side: "buy", Price: r.PriceTo, Sats: r.Got})
+		w.dropNow(from)
+		w.mu.Unlock()
+		e.ok(err)
+		if c := x.Cash(w.Account); c != 0 || e.agree(to) != v0+r.Got {
+			t.Fatalf("%s to %s: cash %s after half a swap", from, to, fmtUSD(c))
+		}
+	}
+}

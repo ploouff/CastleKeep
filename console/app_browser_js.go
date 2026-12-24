@@ -6,7 +6,7 @@ package main
 // (GOOS=js GOARCH=wasm, see app_web.go) and run inside the wallet page by
 // web/boot.js. Its keys are made and kept in the browser's own storage
 // (localStorage) and never sent anywhere. It talks only to the server the
-// page came from: the chains service's gateway, the exchange and the
+// page came from (in the browser extension, the one picked there): the chains service's gateway, the exchange and the
 // watchtower, at /chains, /exchange and /tower. The page's /api/... calls
 // come here instead of going to a program on the computer.
 // Test networks only.
@@ -27,7 +27,8 @@ import (
 
 // storePrefix starts the name of everything the wallet keeps in the
 // browser's storage, so it doesn't mix with the page's own settings.
-const storePrefix = "castlekeep:"
+// The extension keeps each server's wallets apart (web/extension.js).
+var storePrefix = "castlekeep:"
 
 type browserWallet struct {
 	mu       sync.Mutex
@@ -44,6 +45,9 @@ var bw browserWallet
 // browserMain sets the wallet up for the page and waits for its calls.
 func browserMain() bool {
 	readStored, writeStored = readBrowser, writeBrowser
+	if p := js.Global().Get("castlekeepStore"); p.Type() == js.TypeString {
+		storePrefix = p.String()
+	}
 	api := js.Global().Get("Object").New()
 	// start(name, server, onProgress, pin): starts the wallet called name (a new
 	// one if this browser has none by that name) against server. A wallet
@@ -321,7 +325,7 @@ func (b *browserWallet) run(name, server string, acct bool, keys map[string]*sea
 	if err != nil {
 		return nil, userErr("Couldn't reach the server's test nodes: %v", err)
 	}
-	for _, c := range evmChains {
+	for _, c := range evmAll() {
 		if ep := eps[c.ID]; ep != nil {
 			w.AttachEVM(c.ID, *ep)
 			if ep.Public {

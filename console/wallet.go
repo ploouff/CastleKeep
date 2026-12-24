@@ -71,6 +71,7 @@ type wVault struct {
 	splices    []*wSplice // splices signed and sent without an answer; saved
 
 	exitSent    bool
+	settling    bool // both sides signed to settle it (errSettling); saved
 	settleTx    *wire.MsgTx
 	closeTx     *wire.MsgTx // whatever closed the vault (settlement, pay-back or a published state)
 	closeSure   bool        // and that's in a block
@@ -134,6 +135,8 @@ type Wallet struct {
 	favs       []string         // favourite coins, kept at the top of Markets (chart_markets.go); saved
 	buyMu      sync.Mutex       // held while a one-step buy does a step (taken before mu)
 	buys       map[string]*wBuy // one-step buys by chain (wallet_buy.go); saved
+	intoVault  int64            // cents from limit orders on their way to the dollar vault (moveInTick, vault_dollars.go); saved
+	intoNext   time.Time        // when it's tried again
 	twoStepNew []byte           // two-step sign-in key being set up, until it is turned on (watchtower_twostep.go); not saved
 
 	// several exchanges (wallet_exchanges.go)
@@ -521,6 +524,9 @@ func (w *Wallet) orderAt(chain, side string, sats, most int64) error {
 // trade is unfinished until the answer is in (vault_finish.go), and note is
 // what to write down then. (w.mu held.)
 func (w *Wallet) utxoAgree(chain string, v *wVault, off StateOffer, want int64, note tradeNote) error {
+	if v.settling {
+		return errSettling
+	}
 	g := v.gen()
 	if v.next == nil || off.Index != len(v.states) || off.UserSats != want || off.UserSats+off.ExchSats != g.vaultAmt {
 		return userErr("The exchange offered a different split than agreed. Refusing.")
@@ -615,7 +621,7 @@ func (w *Wallet) Settle(chain string) error {
 		full = vp.both(tx, vp.sign(tx, v.key), sr.ExchSig)
 	}
 	return w.post(wc, full, func() func() {
-		v.settleTx, v.closeTx, v.closed = full, full, "settled"
+		v.settleTx, v.closeTx, v.closed, v.settling = full, full, "settled", true
 		return v.reopen
 	})
 }
@@ -734,6 +740,9 @@ func (w *Wallet) Capacity(chain string, sats int64) error {
 	wc, v, err := w.openVault(chain)
 	if err != nil {
 		return err
+	}
+	if v.settling {
+		return errSettling
 	}
 	if err := w.spliceStuck(chain, v); err != nil {
 		return err
@@ -906,7 +915,8 @@ func (w *Wallet) Tick() {
 		go e.knock(false)
 		e.evmWarm()
 		e.tick()
-		e.buyTick() // wallet_buy.go
+		e.buyTick()    // wallet_buy.go
+		e.moveInTick() // vault_dollars.go
 	}
 }
 
@@ -937,7 +947,7 @@ func (w *Wallet) tick() {
 	w.ethTick()
 	w.checkAsked(time.Now()) // vault_finish.go
 	ids := []string{"btc", "ltc"}
-	for _, c := range evmChains {
+	for _, c := range evmAll() {
 		ids = append(ids, c.ID)
 	}
 	for _, c := range append(ids, usdID) {

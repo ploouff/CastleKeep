@@ -3,12 +3,17 @@
 // browser (castlekeep.wasm), into the page, asks which wallet to open, and
 // sends the page's /api/... calls to that wallet instead of to a program on
 // the computer. The wallet's keys are made and kept in this browser's own
-// storage; they are never sent to the server.
+// storage; they are never sent to the server. In the browser extension
+// (web/extension.js) this file and the wallet are on the computer already, and
+// the server is the one picked there.
 (() => {
   "use strict";
   window.castlekeepBrowser = true;
-  const LAST = "ck-wallet"; // the wallet opened last in this browser (without an account)
-  const ACCT = "ck-account"; // the account signed in on this browser (watchtower_accounts.go)
+  const EXT = window.castlekeepExtension || null;
+  const SERVER = EXT ? EXT.server : location.origin, HOST = EXT ? EXT.host : location.host;
+  const AT = EXT ? "@" + HOST : ""; // the extension keeps each server's apart
+  const LAST = "ck-wallet" + AT; // the wallet opened last in this browser (without an account)
+  const ACCT = "ck-account" + AT; // the account signed in on this browser (watchtower_accounts.go)
   const OUT = "ck-signed-out"; // why the page was stopped: another device signed in
   const realFetch = window.fetch.bind(window);
   let started, dead = false;
@@ -40,7 +45,7 @@
     const u = navigator.userAgent;
     const b = /Edg\//.test(u) ? "Edge" : /OPR\//.test(u) ? "Opera" : /Firefox\//.test(u) ? "Firefox" : /Chrome\//.test(u) ? "Chrome" : /Safari\//.test(u) ? "Safari" : "a browser";
     const o = /Android/.test(u) ? "Android" : /iPhone|iPad/.test(u) ? "iPhone or iPad" : /Windows/.test(u) ? "Windows" : /Mac OS/.test(u) ? "a Mac" : /Linux/.test(u) ? "Linux" : "";
-    return o ? `${b} on ${o}` : b;
+    return (o ? `${b} on ${o}` : b) + (EXT ? " (extension)" : "");
   };
   const esc = s => String(s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
   const $ = id => document.getElementById(id);
@@ -116,6 +121,14 @@
     <button type="button" role="tab" data-bwtab="up" aria-selected="false" aria-pressed="false">New account</button>
     <button type="button" role="tab" data-bwtab="local" aria-selected="false" aria-pressed="false">No account</button>
   </div>
+  <form id="bwServer" data-bwpane="server" novalidate hidden>
+    <h2>Which server?</h2>
+    <label for="bwServerIn">Server address</label>
+    <div class="field"><input type="text" id="bwServerIn" maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="castlekeep.example.com"></div>
+    <button class="btn primary block" type="submit">Connect</button>
+    <p class="hint">The address you were given, or the one of the wallet page you use now. Your browser then asks whether this extension may talk to it.</p>
+    <p class="hint" id="bwServerNo" hidden><button class="link" type="button" id="bwServerBack">Keep the server I have</button></p>
+  </form>
   <form id="bwIn" data-bwpane="in" novalidate>
     <label for="bwUser">Username</label>
     <div class="field"><input type="text" id="bwUser" maxlength="24" autocomplete="username" spellcheck="false" autocapitalize="off"></div>
@@ -192,10 +205,17 @@
   </div>
   <p class="bw-status" id="bwStatus" role="status" aria-live="polite"></p>
   <p class="hint" id="bwOther" hidden><button class="link" type="button" id="bwOtherGo">Sign in to an account instead</button></p>
+  <p class="hint" id="bwAt" hidden>Server: <b id="bwAtHost"></b> · <button class="link" type="button" id="bwAtGo">Use another</button></p>
   <p class="hint tt bw-keys">Your wallet runs inside this page. Its keys are made here and never sent to the server unlocked, so the exchange can't move your coins on its own.</p>
 </div>`;
     document.body.appendChild(d);
     for (const b of document.querySelectorAll("[data-bwtab]")) b.onclick = () => tab(b.dataset.bwtab);
+    if (EXT) {
+      $("bwServer").onsubmit = e => { e.preventDefault(); pickServer(); };
+      $("bwServerBack").onclick = () => location.reload();
+      $("bwAtHost").textContent = HOST;
+      $("bwAtGo").onclick = () => leave("", {server: true});
+    }
     $("bwIn").onsubmit = e => { e.preventDefault(); signIn(); };
     $("bwUp").onsubmit = e => { e.preventDefault(); signUp(); };
     $("bwPin").onsubmit = e => { e.preventDefault(); pinTyped(); };
@@ -222,8 +242,9 @@
     for (const p of document.querySelectorAll("[data-bwpane]")) p.hidden = p.dataset.bwpane !== t;
     if (t === "local") showPick();
     say("");
-    $("bwTabs").hidden = t === "pin";
-    const first = {in: $("bwUser").value ? "bwPass" : "bwUser", up: "bwNUser", local: "bwName", pin: "bwPinIn"}[t];
+    $("bwTabs").hidden = t === "pin" || t === "server";
+    $("bwAt").hidden = !EXT || t === "server" || !!openName;
+    const first = {server: "bwServerIn", in: $("bwUser").value ? "bwPass" : "bwUser", up: "bwNUser", local: "bwName", pin: "bwPinIn"}[t];
     if (first) setTimeout(() => $(first).focus(), 0);
   }
 
@@ -236,15 +257,35 @@
   }
   function lockForm(on) {
     for (const el of document.querySelectorAll("#bwShade button, #bwShade input")) el.disabled = on;
-    $("bwOtherGo").disabled = false; // the way out of a wallet that opens by itself
+    $("bwOtherGo").disabled = $("bwAtGo").disabled = false; // the ways out of a wallet that opens by itself
     if (!on) $("bwCodeGo").disabled = !$("bwCodeOk").checked;
+  }
+
+  // askServer asks which server the extension's wallet trades at; pickServer
+  // starts again there. Each server's wallets stay in the extension.
+  function askServer(why) {
+    lockForm(false);
+    tab("server");
+    $("bwServerIn").value = SERVER ? HOST : "";
+    $("bwServerNo").hidden = !SERVER || !!why;
+    say(why || "", why ? "bad" : "");
+  }
+  async function pickServer() {
+    const go = EXT.choose($("bwServerIn").value); // (first: the browser only asks right after a click)
+    lockForm(true);
+    say("Looking for the server…", "busy");
+    try { await go; location.reload(); } catch (e) {
+      lockForm(false);
+      say(msgOf(e), "bad");
+      $("bwServerIn").focus();
+    }
   }
 
   // ------------------------------------------------------------ accounts
   // One tab per wallet: two copies of the same wallet would trip over each other.
   async function lockTab(key, what) {
     if (!navigator.locks || lockRelease) return;
-    const got = await new Promise(res => navigator.locks.request("castlekeep-" + key.toLowerCase(), {ifAvailable: true},
+    const got = await new Promise(res => navigator.locks.request("castlekeep-" + key.toLowerCase() + AT, {ifAvailable: true},
       lock => lock ? new Promise(release => { lockRelease = release; res(true); }) : res(false)));
     if (!got) throw new Error(`${what} is already open in another tab of this browser. Use that tab, or close it and try again.`);
   }
@@ -434,7 +475,7 @@
     // Two-step sign-in (watchtower_twostep.go): the box shows once the server asks for a code.
     const code = $("bwTwoBox").hidden ? "" : $("bwTwo").value.replace(/[\s-]/g, "");
     if (!$("bwTwoBox").hidden && !/^\d{6}$/.test(code)) { say("Type the 6-digit code your authenticator app shows for Castlekeep.", "bad"); $("bwTwo").focus(); return; }
-    await accountGo(user, "Signing in…", () => window.castlekeepWallet.signIn(user, pass, location.origin, device(), t => say(t, "busy"), code));
+    await accountGo(user, "Signing in…", () => window.castlekeepWallet.signIn(user, pass, SERVER, device(), t => say(t, "busy"), code));
   }
   async function recover() {
     const user = $("bwRUser").value.trim(), code = $("bwCode").value.trim(), p1 = $("bwRP1").value, p2 = $("bwRP2").value;
@@ -442,7 +483,7 @@
     if (code.replace(/[-\s]/g, "").length !== 20) { say("A recovery code has 20 letters and digits.", "bad"); $("bwCode").focus(); return; }
     if ([...p1].length < 12) { say("Use a new password of at least 12 characters.", "bad"); $("bwRP1").focus(); return; }
     if (p1 !== p2) { say("The two new passwords aren't the same.", "bad"); $("bwRP2").focus(); return; }
-    await accountGo(user, "Checking the recovery code…", () => window.castlekeepWallet.recover(user, code, p1, location.origin, device(), t => say(t, "busy")), "Your password is changed.");
+    await accountGo(user, "Checking the recovery code…", () => window.castlekeepWallet.recover(user, code, p1, SERVER, device(), t => say(t, "busy")), "Your password is changed.");
   }
   // accountGo signs in (fn) and opens the wallet.
   async function accountGo(user, first, fn, done) {
@@ -481,10 +522,10 @@
     say("Checking the username…", "busy");
     try {
       await boot;
-      if (!(await window.castlekeepWallet.accountFree(user, location.origin))) throw new Error(`The username ${user} is taken. Pick another.`);
+      if (!(await window.castlekeepWallet.accountFree(user, SERVER))) throw new Error(`The username ${user} is taken. Pick another.`);
       await lockTab("account-" + user, "This account");
       say("Making your wallet…", "busy");
-      const r = await window.castlekeepWallet.signUp(user, p1, location.origin, device(), t => say(t, "busy"));
+      const r = await window.castlekeepWallet.signUp(user, p1, SERVER, device(), t => say(t, "busy"));
       rememberAcct(r.name); remember("");
       // Show the recovery code once, before the wallet opens.
       for (const p of document.querySelectorAll("[data-bwpane]")) p.hidden = true;
@@ -498,7 +539,7 @@
         try { await navigator.clipboard.writeText(r.code); say("Copied. Paste it somewhere safe."); } catch (e) { say("Couldn't copy: select the code and copy it.", "bad"); }
       };
       $("bwCodeSave").onclick = () => {
-        const text = `Castlekeep recovery code (test networks only)\n\nServer: ${location.host}\nUsername: ${r.name}\nRecovery code: ${r.code}\n\nIf you forget your password, choose "Forgot your password?" on the sign-in screen and type this code. Anyone with it and your username can take over your account.\n`;
+        const text = `Castlekeep recovery code (test networks only)\n\nServer: ${HOST}\nUsername: ${r.name}\nRecovery code: ${r.code}\n\nIf you forget your password, choose "Forgot your password?" on the sign-in screen and type this code. Anyone with it and your username can take over your account.\n`;
         const a = document.createElement("a");
         a.href = URL.createObjectURL(new Blob([text], {type: "text/plain"}));
         a.download = `castlekeep-recovery-${r.name}.txt`;
@@ -520,7 +561,7 @@
     try {
       await boot;
       await lockTab("account-" + user, "This account");
-      const name = await window.castlekeepWallet.resume(user, location.origin, t => say(t, "busy"), pin || "");
+      const name = await window.castlekeepWallet.resume(user, SERVER, t => say(t, "busy"), pin || "");
       opened(name, true);
     } catch (e) {
       if (lockRelease) { lockRelease(); lockRelease = null; }
@@ -559,7 +600,7 @@
       await boot;
       await lockTab("wallet-" + name, `${name}'s wallet`);
       if (!pin) say("Connecting to the server…", "busy");
-      const shown = await window.castlekeepWallet.start(name, location.origin, text => say(text, "busy"), pin || "");
+      const shown = await window.castlekeepWallet.start(name, SERVER, text => say(text, "busy"), pin || "");
       if (leaving) return;
       remember(shown); rememberAcct("");
       opened(shown);
@@ -609,7 +650,7 @@
       await boot;
       let r;
       try {
-        r = await window.castlekeepWallet.restoreServer(name, password, location.origin, false);
+        r = await window.castlekeepWallet.restoreServer(name, password, SERVER, false);
       } catch (e) {
         if (!e || e.message !== "exists") throw e;
         if (!confirm(`This browser already has a different wallet called ${name}. Replace it with the backup from the server?\n\nThe wallet here is lost unless you have a backup of it.`)) {
@@ -617,7 +658,7 @@
           return;
         }
         say("Unlocking the backup again…", "busy");
-        r = await window.castlekeepWallet.restoreServer(name, password, location.origin, true);
+        r = await window.castlekeepWallet.restoreServer(name, password, SERVER, true);
       }
       remember(r.name);
       say(`Restored ${r.name}'s wallet${r.saved ? " as it was on " + r.saved : ""}. Opening it…`, "busy");
@@ -647,8 +688,15 @@
     for (const id of ["outBtn", "bwSwitch", "acctOut"]) if ($(id)) { $(id).hidden = false; $(id).onclick = askOut; }
     // The page's "Make this wallet an account" (index.html): from now on this
     // browser opens the account's wallet, which the same wallet has become.
+    // The extension says which server it's at; the page says there is one.
+    const at = $("extLine");
+    if (at && EXT) {
+      at.innerHTML = `This is the browser extension. Server: <b>${esc(HOST)}</b> · <button class="link" type="button" id="extOther">Use another</button>`;
+      $("extOther").onclick = () => leave("", {server: true});
+    } else if (at && !/Android|iPhone|iPad/.test(navigator.userAgent)) at.innerHTML = `Rather keep the wallet's code on your own computer, where the server can't change it? <a href="extension">Get the browser extension</a>.`;
+    if (at) at.hidden = !at.innerHTML;
     window.castlekeepMakeAccount = async (user, pass) => {
-      const r = await window.castlekeepWallet.makeAccount(user, pass, location.origin, device());
+      const r = await window.castlekeepWallet.makeAccount(user, pass, SERVER, device());
       rememberAcct(r.name); remember("");
       openName = r.name; openAcct = true;
       return r;
@@ -657,10 +705,11 @@
 
   // leave goes back to the start screen, ready to sign in. A wallet without
   // an account stays in this browser; name (if any) is the one to mention there.
-  function leave(name) {
+  // to: something else to do there.
+  function leave(name, to) {
     leaving = true;
-    remember("");
-    try { if (name) sessionStorage.setItem(OUT, JSON.stringify({left: name})); } catch (e) {}
+    if (!to) remember("");
+    try { if (name || to) sessionStorage.setItem(OUT, JSON.stringify(to || {left: name})); } catch (e) {}
     location.reload();
   }
   // askOut says what signing out does to this wallet, then does it. An
@@ -701,12 +750,16 @@
     d.showModal();
   }
 
-  document.addEventListener("DOMContentLoaded", () => {
+  document.addEventListener("DOMContentLoaded", async () => {
     screen();
     let out = null;
     try { out = JSON.parse(sessionStorage.getItem(OUT) || "null"); sessionStorage.removeItem(OUT); } catch (e) {}
     const user = account(), name = last();
-    if (out && out.lost) {
+    if (EXT && (!SERVER || out && out.server)) {
+      askServer();
+    } else if (EXT && !(await EXT.allowed())) {
+      askServer(`Your browser doesn't let the extension talk to ${HOST} any more. Press Connect and allow it.`);
+    } else if (out && out.lost) {
       pinHelp(out.lost, out.acct);
       boot.catch(e => say(msgOf(e) + " Reload the page to try again.", "bad"));
     } else if (out && out.deleted) {

@@ -19,6 +19,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"math/big"
 	"net/http"
 	"os"
@@ -273,8 +274,17 @@ var evmAddrRe = regexp.MustCompile(`^0x[0-9a-fA-F]{40}$`)
 
 // starterEVM sends sats to addr from the exchange's address (x.mu held).
 func (x *Exchange) starterEVM(xe *xEth, addr string, sats int64) (StarterResp, error) {
-	if !evmAddrRe.MatchString(addr) {
+	if !xe.c.addrOK(addr) {
 		return StarterResp{}, userErr("That isn't an address the exchange can pay to.")
+	}
+	if xe.c.sol == nil {
+		// A new wallet's address has no code. Paying one that does would run
+		// that code with the exchange's gas.
+		if code, err := xe.c.callStr("eth_getCode", addr, "latest"); err != nil {
+			return StarterResp{}, userErr("Couldn't look at your address on the network. Try again in a moment.")
+		} else if len(code) > 2 {
+			return StarterResp{}, userErr("Starter coins only go to a wallet's own address, not to a contract's.")
+		}
 	}
 	need := new(big.Int).Add(toWei(sats), toWei(starterGasRoom))
 	if xe.c.balance(xe.addr).Cmp(need) < 0 {
@@ -352,7 +362,7 @@ func (x *Exchange) starterRecord() *starterRec {
 	if len(x.starter.sats) == 0 && x.starter.perDay == 0 && len(x.starter.given) == 0 {
 		return nil
 	}
-	return &starterRec{Sats: x.starter.sats, PerDay: x.starter.perDay, Given: x.starter.given}
+	return &starterRec{Sats: maps.Clone(x.starter.sats), PerDay: x.starter.perDay, Given: x.starter.given}
 }
 
 func (x *Exchange) starterLoad(r *starterRec) {

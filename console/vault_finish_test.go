@@ -93,7 +93,7 @@ func (e *finishEnv) restartExchange() {
 	e.t.Helper()
 	x, err := NewExchange(e.conns())
 	e.ok(err)
-	x.AttachEth(e.ee.Endpoint(), e.ee.cfg.DefaultPrice)
+	x.AttachEVM(third, e.ee.Endpoint(), e.ee.cfg.DefaultPrice)
 	loaded, err := x.Load(filepath.Join(e.dir, "exchange.json"))
 	e.ok(err)
 	if !loaded {
@@ -114,7 +114,7 @@ func (e *finishEnv) restartWallet() {
 	}
 	w, err := NewWallet(e.w.base, cfgs, rpc)
 	e.ok(err)
-	w.AttachEth(e.ee.Endpoint())
+	w.AttachEVM(third, e.ee.Endpoint())
 	loaded, err := w.Load(filepath.Join(e.dir, "wallet.json"))
 	e.ok(err)
 	if !loaded {
@@ -254,9 +254,9 @@ func (e *finishEnv) ready(chains ...string) {
 func TestFinishTrades(t *testing.T) {
 	askAtOnce(t)
 	e := newFinish(t)
-	e.ready("btc", "eth")
+	e.ready("btc", third)
 	const sats = 1_000_000
-	for _, chain := range []string{"btc", "eth"} {
+	for _, chain := range []string{"btc", third} {
 		// One lost answer goes unnoticed: the wallet asks again straight away.
 		e.w.notices = nil
 		share, cash, trades := e.agree(chain), e.x.Cash(e.w.Account), len(e.w.hist)
@@ -318,7 +318,7 @@ func TestFinishTrades(t *testing.T) {
 
 	// The exchange stops half way through counting a trade: the trade, its
 	// cash and its answer don't depend on that.
-	for _, chain := range []string{"btc", "eth"} {
+	for _, chain := range []string{"btc", third} {
 		e.x.countHook = func() { panic("a test problem while counting") }
 		share, cash := e.agree(chain), e.x.Cash(e.w.Account)
 		e.ok(e.trade(chain, "sell", sats))
@@ -329,18 +329,18 @@ func TestFinishTrades(t *testing.T) {
 	}
 
 	// Cash for a trade that isn't finished is set aside, also after a restart.
-	v := e.w.evm["eth"].vault
+	v := e.w.evm[third].vault
 	var off EthStateOffer
-	e.ok(call(e.w.base, "/v1/eth/order", EthOrderReq{v.key(), "buy", oneCoin / 2, "eth"}, &off))
-	cost := orderCost(oneCoin/2, e.price("eth"))
+	e.ok(call(e.w.base, "/v1/eth/order", EthOrderReq{v.key(), "buy", oneCoin / 2, third}, &off))
+	cost := orderCost(oneCoin/2, e.price(third))
 	most := coinsFor(e.x.Cash(e.w.Account)-cost/2, e.price("btc")) // all the cash but half of what's set aside
 	e.refused(e.w.Order("btc", "buy", most), "set aside")
 	e.restartExchange()
 	e.refused(e.w.Order("btc", "buy", most), "set aside")
-	e.ok(call(e.w.base, "/v1/order/drop", DropReq{"eth", v.key(), nil}, nil))
+	e.ok(call(e.w.base, "/v1/order/drop", DropReq{third, v.key(), nil}, nil))
 	e.ok(e.w.Order("btc", "buy", most))
 	e.agree("btc")
-	e.agree("eth")
+	e.agree(third)
 }
 
 func sign(n int64) int64 {
@@ -353,19 +353,29 @@ func sign(n int64) int64 {
 // TestFinishSwaps loses requests and answers at each step of a swap.
 func TestFinishSwaps(t *testing.T) {
 	e := newFinish(t)
-	e.ready("btc", "ltc", "eth")
+	e.ready("btc", "ltc", third)
 	turn := 0
-	for _, dir := range [][2]string{{"btc", "eth"}, {"eth", "btc"}, {"ltc", "btc"}} {
+	for i, dir := range [][2]string{{"btc", third}, {third, "btc"}, {"ltc", "btc"}, {"btc", third}, {third, "btc"}, {"ltc", "btc"}} {
 		from, to := dir[0], dir[1]
+		poor := i >= 3 // without the cash to buy first, the sale goes first
+		if poor {
+			e.x.mu.Lock()
+			e.x.cash[e.w.Account] = 0
+			e.x.mu.Unlock()
+		}
 		sats := int64(1_000_000)
 		if from == "btc" { // (worth far more than the others, and the vaults hold as many coins)
 			sats = 100_000
 		}
-		for _, step := range []string{"offer", "buy", "sell"} {
+		steps := []string{"offer", "buy", "sell"}
+		if poor && !isEVM(to) {
+			steps = append(steps, "signature") // the exchange's, once the sale is signed
+		}
+		for _, step := range steps {
 			for _, request := range []bool{true, false} {
 				who := restarts[turn%len(restarts)]
 				turn++
-				what := from + " to " + to + ", " + step + map[bool]string{true: " request", false: " answer"}[request] + " lost, restarted: " + who
+				what := from + " to " + to + ", " + step + map[bool]string{true: " request", false: " answer"}[request] + " lost, restarted: " + who + map[bool]string{true: ", no cash"}[poor]
 				f0, t0, cash, trades := e.agree(from), e.agree(to), e.x.Cash(e.w.Account), len(e.w.hist)
 				got := coinsFor(orderCost(sats, e.price(from)), e.price(to))
 				switch step {
@@ -380,8 +390,11 @@ func TestFinishSwaps(t *testing.T) {
 						t.Fatalf("%s: something moved", what)
 					}
 					e.ok(e.w.Swap(from, to, sats))
-				case "buy", "sell":
+				case "buy", "sell", "signature":
 					path, times := commitPath(to), 2
+					if step == "signature" {
+						path, times = "/v1/swap/buy", 1
+					}
 					if step == "sell" {
 						if path = commitPath(from); path == commitPath(to) {
 							continue // (both Bitcoin and Litecoin: the "buy" case has the same path)
@@ -398,7 +411,7 @@ func TestFinishSwaps(t *testing.T) {
 				if a, b := e.agree(from), e.agree(to); a != f0-sats || b < t0+got-1 || b > t0+got+1 {
 					t.Fatalf("%s: shares %s and %s, want %s and %s", what, fmtCoin(a, ""), fmtCoin(b, ""), fmtCoin(f0-sats, ""), fmtCoin(t0+got, ""))
 				}
-				if d := e.x.Cash(e.w.Account) - cash; d < 0 || d > 2 {
+				if d := e.x.Cash(e.w.Account) - cash; d < 0 || d > 2 || poor != (cash < 100) {
 					t.Fatalf("%s: cash changed by %s", what, fmtUSD(d))
 				}
 				if len(e.w.hist) != trades+2 || e.w.swap != nil {
@@ -408,26 +421,46 @@ func TestFinishSwaps(t *testing.T) {
 		}
 	}
 
+	// The buying side's vault closes after the sale: then it was only a sale,
+	// and the money is there.
+	e.w.notices = nil
+	c0, b0 := e.x.Cash(e.w.Account), e.agree("btc")
+	e.line.lose(commitPath("btc"), 2, false)
+	e.unfinished(e.w.Swap("btc", "ltc", 100_000))
+	e.ok(e.w.Exit("ltc"))
+	e.mineAll()
+	e.w.Tick()
+	if e.w.swap != nil || e.said("Only half of the swap") != 1 || e.agree("btc") != b0-100_000 {
+		t.Fatalf("a swap whose vault closed after the sale: %+v, notices %+v", e.w.swap, e.w.notices)
+	}
+	if c := e.x.Cash(e.w.Account); c != c0+orderCost(100_000, e.price("btc")) {
+		t.Fatalf("cash %s after %s", fmtUSD(c), fmtUSD(c0))
+	}
+
 	// The selling side's vault closes in the middle: then the swap was a
 	// purchase with cash, and the wallet says so.
 	e.w.notices = nil
-	cash, t0 := e.x.Cash(e.w.Account), e.agree("eth")
-	e.line.lose(commitPath("eth"), 2, false)
-	e.unfinished(e.w.Swap("btc", "eth", 100_000))
+	for e.x.Cash(e.w.Account) < 5_000_000 {
+		_, err := e.w.AddCash()
+		e.ok(err)
+	}
+	cash, t0 := e.x.Cash(e.w.Account), e.agree(third)
+	e.line.lose(commitPath(third), 2, false)
+	e.unfinished(e.w.Swap("btc", third, 100_000))
 	e.ok(e.w.Exit("btc"))
 	e.mineAll()
 	e.w.Tick()
 	if e.w.swap != nil || e.said("Only half of the swap") != 1 {
 		t.Fatalf("a swap whose coin left: %+v, notices %+v", e.w.swap, e.w.notices)
 	}
-	if e.agree("eth") <= t0 || e.x.Cash(e.w.Account) >= cash {
+	if e.agree(third) <= t0 || e.x.Cash(e.w.Account) >= cash {
 		t.Fatal("the buying side should have counted as a purchase")
 	}
 }
 
 // TestFinishFills loses the answers around order book fills.
 func TestFinishFills(t *testing.T) {
-	for _, chain := range []string{"btc", "eth"} {
+	for _, chain := range []string{"btc", third} {
 		t.Run(chain, func(t *testing.T) {
 			e := newBookEnv(t, chain)
 			askAgain = 10 * time.Millisecond
@@ -567,7 +600,7 @@ func TestFinishCapacity(t *testing.T) {
 	e.restartWallet()
 	for i, path := range []string{"/v1/eth/open", "/v1/eth/commit"} {
 		if i == 0 {
-			e.ok(e.w.EthOpen("eth", oneCoin, false))
+			e.ok(e.w.EthOpen(third, oneCoin, false))
 		}
 		e.line.lose(path, 2, i == 1)
 		e.mineAll()
@@ -575,7 +608,7 @@ func TestFinishCapacity(t *testing.T) {
 	}
 	e.w.Tick()
 	e.agree("btc")
-	e.agree("eth")
+	e.agree(third)
 
 	for _, request := range []bool{true, false} {
 		for _, path := range []string{"/v1/capacity", "/v1/capacity/commit", "/v1/capacity/finish"} {
@@ -629,11 +662,11 @@ func TestFinishCapacity(t *testing.T) {
 		for _, path := range []string{"/v1/eth/capacity", "/v1/eth/capacity/offer", "/v1/eth/commit"} {
 			who := next()
 			what := path + map[bool]string{true: " request", false: " answer"}[request] + " lost, restarted: " + who
-			share := e.agree("eth")
+			share := e.agree(third)
 			add := int64(1_000_000)
 			e.w.notices = nil
 			e.line.lose(path, map[bool]int{true: 2, false: 1}[path == "/v1/eth/commit"], request)
-			err := e.w.EthCapacity("eth", add)
+			err := e.w.EthCapacity(third, add)
 			never := false
 			if path == "/v1/eth/capacity" {
 				e.unfinished(err)
@@ -656,10 +689,10 @@ func TestFinishCapacity(t *testing.T) {
 			} else if path == "/v1/eth/capacity" && e.said("after all") != 1 {
 				t.Fatalf("%s: the wallet didn't say so: %+v", what, e.w.notices)
 			}
-			if got := e.agree("eth"); got != want {
+			if got := e.agree(third); got != want {
 				t.Fatalf("%s: share %s, want %s", what, fmtCoin(got, ""), fmtCoin(want, ""))
 			}
-			e.ok(e.w.EthOrder("eth", "sell", 10_000))
+			e.ok(e.w.EthOrder(third, "sell", 10_000))
 		}
 	}
 }
@@ -668,20 +701,20 @@ func TestFinishCapacity(t *testing.T) {
 // signature is sent again.
 func TestFinishQuantum(t *testing.T) {
 	e := newFinish(t)
-	e.ok(e.w.EthOpen("eth", oneCoin, true))
+	e.ok(e.w.EthOpen(third, oneCoin, true))
 	e.mineAll()
-	e.agree("eth")
+	e.agree(third)
 	for i, request := range []bool{true, false} {
 		for _, who := range restarts {
-			share, next := e.agree("eth"), e.w.evm["eth"].vault.pq.book.next
+			share, next := e.agree(third), e.w.evm[third].vault.pq.book.next
 			e.line.lose("/v1/eth/commit", 2, request)
-			e.unfinished(e.w.EthOrder("eth", "sell", 100_000))
+			e.unfinished(e.w.EthOrder(third, "sell", 100_000))
 			e.restart(who)
 			e.w.Tick()
-			if got := e.agree("eth"); got != share-100_000 {
+			if got := e.agree(third); got != share-100_000 {
 				t.Fatalf("round %d, restarted %q: share %s", i, who, fmtCoin(got, ""))
 			}
-			if got := e.w.evm["eth"].vault.pq.book.next; got != next+1 {
+			if got := e.w.evm[third].vault.pq.book.next; got != next+1 {
 				t.Fatalf("round %d, restarted %q: %d one-time keys used, want 1", i, who, got-next)
 			}
 		}
@@ -761,18 +794,18 @@ func TestFinishExit(t *testing.T) {
 	// On Ethereum the older state still counts until the exchange signs.
 	t.Run("Ethereum", func(t *testing.T) {
 		e := newFinish(t)
-		e.ready("eth")
+		e.ready(third)
 		cash, trades := e.x.Cash(e.w.Account), len(e.w.hist)
 		e.line.lose("/v1/eth/commit", 1000, true)
-		e.unfinished(e.w.EthOrder("eth", "sell", sats))
-		e.ok(e.w.EthExit("eth"))
+		e.unfinished(e.w.EthOrder(third, "sell", sats))
+		e.ok(e.w.EthExit(third))
 		e.mineAll()
 		e.ok(e.ee.MineEth(0, 86400))
 		e.x.Tick()
 		e.w.Tick()
-		e.ok(e.w.EthClaim("eth"))
+		e.ok(e.w.EthClaim(third))
 		e.mineAll()
-		if v := e.w.evm["eth"].vault; v.closed == "" || v.wait != nil {
+		if v := e.w.evm[third].vault; v.closed == "" || v.wait != nil {
 			t.Fatalf("closed %q, waiting %v", v.closed, v.wait != nil)
 		}
 		if e.x.Cash(e.w.Account) != cash || len(e.w.hist) != trades || e.said("didn't happen") != 1 {

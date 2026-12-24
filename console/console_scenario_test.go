@@ -14,6 +14,7 @@ import (
 	"bytes"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"sync"
@@ -69,6 +70,9 @@ func engine(t *testing.T, chain string) Engine {
 	engMu.Lock()
 	defer engMu.Unlock()
 	e, ok := engines_[chain]
+	if ok && chain == solID {
+		return e
+	}
 	if !ok {
 		switch chain {
 		case "btc":
@@ -85,6 +89,12 @@ func engine(t *testing.T, chain string) Engine {
 			default:
 				t.Skipf("no Ethereum node at %s and no Hardhat in %s; start Hardhat (npx hardhat node) to run the Ethereum tests", url, defaultHardhatDir())
 			}
+		case solID:
+			sim := newSolSim()
+			sol := solLight(solEndpoint(httptest.NewServer(sim).URL, 86400))
+			sol.sol.sim, sol.cfg.DefaultPrice = sim, dollars(evmChains[0].Price) // (the same numbers as on Ethereum)
+			engines_[chain] = sol
+			return sol
 		default:
 			c, ok := evmByID(chain)
 			if !ok {

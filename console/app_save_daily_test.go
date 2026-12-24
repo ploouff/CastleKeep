@@ -14,7 +14,7 @@ func TestDailyCopies(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "exchange.json")
 	var d dailyCopies
-	d.copyDaily(file, time.Now()) // no file yet: nothing, and no crash
+	d.copyDaily(file, time.Now(), nil) // no file yet: nothing, and no crash
 	if names := dailyNames(filepath.Join(dir, dailyDir), "exchange"); len(names) != 0 {
 		t.Fatalf("copied a missing file: %v", names)
 	}
@@ -25,8 +25,8 @@ func TestDailyCopies(t *testing.T) {
 		if err := os.WriteFile(file, []byte(now.Format(time.RFC3339)), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		d.copyDaily(file, now)
-		d.copyDaily(file, now.Add(time.Hour)) // the same day again: no second copy
+		d.copyDaily(file, now, nil)
+		d.copyDaily(file, now.Add(time.Hour), nil) // the same day again: no second copy
 	}
 	names := dailyNames(filepath.Join(dir, dailyDir), "exchange")
 	last := day0.Add(19 * 25 * time.Hour)
@@ -42,7 +42,7 @@ func TestDailyCopies(t *testing.T) {
 	}
 	// After a restart the newest copy's time comes from the folder: no new one yet.
 	var again dailyCopies
-	again.copyDaily(file, time.Now())
+	again.copyDaily(file, time.Now(), nil)
 	if n := dailyNames(filepath.Join(dir, dailyDir), "exchange"); len(n) != dailyKeep || n[len(n)-1] != names[len(names)-1] {
 		t.Fatalf("after a restart: %v", n)
 	}
@@ -51,7 +51,7 @@ func TestDailyCopies(t *testing.T) {
 	if err := os.WriteFile(other, []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	d.copyDaily(file, last.Add(48*time.Hour))
+	d.copyDaily(file, last.Add(48*time.Hour), nil)
 	if _, err := os.Stat(other); err != nil {
 		t.Fatal("another program's copy went")
 	}

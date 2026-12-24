@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"math/big"
 	"strings"
+	"sync"
 )
 
 const (
@@ -60,20 +61,28 @@ func ethVaultKey(pq bool, id *big.Int) string {
 	return id.String()
 }
 
-func parseEthVault(s string) (pq bool, id *big.Int, ok bool) {
-	pq = strings.HasPrefix(s, "q")
-	id, ok = vaultNumber(strings.TrimPrefix(s, "q"))
+func parseEthVault(chain, s string) (pq bool, id *big.Int, ok bool) {
+	pq = chain != solID && strings.HasPrefix(s, "q")
+	if pq {
+		s = s[1:]
+	}
+	id, ok = vaultNumber(chain, s)
 	return pq, id, ok
 }
 
 // vaultNumber reads a vault's number on a contract, as both programs write it:
-// plain digits, and no more than the contract can have.
-func vaultNumber(s string) (id *big.Int, ok bool) {
-	if len(s) > 78 {
+// plain digits, and no more than the contract can have (on Solana: an address
+// and a slot, chain_sol_engine.go).
+func vaultNumber(chain, s string) (id *big.Int, ok bool) {
+	bits := 256
+	if chain == solID {
+		bits = 320
+	}
+	if len(s) > 97 {
 		return nil, false
 	}
 	id, ok = new(big.Int).SetString(s, 10)
-	if !ok || id.Sign() < 0 || id.BitLen() > 256 || id.String() != s {
+	if !ok || id.Sign() < 0 || id.BitLen() > bits || id.String() != s {
 		return nil, false
 	}
 	return id, true
@@ -89,9 +98,9 @@ func pqPagesText(b *pqBook) string {
 // cv is the contract a vault lives on.
 func (xe *xEth) cv(v *xEthVault) *EthEngine {
 	if v.pq != nil {
-		return xe.q
+		return xe.q.at(v.id)
 	}
-	return xe.c
+	return xe.c.at(v.id)
 }
 
 func (x *Exchange) saveNow() error {
@@ -101,6 +110,8 @@ func (x *Exchange) saveNow() error {
 	}
 	return nil
 }
+
+var bookMaker sync.Mutex
 
 // ethBook makes a fresh book of one-time keys for a vault the account is
 // about to open, and gives its key.
@@ -113,12 +124,17 @@ func (x *Exchange) ethBook(r EthBookReq) (EthBookResp, error) {
 	if err == nil && xe.mode == "offline" {
 		err = userErr("The exchange is offline.")
 	}
+	if err == nil && x.guard != nil && !x.guard.books.allow(r.Account) {
+		err = limitErr("Too many new quantum-resistant vaults from your wallet. Wait a minute and try again.")
+	}
 	x.mu.Unlock()
 	if err != nil {
 		return EthBookResp{}, err
 	}
 	b := newPQBook()
-	key := b.Key() // about a million hashes: done without holding the lock
+	bookMaker.Lock() // one at a time, so they never take more than one of the computer's processors
+	key := b.Key()   // about a million hashes: done without holding x.mu
+	bookMaker.Unlock()
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	if xe.pqPending == nil {
@@ -164,7 +180,7 @@ func (x *Exchange) ethPages(r EthPagesReq) (EthPagesResp, error) {
 // quantum-resistant vault the page is saved as used before signing.
 func (x *Exchange) ethSign(xe *xEth, v *xEthVault, tag string, nonce int, user int64) ([]byte, error) {
 	if v.pq == nil {
-		return signDigest(xe.key, xe.c.digest(tag, v.id, int64(nonce), user)), nil
+		return xe.cv(v).signFor(xe.key, tag, v.id, int64(nonce), user)
 	}
 	b := v.pq.book
 	if b.next >= pqExitPage {
@@ -175,16 +191,16 @@ func (x *Exchange) ethSign(xe *xEth, v *xEthVault, tag string, nonce int, user i
 	if err := x.saveNow(); err != nil {
 		return nil, err
 	}
-	return b.signPage(page, xe.q.message(tag, v.id, int64(nonce), user)), nil
+	return b.signPage(page, xe.cv(v).message(tag, v.id, int64(nonce), user)), nil
 }
 
 // userSigOK checks the wallet's signature on a state or settle message.
 func (xe *xEth) userSigOK(v *xEthVault, tag string, nonce int, user int64, sig []byte) bool {
 	if v.pq == nil {
-		return strings.EqualFold(recoverAddr(xe.c.digest(tag, v.id, int64(nonce), user), sig), v.user)
+		return xe.cv(v).signedBy(v.user, tag, v.id, int64(nonce), user, sig)
 	}
 	page := pqPage(sig)
-	if page <= v.pq.theirMax || page >= pqExitPage || !pqVerify(v.pq.theirKey, xe.q.message(tag, v.id, int64(nonce), user), sig) {
+	if page <= v.pq.theirMax || page >= pqExitPage || !pqVerify(v.pq.theirKey, xe.cv(v).message(tag, v.id, int64(nonce), user), sig) {
 		return false // a used page, the exit page, or not a good signature
 	}
 	v.pq.theirMax = page
@@ -203,9 +219,9 @@ func ethSubmit(pq bool, id *big.Int, st *ethState) string {
 
 func (we *wEth) cv(v *wEthVault) *EthEngine {
 	if v.pq != nil {
-		return we.q
+		return we.q.at(v.id)
 	}
-	return we.c
+	return we.c.at(v.id)
 }
 
 // key is the vault's name in messages to the exchange.
@@ -252,7 +268,7 @@ func (w *Wallet) pqSync(we *wEth, v *wEthVault) error {
 // quantum-resistant vault the page is saved as used before signing.
 func (w *Wallet) ethSign(we *wEth, v *wEthVault, tag string, nonce int, user int64) ([]byte, error) {
 	if v.pq == nil {
-		return signDigest(we.key, we.c.digest(tag, v.id, int64(nonce), user)), nil
+		return we.cv(v).signFor(we.key, tag, v.id, int64(nonce), user)
 	}
 	if err := w.pqSync(we, v); err != nil {
 		return nil, err
@@ -266,16 +282,16 @@ func (w *Wallet) ethSign(we *wEth, v *wEthVault, tag string, nonce int, user int
 	if err := w.saveNow(); err != nil {
 		return nil, err
 	}
-	return b.signPage(page, we.q.message(tag, v.id, int64(nonce), user)), nil
+	return b.signPage(page, we.cv(v).message(tag, v.id, int64(nonce), user)), nil
 }
 
 // exchSigOK checks the exchange's signature on a state or settle message.
 func (we *wEth) exchSigOK(v *wEthVault, tag string, nonce int, user int64, sig []byte) bool {
 	if v.pq == nil {
-		return strings.EqualFold(recoverAddr(we.c.digest(tag, v.id, int64(nonce), user), sig), we.exchAddr)
+		return we.cv(v).signedBy(we.exchAddr, tag, v.id, int64(nonce), user, sig)
 	}
 	page := pqPage(sig)
-	if page < 0 || page >= pqExitPage || !pqVerify(v.pq.theirKey, we.q.message(tag, v.id, int64(nonce), user), sig) {
+	if page < 0 || page >= pqExitPage || !pqVerify(v.pq.theirKey, we.cv(v).message(tag, v.id, int64(nonce), user), sig) {
 		return false
 	}
 	if page > v.pq.theirMax {
@@ -287,13 +303,13 @@ func (we *wEth) exchSigOK(v *wEthVault, tag string, nonce int, user int64, sig [
 // pqExit is the calldata for our exit request: the exit message signed with
 // the book's last page.
 func (we *wEth) pqExit(v *wEthVault) string {
-	return pqExitCall(v.id, false, v.pq.book.signPage(pqExitPage, we.q.exitMessage(v.id)))
+	return pqExitCall(v.id, false, v.pq.book.signPage(pqExitPage, we.cv(v).exitMessage(v.id)))
 }
 
 // pqFind looks for our vault on the contract by its keys, when the open
 // transaction's hash wasn't saved (the program stopped while sending it).
 func (we *wEth) pqFind(v *wEthVault) *big.Int {
-	b, err := we.q.ethCall(calldata("nextId()"))
+	b, err := we.cv(v).ethCall(calldata("nextId()"))
 	if err != nil || len(b) < 32 {
 		return nil
 	}
@@ -303,7 +319,7 @@ func (we *wEth) pqFind(v *wEthVault) *big.Int {
 		if id.Cmp(end) >= 0 {
 			break
 		}
-		if uk, ek, err := we.q.readKeys(id); err == nil && bytes.Equal(uk, mine) && bytes.Equal(ek, v.pq.theirKey) {
+		if uk, ek, err := we.q.at(id).readKeys(id); err == nil && bytes.Equal(uk, mine) && bytes.Equal(ek, v.pq.theirKey) {
 			return id
 		}
 	}

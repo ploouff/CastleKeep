@@ -38,6 +38,10 @@ type chainConn struct {
 	thereMu sync.Mutex
 	gone    map[wire.OutPoint]bool // coins the node said aren't there when last asked (stillThere)
 	quiet   atomic.Int64           // questions the node didn't answer
+
+	// During a round of the exchange or the watchtower (its lock held): what
+	// the node said about transactions just before (app_look_ahead.go).
+	ahead map[chainhash.Hash]seenAnswer
 }
 
 // heard counts the questions the node didn't answer, and passes err on.
@@ -73,6 +77,13 @@ func (c *chainConn) height() int64 { h, _ := c.rpc.GetBlockCount(); return h }
 // seen reports whether the node knows tx (in a block or the mempool), and
 // how many confirmations it has.
 func (c *chainConn) seen(txid chainhash.Hash) (confs int64, ok bool) {
+	if a, asked := c.ahead[txid]; asked {
+		return a.confs, a.ok
+	}
+	return c.seenNow(txid)
+}
+
+func (c *chainConn) seenNow(txid chainhash.Hash) (confs int64, ok bool) {
 	r, err := c.rpc.GetRawTransactionVerbose(&txid)
 	if c.heard(err) != nil {
 		return 0, false
@@ -105,6 +116,17 @@ func (c *chainConn) isSeen(tx *wire.MsgTx) bool {
 	}
 	_, ok := c.seen(tx.TxHash())
 	return ok
+}
+
+// pays reports whether transaction output op is really there, with exactly
+// this amount and script (spent since or not), as far as the node knows.
+func (c *chainConn) pays(op wire.OutPoint, amt int64, script []byte) bool {
+	tx, err := c.rpc.GetRawTransaction(&op.Hash)
+	if c.heard(err) != nil {
+		return false
+	}
+	outs := tx.MsgTx().TxOut
+	return int64(op.Index) < int64(len(outs)) && outs[op.Index].Value == amt && bytes.Equal(outs[op.Index].PkScript, script)
 }
 
 func (c *chainConn) unspent(op wire.OutPoint) (int64, bool) {
@@ -339,10 +361,15 @@ const bodyMost = 3 << 20
 // shown to the other side as they are.
 func handle[Req, Resp any](fn func(Req) (Resp, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		// (The whole request must be good, up to its end: authedH reads it the
+		// same way, and may not have checked what only this finds in it.)
 		var req Req
-		if err := json.NewDecoder(io.LimitReader(r.Body, bodyMost)).Decode(&req); err != nil {
-			w.WriteHeader(http.StatusBadRequest)
-			json.NewEncoder(w).Encode(apiErr{"Bad request: " + err.Error()})
+		body, err := io.ReadAll(io.LimitReader(r.Body, bodyMost))
+		if err == nil {
+			err = json.Unmarshal(body, &req)
+		}
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "Bad request: "+err.Error())
 			return
 		}
 		resp, err := fn(req)
@@ -351,6 +378,8 @@ func handle[Req, Resp any](fn func(Req) (Resp, error)) http.HandlerFunc {
 			code := http.StatusBadRequest
 			if _, ok := err.(limitErr); ok { // app_limits.go
 				code = http.StatusTooManyRequests
+			} else if down := downErr(""); errors.As(err, &down) { // app_look_ahead.go
+				code = http.StatusInternalServerError
 			}
 			w.WriteHeader(code)
 			json.NewEncoder(w).Encode(apiErr{err.Error()})

@@ -117,7 +117,7 @@ func TestPQContract(t *testing.T) {
 		refusedPaying("same key twice", ua, oneCoin, pqOpenCall(xa, 60, uk, uk), "bad keys")
 		refusedPaying("no key", ua, oneCoin, pqOpenCall(xa, 60, uk, make([]byte, 32)), "bad keys")
 
-		id := q.openedID(send("open (locks 1, records both keys)", ua, oneCoin, pqOpenCall(xa, 60, uk, xk)))
+		id := q.openedID(send("open (locks 1, records both keys)", ua, oneCoin, pqOpenCall(xa, 60, uk, xk)), nil)
 		if id == nil {
 			t.Fatal("no Opened event")
 		}
@@ -126,7 +126,7 @@ func TestPQContract(t *testing.T) {
 			t.Fatal("the contract didn't record both keys")
 		}
 		send("fund (exchange adds 0.5)", xa, oneCoin/2, calldata("fund(uint256)", wordInt(id)))
-		id2 := q.openedID(send("open a second vault", ua, oneCoin/10, pqOpenCall(xa, 60, uk, xk)))
+		id2 := q.openedID(send("open a second vault", ua, oneCoin/10, pqOpenCall(xa, 60, uk, xk)), nil)
 
 		// State #1: the user has 1.2 of the 1.5.
 		const user1 = 120_000_000
@@ -192,8 +192,8 @@ func TestPQContract(t *testing.T) {
 			return hash
 		}
 		open := calldata("open(address,uint64)", wordAddr(xa), wordU(60))
-		id := c.openedID(send("open", ua, oneCoin, open))
-		id2 := c.openedID(send("open a second vault", ua, oneCoin/10, open))
+		id := c.openedID(send("open", ua, oneCoin, open), nil)
+		id2 := c.openedID(send("open a second vault", ua, oneCoin/10, open), nil)
 		send("requestExit", ua, 0, calldata("requestExit(uint256)", wordInt(id)))
 		d := c.stateDigest(id, 1, 60_000_000)
 		send("submitState (two ECDSA signatures)", ua, 0, c.submitCall(id, 1, 60_000_000, signDigest(uKey, d), signDigest(xKey, d)))
@@ -253,11 +253,18 @@ func TestSplitQuantumPages(t *testing.T) {
 	if nv == nil || nv.pq == nil || nv.pq.book.next != 2 || nv.pq.synced {
 		t.Fatalf("restored vault: %+v", nv)
 	}
-	// It would catch up first (TestOldCopyEthereum). Without that, its settle
-	// signature is for an old state, so the exchange refuses it; what matters is
-	// which page it was made with.
+	// It would catch up first (TestOldCopyEthereum). Without that, it asks to
+	// settle an old state, and the exchange signs only the newest: the wallet
+	// signs nothing.
 	nv.sure = true
-	s.refused(nw.EthSettle("eth"), "must be for the latest state")
+	s.refused(nw.EthSettle("eth"), "settle signature doesn't check out")
+	if nv.pq.book.next != 2 || nv.settling {
+		t.Fatalf("it signed without the exchange's signature: page %d, settling %v", nv.pq.book.next, nv.settling)
+	}
+	// What matters is which page it signs with when it does.
+	nl := nv.latest()
+	_, err = nw.ethSign(nw.evm["eth"], nv, "castlekeep-settle", nl.Index, nl.UserSats)
+	s.ok(err)
 	if nv.pq.book.next != 5 || !nv.pq.synced {
 		t.Fatalf("restored wallet used page %d, want 4 (after the exchange's 3)", nv.pq.book.next-1)
 	}

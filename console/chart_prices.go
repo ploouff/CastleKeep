@@ -62,7 +62,7 @@ const (
 )
 
 // marketSymbol is each chain's coin at a price source. Base's coin is ETH.
-var marketSymbol = map[string]string{"btc": "BTC", "ltc": "LTC", "eth": "ETH", "base": "ETH", "pol": "POL", "bnb": "BNB", "avax": "AVAX"}
+var marketSymbol = map[string]string{"btc": "BTC", "ltc": "LTC", "eth": "ETH", "base": "ETH", "pol": "POL", "bnb": "BNB", "avax": "AVAX", "sol": "SOL"}
 
 // ------------------------------------------------------------------ candles
 

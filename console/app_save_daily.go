@@ -1,15 +1,17 @@
 package main
 
 // Daily copies of the exchange's and the watchtower's saved files (separate
-// programs). Once a day each keeps a copy of its file exactly as it is on the
-// disk (a password-protected file stays protected) in a "backups" folder
+// programs). Once a day each keeps a complete copy of its file, with the
+// changes since it was written (app_save_changes.go) and protected with the
+// same password if it has one, in a "backups" folder
 // beside it, named after the file and the day (exchange-2026-12-08.json), and
 // keeps the newest dailyKeep. They're on the same disk as the files, so they
 // help against a damaged or wrongly changed file, not a lost server: copy the
 // folder somewhere else now and then (SERVER.md says how).
 //
 // To go back to a copy: stop the program, put the copy in place of its file
-// (same name as before, e.g. exchange.json), and start it again.
+// (same name as before, e.g. exchange.json), and start it again. (Changes
+// that go with the file it replaces aren't used with it.)
 //
 // Test networks only. Not audited.
 
@@ -39,7 +41,8 @@ type dailyCopies struct {
 
 // copyDaily makes today's copy of file if the newest is dailyEvery old (or
 // there's none), then drops the oldest beyond dailyKeep.
-func (d *dailyCopies) copyDaily(file string, now time.Time) {
+// read gives the content (nil: the file as it is on the disk).
+func (d *dailyCopies) copyDaily(file string, now time.Time, read func() ([]byte, error)) {
 	if file == "" {
 		return
 	}
@@ -57,7 +60,10 @@ func (d *dailyCopies) copyDaily(file string, now time.Time) {
 	if !d.last.IsZero() && now.Sub(d.last) < dailyEvery {
 		return
 	}
-	data, err := readStored(file)
+	if read == nil {
+		read = func() ([]byte, error) { return readStored(file) }
+	}
+	data, err := read()
 	if err == nil {
 		name := base + "-" + now.UTC().Format("2006-01-02") + filepath.Ext(file)
 		if err = writeFile(filepath.Join(dir, name), data); err == nil {

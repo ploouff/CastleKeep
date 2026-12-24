@@ -16,6 +16,7 @@ package main
 // Test networks only. Not audited.
 
 import (
+	"bytes"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -48,9 +49,11 @@ func usdChain() evmChain {
 
 // evmContracts are the contracts on one EVM network ("" = none yet).
 type evmContracts struct {
-	Main string // CastleVault
-	PQ   string // CastleVaultPQ (vault_eth_quantum.go)
+	Main string // CastleVault2
+	PQ   string // CastleVaultPQ2 (vault_eth_quantum.go)
 	USD  string // CastleVaultUSD, on Ethereum only
+
+	Old, OldPQ string // the versions before them (chain_evm_versions.go)
 }
 
 // usdLight is a light engine for the dollar contract on the same node as c,
@@ -70,6 +73,9 @@ func usdLight(c *EthEngine, contract string) *EthEngine {
 func (e *EthEngine) vaultBin() string {
 	if e.dollars {
 		return castleVaultUSDBin
+	}
+	if e.bin != "" {
+		return e.bin
 	}
 	return castleVaultBin
 }
@@ -98,6 +104,36 @@ func (e *EthEngine) coins(addr string) int64 {
 		return 0
 	}
 	return fromWei(n)
+}
+
+// freeDollars is free for dollars: what an address has, less what its own
+// transactions that aren't in a block yet take (a payment, or a new vault).
+func (e *EthEngine) freeDollars(addr string) (*big.Int, error) {
+	waiting, err := e.waitingFrom(addr)
+	if err != nil {
+		return nil, err
+	}
+	left, err := e.coinsOf(addr)
+	if err != nil {
+		return nil, err
+	}
+	left = new(big.Int).Set(left)
+	pay, open := selector("transfer(address,uint256)"), selector("open(address,uint64,uint256,uint256,(uint8,bytes32,bytes32))")
+	for i, t := range waiting {
+		if i > 0 && t.nonce == waiting[i-1].nonce {
+			continue // (only one with each number can happen)
+		}
+		switch {
+		case strings.EqualFold(t.to, tokenOf(e.contract)) && len(t.data) == 68 && bytes.Equal(t.data[:4], pay):
+			left.Sub(left, new(big.Int).SetBytes(t.data[36:68]))
+		case strings.EqualFold(t.to, e.contract) && len(t.data) > 100 && bytes.Equal(t.data[:4], open):
+			left.Sub(left, new(big.Int).SetBytes(t.data[68:100]))
+		}
+	}
+	if left.Sign() < 0 {
+		left.SetInt64(0)
+	}
+	return left, nil
 }
 
 func (e *EthEngine) askToken(data string) (*big.Int, error) {
@@ -193,7 +229,8 @@ func (x *Exchange) usdKeys() {
 		return
 	}
 	xe.key, xe.addr, xe.price = eth.key, eth.addr, dollars(1)
-	xe.c.sender, xe.q.sender = eth.addr, eth.addr
+	xe.c.sendsAs(eth.addr)
+	xe.q.sendsAs(eth.addr)
 }
 
 // usdStock keeps the exchange supplied: the vault contract may take its
@@ -257,7 +294,8 @@ func (w *Wallet) usdKeys() {
 		return
 	}
 	we.key, we.addr = eth.key, eth.addr
-	we.c.sender, we.q.sender = eth.addr, eth.addr
+	we.c.sendsAs(eth.addr)
+	we.q.sendsAs(eth.addr)
 }
 
 // usdSetup finds and checks the dollar contract on a public network (w.mu held).

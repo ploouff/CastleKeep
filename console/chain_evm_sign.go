@@ -72,6 +72,9 @@ type signerFunc func(addr string) *btcec.PrivateKey
 // if it fails. With an error and a hash, the node didn't answer: it may have
 // the transaction, which is sent again later (chain_evm_again.go).
 func (e *EthEngine) sendSigned(tx map[string]string, key *btcec.PrivateKey, before func(hash string) error) (string, error) {
+	if e.sol != nil {
+		return e.solSend(tx, key, before)
+	}
 	from := tx["from"]
 	nonce, err := e.nextNonce(from)
 	if err != nil {
@@ -133,6 +136,11 @@ func (e *EthEngine) sendSigned(tx map[string]string, key *btcec.PrivateKey, befo
 	return hash, nil
 }
 
+// tipMost is the most a transaction adds for whoever makes the block, whatever
+// the node suggests: 300 gwei. (The base fee is the network's own, so a node
+// can't make a wallet pay too much of that.)
+var tipMost = big.NewInt(300_000_000_000)
+
 // feeCaps is what a transaction sent now offers per unit of gas: the tip is
 // what the node suggests, but at least what its plain gas price leaves above
 // the base fee (some networks, such as BNB Chain, have no base fee and a
@@ -162,6 +170,9 @@ func (e *EthEngine) feeCaps() (tip, maxFee *big.Int, err error) {
 	}
 	if e.public && tip.Cmp(minTip) < 0 {
 		tip = new(big.Int).Set(minTip)
+	}
+	if tip.Cmp(tipMost) > 0 {
+		tip = new(big.Int).Set(tipMost)
 	}
 	return tip, new(big.Int).Add(new(big.Int).Mul(base, big.NewInt(2)), tip), nil
 }

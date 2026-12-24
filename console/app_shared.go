@@ -170,10 +170,14 @@ func authedH[Req any](x *Exchange, inner http.Handler) http.HandlerFunc {
 		}
 		acct, err := x.checkSigned(r, body)
 		if err == nil {
+			// (Nothing goes on that authorize hasn't seen: a request that can't
+			// be read ends here, whatever handle would make of it.)
 			var req Req
-			if json.Unmarshal(body, &req) == nil { // a bad body is reported by handle
-				err = x.authorize(acct, req)
+			if err := json.Unmarshal(body, &req); err != nil {
+				writeErr(w, http.StatusBadRequest, "Bad request: "+err.Error())
+				return
 			}
+			err = x.authorize(acct, req)
 		}
 		if err != nil {
 			code := http.StatusForbidden
@@ -330,7 +334,12 @@ func (x *Exchange) authorize(acct string, req any) error {
 		return both(mine(r.Account), evault(r.Chain, r.VaultID))
 	case SwapReq:
 		return both(mine(r.Account), both(leg(r.From.Chain, r.From.VaultID), leg(r.To.Chain, r.To.VaultID)))
+	case SwapBuyReq:
+		return both(mine(r.Account), leg(r.Chain, r.VaultID))
 	case PlaceReq:
+		if r.Pay != "" {
+			return both(both(mine(r.Account), leg(usdID, r.Pay)), leg(r.Chain, r.VaultID))
+		}
 		return both(mine(r.Account), leg(r.Chain, r.VaultID))
 	case CancelReq:
 		return mine(r.Account)

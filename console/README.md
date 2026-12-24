@@ -30,6 +30,14 @@ node, or the CastleVault smart contract on an EVM test node) decides whether eac
 | **Litecoin** | The same Taproot scripts as Bitcoin | 576 blocks (blocks are 2.5 minutes, so also about 24 hours) | Same as Bitcoin, with a 24-block lock on the exchange's share |
 | **Ethereum** | `CastleVault` smart contract (`contract/CastleVault.sol`). Both sides sign every state. The exchange can lock its own ETH so you can buy from it. | 24 hours on the chain's clock | **Closed:** during an exit only a state with a higher number can replace an older one, and your watchtower submits the newest |
 | **Polygon, Base, BNB Chain, Avalanche** | The same `CastleVault` contract and code as Ethereum, each on its own local test node with the chain ID of that network's public test network (Amoy 80002, Base Sepolia 84532, BNB testnet 97, Fuji 43113). Coins: POL, ETH (on Base), BNB, AVAX | 24 hours on the chain's clock | Closed, as on Ethereum |
+| **Solana** (separate programs and browser wallet) | The CastleVault program (`../solana`), with the contract's rules. Both sides sign every state (Ed25519). The exchange can add its own SOL | 24 hours on the chain's clock | Closed, as on Ethereum |
+
+**About the Solana chain here.** Solana's own test chain needs Linux and can't skip time, so the separate programs use a
+small stand-in (`chain_sol_sim.go`): accounts, signatures, fees and the vault program's rules, written out in Go. A
+test gives the stand-in and the real program on a real private Solana chain the same few hundred steps and compares
+every answer and every balance (`TestSolanaSame`). What's different from Ethereum for you: a vault takes about 0.002 SOL of
+room on the chain, which comes back one exit window after it's closed; an address holds at least 0.00089088 SOL or
+nothing; there are no quantum-resistant vaults, because every Solana address shows its public key.
 
 ### MuSig2: settling looks like a normal payment (Bitcoin and Litecoin)
 
@@ -722,6 +730,10 @@ folder. A file ending in `_test.go` holds the tests for the file it's named afte
 | `chain_evm_public.go` | The public EVM test networks, and what to do when their nodes are slow or silent |
 | `chain_evm_sign.go` | Signing EVM transactions, and their fees |
 | `chain_evm_quantum.go` | The contract for quantum-resistant vaults |
+| `chain_sol.go` | Solana: addresses, transactions, and the vault program's steps |
+| `chain_sol_engine.go` | Solana for the wallet, the exchange and the watchtower |
+| `chain_sol_sim.go`, `chain_sol_local.go` | The stand-in for a Solana chain on this computer, and keeping it between runs |
+| `chain_sol_public.go` | Putting the program on Solana's public test network (not switched on) |
 | `chain_evm_dollars.go` | The contract for dollar vaults, and the exchange's test dollars |
 
 ### `hunt_`: the bug hunt
@@ -746,7 +758,7 @@ folder. A file ending in `_test.go` holds the tests for the file it's named afte
 | `web/exchange.html` | The exchange's admin page |
 | `web/tower.html` | The watchtower's page |
 | `web/reserves.html` | The proof of reserves page |
-| `contract/` | The smart contracts: `CastleVault.sol`, `CastleVaultPQ.sol` (quantum-resistant), `CastleVaultUSD.sol` (dollars, with the test token), and their compiled code |
+| `contract/` | The smart contracts: `CastleVault.sol`, `CastleVaultPQ.sol` (quantum-resistant), `CastleVaultUSD.sol` (dollars, with the test token), and their compiled code; `CastleVaultSOL.so` is the Solana program (source in `../solana`) |
 
 ## Known limits
 
@@ -783,4 +795,5 @@ folder. A file ending in `_test.go` holds the tests for the file it's named afte
   cash, but not its History since then, and limit orders placed since are cancelled. A copy from the
   middle of a trade can sometimes only close that vault. If the exchange lies about what it missed,
   only a separate watchtower can tell.
-- **Solana is a design only**: see `../solana`.
+- **Solana runs on a private stand-in chain only**, in the separate programs and the browser wallet. Its public test
+  network is written (`chain_sol_public.go`) and has worked on a real private Solana chain, but isn't switched on.

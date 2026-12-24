@@ -25,18 +25,33 @@ func publicNode(t *testing.T, chainID int64) string {
 	if !hardhatInstalled(defaultHardhatDir()) {
 		t.Skipf("Hardhat isn't installed in %s", defaultHardhatDir())
 	}
-	port := freePort()
-	cmd, err := startHardhat(defaultHardhatDir(), chainID, port)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
-	url := fmt.Sprintf("http://127.0.0.1:%d", port)
-	for i := 0; !ethNodeUp(url); i++ {
-		if i > 120 {
-			t.Fatal("the Hardhat node didn't start")
+	url := ""
+	for try := 1; url == ""; try++ {
+		port := freePort()
+		cmd, err := startHardhat(defaultHardhatDir(), chainID, port)
+		if err != nil {
+			t.Fatal(err)
 		}
-		time.Sleep(500 * time.Millisecond)
+		ended := make(chan bool)
+		go func() { cmd.Wait(); close(ended) }()
+		t.Cleanup(func() { cmd.Process.Kill(); <-ended })
+		at := fmt.Sprintf("http://127.0.0.1:%d", port)
+	wait:
+		for i := 0; url == ""; i++ {
+			select {
+			case <-ended: // another program took the port in the meantime
+				if try == 3 {
+					t.Fatal("the Hardhat node stopped right after it started, three times")
+				}
+				break wait
+			case <-time.After(500 * time.Millisecond):
+			}
+			if ethNodeUp(at) {
+				url = at
+			} else if i > 120 {
+				t.Fatal("the Hardhat node didn't start")
+			}
+		}
 	}
 	return url
 }
