@@ -30,10 +30,10 @@ node, or the CastleVault smart contract on an EVM test node) decides whether eac
 | **Litecoin** | The same Taproot scripts as Bitcoin | 576 blocks (blocks are 2.5 minutes, so also about 24 hours) | Same as Bitcoin, with a 24-block lock on the exchange's share |
 | **Ethereum** | `CastleVault` smart contract (`contract/CastleVault.sol`). Both sides sign every state. The exchange can lock its own ETH so you can buy from it. | 24 hours on the chain's clock | **Closed:** during an exit only a state with a higher number can replace an older one, and your watchtower submits the newest |
 | **Polygon, Base, BNB Chain, Avalanche** | The same `CastleVault` contract and code as Ethereum, each on its own local test node with the chain ID of that network's public test network (Amoy 80002, Base Sepolia 84532, BNB testnet 97, Fuji 43113). Coins: POL, ETH (on Base), BNB, AVAX | 24 hours on the chain's clock | Closed, as on Ethereum |
-| **Solana** (separate programs and browser wallet) | The CastleVault program (`../solana`), with the contract's rules. Both sides sign every state (Ed25519). The exchange can add its own SOL | 24 hours on the chain's clock | Closed, as on Ethereum |
+| **Solana** (separate programs and browser wallet) | The CastleVault program (`../solana`), with the contract's rules, on a private chain or on Solana's public test network (devnet). Both sides sign every state (Ed25519). The exchange can add its own SOL | 24 hours on the chain's clock | Closed, as on Ethereum |
 
-**About the Solana chain here.** Solana's own test chain needs Linux and can't skip time, so the separate programs use a
-small stand-in (`chain_sol_sim.go`): accounts, signatures, fees and the vault program's rules, written out in Go. A
+**About the private Solana chain here.** Solana's own test chain needs Linux and can't skip time, so on private chains the
+separate programs use a small stand-in (`chain_sol_sim.go`): accounts, signatures, fees and the vault program's rules, written out in Go. A
 test gives the stand-in and the real program on a real private Solana chain the same few hundred steps and compares
 every answer and every balance (`TestSolanaSame`). What's different from Ethereum for you: a vault takes about 0.002 SOL of
 room on the chain, which comes back one exit window after it's closed; an address holds at least 0.00089088 SOL or
@@ -535,8 +535,8 @@ go run . exchange
 go run . wallet -name alice
 ```
 
-`-network testnets` is Bitcoin signet (as above) plus the public test networks of the five
-EVM chains. Their coins have no value and come from public faucets.
+`-network testnets` is Bitcoin signet (as above), the public test networks of the five
+EVM chains, and Solana's (devnet, below). Their coins have no value and come from public faucets.
 
 | Coin | Public test network | Chain ID | Free public node used |
 | --- | --- | --- | --- |
@@ -572,6 +572,21 @@ EVM chains. Their coins have no value and come from public faucets.
   flood them. A node that is busy or down only slows things down; the watchtowers try again.
 - Everything you do on these networks is public.
 
+**Solana devnet** works the same way, with these differences (`-coins sol` for only that one):
+
+- **Safety check:** every program asks the node for the hash of its first block before anything
+  else, and only goes on if it's devnet's. Solana's main network is refused.
+- **The program:** the exchange puts the CastleVault program on devnet by itself, once its address
+  has about 0.19 test SOL (most of it is what the program's room on the chain costs). Your wallet
+  only uses a program with exactly the code built into it, that nobody can change any more.
+- **Coins:** from faucet.solana.com. The exchange also needs the SOL it sells, and the
+  watchtower about 0.01. Opening a vault takes about 0.002 SOL, which comes back after it's closed.
+- The free public node (api.devnet.solana.com) limits how much one internet connection may ask.
+  `-rpc sol=https://...` uses another.
+- So far the program has been put up and traded with on private Solana chains, one of them with
+  devnet's settings. On devnet itself, Castlekeep has connected and shown addresses, balances and
+  prices; the first exchange there with test SOL is the first real try of the rest.
+
 ## The screen
 
 | Area | What it does |
@@ -581,7 +596,7 @@ EVM chains. Their coins have no value and come from public faucets.
 | **Test tools** (a switch in the settings) | Off at first. It shows the tools for trying the safety features: how the exchange behaves (honest, offline, malicious), setting the price, **Have the exchange try to steal**, **Publish an older state yourself**, the exchange's wallet change, and the **Things to try with the test tools** recipes. With it off, the page still says when the exchange has been set to offline or malicious. |
 | **Pages** | **Home** (your coins, first steps, markets, all your orders), **Trade** (chart, vault, buy and sell, order book), **Wallet** (receive and send), **History** and **Account**. On a phone the menu is at the bottom. |
 | **Your coins and cash** (Home) | Every coin you hold and the total value, cash included. Pick a coin to go to its wallet. On a narrow window only the total shows, with **Show coins**. |
-| **Chain tabs** | Switch between the coins. Each has a small coloured badge (drawn by the page, not the coin's official logo). A green dot means ready. Under them, **How the … vault works, in detail** opens the technical description. |
+| **Chain tabs** | Switch between the coins. Each has a small coloured badge drawn by the page (Solana's is its logo). A green dot means ready. Under them, **How the … vault works, in detail** opens the technical description. |
 | **Buttons at the top** | Move the chain forward. On Bitcoin and Litecoin these mine blocks; on the EVM chains they mine one block or skip the clock ahead an hour or a day. (None on the public test networks: blocks come by themselves.) |
 | **Your wallet** | Test coins only you control, and the faucet. On the EVM chains, gas fees come out of this. Under **Your protection**: your watchtower's switch and, with a separate watchtower, what it holds for you. |
 | **Vault** (on Trade) | With no vault, the box to lock coins into one. While one opens, what it's waiting for. Then: who owns what now (the latest split you both signed), the exit clock, and the Settle, Request exit and Claim (or Pay out) buttons. On Ethereum it also shows the newest state submitted during an exit. Once closed, the box to open the next one. |
@@ -733,7 +748,7 @@ folder. A file ending in `_test.go` holds the tests for the file it's named afte
 | `chain_sol.go` | Solana: addresses, transactions, and the vault program's steps |
 | `chain_sol_engine.go` | Solana for the wallet, the exchange and the watchtower |
 | `chain_sol_sim.go`, `chain_sol_local.go` | The stand-in for a Solana chain on this computer, and keeping it between runs |
-| `chain_sol_public.go` | Putting the program on Solana's public test network (not switched on) |
+| `chain_sol_public.go` | Putting the program on Solana's public test network |
 | `chain_evm_dollars.go` | The contract for dollar vaults, and the exchange's test dollars |
 
 ### `hunt_`: the bug hunt
@@ -795,5 +810,5 @@ folder. A file ending in `_test.go` holds the tests for the file it's named afte
   cash, but not its History since then, and limit orders placed since are cancelled. A copy from the
   middle of a trade can sometimes only close that vault. If the exchange lies about what it missed,
   only a separate watchtower can tell.
-- **Solana runs on a private stand-in chain only**, in the separate programs and the browser wallet. Its public test
-  network is written (`chain_sol_public.go`) and has worked on a real private Solana chain, but isn't switched on.
+- **Solana is new**, and only in the separate programs and the browser wallet. Putting the program on a public network
+  has worked on real private Solana chains; on devnet it's untried until an exchange there has test SOL.

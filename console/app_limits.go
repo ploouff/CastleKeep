@@ -258,6 +258,7 @@ type readCache struct {
 
 type readAnswer struct {
 	body []byte
+	err  error // nobody answered: the next ones needn't wait for that too
 	at   time.Time
 }
 
@@ -283,15 +284,21 @@ func (c *readCache) look(path string, req, resp any, send func() error) error {
 	a, ok := c.answers[key]
 	gen := c.gen
 	c.mu.Unlock()
-	if ok && time.Since(a.at) < readCacheFor && json.Unmarshal(a.body, resp) == nil {
-		return nil
+	if ok && time.Since(a.at) < readCacheFor {
+		if a.err != nil {
+			return a.err
+		}
+		if json.Unmarshal(a.body, resp) == nil {
+			return nil
+		}
 	}
-	if err := send(); err != nil {
-		return err
+	var body []byte
+	no := send()
+	if no == nil {
+		body, err = json.Marshal(resp)
 	}
-	body, err := json.Marshal(resp)
-	if err != nil {
-		return nil
+	if err != nil || no != nil && !unreachable(no) {
+		return no
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -299,9 +306,9 @@ func (c *readCache) look(path string, req, resp any, send func() error) error {
 		if c.answers == nil || len(c.answers) > 1000 {
 			c.answers = map[string]readAnswer{}
 		}
-		c.answers[key] = readAnswer{body, time.Now()}
+		c.answers[key] = readAnswer{body, no, time.Now()}
 	}
-	return nil
+	return no
 }
 
 // ------------------------------------------------------------------ the exchange

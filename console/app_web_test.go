@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -299,7 +300,19 @@ func newBrowserSite(t *testing.T) *browserSite {
 	if err != nil {
 		t.Fatal(err)
 	}
-	site := httptest.NewServer(ownPagesAnd(extensionOrigin(), h))
+	// (/test-tower?away=1: the watchtower restarts, so only the web server in front answers for it.)
+	var away atomic.Bool
+	pages := ownPagesAnd(extensionOrigin(), h)
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/test-tower" {
+			away.Store(r.URL.Query().Get("away") != "")
+		} else if away.Load() && strings.HasPrefix(r.URL.Path, "/tower/") && r.Method == http.MethodPost {
+			w.Header().Set("Access-Control-Allow-Origin", r.Header.Get("Origin"))
+			w.WriteHeader(http.StatusBadGateway)
+		} else {
+			pages.ServeHTTP(w, r)
+		}
+	}))
 	t.Cleanup(site.Close)
 	return &browserSite{dir, app, e, tw, site}
 }

@@ -41,7 +41,9 @@ const (
 var solSimProgram = solAddr(sha256.Sum256([]byte("castlekeep vault program (local)")))
 
 // solRent is the least an account with this much data has to hold.
-func solRent(data int) uint64 { return uint64(128+data) * 6960 }
+func solRent(data int) uint64 { return uint64(128+data) * solRentByte }
+
+var solRentByte uint64 = 6960 // (a test tries what Solana's test network asks)
 
 type simAcct struct {
 	Lamports uint64

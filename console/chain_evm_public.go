@@ -4,6 +4,8 @@ package main
 //
 //	go run . chains -network testnets
 //
+// (Solana's devnet works the same way: chain_sol_public.go.)
+//
 // Bitcoin runs on signet (chain_btc_signet.go) and the EVM chains on their public
 // test networks: Sepolia, Polygon Amoy, Base Sepolia, BNB Chain testnet and
 // Avalanche Fuji. Their coins have no value and come from public faucets.
@@ -615,6 +617,14 @@ func (w *Wallet) evmSetup(we *wEth) {
 		return
 	}
 	we.lastLook = time.Now()
+	if we.c.sol != nil {
+		if err := we.c.solNet(); err != nil {
+			if !nodeQuiet(err) {
+				we.setupNote = "Your wallet doesn't use Solana here: " + err.Error() + "."
+			}
+			return
+		}
+	}
 	addr, pq := we.c.contract, we.q.contract
 	if (addr == "" || pq == "") && we.lookup != nil {
 		at := we.lookup()

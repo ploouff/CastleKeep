@@ -897,8 +897,25 @@ func (w *Wallet) AccountChange(password, newPassword string) (string, error) {
 	return code, backupCall(url, "/v1/account/change", req, nil)
 }
 
+// outErr is the server's clear word that it isn't. Anything else (no answer, a
+// web server's error page while Castlekeep restarts, too many requests)
+// doesn't say so, and nobody is signed out for it.
+type outErr struct{ error }
+
+func (e outErr) Unwrap() error { return e.error }
+
+func signedOut(err error) bool {
+	var o outErr
+	return errors.As(err, &o)
+}
+
+// accountGone: the server knows no such account any more.
+func accountGone(err error) bool {
+	return refused(err) && strings.Contains(err.Error(), "There's no account called")
+}
+
 // AccountStillHere asks whether this is still the signed-in device. If not,
-// the error says where the account is signed in now.
+// the error (an outErr) says where the account is signed in now.
 func (w *Wallet) AccountStillHere() error {
 	user, session, url, _, err := w.acctSession()
 	if err != nil {
@@ -913,9 +930,9 @@ func (w *Wallet) AccountStillHere() error {
 		return nil
 	}
 	if r.Elsewhere == "" {
-		return userErr("You signed out of %s. Sign in again to use it here.", user)
+		return outErr{userErr("You signed out of %s. Sign in again to use it here.", user)}
 	}
-	return userErr("%s was signed in on another device (%s, since %s), so this page stopped. Sign in again to use it here; that signs the other device out.", user, r.Elsewhere, r.Since)
+	return outErr{userErr("%s was signed in on another device (%s, since %s), so this page stopped. Sign in again to use it here; that signs the other device out.", user, r.Elsewhere, r.Since)}
 }
 
 // AccountSignOut sends the newest copy of the wallet, then ends the session.

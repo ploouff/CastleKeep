@@ -90,7 +90,7 @@ running the contract), not from the app's own logic.
 | Bitcoin, Litecoin: hidden keys | The same rules as older SegWit scripts (P2WSH), new keys for every output, so only hashes are on the chain until coins move (separate programs and browser wallet; tick "Hidden keys" when locking) | Same revocation design as Bitcoin |
 | Ethereum | Smart contract where only a newer signed state can replace an older one, plus exchange-funded buying | **Closed** |
 | Polygon, Base, BNB Chain, Avalanche | The same contract as Ethereum, each on its own local test chain, or on its public test network | **Closed** |
-| Solana | A vault program with the Ethereum contract's rules (separate programs and browser wallet; private test chain only) | **Closed** |
+| Solana | A vault program with the Ethereum contract's rules (separate programs and browser wallet; a private test chain, or its public test network) | **Closed** |
 
 All chains share **one test account**: the Home page of the console shows every coin
 (wallet plus vault share), one cash balance and the total value. You can also
@@ -102,7 +102,7 @@ later, or you have the sale's money as cash.
 
 Everything runs on local test chains by default. The separate programs can also run on
 public test networks, where coins come from faucets and have no value: Bitcoin's signet,
-and Sepolia, Polygon Amoy, Base Sepolia, BNB Chain testnet and Avalanche Fuji
+Sepolia, Polygon Amoy, Base Sepolia, BNB Chain testnet, Avalanche Fuji and Solana devnet
 (`go run . chains -network testnets`; see [`console/README.md`](console/README.md)). Main
 networks with real coins are refused.
 
@@ -230,7 +230,7 @@ This is a proof of concept, not a product.
 - [x] Save the exchange, wallets and test chains between runs
 - [x] The Solana vault program, tested on a private Solana chain
 - [x] Solana in the wallet, the exchange and the watchtower
-- [ ] Solana on its public test network (built and tried on a private chain, not switched on)
+- [x] Solana's public test network, devnet (the exchange puts the program there itself; tried on private Solana chains, new on devnet)
 - [x] Polygon, Base, BNB Chain and Avalanche (the Ethereum contract on local test chains)
 - [x] Public EVM test networks: Sepolia, Amoy, Base Sepolia, BNB Chain testnet, Fuji (separate programs; the exchange deploys the contract)
 - [x] Run on signet, Bitcoin's public test network (separate programs, Bitcoin only)

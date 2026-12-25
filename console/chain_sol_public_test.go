@@ -5,14 +5,89 @@ package main
 // what can't be undone any more counts. Skipped without Solana's tools.
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
+
+// A node on any other network than devnet is asked which one it's on, and then
+// nothing else: no balance is shown and nothing is sent to it.
+func TestSolanaWrongNetwork(t *testing.T) {
+	const devnet, mainnet = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG", "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d"
+	var mu sync.Mutex
+	first, asked := mainnet, map[string]int{}
+	node := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		var q struct{ Method string }
+		json.NewDecoder(r.Body).Decode(&q)
+		mu.Lock()
+		defer mu.Unlock()
+		asked[q.Method]++
+		switch q.Method {
+		case "getGenesisHash":
+			fmt.Fprintf(rw, `{"jsonrpc":"2.0","id":1,"result":%q}`, first)
+		case "getBalance":
+			fmt.Fprint(rw, `{"jsonrpc":"2.0","id":1,"result":{"context":{"slot":9},"value":5000000000}}`)
+		default:
+			fmt.Fprint(rw, `{"jsonrpc":"2.0","id":1,"result":{"context":{"slot":9},"value":null}}`)
+		}
+	}))
+	t.Cleanup(node.Close)
+	x, err := NewExchange(map[string]UTXOConfig{}, map[string]string{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(x.Handler())
+	t.Cleanup(srv.Close)
+	program := (solAddr{7, 7, 7}).String()
+	ep := EthEndpoint{URL: node.URL, Contract: program, ExitDelay: 60, SignLocally: true, Public: true}
+	x.AttachEVM(solID, EthEndpoint{URL: node.URL, ExitDelay: 60, SignLocally: true, Public: true}, dollars(150))
+	x.evm[solID].lookup = func() evmContracts { return evmContracts{} }
+	wallet := func() *Wallet {
+		w, err := NewWallet(srv.URL, map[string]UTXOConfig{}, map[string]string{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.AttachEVM(solID, ep)
+		w.evm[solID].lookup = func() evmContracts { return evmContracts{Main: program} }
+		return w
+	}
+	w := wallet()
+	x.Tick()
+	w.Tick()
+	if n := x.evm[solID].setupNote; !strings.Contains(n, "MAIN network") {
+		t.Errorf("the exchange's note: %q", n)
+	}
+	if n := w.evm[solID].setupNote; !strings.Contains(n, "MAIN network") {
+		t.Errorf("the wallet's note: %q", n)
+	}
+	if got := w.EthBalance(solID); got != 0 {
+		t.Errorf("the wallet shows a balance of %d", got)
+	}
+	if _, err := w.Send(SendReq{Chain: solID, Address: "4uQeVj5tqViQh7yWWGStvkEG1Zmhx6uasJtWCJziofM", Sats: unit}, true); err == nil {
+		t.Error("the wallet sent coins there")
+	}
+	if err := w.EthOpen(solID, unit, false); err == nil {
+		t.Error("the wallet locked coins there")
+	}
+	mu.Lock()
+	for m, n := range asked {
+		if m != "getGenesisHash" || n > 2 { // (the exchange, and the wallet)
+			t.Errorf("%s was asked %d times", m, n)
+		}
+	}
+	first = devnet
+	mu.Unlock()
+	if w = wallet(); w.EthBalance(solID) != 5*unit {
+		t.Errorf("on devnet the balance is %d", w.EthBalance(solID))
+	}
+}
 
 func TestSolanaPublic(t *testing.T) {
 	node := startSolana(t, solAddr{7, 7, 7}, "--ticks-per-slot", "16") // (blocks four times as fast)

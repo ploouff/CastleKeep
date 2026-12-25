@@ -352,6 +352,24 @@ func TestWalletPageReads(t *testing.T) {
 	if look("eth"); asked != 5 {
 		t.Fatalf("an answer from before a trade was kept (%d asks)", asked)
 	}
+	// Nobody answers: the page doesn't ask again at once either. A refusal is
+	// asked again.
+	down := func(err error) (asks int) {
+		c.sent("/v1/order")
+		for i := 0; i < 3; i++ {
+			if got := c.look("/v1/info", InfoReq{"btc"}, &r, func() error { asks++; return err }); got == nil || got.Error() != err.Error() {
+				t.Fatalf("it answers %v, not %v", got, err)
+			}
+		}
+		return
+	}
+	if n := down(lostErr{userErr("Couldn't reach the exchange: refused")}); n != 1 {
+		t.Fatalf("an exchange that isn't there was asked %d times", n)
+	}
+	if n := down(saidErr{http.StatusTooManyRequests, userErr("The exchange said: Too many requests.")}); n != 3 {
+		t.Fatalf("after a refusal it was asked %d times", n)
+	}
+	c.sent("/v1/order")
 	old := readCacheFor
 	readCacheFor = 0
 	defer func() { readCacheFor = old }()

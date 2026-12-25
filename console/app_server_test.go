@@ -118,6 +118,12 @@ func TestExchangeDownMessage(t *testing.T) {
 	if got := exchDown(userErr("Couldn't reach the exchange: dial tcp 127.0.0.1:9200: refused"), "http://127.0.0.1:9200"); got != "Can't reach the exchange at http://127.0.0.1:9200." {
 		t.Fatalf("unreachable: %q", got)
 	}
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusBadGateway) }))
+	defer front.Close()
+	err := call(front.URL, "/v1/info", InfoReq{"btc"}, nil) // only the web server in front of it answers
+	if got := exchDown(err, "https://there"); got != "Can't reach the exchange at https://there." || !lost(err) || refused(err) || !unreachable(err) {
+		t.Fatalf("a web server's error page: %q (%v)", got, err)
+	}
 	if got := exchDown(userErr("The exchange said: Too many requests from your wallet."), "x"); got != "The exchange said: Too many requests from your wallet." {
 		t.Fatalf("a refusal: %q", got)
 	}

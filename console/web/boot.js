@@ -146,6 +146,7 @@
     <p class="hint tt">The address you were given, or the one of the wallet page you use now. Your browser then asks whether this extension may talk to it.</p>
     <p class="hint" id="bwServerNo" hidden><button class="link" type="button" id="bwServerBack">Keep the server I have</button></p>
   </form>
+  <h2 id="bwOpening" data-bwpane="open" hidden></h2>
   <form id="bwIn" data-bwpane="in" novalidate>
     <label for="bwUser">Username</label>
     <div class="field"><input type="text" id="bwUser" maxlength="24" autocomplete="username" spellcheck="false" autocapitalize="off"></div>
@@ -249,7 +250,10 @@
     $("bwRestore").onsubmit = e => { e.preventDefault(); restoreServer($("bwRName").value.trim(), $("bwRPass").value); };
   }
 
-  // tab shows one of the start screen's panes: in, up, rec, local.
+  // opening: a wallet that opens by itself, with nothing to fill in meanwhile
+  // (an empty sign-in form there looks like being signed out).
+  function opening(name) { tab("open"); $("bwOpening").textContent = name; }
+  // tab shows one of the start screen's panes: in, up, rec, local, pin, server, open.
   function tab(t) {
     for (const b of document.querySelectorAll("[data-bwtab]")) {
       const on = b.dataset.bwtab === t || (t === "rec" && b.dataset.bwtab === "in");
@@ -258,7 +262,7 @@
     for (const p of document.querySelectorAll("[data-bwpane]")) p.hidden = p.dataset.bwpane !== t;
     if (t === "local") showPick();
     say("");
-    $("bwTabs").hidden = t === "pin" || t === "server";
+    $("bwTabs").hidden = /^(pin|server|open)$/.test(t);
     $("bwAt").hidden = !EXT || t === "server" || !!openName;
     const first = {server: "bwServerIn", in: $("bwUser").value ? "bwPass" : "bwUser", up: "bwNUser", local: "bwName", pin: "bwPinIn"}[t];
     if (first) setTimeout(() => $(first).focus(), 0);
@@ -628,8 +632,9 @@
   // resume opens the account signed in on this browser, unless another
   // device signed in since.
   async function resume(user, pin) {
+    if (!pin) opening(user);
     lockForm(true);
-    say(pin ? "Checking…" : `Opening ${user}'s wallet…`, "busy");
+    say(pin ? "Checking…" : "Opening your wallet…", "busy");
     try {
       await boot;
       await lockTab("account-" + user, "This account");
@@ -665,6 +670,7 @@
       $("bwName").focus();
       return;
     }
+    if (!pin) opening(name);
     lockForm(true);
     say(pin ? "Checking…" : "Loading the wallet (a few MB, quicker next time)…", "busy");
     try {
@@ -680,8 +686,8 @@
       lockForm(false);
       const m = msgOf(e);
       if (pinError(m)) { askPin(name, p => open(name, p), m.replace(/^pin:/, "")); return; }
+      tab("local");
       say(m, "bad");
-      showPick();
     }
   }
 
@@ -868,7 +874,6 @@
       tab("local");
       $("bwName").value = name;
       $("bwOther").hidden = false;
-      say("Opening " + name + "'s wallet…", "busy");
       open(name);
     } else {
       tab("in");

@@ -636,6 +636,8 @@ select{max-width:100%;font:inherit;color:inherit;border:1px solid var(--rule);bo
 </style>
 </head>
 <body class="nocoin" data-page="home">
+<!-- the colours of Solana's logo (solLogo) -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><linearGradient id="solG" gradientUnits="userSpaceOnUse" x1="6.6" y1="17.9" x2="17" y2="6"><stop offset=".08" stop-color="#9945FF"/><stop offset=".3" stop-color="#8752F3"/><stop offset=".5" stop-color="#5497D5"/><stop offset=".6" stop-color="#43B4CA"/><stop offset=".72" stop-color="#28E0B9"/><stop offset=".97" stop-color="#19FB9B"/></linearGradient></svg>
 <script>
 // Which page the address asks for (#/trade), before anything shows.
 document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|history|account)\b/) || [0, "home"])[1];
@@ -1160,8 +1162,10 @@ const $ = id => document.getElementById(id);
 let chains = [], cur = null, S = null, A = null, side = "sell", selectedTx = null, busy = false, lastChain = null;
 
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-// Coin icons: a plain coloured disc with a letter, drawn here (not the coin projects' own logos).
+// Coin icons: a plain coloured disc with a letter, drawn here. Solana has its logo.
+const solLogo = s => `<svg class="coin" width="${s}" height="${s}" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="#0d0b14"/><path d="M7.7 6.4h10.8l-2.2 2.8H5.5zM5.5 10.6h10.8l2.2 2.8H7.7zM7.7 14.8h10.8l-2.2 2.8H5.5z" fill="url(#solG)" stroke="url(#solG)" stroke-width=".7" stroke-linejoin="round"/></svg>`;
 function coinIcon(id, size) {
+  if (id === "sol") return solLogo(size || 18);
   const c = chains.find(x => x.id === id) || {};
   const s = size || 18, txt = c.badge || String(c.ticker || "?").slice(0, 1);
   const fs = txt.length > 2 ? s * 0.32 : txt.length > 1 ? s * 0.42 : s * 0.6;
@@ -1674,12 +1678,27 @@ async function poll() {
   clearTimeout(pollTimer); pollTimer = setTimeout(poll, every(S && S.ready ? 2500 : 800));
 }
 
+// While the exchange isn't answering (it's being updated, say) there are no
+// prices: the last ones go on showing, and counting.
+const lastPrice = {};
+function keepPrices(a, at) {
+  for (const h of a.holdings) {
+    const k = at + "/" + h.chain;
+    if (h.price > 0) lastPrice[k] = h.price;
+    else if (h.ready && lastPrice[k]) {
+      const cents = Math.floor((h.walletSats + h.vaultSats + (h.elseSats || 0)) * lastPrice[k] / 1e12);
+      a.totalCents += cents - h.valueCents;
+      h.price = lastPrice[k]; h.valueCents = cents;
+    }
+  }
+  return a;
+}
 async function loadAccount() {
   const at = exs.key;
   try {
     const a = await (await fetch(api("/api/account"))).json();
     if (at !== exs.key || !a.holdings) return; // another exchange was picked meanwhile
-    A = a;
+    A = keepPrices(a, at);
   } catch (e) {}
   renderAccount();
   checkAlerts();
@@ -2524,7 +2543,7 @@ function render() {
   $("priceToolsNote").hidden = !S.priceLive;
   // The exchange not answering (separate programs): say so, and what still works.
   $("exchDown").hidden = !S.exchangeDown;
-  if (S.exchangeDown) setHTML("exchDown", `<b>${manyEx() && exNow() ? esc(exNow().Name) : "The exchange"} isn't answering</b>${manyEx() && exNow() && S.exchangeDown.startsWith(exNow().Name + " isn't answering") ? "" : esc(S.exchangeDown)}
+  if (S.exchangeDown) setHTML("exchDown", `<b>${manyEx() && exNow() ? esc(exNow().Name) : "The exchange"} isn't answering</b>${manyEx() && exNow() && S.exchangeDown.startsWith(exNow().Name + " isn't answering") || !tools && /^Can't reach the exchange at /.test(S.exchangeDown) ? "" : esc(S.exchangeDown)}
     ${/127\.0\.0\.1|localhost/.test(S.exchangeDown) ? " If it runs on this computer, is its window still open?" : ""}
     ${say("Your coins stay in your vault either way: trading waits until it's back, and if it stays away you can request an exit and take them back after the exit window.", "Your coins are still yours. If it stays away, request an exit to take them back.")}${
     exs.list.filter(e => e.Key !== exs.key && !e.Down).slice(0, 3).map(e => ` <button class="btn mini" type="button" data-expick="${esc(e.Key)}">Trade at ${esc(e.Name)} instead</button>`).join("")}`);
@@ -3484,6 +3503,11 @@ const signedDollars = c => (c > 0 ? "+" : c < 0 ? "−" : "") + dollarsOf(c);
 // (until they press Got it). The newest entry first; id goes up with each.
 // Someone opening the page for the first time sees none of it.
 const NEWS = [
+  {id: 16, when: "December 2026", items: [
+    "<b>Solana.</b> A new coin on its public test network, devnet: receive, send, lock, buy and sell, like the others. Your wallet has an address for it already; free test SOL comes from faucet.solana.com.",
+    "<b>You stay signed in while the server is updated.</b> Opening your wallet at that moment used to sign you out. The last prices stay on the page meanwhile, too.",
+    "<b>The browser extension's small window</b> takes longer PINs, reads amounts with a comma, and says when there's a new version. The extension doesn't change by itself: download it again from the <b>Account</b> page's link on the website, or with <b>Get it</b>.",
+  ]},
   {id: 15, when: "December 2026", items: [
     "<b>A small window for the browser extension.</b> Press its button in the browser's toolbar: your money, the coins and their charts, and buying, selling, sending and receiving. The arrow at its top opens the full page. A buy carries on if you close the window.",
     "<b>A cleaner look.</b> With <b>Test tools</b> off, the pages show prices, amounts and buttons, and what a button is about to cost. The explanations come back when you turn Test tools on, in the settings.",
@@ -3594,8 +3618,8 @@ async function pollMarkets() {
   try {
     const at = exs.key, r = await fetch(api("/api/markets")), d = r.ok ? await r.json() : null;
     if (at !== exs.key) return;
-    mkt.data = d;
-  } catch (e) { mkt.data = null; }
+    mkt.data = d || mkt.data; // (not answering just now: the last ones)
+  } catch (e) {}
   try {
     const r = await fetch("/api/favourites");
     if (r.ok) mkt.favs = (await r.json()).Favourites || [];

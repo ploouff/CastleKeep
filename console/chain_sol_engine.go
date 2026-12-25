@@ -39,6 +39,7 @@ import (
 	"math/big"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/btcsuite/btcd/btcec/v2"
@@ -49,6 +50,11 @@ const (
 	solID         = "sol"
 	weiPerLamport = weiPerUnit / lamportsPerUnit
 
+	// What an account has to hold goes by its size. 6960 lamports a byte is what
+	// Solana has always asked; its test network asks less by now (2575 on
+	// 2026-12-25). The vault program takes what the network says, so these are
+	// the most it can be: enough to keep back, never what somebody is told they
+	// paid.
 	solSignFee   = 5000                       // lamports for each signature in a transaction
 	solEmptyRent = 128 * 6960                 // the least an address holds, unless it's empty
 	solVaultRent = (128 + solVaultLen) * 6960 // and a vault, on top of its coins
@@ -75,6 +81,11 @@ type solBack struct {
 	first map[string]time.Time // when solLost first looked for a transaction it has no copy of
 	tidy  time.Time            // when solTidy last looked
 
+	netMu  sync.Mutex // public networks: which one the node is on (solNet)
+	netOK  bool
+	netBad error
+	netAt  time.Time
+
 	sent map[string]time.Time // public networks: what puts the program there and isn't done yet (solDeploy)
 	note string
 }
@@ -83,7 +94,12 @@ type solBack struct {
 func solLight(ep EthEndpoint) *EthEngine {
 	e := newEthLight(ep)
 	e.sol = &solBack{node: &solNode{url: ep.URL, final: ep.Public}, first: map[string]time.Time{}}
-	e.sol.node.via = func(method string, params []any) (json.RawMessage, error) { return e.call(method, params...) }
+	e.sol.node.via = func(method string, params []any) (json.RawMessage, error) {
+		if err := e.solNet(); err != nil {
+			return nil, err
+		}
+		return e.call(method, params...)
+	}
 	return e
 }
 
@@ -479,7 +495,7 @@ func (e *EthEngine) openVault(k *btcec.PrivateKey, exch string, delay, sats int6
 		return nil, nil, "", err
 	}
 	if room := fromWei(left) - solUnits(solVaultRent+solKeep); sats > room {
-		return nil, nil, "", userErr("You can lock at most %s: the vault's account holds %s until the vault is closed, and %s stays in your wallet for network fees, so you can always get out alone.",
+		return nil, nil, "", userErr("You can lock at most %s: the vault's account can take up to %s until the vault is closed, and %s stays in your wallet for network fees, so you can always get out alone.",
 			fmtCoin(max(0, room), "SOL"), fmtCoin(solUnits(solVaultRent), "SOL"), fmtCoin(solUnits(solKeep), "SOL"))
 	}
 	st := p.open(me, x, num, time.Duration(delay)*time.Second, uint64(sats)*lamportsPerUnit)
@@ -780,9 +796,9 @@ func (w *Wallet) solSendTo(we *wEth, to string, bal *big.Int, r SendReq, send bo
 	case q.Sats > q.Most:
 		return SendQuote{}, userErr("You can send at most %s: the network fee comes out of your wallet too.", fmtCoin(q.Most, t))
 	case there.Sign() == 0 && q.Sats < least:
-		return SendQuote{}, userErr("That address is empty, and Solana wants at least %s in every address that's used: send that much or more.", fmtCoin(least, t))
+		return SendQuote{}, userErr("That address is empty, and Solana wants a little in every address that's used: send %s or more.", fmtCoin(least, t))
 	case q.Left > 0 && q.Left < least:
-		return SendQuote{}, userErr("That would leave %s in your wallet. Solana wants at least %s in every address that isn't empty: send a little less, or press Max to send it all.", fmtCoin(q.Left, t), fmtCoin(least, t))
+		return SendQuote{}, userErr("That would leave %s in your wallet. Solana wants a little in every address that isn't empty: leave %s or more, or press Max to send it all.", fmtCoin(q.Left, t), fmtCoin(least, t))
 	}
 	if !send {
 		return q, nil

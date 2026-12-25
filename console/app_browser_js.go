@@ -311,7 +311,9 @@ func (b *browserWallet) run(name, server string, acct bool, keys map[string]*sea
 			cfgs, rpc, eps = c, r, e
 			break
 		}
-		if err != nil {
+		if err != nil && (lost(err) || strings.Contains(err.Error(), "Couldn't reach")) {
+			progress("Your server isn't answering yet. Trying again…")
+		} else if err != nil {
 			progress("Can't reach the server's test chains yet (" + err.Error() + "). Trying again…")
 		} else {
 			progress("Waiting for the server's test chains. " + waiting)
@@ -831,10 +833,10 @@ func (b *browserWallet) resume(user, server, pin string, progress func(string)) 
 		}
 		w.BackupAt(tower)
 		err := w.AccountStillHere()
-		if err != nil && !strings.Contains(err.Error(), "Couldn't reach") {
+		if signedOut(err) || accountGone(err) {
 			return userErr("elsewhere:%s", strings.TrimPrefix(err.Error(), "The watchtower said: "))
 		}
-		return nil // can't reach the server: the check runs again soon
+		return nil // or the server can't say just now: the check runs again soon (watch)
 	}
 	name, err := b.run(user, server, true, keys, progress, before, prep)
 	if err != nil {
@@ -855,13 +857,10 @@ func (b *browserWallet) watch() {
 		for {
 			time.Sleep(acctCheckEvery)
 			err := w.AccountStillHere()
-			if err == nil || strings.Contains(err.Error(), "Couldn't reach") {
+			if !signedOut(err) {
 				continue
 			}
 			msg := err.Error()
-			if !strings.Contains(msg, "another device") && !strings.Contains(msg, "signed out") {
-				continue
-			}
 			b.mu.Lock()
 			b.page = nil // no more calls from the page
 			b.mu.Unlock()
