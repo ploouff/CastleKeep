@@ -104,6 +104,9 @@ func startSolana(t *testing.T, program solAddr, more ...string) *solNode {
 	dir := fmt.Sprintf("/tmp/castlekeep-solana-%d", port)
 	cmd := solTools(append([]string{"solana-test-validator", "--reset", "--quiet", "--ledger", dir, "--rpc-port", fmt.Sprint(port),
 		"--faucet-port", fmt.Sprint(port + 2), "--gossip-port", fmt.Sprint(port + 3), "--bpf-program", program.String(), so}, more...)...)
+	if net := os.Getenv("CASTLEKEEP_SOLANA_LIKE"); net != "" { // e.g. devnet: with the rules that network has now
+		cmd.Args = append(cmd.Args, "--url", net, "--clone-feature-set")
+	}
 	out, _ := os.Create(filepath.Join(t.TempDir(), "solana.log"))
 	cmd.Stdout, cmd.Stderr = out, out
 	if err := cmd.Start(); err != nil {
@@ -120,6 +123,9 @@ func startSolana(t *testing.T, program solAddr, more ...string) *solNode {
 	for i := 0; i < 90; i++ {
 		var slot uint64
 		if n.ask("getSlot", &slot) == nil && slot > 2 {
+			var rent uint64
+			n.ask("getMinimumBalanceForRentExemption", &rent, 0)
+			t.Logf("an empty address needs %d lamports here", rent)
 			return n
 		}
 		time.Sleep(500 * time.Millisecond)

@@ -23,6 +23,13 @@
   const plain = (sats, dp = 8) => { const s = (sats / 1e8).toFixed(dp); return s.includes(".") ? s.replace(/0+$/, "").replace(/\.$/, "") : s; };
   const coinOf = (sats, ticker, dp) => ticker === "USD" ? dollars(Math.round(sats / 1e6)) : plain(sats, dp) + " " + ticker;
   const worth = (sats, price) => Math.round(sats * price / 1e12); // cents
+  // read reads an amount as people type it: 1,000.50, or 0,5 (0: it isn't one).
+  const read = t => {
+    t = String(t || "").replace(/[\s$]/g, "");
+    if (/^[1-9]\d{0,2}(,\d{3})+(\.\d*)?$/.test(t)) t = t.replace(/,/g, ""); // thousands
+    else if (/^\d*,\d*$/.test(t)) t = t.replace(",", ".");
+    return /^\d*\.?\d*$/.test(t) && +t > 0 ? +t : 0;
+  };
   const shortId = t => t && t.length > 20 ? t.slice(0, 8) + "…" + t.slice(-6) : t || "";
   const chg = (now, was, words) => { // ▲ 1.23%
     if (!(was > 0) || !(now > 0)) return "";
@@ -30,7 +37,10 @@
     const dir = a < 0.005 ? "flat" : pct > 0 ? "up" : "down";
     return `<span class="${dir}"><span class="vh">${dir === "flat" ? "no change" : dir + " " + t} ${words || "in 24 hours"}</span><span aria-hidden="true">${dir === "up" ? "▲ " : dir === "down" ? "▼ " : ""}${t}</span></span>`;
   };
+  // Solana's logo; every other coin is a coloured disc with a letter.
+  const solLogo = s => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="#0d0b14"/><path d="M7.7 6.4h10.8l-2.2 2.8H5.5zM5.5 10.6h10.8l2.2 2.8H7.7zM7.7 14.8h10.8l-2.2 2.8H5.5z" fill="url(#solG)" stroke="url(#solG)" stroke-width=".7" stroke-linejoin="round"/></svg>`;
   function icon(c, s = 30) {
+    if (c.id === "sol") return solLogo(s);
     const txt = c.badge || String(c.ticker || "?").slice(0, 1), fs = txt.length > 2 ? s * 0.32 : txt.length > 1 ? s * 0.42 : s * 0.6;
     const col = /^#[0-9a-f]{6}$/i.test(c.color || "") ? c.color : "#8a8f98", rgb = parseInt(col.slice(1), 16);
     const light = 0.299 * (rgb >> 16) + 0.587 * ((rgb >> 8) & 255) + 0.114 * (rgb & 255) > 170;
@@ -47,6 +57,7 @@
   const inAll = h => h.walletSats + h.vaultSats + (h.elseSats || 0);
   const priceOf = id => { const h = held(id); return h && h.price || (mkt[id] || {}).Price || 0; };
   const nameOf = id => { const c = chainOf(id); return id !== "eth" && chains.filter(x => x.ticker === c.ticker).length > 1 ? `${c.ticker} on ${c.name}` : c.name; };
+  const plainName = id => nameOf(id).replace(/ (signet|testnet|devnet|Sepolia|Amoy|Fuji)$/, ""); // (beside "Test network")
   const exList = () => exs && exs.List || [], exKey = () => exs && exs.Picked || "main";
   const exName = key => (exList().find(e => e.Key === key) || {}).Name || "";
   const isPublic = c => !!(c.signet || c.public);
@@ -180,7 +191,7 @@
     $("full").hidden = false;
     if (s === "open" || cached) {
       $("nav").hidden = false;
-      if (stage.now !== "wallet") { stage.now = "wallet"; go(view); }
+      if (stage.now !== "wallet") { stage.now = "wallet"; go(view); } else if (cached) draw();
       main.classList.toggle("old", old);
       line();
       return;
@@ -196,7 +207,7 @@
     if (s === "pin" || s === "locked") {
       clear();
       main.innerHTML = `<div class="mid">${door}<h2>${esc(host.name || W.name)}</h2><form data-form="pin"><label for="pin">PIN</label>
-        <div class="field"><input id="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="12"></div>
+        <div class="field"><input id="pin" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" maxlength="64"></div>
         <p class="why bad" data-p="say" role="status">${esc(text)}</p><button class="btn primary block">Unlock</button></form>
         <button class="link" type="button" data-do="full">Forgot your PIN?</button></div>`;
       $("pin").focus();
@@ -217,7 +228,7 @@
     view = v; form = {};
     const c = v.chain ? chainOf(v.chain) : null, top = v.name === "home" || v.name === "activity";
     $("title").textContent = v.name === "home" ? (host && host.name || W.name) : v.name === "activity" ? "Activity"
-      : v.name === "pick" ? {buy: "Buy", sell: "Sell", send: "Send", get: "Receive"}[v.next] : ({coin: "", buy: "Buy ", sell: "Sell ", send: "Send ", get: "Receive "}[v.name]) + nameOf(v.chain);
+      : v.name === "pick" ? {buy: "Buy", sell: "Sell", send: "Send", get: "Receive"}[v.next] : ({coin: "", buy: "Buy ", sell: "Sell ", send: "Send ", get: "Receive "}[v.name]) + (v.name === "coin" ? nameOf : plainName)(v.chain);
     $("back").hidden = top;
     for (const b of $("nav").children) b.dataset.go === (v.name === "activity" ? "activity" : "home") ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current");
     main.innerHTML = pages[v.name].html(c);
@@ -299,12 +310,13 @@
   const pages = {
     home: {
       html: () => `<div data-p="note"></div><div class="big" data-p="total"></div><div class="chg" data-p="chg"></div><div class="chart" data-p="chart"></div>
-        <div data-p="ranges"></div>${acts("")}<div data-p="going"></div><ul class="card" data-p="coins"></ul>`,
+        <div data-p="ranges"></div>${acts("")}<div data-p="going"></div><ul class="card" data-p="coins"></ul><div data-p="newer"></div>`,
       draw: () => {
         if (!acct) return;
         const hs = acct.holdings.filter(h => h.chain !== "usd" || inAll(h) > 0);
         const total = all();
-        put(part("note"), away() ? `<p class="note">${esc(exName(exKey()) || "The exchange")} isn't answering. Your coins are still yours.</p>` : "");
+        const quiet = old && host && /isn't answering/.test(host.text || "");
+        put(part("note"), quiet ? `<p class="note">${esc(host.text)}</p>` : away() ? `<p class="note">${esc(exName(exKey()) || "The exchange")} isn't answering. Your coins are still yours.</p>` : "");
         put(part("total"), total < 0 ? "–" : esc(dollars(total)));
         let was = 0, now = 0;
         for (const h of hs) { const m = mkt[h.chain], p = priceOf(h.chain); if (m && m.Open24 && p) { was += worth(inAll(h), m.Open24); now += worth(inAll(h), p); } }
@@ -318,7 +330,7 @@
         put(part("going"), snapGoing());
         const rows = hs.slice().sort((a, b) => (b.valueCents || 0) - (a.valueCents || 0)).map(h => {
           const c = chainOf(h.chain), price = priceOf(h.chain), m = mkt[h.chain] || {};
-          return `<li><button class="row" type="button" data-coin="${esc(h.chain)}"><span class="ic">${icon(c)}</span><span><b>${esc(h.chain === "usd" ? "Dollar vault" : nameOf(h.chain))}</b>
+          return `<li><button class="row" type="button" data-coin="${esc(h.chain)}"><span class="ic">${icon(c)}</span><span><b>${esc(h.chain === "usd" ? "Dollar vault" : plainName(h.chain))}</b>
             <small>${h.chain === "usd" ? "" : price ? short(price) + " " + chg(price, m.Open24) : "–"}</small></span>${h.chain === "usd" ? "<span></span>" : spark(h.chain)}
             <span class="r"><b>${price ? dollars(worth(inAll(h), price)) : "–"}</b><small>${esc(coinOf(inAll(h), c.ticker, 6))}</small></span></button></li>`;
         });
@@ -326,6 +338,7 @@
         rows.unshift(`<li class="row"><span class="ic">${icon({badge: "$", color: "#2D5D4C"})}</span><span><b>Dollars</b><small>${esc(where.length === 1 ? "at " + where[0][0] : where.map(e => `${e[0]} ${dollars(e[1])}`).join(" · "))}</small></span>
           <span></span><span class="r"><b>${dollars(cashAll())}</b><button class="link" type="button" data-do="cash" style="font-size:12.5px">Add test funds</button></span></li>`);
         put(part("coins"), rows.join(""));
+        put(part("newer"), newer ? `<p class="newer">Your server has another version of this extension. <button class="link" type="button" data-do="newer">Get it</button></p>` : "");
       },
     },
     coin: {
@@ -336,7 +349,7 @@
         put(part("price"), price ? money(price) : "–");
         const pts = candles.key === c.id + r[0] ? candles.list.map(k => [k[0], k[4]]) : [];
         if (pts.length && price) pts.push([Math.max(pts[pts.length - 1][0] + 1, Math.floor(Date.now() / 1000)), price]);
-        put(part("chg"), coinRange === "1D" ? chg(price, (mkt[c.id] || {}).Open24) + ` <span class="muted">in 24 hours</span>`
+        put(part("chg"), coinRange === "1D" ? (up => up && up + ` <span class="muted">in 24 hours</span>`)(chg(price, (mkt[c.id] || {}).Open24))
           : pts.length ? chg(price, pts[0][1], "since then") + ` <span class="muted">${coinRange === "All" ? "in all" : {"1W": "in a week", "1M": "in a month", "1Y": "in a year"}[coinRange]}</span>` : "");
         chart(part("chart"), pts, money, candles.key === c.id + r[0] ? "No prices yet" : "");
         put(part("ranges"), seg("range", coinRanges.map(r => [r[0], r[0]]), coinRange, "slim"));
@@ -358,7 +371,7 @@
         if (!acct) return;
         const n = view.next, sats = h => n === "sell" ? h.vaultSats + (h.elseSats || 0) + h.walletSats : h.walletSats;
         const hs = acct.holdings.filter(h => h.chain !== "usd" && (n === "buy" || n === "get" || sats(h) > 0)).sort((a, b) => (b.valueCents || 0) - (a.valueCents || 0));
-        put(part("coins"), hs.map(h => { const c = chainOf(h.chain); return `<li><button class="row" type="button" data-act="${n}" data-chain="${esc(h.chain)}"><span class="ic">${icon(c)}</span><span><b>${esc(nameOf(h.chain))}</b><small>${esc(c.ticker)}</small></span><span></span><span class="r"><b>${esc(coinOf(sats(h), c.ticker, 6))}</b><small>${h.price ? dollars(worth(sats(h), h.price)) : ""}</small></span></button></li>`; }).join("")
+        put(part("coins"), hs.map(h => { const c = chainOf(h.chain); return `<li><button class="row" type="button" data-act="${n}" data-chain="${esc(h.chain)}"><span class="ic">${icon(c)}</span><span><b>${esc(plainName(h.chain))}</b><small>${esc(c.ticker)}</small></span><span></span><span class="r"><b>${esc(coinOf(sats(h), c.ticker, 6))}</b><small>${h.price ? dollars(worth(sats(h), h.price)) : ""}</small></span></button></li>`; }).join("")
           || `<li class="empty">No coins yet.</li>`);
       },
     },
@@ -448,7 +461,7 @@
     <div data-p="pay"></div><div data-p="ex"></div><dl class="facts" data-p="facts"></dl><p class="why" data-p="why" role="status"></p><button class="btn primary block" data-p="go"></button></form><div data-p="lockbox"></div>`;
   // The amount in the coin, from what's typed in dollars or in the coin.
   function typed(c) {
-    const n = parseFloat(String(($("amt") || {}).value || "").replace(/,/g, "")) || 0, price = (form.offer && form.offer.Price) || snap && snap.price || priceOf(c.id);
+    const n = read(($("amt") || {}).value), price = (form.offer && form.offer.Price) || snap && snap.price || priceOf(c.id);
     if (form.max && form.maxText === $("amt").value) return form.max;
     // (worked out once, when it's typed: it doesn't move with the price)
     return form.sats = form.sats || (unit === "usd" ? price ? Math.ceil(n * 1e14 / price) : 0 : Math.round(n * 1e8));
@@ -538,7 +551,7 @@
       go({name: "coin", chain: c.id});
     },
     async lock() {
-      const c = chainOf(view.chain), sats = Math.min(form.most, Math.round((parseFloat($("lk").value) || 0) * 1e8));
+      const c = chainOf(view.chain), sats = Math.min(form.most, Math.round(read($("lk").value) * 1e8));
       if (sats <= 0) { $("lk").focus(); return; }
       if (await act({chain: c.id, action: "lock", sats}, form.ex, `Locking ${coinOf(sats, c.ticker)} in your vault`)) go({name: "coin", chain: c.id});
     },
@@ -549,7 +562,7 @@
         else { f.quote = null; draw(); }
         return;
       }
-      const req = f.req = {chain: c.id, address: $("to").value.trim(), sats: Math.round((parseFloat($("amt").value) || 0) * 1e8), all: !!f.all};
+      const req = f.req = {chain: c.id, address: $("to").value.trim(), sats: Math.round(read($("amt").value) * 1e8), all: !!f.all};
       f.error = !req.address ? "Type or paste an address." : !req.all && req.sats <= 0 ? "Type how much to send." : "";
       if (f.error) { draw(); $(!req.address ? "to" : "amt").focus(); return; }
       f.checking = true; draw();
@@ -601,12 +614,15 @@
     else if (d.cancel) act({chain: d.chain, action: "cancel", id: +d.cancel}, d.ex, "Order cancelled");
     else switch (d.do) {
     case "full": full(); break;
+    case "newer": await chrome.tabs.create({url: X.server + "/extension"}); window.close(); break;
     case "trade": full(view.chain, "trade"); break;
     case "again": host = null; stage(); await X.ask({op: "stop", key: W.key}, 3000); for (let i = 0; i < 100 && await kept(); i++) await sleep(100); beat(); break;
     case "cash": act({chain: ((acct && acct.holdings || []).find(h => h.ready) || {chain: "btc"}).chain, action: "cash"}, form.ex, "Test funds added"); break;
     case "stopbuy": case "starter": case "faucet": act({chain: view.chain || snap.chain.id, action: d.do}, "", d.do === "stopbuy" ? "" : undefined); break;
     case "mine": { const m = (c || snap.chain).mineButtons[0]; act({chain: (c || snap.chain).id, action: "mine", n: m.n || 0, secs: m.secs || 0}); break; }
-    case "unit": { const s = typed(c), p = form.offer && form.offer.Price || priceOf(c.id); unit = unit === "usd" ? "coin" : "usd"; form.max = 0; form.sats = 0; if (s) $("amt").value = unit === "usd" ? (worth(s, p) / 100).toFixed(2) : plain(s, 6); draw(); askSoon(); $("amt").focus(); break; }
+    case "unit": { const s = typed(c), p = form.offer && form.offer.Price || priceOf(c.id); const most = form.max && s === form.max; unit = unit === "usd" ? "coin" : "usd"; form.max = form.sats = 0; if (s) $("amt").value = unit === "usd" ? (worth(s, p) / 100).toFixed(2) : plain(s, most ? 8 : 6);
+      if (most) { form.max = s; form.maxText = $("amt").value; } // (all of it, not a crumb less)
+      draw(); askSoon(); $("amt").focus(); break; }
     case "max": most(); break;
     case "sendmax": form.all = true; form.quote = null; submit.send(); break;
     case "lockmax": $("lk").value = plain(form.most); break;
@@ -632,7 +648,7 @@
     chains: [60000, () => true, async () => { chains = await call("/api/chains"); }],
     exs: [30000, () => true, async () => { const v = await call("/api/exchanges"); exs = v; }],
     acct: [4000, () => true, async () => { const a = await call(at("/api/account")); if (a && a.holdings) { acct = a; old = false; } }],
-    mkt: [45000, () => true, async () => { const m = {}; for (const k of (await call(at("/api/markets"))).Coins || []) m[k.Chain] = k; mkt = m; }],
+    mkt: [45000, () => true, async () => { const m = {}, list = (await call(at("/api/markets"))).Coins; if (!list) throw new Error("not now"); for (const k of list) m[k.Chain] = k; mkt = m; }],
     hist: [30000, () => view.name === "home" || view.name === "activity", async () => { hist = await call("/api/history"); }],
     orders: [8000, () => view.name === "activity", async () => { orders = await call("/api/orders"); }],
     snap: [2500, () => !!(view.chain || view.name === "home" && bought), async () => {
@@ -675,6 +691,15 @@
     if (list.length) toast(list[list.length - 1].Text, false, 8000);
   }
 
+  // The extension only changes when its user updates it: say so if the
+  // server's is another one (as on the full page, checkVersion).
+  let newer = false;
+  async function version() {
+    const mine = (document.querySelector('meta[name="ck-version"]') || {}).content, r = await fetch(X.server + "/version", {cache: "no-store"}), its = r.ok && (await r.json()).Source;
+    newer = !!mine && !!its && its !== mine;
+    if (newer && host && host.state === "open") draw();
+  }
+
   // ------------------------------------------------------------- start
   // On a low screen the browser makes the window lower than the page.
   setTimeout(() => { if (innerHeight > 300 && innerHeight < 600) document.body.style.height = innerHeight + "px"; }, 400);
@@ -688,5 +713,6 @@
     stage();
     await beat();
     setInterval(beat, 2000);
+    version().catch(() => {});
   })();
 })();

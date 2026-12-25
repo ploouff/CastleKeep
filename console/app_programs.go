@@ -82,10 +82,10 @@ func runChains(args []string) {
 	ethRPC := fs.String("eth-rpc", "", "use this Ethereum node (e.g. Hardhat at http://127.0.0.1:8545) instead of starting one")
 	hardhat := fs.String("hardhat", defaultHardhatDir(), "folder with Hardhat installed, used to start the EVM test chains")
 	data := fs.String("data", "", "folder that keeps the test chains between runs (default: castlekeep-data/chains, or chains-signet)")
-	network := fs.String("network", "regtest", "regtest (private test chains), signet (Bitcoin's public test network, Bitcoin only) or testnets (signet plus the public EVM test networks)")
+	network := fs.String("network", "regtest", "regtest (private test chains), signet (Bitcoin's public test network, Bitcoin only) or testnets (signet plus the public test networks of Solana and the EVM chains)")
 	fresh := fs.Bool("fresh", false, "start new test chains (the old folder is renamed, not deleted)")
 	exitWindow := fs.String("exit-window", "24h", "EVM chains: how long the exit window lasts for new vaults, between 1m and 24h (e.g. 1h to try an exit in an afternoon)")
-	coins := fs.String("coins", "btc,eth,pol,base,bnb,avax", "testnets: which networks to use (btc = signet, eth = Sepolia, pol = Amoy, base = Base Sepolia, bnb = BNB testnet, avax = Fuji)")
+	coins := fs.String("coins", "btc,eth,pol,base,bnb,avax,sol", "testnets: which networks to use (btc = signet, eth = Sepolia, pol = Amoy, base = Base Sepolia, bnb = BNB testnet, avax = Fuji, sol = Solana's devnet)")
 	rpcs := fs.String("rpc", "", "testnets: other public nodes to use, e.g. eth=https://...,pol=https://...")
 	shared := fs.Bool("shared", false, "on a server other people's wallets reach (SERVER.md): wallets use the node through a gateway, and the faucet, mining and contract endpoints only answer programs on this server. Needs -network testnets or signet")
 	fs.Parse(args)
@@ -153,10 +153,6 @@ func runChains(args []string) {
 	if testnets {
 		for _, c := range evmAll() {
 			if !use[c.ID] {
-				continue
-			}
-			if c.ID == solID && !solDevnetOn {
-				fmt.Println("Solana's public test network isn't switched on in this version: Solana only runs on private test chains.")
 				continue
 			}
 			url := c.RPC
@@ -633,8 +629,8 @@ func runExchange(args []string) {
 		}
 		if xe.c.public {
 			c, _ := evmByID(id)
-			fmt.Printf("%s: send test %s to the exchange's address %s (from a faucet for %s). It puts the contract on %s by itself once they arrive.\n",
-				c.netName(), c.Ticker, xe.addr, c.Network, c.Network)
+			fmt.Printf("%s: send test %s to the exchange's address %s (from a faucet for %s). It puts the %s on %s by itself once they arrive.\n",
+				c.netName(), c.Ticker, xe.addr, c.Network, contractWord(id), c.Network)
 			continue
 		}
 		if loaded && fromWei(xe.c.balance(xe.addr)) >= unit {

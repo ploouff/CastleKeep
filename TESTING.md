@@ -1278,7 +1278,9 @@ Automatic tests:
 go test -run "TestSolana|Solana$" -v -timeout 20m
 ```
 `TestSolanaSame`, `TestSolanaVault` and `TestSolanaPublic` need Solana's own tools in WSL (`solana/README.md`) and are
-skipped without them. The rest runs anywhere.
+skipped without them. The rest runs anywhere. With `CASTLEKEEP_SOLANA_LIKE=devnet` set, those three run on a private chain
+with the features devnet has now (it asks devnet which). `TestSolanaWrongNetwork` checks that a node on Solana's main
+network is asked for nothing but its name.
 
 1. Start the separate programs (part C, or `Start Castlekeep.bat`) and open the **Solana** tab.
 2. On **Wallet**, get 1 test SOL, and mine a block (**Test tools** on).
@@ -1287,7 +1289,16 @@ skipped without them. The rest runs anywhere.
 5. Mine a few more blocks after another **Skip 1 day**: the 0.002 SOL the vault took on the chain comes back to your wallet.
 6. **Vault details** shows the vault's own address: on Solana each vault has one.
 
-The chain behind it is a stand-in for Solana (`console/README.md`, "About the Solana chain here").
+The chain behind it is a stand-in for Solana (`console/README.md`, "About the private Solana chain here").
+
+**On Solana's public test network** (devnet; the coins have no value):
+
+1. `go run . chains -network testnets -coins sol -exit-window 1h` in one window; it prints "connected".
+2. `go run . exchange` in a second window. It prints the exchange's Solana address.
+3. On faucet.solana.com, send that address 1 or 2 test SOL. The exchange says it's putting the program there (about a
+   minute; it takes about 0.19 SOL).
+4. `go run . wallet -name alice` in a third window. Send test SOL to the address on its **Wallet** page too.
+5. Lock `0.1`, sell `0.05`, buy a little back, then settle.
 
 ## BD. The browser extension (browser wallet)
 
@@ -1316,6 +1327,9 @@ go test -run "TestExtension|TestWalletBusy|TestQRAddress" -v
 5. Set a PIN (**Settings**), close the big page and open the small window: it asks for the PIN, and shows no amounts
    until then. The padlock locks both.
 6. **Receive** shows the address as text and as a QR code; **Send** shows the whole address again before it sends.
+7. Set a PIN of more than 12 letters and digits: it opens the small window too. Type `0,5` as an amount: it's read as 0.5.
+8. Stop the watchtower (or the page program) and open the window: your wallet still opens, or says the server isn't
+   answering and goes on by itself once it's back. You stay signed in.
 
 ## BE. The attack review (separate programs)
 

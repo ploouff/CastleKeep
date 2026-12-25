@@ -16,6 +16,10 @@ package main
 // exchange's key and the code, so an exchange that stopped half way goes on
 // where it was.
 //
+// Every program asks its node which network it's on before it asks or sends it
+// anything else (solNet): a signature on Solana doesn't say which network it's
+// for, as one on Ethereum does.
+//
 // Test networks only. Not audited.
 
 import (
@@ -23,17 +27,12 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"time"
 
 	"github.com/btcsuite/btcd/btcec/v2"
 )
-
-// solDevnetOn: whether the chains program may use Solana's public devnet. The
-// networks Castlekeep uses are the ones its owner has agreed to (CLAUDE.md),
-// and devnet isn't one of them yet. Until then this is only tried against a
-// private Solana chain (chain_sol_public_test.go).
-const solDevnetOn = false
 
 // solGenesis is the first block of each of Solana's networks: it says which
 // one a node is on.
@@ -49,6 +48,10 @@ func checkSolana(url string, c evmChain) error {
 	if err := newSolNode(url).ask("getGenesisHash", &first); err != nil {
 		return fmt.Errorf("no answer from %s: %v", url, err)
 	}
+	return solNetIs(first, url, c)
+}
+
+func solNetIs(first, url string, c evmChain) error {
 	switch net := solGenesis[first]; {
 	case net == "mainnet":
 		return fmt.Errorf("%w: the node at %s is on Solana's MAIN network, where coins are real. Castlekeep only runs on test networks", errMainnet, url)
@@ -58,6 +61,31 @@ func checkSolana(url string, c evmChain) error {
 		return fmt.Errorf("the node at %s is on Solana's %s, not %s", url, net, c.netName())
 	}
 	return nil
+}
+
+// solNet is an error unless a public node is on devnet. A yes is kept, and so
+// is a no for a minute; without an answer it asks again next time.
+func (e *EthEngine) solNet() error {
+	if !e.public {
+		return nil
+	}
+	b := e.sol
+	b.netMu.Lock()
+	defer b.netMu.Unlock()
+	if b.netOK || b.netBad != nil && time.Since(b.netAt) < time.Minute {
+		return b.netBad
+	}
+	raw, err := e.call("getGenesisHash")
+	if err != nil {
+		return err
+	}
+	var first string
+	if err := json.Unmarshal(raw, &first); err != nil {
+		return err
+	}
+	b.netBad, b.netAt = solNetIs(first, e.url, solChain()), time.Now()
+	b.netOK = b.netBad == nil
+	return b.netBad
 }
 
 const (

@@ -110,9 +110,10 @@ func TestExtension(t *testing.T) {
 			t.Fatalf("the small window's colours aren't the page's (%q)", want)
 		}
 	}
-	page := string(files["index.html"])
-	if !strings.Contains(page, `<meta name="ck-version" content="0123456789abcdef">`) {
-		t.Fatal("the page doesn't know its version")
+	for _, name := range []string{"index.html", "small.html"} {
+		if !strings.Contains(string(files[name]), `<meta name="ck-version" content="0123456789abcdef">`) {
+			t.Fatalf("%s doesn't know its version", name)
+		}
 	}
 	for name, b := range files {
 		if strings.HasSuffix(name, ".js") && bytes.Contains(b, []byte("\r")) {
@@ -420,6 +421,8 @@ async function run(out) {
   out.first = await text(); out.name = await ev("document.getElementById('title').textContent"); out.keepers = !!(await own("keeper.html"));
   await click("[data-coin=btc]"); await shows("/Wallet .* BTC/", "the coin");
   await click("[data-act=buy]");
+  const about = async v => { await ev("(() => { const a = document.getElementById('amt'); a.value = '" + v + "'; a.dispatchEvent(new Event('input', {bubbles: true})); })()"); return ev("document.querySelector('[data-p=about]').textContent"); };
+  out.typed = []; for (const v of ["0,5", "0.5", "1,000", "1000", "1x"]) out.typed.push(await about(v));
   await ev("(() => { const a = document.getElementById('amt'); a.value = '100'; a.dispatchEvent(new Event('input', {bubbles: true})); })()");
   await until("!document.querySelector('[data-p=go]').disabled", "what buying takes");
   out.plan = await text();
@@ -449,12 +452,12 @@ async function run(out) {
   const s = await ev("fetch('/api/state?chain=btc').then(r => r.json())"); out.same = s.vault.states.length === out.states && s.vault.userSats === out.user;
 
   // With a PIN: asked for in the small window, then not again in the full page.
-  await ev("castlekeepWallet.pin('set', '', '246810').then(() => 1)");
+  await ev("castlekeepWallet.pin('set', '', 'river-stone-4488').then(() => 1)");
   await open("small.html"); await shows("/Dollars/", "the wallet"); await close("index.html");
   await until("!!document.getElementById('pin')", "the question for the PIN");
-  const unlock = async pin => { await ev("document.getElementById('pin').value = '" + pin + "'"); await ev("document.querySelector('form').requestSubmit()"); };
+  const unlock = async pin => { await ev("document.getElementById('pin').focus()"); await send("Input.insertText", {text: pin}, page); await ev("document.querySelector('form').requestSubmit()"); };
   await unlock("111111"); await until("/Wrong PIN/.test(document.getElementById('main').innerText)", "the refusal of a wrong PIN");
-  await unlock("246810"); await shows("/Dollars/", "the wallet after the PIN");
+  await unlock("river-stone-4488"); await shows("/Dollars/", "the wallet after the PIN");
   // The exchange stops answering: it says so, and still counts the coins.
   const small = page; await see("keeper.html"); const hidden = page;
   await ev("{ const f = window.fetch; window.back = () => { window.fetch = f; }; window.fetch = (u, o) => String(u.url || u).includes('/exchange/') ? Promise.reject(new TypeError('Failed to fetch')) : f(u, o); }");
@@ -512,6 +515,11 @@ async function run(out) {
   await see("index.html"); out.again = await reopened();
   await close("index.html"); await gone("index.html", 5);
   out.alone = await small(); await close("small.html"); // the hidden page has it
+  // The watchtower is restarting just as the wallet opens (a server's update
+  // does that): it opens, and the account stays signed in.
+  await close("keeper.html"); await gone("keeper.html", 5); await fetch(server + "/test-tower?away=1");
+  out.away = await small(); out.awayKept = await ev("localStorage.getItem('ck-account@' + castlekeepExtension.host)");
+  await close("small.html"); await fetch(server + "/test-tower");
 
   // What versions before 1.1.1 left: the wallet still goes by its old name, and
   // that was kept instead of the username. Both are put right.
@@ -538,14 +546,15 @@ async function run(out) {
 
 func TestExtensionAccountName(t *testing.T) {
 	var out struct {
-		Made, Kept, Beside, Again, Alone, Old, Healed, HealedKept, Who, Web, WebOld, WebKept, WebWho string
-		Errors                                                                                       []string
+		Made, Kept, Beside, Again, Alone, Away, AwayKept, Old, Healed, HealedKept, Who, Web, WebOld, WebKept, WebWho string
+		Errors                                                                                                       []string
 	}
 	inExtension(t, extensionNameSteps, &out)
 	for _, c := range []struct{ what, got, want string }{
 		{"the page after making the account", out.Made, "open"},
 		{"the name kept at sign-in", out.Kept, "Second"},
 		{"the page after signing in", out.Again, "open"},
+		{"the name kept while the watchtower restarts", out.AwayKept, "Second"},
 		{"the name put right", out.HealedKept, "Second"},
 		{"the website after signing in", out.Web, "open"},
 		{"the wallet's name in its file", out.Old, "Second"},
@@ -608,7 +617,7 @@ func TestExtensionSmallWindow(t *testing.T) {
 		Keepers, Stays, Rests, Closes, Handed, Same, Locked       bool
 		States                                                    int
 		User                                                      int64
-		Errors                                                    []string
+		Typed, Errors                                             []string
 	}
 	host := inExtension(t, extensionSmallSteps, &out)
 	t.Logf("first: %s\nplan: %s\nend: %s", out.First, out.Plan, out.Bought)
@@ -617,6 +626,8 @@ func TestExtensionSmallWindow(t *testing.T) {
 		t.Fatalf("with the full page open it shows %q; a hidden page as well: %v", out.Name, out.Keepers)
 	case !strings.Contains(out.Plan, "Total $100.00") || !strings.Contains(out.Plan, "Locked in your vault"):
 		t.Fatalf("buying for $100 says %q", out.Plan)
+	case len(out.Typed) != 5 || out.Typed[0] != out.Typed[1] || out.Typed[2] != out.Typed[3] || out.Typed[0] == out.Typed[2] || out.Typed[4] != "≈ 0 BTC":
+		t.Fatalf("$0,5, $0.5, $1,000, $1000 and 1x are read as %q", out.Typed)
 	case out.Lock != "castlekeep-wallet-tiny@"+host:
 		t.Fatalf("the wallet runs as %q", out.Lock)
 	case !out.Stays:

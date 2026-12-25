@@ -1,6 +1,6 @@
 # Running Castlekeep on a server, so friends can try it
 
-**Test networks only** (Bitcoin signet and the public EVM test networks). The coins have no
+**Test networks only** (Bitcoin signet, the public EVM test networks and Solana devnet). The coins have no
 value. The code has not been audited: don't put anything of value near it.
 
 This puts the chains program, the exchange, the watchtower and the wallet's web page on a
@@ -16,7 +16,7 @@ instead, step 8.) Everything they send the exchange is signed by their wallet.
  │ keys kept in   │ ────────▶ │ /exchange → exchange          127.0.0.1:9200 │
  │ the browser    │ ────────▶ │ /chains   → chains + gateway  127.0.0.1:9100 │
  │                │ ────────▶ │ /tower    → watchtower        127.0.0.1:9400 │
- └────────────────┘           │ signet node; the public EVM test networks    │
+ └────────────────┘           │ signet node; public EVM and Solana networks  │
                               └──────────────────────────────────────────────┘
 ```
 
@@ -266,6 +266,12 @@ puts the contract there. The watchtower needs only a little (0.01 is plenty) at 
 address on each EVM network, to pay gas if it ever has to step in:
 `journalctl -u castlekeep-watchtower | grep fee`.
 
+**Solana** (devnet) takes a little more: the exchange's address needs about 0.19 test SOL before it can put its
+program there, plus the SOL it sells. 1 or 2 SOL is a good start. Free test SOL comes from
+**faucet.solana.com** (pick devnet; it may ask you to sign in with GitHub). The address is on the admin
+page, under **Funds**. The watchtower's Solana address needs about 0.01. A second exchange uses the same program, so it only needs
+SOL to sell.
+
 **Starter coins (optional).** So friends don't have to hunt for a faucet, the exchange can
 give each new wallet a little of its own test coins, once on each network. It's off until
 you turn it on: on your admin page, under **Funds**, in the **Starter coins** box, type an amount for a
@@ -454,6 +460,12 @@ afterwards:
   version properly before going back to an older one.
 - A friend's wallet that's older than the exchange is asked to update when it swaps. The browser wallet
   gets the new version with **Reload now**.
+
+**The update that added Solana** turns it on by itself: nothing to change on the server. Friends see it once they
+reload the page. Until the exchange's Solana address has test SOL (step 7), they can receive and send SOL but not lock or trade
+it. Friends with the browser extension download it again to get this update's fixes. To leave Solana out, add
+`-coins btc,eth,pol,base,bnb,avax` to the chains program's line in `castlekeep-chains.service` (step 4), then
+`systemctl daemon-reload && systemctl restart castlekeep-chains`.
 
 ## Daily copies of the exchange's and watchtower's files
 

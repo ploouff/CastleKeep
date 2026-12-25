@@ -7,6 +7,8 @@ package main
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -113,6 +115,27 @@ func TestAccounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	expect(w.AccountStillHere(), "on another device (Phone")
+	if !signedOut(w.AccountStillHere()) {
+		t.Fatal("signed in on another device, and this one doesn't take it so")
+	}
+	// Only the watchtower's own word counts: a web server's error page while it
+	// restarts, too many requests or no answer sign nobody out.
+	for _, code := range []int{502, 503, 429, 500, 404, 0} {
+		front := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) { rw.WriteHeader(code) }))
+		if code == 0 {
+			front.Close()
+		}
+		w2.mu.Lock()
+		w2.backup.url = front.URL
+		w2.mu.Unlock()
+		if err := w2.AccountStillHere(); err == nil || signedOut(err) || accountGone(err) || (code == 0 || code > 500) != strings.Contains(err.Error(), "Couldn't reach the watchtower") {
+			t.Fatalf("an answer of %d: %v", code, err)
+		}
+		front.Close()
+	}
+	w2.mu.Lock()
+	w2.backup.url = url
+	w2.mu.Unlock()
 	w.mu.Lock()
 	w.WT = true
 	w.save()
@@ -197,6 +220,9 @@ func TestAccounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	expect(w3.AccountStillHere(), "You signed out")
+	if !signedOut(w3.AccountStillHere()) {
+		t.Fatal("signed out, and it doesn't take it so")
+	}
 	c, err = AccountSignIn(url, "Sam", "yet another password", "Desk")
 	if err != nil {
 		t.Fatal(err)

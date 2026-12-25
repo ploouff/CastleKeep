@@ -61,7 +61,7 @@ var (
 )
 
 const (
-	extensionVersion = "1.1.1"
+	extensionVersion = "1.1.2"
 	extensionZip     = "castlekeep-extension.zip"
 
 	// extensionKey is a public key that only gives the extension its name to
@@ -133,10 +133,11 @@ func extensionPage(source string) (page string, scripts map[string]string) {
 var pageColours = regexp.MustCompile(`(?ms)^:root(\[data-theme=dark\])?\{.*?^\}\n`)
 
 // extensionSmall is the small window's page, in the wallet page's colours.
-func extensionSmall() string {
+func extensionSmall(source string) string {
 	b, _ := webFS.ReadFile("web/index.html")
 	colours := pageColours.FindAllString(strings.ReplaceAll(string(b), "\r\n", "\n"), -1)
-	return strings.Replace(strings.ReplaceAll(extensionSmallHTML, "\r\n", "\n"), "/*COLOURS*/\n", strings.Join(colours, ""), 1)
+	page := strings.Replace(strings.ReplaceAll(extensionSmallHTML, "\r\n", "\n"), "/*COLOURS*/\n", strings.Join(colours, ""), 1)
+	return withVersion(page, source, "")
 }
 
 // extensionKeeper is the hidden page the wallet runs in while only the small
@@ -183,7 +184,7 @@ func extensionFiles(dir, source string) (map[string][]byte, error) {
 		"index.html":    []byte(page),
 		"extension.js":  unix(extensionJS),
 		"button.js":     unix(extensionButtonJS),
-		"small.html":    []byte(extensionSmall()),
+		"small.html":    []byte(extensionSmall(source)),
 		"small.js":      unix(extensionSmallJS),
 		"keeper.html":   []byte(extensionKeeper),
 		"keeper.js":     unix(extensionKeeperJS),

@@ -426,6 +426,10 @@ func callHeaders(who string, client *http.Client, base, path string, req, resp a
 	if r.StatusCode != http.StatusOK {
 		var e apiErr
 		json.NewDecoder(r.Body).Decode(&e)
+		if e.Error == "" && r.StatusCode >= http.StatusBadGateway && r.StatusCode <= http.StatusGatewayTimeout {
+			// Only the web server in front of it is there (while it's being updated, say).
+			return saidErr{r.StatusCode, userErr("Couldn't reach %s: %s", who, r.Status)}
+		}
 		if e.Error == "" {
 			e.Error = r.Status
 		}

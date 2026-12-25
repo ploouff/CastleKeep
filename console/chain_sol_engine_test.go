@@ -30,6 +30,24 @@ func (s *splitEth) tidyNow() {
 	s.mine(1)
 }
 
+// Solana's test network asks less rent than a new private chain does. The vault
+// program goes by what the network says; everything else has to cope with it.
+func TestSolanaLowRent(t *testing.T) {
+	was := solRentByte
+	solRentByte = 2575 // devnet on 2026-12-25
+	t.Cleanup(func() { solRentByte = was })
+	for _, c := range []struct {
+		name string
+		run  func(t *testing.T)
+	}{
+		{"Split", func(t *testing.T) { runSplitEVM(t, solID, false) }},
+		{"Tower", func(t *testing.T) { runTowerEVM(t, solID, false) }},
+		{"Save", func(t *testing.T) { runSave(t, solID) }},
+	} {
+		t.Run(c.name, c.run)
+	}
+}
+
 func TestSolanaRentBack(t *testing.T) {
 	s := newSolSplit(t)
 	s.open()
@@ -82,7 +100,7 @@ func TestSolanaSend(t *testing.T) {
 	no("its own address", s.w.EthAddress(solID), 1e6, false, "your own wallet")
 	no("the program", solSimProgram.String(), 1e6, false, "")
 	no("a vault", solVaultAddr(solSimProgram, to, to, 1).String(), 1e6, false, "belongs to a program")
-	no("too little for an empty address", to.String(), 1000, false, "at least 0.00089088 SOL")
+	no("too little for an empty address", to.String(), 1000, false, "send 0.00089088 SOL or more")
 	no("nearly everything", to.String(), 2*unit-1000, false, "Max")
 	no("too much", to.String(), 3*unit, false, "at most")
 	q, err := send(to.String(), unit/2, false)

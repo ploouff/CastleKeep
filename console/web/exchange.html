@@ -101,6 +101,8 @@ a.tile:hover{border-color:var(--steel)}
 </style>
 </head>
 <body>
+<!-- the colours of Solana's logo (solLogo) -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><linearGradient id="solG" gradientUnits="userSpaceOnUse" x1="6.6" y1="17.9" x2="17" y2="6"><stop offset=".08" stop-color="#9945FF"/><stop offset=".3" stop-color="#8752F3"/><stop offset=".5" stop-color="#5497D5"/><stop offset=".6" stop-color="#43B4CA"/><stop offset=".72" stop-color="#28E0B9"/><stop offset=".97" stop-color="#19FB9B"/></linearGradient></svg>
 <header>
   <button class="btn sm" type="button" id="themeBtn" style="float:right;margin:0 0 6px 12px"></button>
   <h1>Castlekeep exchange<span id="exName"></span></h1>
@@ -203,8 +205,10 @@ const money = p => {
   return (neg ? "-$" : "$") + Math.floor(p / PD).toLocaleString("en-US") + "." + frac;
 };
 const modes = {honest: "Honest", offline: "Offline", malicious: "Malicious"};
-// Coin icons: a plain coloured disc with a letter, drawn here (not the coin projects' own logos).
+// Coin icons: a plain coloured disc with a letter, drawn here. Solana has its logo.
+const solLogo = s => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" aria-hidden="true" style="vertical-align:-3px;flex:none"><circle cx="12" cy="12" r="12" fill="#0d0b14"/><path d="M7.7 6.4h10.8l-2.2 2.8H5.5zM5.5 10.6h10.8l2.2 2.8H7.7zM7.7 14.8h10.8l-2.2 2.8H5.5z" fill="url(#solG)" stroke="url(#solG)" stroke-width=".7" stroke-linejoin="round"/></svg>`;
 function coinIcon(c, size) {
+  if (c && c.ID === "sol") return solLogo(size || 18);
   const s = size || 18, txt = (c && c.Badge) || String((c && c.Ticker) || "?").slice(0, 1);
   const fs = txt.length > 2 ? s * 0.32 : txt.length > 1 ? s * 0.42 : s * 0.6;
   const col = (c && c.Color) || "#8a8f98", rgb = parseInt(col.slice(1), 16);

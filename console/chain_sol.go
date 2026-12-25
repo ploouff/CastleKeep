@@ -469,7 +469,7 @@ func solRefusal(raw json.RawMessage) error {
 	}
 	switch s := string(raw); {
 	case strings.Contains(s, "InsufficientFundsForRent"):
-		return &solRefused{0, "Solana wants at least 0.00089088 SOL in every account that isn't empty, and this would leave less than that in one"}
+		return &solRefused{0, "Solana wants a little SOL in every account that isn't empty (0.00089088 is always enough), and this would leave too little in one"}
 	case strings.Contains(s, "InsufficientFundsForFee"), strings.Contains(s, "AccountNotFound"):
 		return &solRefused{0, "there isn't enough SOL for the network fee"}
 	case strings.Contains(s, "BlockhashNotFound"):
