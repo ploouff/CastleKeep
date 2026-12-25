@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // Swaps in the separate programs, across Bitcoin, Litecoin and Ethereum:
@@ -12,6 +14,7 @@ type splitAll struct {
 	*splitEnv
 	btc, ltc *UTXOEngine
 	ee       *EthEngine
+	more     []*EthEngine // other networks a test attached
 }
 
 func newSplitAll(t *testing.T) *splitAll {
@@ -61,8 +64,10 @@ func (s *splitAll) mineAll() {
 			s.t.Fatal(err)
 		}
 	}
-	if err := s.ee.MineEth(1, 0); err != nil {
-		s.t.Fatal(err)
+	for _, ee := range append([]*EthEngine{s.ee}, s.more...) {
+		if err := ee.MineEth(1, 0); err != nil {
+			s.t.Fatal(err)
+		}
 	}
 	s.x.Tick()
 	s.w.Tick()

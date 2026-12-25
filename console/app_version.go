@@ -16,9 +16,9 @@ package main
 //     after a restart; only the page open in the browser is old.
 
 import (
+	http "castlekeep-console/nethttp"
 	"crypto/sha256"
 	"encoding/hex"
-	"net/http"
 	"strings"
 	"sync"
 )

@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // A robot for the all-in-one console (`go run .`): random actions on the three

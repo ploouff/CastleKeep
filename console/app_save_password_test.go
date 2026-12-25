@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // Password-protected save files (app_save_password.go).

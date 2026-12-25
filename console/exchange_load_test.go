@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // Many wallets at one exchange and one watchtower at the same time: each has

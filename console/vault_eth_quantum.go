@@ -62,7 +62,7 @@ func ethVaultKey(pq bool, id *big.Int) string {
 }
 
 func parseEthVault(chain, s string) (pq bool, id *big.Int, ok bool) {
-	pq = chain != solID && strings.HasPrefix(s, "q")
+	pq = !isSol(chain) && strings.HasPrefix(s, "q")
 	if pq {
 		s = s[1:]
 	}
@@ -75,7 +75,7 @@ func parseEthVault(chain, s string) (pq bool, id *big.Int, ok bool) {
 // and a slot, chain_sol_engine.go).
 func vaultNumber(chain, s string) (id *big.Int, ok bool) {
 	bits := 256
-	if chain == solID {
+	if isSol(chain) {
 		bits = 320
 	}
 	if len(s) > 97 {

@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // go run . start: the separate programs (chains, exchange, watchtower and a
@@ -8,11 +10,11 @@ package main
 
 import (
 	"bufio"
+	http "castlekeep-console/nethttp"
 	"flag"
 	"fmt"
 	"io"
 	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"

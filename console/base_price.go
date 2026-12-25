@@ -17,15 +17,30 @@ import (
 
 const perDollar = 1_000_000 // price units per dollar
 
-// orderCost is what sats of a coin cost at price, in cents (rounded down).
-func orderCost(sats, price int64) int64 { return mulDiv64(sats, price, unit*perDollar/100) }
+// centParts is what orderCost counts in: that many parts of a cent (sats
+// times price) make a cent.
+const centParts = unit * perDollar / 100
+
+// orderCost is what sats of a coin are worth at price, in cents (rounded down).
+func orderCost(sats, price int64) int64 { return mulDiv64(sats, price, centParts) }
+
+// tradeCost is what a trade moves in cents, before the fee. Parts of a cent
+// are never given away: a buyer pays the next whole cent, a seller gets the
+// last one. (Rounded down for both, a cent's worth of coins would be free with
+// every small buy, and a robot can make a lot of those.)
+func tradeCost(buy bool, sats, price int64) int64 {
+	if buy {
+		return mulDivUp(sats, price, centParts)
+	}
+	return orderCost(sats, price)
+}
 
 // coinsFor is how much of a coin cents buy at price (rounded down).
 func coinsFor(cents, price int64) int64 {
 	if price <= 0 {
 		return 0
 	}
-	return mulDiv64(cents, unit*perDollar/100, price)
+	return mulDiv64(cents, centParts, price)
 }
 
 // mulDiv64 is a*b/c rounded toward zero (c > 0), without overflowing on the way.
@@ -42,6 +57,28 @@ func mulDiv64(a, b, c int64) int64 {
 		return -int64(q)
 	}
 	return int64(q)
+}
+
+// divRest is a*b/c with what's left over (none of them negative, c > 0).
+func divRest(a, b, c int64) (q, rest int64) {
+	hi, lo := bits.Mul64(uint64(max(0, a)), uint64(max(0, b)))
+	if hi >= uint64(c) {
+		return math.MaxInt64, 0
+	}
+	n, r := bits.Div64(hi, lo, uint64(c))
+	if n > math.MaxInt64 {
+		return math.MaxInt64, 0
+	}
+	return int64(n), int64(r)
+}
+
+// mulDivUp is a*b/c rounded up (none of them negative, c > 0).
+func mulDivUp(a, b, c int64) int64 {
+	q, rest := divRest(a, b, c)
+	if rest > 0 {
+		q++
+	}
+	return q
 }
 
 func uabs(n int64) uint64 {

@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // Sending coins out of the wallet (wallet_send.go). Test networks only.
@@ -90,14 +92,14 @@ func TestSendBitcoin(t *testing.T) {
 	to := s.x.WalletScript("btc") // another wallet: the exchange's
 	addr := address(to, params)
 
-	s.refused(sendErr(w.Send(SendReq{"btc", addr, 500, false}, false)), "Send more than")
-	s.refused(sendErr(w.Send(SendReq{"btc", addr, 3 * unit, false}, false)), "Your wallet holds")
-	s.refused(sendErr(w.Send(SendReq{"btc", addr, 2 * unit, false}, false)), "also needs a network fee")
-	s.refused(sendErr(w.Send(SendReq{"btc", "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq", unit / 10, false}, false)), "main network")
+	s.refused(sendErr(w.Send(SendReq{Chain: "btc", Address: addr, Sats: 500, All: false}, false)), "Send more than")
+	s.refused(sendErr(w.Send(SendReq{Chain: "btc", Address: addr, Sats: 3 * unit, All: false}, false)), "Your wallet holds")
+	s.refused(sendErr(w.Send(SendReq{Chain: "btc", Address: addr, Sats: 2 * unit, All: false}, false)), "also needs a network fee")
+	s.refused(sendErr(w.Send(SendReq{Chain: "btc", Address: "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq", Sats: unit / 10, All: false}, false)), "main network")
 
 	// The page's quote, through /api/send.
 	rec := httptest.NewRecorder()
-	body, _ := json.Marshal(SendReq{"btc", addr, 30_000_000, false})
+	body, _ := json.Marshal(SendReq{Chain: "btc", Address: addr, Sats: 30_000_000, All: false})
 	sendAPI(w)(rec, httptest.NewRequest("POST", "/api/send", bytes.NewReader(body)))
 	var q SendQuote
 	if err := json.NewDecoder(rec.Body).Decode(&q); err != nil || q.Error != "" {
@@ -111,7 +113,7 @@ func TestSendBitcoin(t *testing.T) {
 		t.Fatal("a quote moved coins")
 	}
 
-	sent, err := w.Send(SendReq{"btc", addr, 30_000_000, false}, true)
+	sent, err := w.Send(SendReq{Chain: "btc", Address: addr, Sats: 30_000_000, All: false}, true)
 	s.ok(err)
 	if sent.Txid == "" || sent.Sats != q.Sats || sent.Fee != q.Fee {
 		t.Fatalf("sent: %+v (quote %+v)", sent, q)
@@ -138,19 +140,19 @@ func TestSendBitcoin(t *testing.T) {
 	}
 
 	// Max: everything, nothing left behind.
-	all, err := w.Send(SendReq{"btc", addr, 0, true}, false)
+	all, err := w.Send(SendReq{Chain: "btc", Address: addr, Sats: 0, All: true}, false)
 	s.ok(err)
 	if all.Left != 0 || all.Total != s.start-sent.Total || all.Most != all.Sats {
 		t.Fatalf("max quote: %+v", all)
 	}
-	all, err = w.Send(SendReq{"btc", addr, 0, true}, true)
+	all, err = w.Send(SendReq{Chain: "btc", Address: addr, Sats: 0, All: true}, true)
 	s.ok(err)
 	s.mine(1)
 	paid(all.Txid, all.Sats)
 	if b := w.Balance("btc"); b != 0 {
 		t.Fatalf("after Max the wallet holds %s", fmtCoin(b, "BTC"))
 	}
-	s.refused(sendErr(w.Send(SendReq{"btc", addr, unit / 10, false}, false)), "no BTC to send")
+	s.refused(sendErr(w.Send(SendReq{Chain: "btc", Address: addr, Sats: unit / 10, All: false}, false)), "no BTC to send")
 }
 
 // TestSendEthereum sends on a local EVM chain, then sends everything while a
@@ -161,18 +163,18 @@ func TestSendEthereum(t *testing.T) {
 	to := "0x1111111111111111111111111111111111111111"
 	we := w.evm["eth"]
 
-	s.refused(sendErr(w.Send(SendReq{"eth", we.addr, unit / 10, false}, false)), "your own wallet")
-	s.refused(sendErr(w.Send(SendReq{"eth", we.c.contract, unit / 10, false}, false)), "vault contract")
-	s.refused(sendErr(w.Send(SendReq{"eth", to, 3 * unit, false}, false)), "at most")
-	s.refused(sendErr(w.Send(SendReq{"eth", "tb1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq", unit / 10, false}, false)), "start with 0x")
+	s.refused(sendErr(w.Send(SendReq{Chain: "eth", Address: we.addr, Sats: unit / 10, All: false}, false)), "your own wallet")
+	s.refused(sendErr(w.Send(SendReq{Chain: "eth", Address: we.c.contract, Sats: unit / 10, All: false}, false)), "vault contract")
+	s.refused(sendErr(w.Send(SendReq{Chain: "eth", Address: to, Sats: 3 * unit, All: false}, false)), "at most")
+	s.refused(sendErr(w.Send(SendReq{Chain: "eth", Address: "tb1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq", Sats: unit / 10, All: false}, false)), "start with 0x")
 
-	q, err := w.Send(SendReq{"eth", to, unit / 2, false}, false)
+	q, err := w.Send(SendReq{Chain: "eth", Address: to, Sats: unit / 2, All: false}, false)
 	s.ok(err)
 	if q.Sats != unit/2 || q.Fee <= 0 || q.Total != q.Sats+q.Fee || q.Most <= unit || q.Warn != "" || q.Address != checksumAddr(to) {
 		t.Fatalf("quote: %+v", q)
 	}
 	t.Logf("quote: %+v", q)
-	sent, err := w.Send(SendReq{"eth", to, unit / 2, false}, true)
+	sent, err := w.Send(SendReq{Chain: "eth", Address: to, Sats: unit / 2, All: false}, true)
 	s.ok(err)
 	s.mine(1)
 	if got := ee.balance(to); got.Cmp(toWei(unit/2)) != 0 {
@@ -185,13 +187,13 @@ func TestSendEthereum(t *testing.T) {
 
 	// With a vault open, Max keeps back the gas of leaving it alone.
 	s.open()
-	all, err := w.Send(SendReq{"eth", to, 0, true}, false)
+	all, err := w.Send(SendReq{Chain: "eth", Address: to, Sats: 0, All: true}, false)
 	s.ok(err)
 	if !strings.Contains(all.Warn, "vault is open") || all.Sats <= 0 {
 		t.Fatalf("max quote with a vault: %+v", all)
 	}
-	s.refused(sendErr(w.Send(SendReq{"eth", to, all.Sats + unit/1000, false}, false)), "kept back for your vault")
-	all, err = w.Send(SendReq{"eth", to, 0, true}, true)
+	s.refused(sendErr(w.Send(SendReq{Chain: "eth", Address: to, Sats: all.Sats + unit/1000, All: false}, false)), "kept back for your vault")
+	all, err = w.Send(SendReq{Chain: "eth", Address: to, Sats: 0, All: true}, true)
 	s.ok(err)
 	s.mine(1)
 	left := ee.balance(we.addr)

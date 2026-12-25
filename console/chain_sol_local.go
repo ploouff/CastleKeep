@@ -4,11 +4,11 @@ package main
 // file between runs, and answering on a port of its own like the other nodes.
 
 import (
+	http "castlekeep-console/nethttp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
-	"net/http"
 	"os"
 	"sort"
 )
@@ -73,5 +73,5 @@ func (l *solLocal) status(delay int64) ChainStatus {
 
 // solEndpoint is how the other programs reach a stand-in chain.
 func solEndpoint(url string, delay int64) EthEndpoint {
-	return EthEndpoint{URL: url, Contract: solSimProgram.String(), Client: "solana", ChainID: "0", ExitDelay: delay, SignLocally: true}
+	return EthEndpoint{URL: url, Contract: solSimProgram.String(), USDContract: solSimDollars.String(), Client: "solana", ChainID: "0", ExitDelay: delay, SignLocally: true}
 }

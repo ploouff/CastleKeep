@@ -37,6 +37,7 @@ package main
 // before, with its file on that computer. Test networks only. Not audited.
 
 import (
+	http "castlekeep-console/nethttp"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hmac"
@@ -48,7 +49,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"sort"
 	"strings"
 	"time"
@@ -258,6 +258,8 @@ type accountRec struct {
 	Wait              int64  `json:",omitempty"` // no tries before this (Unix seconds)
 	TwoStep           []byte `json:",omitempty"` // two-step sign-in's key (watchtower_twostep.go); nil = off
 	TwoStepLast       int64  `json:",omitempty"` // the time step of the last code used
+
+	Card *PayCard `json:",omitempty"` // what friends pay it with (wallet_friends.go); nil = not by username
 }
 
 // accountOf finds an account (t.mu held).
@@ -624,6 +626,8 @@ func (t *Tower) accountHandlers(m *http.ServeMux) {
 	m.Handle("/v1/account/signout", handle(t.acctSignOut))
 	m.Handle("/v1/account/delete", handle(t.acctDelete))
 	m.Handle("/v1/account/twostep", handle(t.acctTwoStep)) // watchtower_twostep.go
+	m.Handle("/v1/account/card", handle(t.acctCard))       // wallet_friends.go
+	m.Handle("/v1/account/find", handle(t.acctFind))
 }
 
 // ------------------------------------------------------------------ the wallet's side
@@ -1002,7 +1006,7 @@ func (w *Wallet) AccountDelete(password, code string) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.backup == b {
-		w.backup = nil
+		w.backup, w.paid.on = nil, false // (its card went with the account)
 		w.save()
 	}
 	return nil

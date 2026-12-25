@@ -12,8 +12,10 @@ import (
 // swap pays it once, out of what the sale brings. Moving your own dollars in
 // or out of a vault is no trade and costs nothing.
 //
-// A fee is rounded down to the cent, so an order that fills in parts never
-// costs more than the same order in one go. The exchange says its rates with
+// A fee is rounded up to the cent, or a robot could split its trades into ones
+// too small to have any. An order in the book keeps count of the parts of a
+// cent (bookOrder.take), so filling in parts costs what it does in one go. The
+// wallet checks that sum (wOrder.agrees). The exchange says its rates with
 // its prices (/v1/info), and the wallet sends the rate it showed along with
 // every trade: with any other rate the exchange refuses, so a fee never changes
 // under somebody's hands. An order keeps the rate it was placed with.
@@ -37,7 +39,7 @@ func feeOf(cost, rate int64) int64 {
 	if cost <= 0 || rate <= 0 {
 		return 0
 	}
-	return mulDiv64(cost, rate, 10_000)
+	return mulDivUp(cost, rate, 10_000)
 }
 
 // withFee is what the trade moves in cash: what a buyer pays, or a seller gets.
@@ -55,8 +57,8 @@ func beforeFee(cents, rate int64) int64 {
 		return max(0, cents)
 	}
 	c := mulDiv64(cents, 10_000, 10_000+rate)
-	if withFee(true, c+1, rate) <= cents { // (the fee is rounded down)
-		c++
+	for c > 0 && withFee(true, c, rate) > cents { // (the fee is rounded up)
+		c--
 	}
 	return c
 }
@@ -66,23 +68,23 @@ func beforeFee(cents, rate int64) int64 {
 // the fee, which is in one of the two. It comes out of a coin's sale; dollars
 // from the vault pay it on top of what they buy (with got: exactly that much).
 func swapSums(from string, sats, got, priceFrom, priceTo, rate int64) (brings, gets, takes, fee int64) {
-	if brings = orderCost(sats, priceFrom); from != usdID {
+	if brings = orderCost(sats, priceFrom); !isUSD(from) {
 		fee = feeOf(brings, rate)
 		brings -= fee
 		gets = coinsFor(brings, priceTo)
-		return brings, gets, orderCost(gets, priceTo), fee
+		return brings, gets, tradeCost(true, gets, priceTo), fee
 	}
 	if gets = got; gets == 0 {
 		gets = coinsFor(beforeFee(brings, rate), priceTo)
 	}
-	takes = orderCost(gets, priceTo)
+	takes = tradeCost(true, gets, priceTo)
 	fee = feeOf(takes, rate)
 	return brings, gets, takes + fee, fee
 }
 
 // feeCoin is the coin of a swap that the fee is on.
 func feeCoin(from, to string) string {
-	if from == usdID {
+	if isUSD(from) {
 		return to
 	}
 	return from
@@ -119,7 +121,7 @@ func (x *Exchange) setFees(r FeesReq) (empty, error) {
 // feeOn is the rate on a coin's trades.
 func (x *Exchange) feeOn(chain string, book bool) int64 {
 	switch {
-	case chain == usdID:
+	case isUSD(chain):
 		return 0
 	case book:
 		return x.fees.Book
@@ -142,15 +144,102 @@ func feeAgreed(theirs, ours int64) error {
 // needs is what an order's rest takes in cash at its own price: that's set
 // aside for a buy. (A better price only makes it less.)
 func (o *bookOrder) needs() int64 {
-	return withFee(o.side == "buy", orderCost(o.left, o.price), o.fee)
+	all := *o
+	cost, fee := all.take(o.left, o.price)
+	if o.side == "buy" {
+		return cost + fee
+	}
+	return cost - fee
 }
 
-// cash is what a fill moves in cash, with the fee its order was placed with.
+// take works out what a fill of an order moves: what the coins cost, and the
+// fee, in cents. rest and feeRest carry over what the order paid beyond the
+// exact sum so far (what it's still owed, for a sale) in parts of a cent, so
+// all its fills together cost what they would in one go.
+func (o *bookOrder) take(sats, price int64) (cost, fee int64) {
+	cost, r := divRest(sats, price, centParts)
+	if o.side == "buy" {
+		if r > o.rest {
+			cost, o.rest = cost+1, o.rest+centParts
+		}
+		o.rest -= r
+	} else if o.rest += r; o.rest >= centParts {
+		cost, o.rest = cost+1, o.rest-centParts
+	}
+	fee, r = divRest(cost, o.fee, 10_000)
+	if r > o.feeRest {
+		fee, o.feeRest = fee+1, o.feeRest+10_000
+	}
+	o.feeRest -= r
+	return cost, fee
+}
+
+// undo puts the coins of a fill that doesn't happen back into its order, and
+// its parts of a cent (as far as later fills didn't use them).
+func (o *bookOrder) undo(l *fillLeg) {
+	o.left += l.sats
+	if !l.priced {
+		return
+	}
+	exact, r := divRest(l.sats, l.price, centParts)
+	r -= (l.costs - exact) * centParts
+	if o.side == "sell" {
+		r = -r
+	}
+	o.rest = min(max(0, o.rest+r), centParts-1)
+	exact, r = divRest(l.costs, o.fee, 10_000)
+	o.feeRest = min(max(0, o.feeRest+r-(l.fees-exact)*10_000), 10_000-1)
+}
+
+// cost and fee are what a fill moves, before the fee, and the fee. (One saved
+// before the exchange kept count: both rounded down, as was agreed.)
+func (l *fillLeg) cost() int64 {
+	if l.priced {
+		return l.costs
+	}
+	return orderCost(l.sats, l.price)
+}
+
+func (l *fillLeg) fee() int64 {
+	if l.priced {
+		return l.fees
+	}
+	return mulDiv64(l.cost(), l.order.fee, 10_000)
+}
+
+// cash is what a fill moves in cash, with the fee.
 func (l *fillLeg) cash() int64 {
-	return withFee(l.side == "buy", orderCost(l.sats, l.price), l.order.fee)
+	if l.side == "buy" {
+		return l.cost() + l.fee()
+	}
+	return l.cost() - l.fee()
 }
 
-func (l *fillLeg) fee() int64 { return feeOf(orderCost(l.sats, l.price), l.order.fee) }
+// skimMost is how far an order's fills together may be from the exact sum,
+// against the wallet. Signed out of order they can be a few cents off for a
+// while; an exchange that takes a cent too many each time is stopped here.
+const skimMost = 10 * centParts
+
+// agrees checks what the exchange says a fill of this order moves: each sum may
+// only be rounded to a cent next to it. over is what the order's fills then
+// took beyond the exact sum, in parts of a cent.
+func (o *wOrder) agrees(f FillOffer) (cost, fee, over int64, ok bool) {
+	exact, r := divRest(f.Sats, f.Price, centParts)
+	if !f.Priced { // an exchange from before, or a fill from then
+		return exact, mulDiv64(exact, o.Fee, 10_000), o.Over, true
+	}
+	exactFee, fr := divRest(f.Cost, o.Fee, 10_000)
+	c, d := f.Cost-exact, f.Fee-exactFee
+	if c < 0 || c > 1 || d < 0 || d > 1 {
+		return f.Cost, f.Fee, o.Over, false
+	}
+	over = c*centParts - r
+	if o.Side == "sell" {
+		over = -over
+	}
+	over += o.Over + (d*10_000-fr)*(centParts/10_000)
+	return f.Cost, f.Fee, over, over <= skimMost
+}
 
 // XFeesView is the admin page's: the rates, and what they brought in.
 type XFeesView struct {
@@ -178,7 +267,7 @@ func (x *Exchange) feesView(now time.Time) *XFeesView {
 // feeRate is the rate the exchange says for a coin's trades, as the page shows
 // it. (w.mu may be held.)
 func (w *Wallet) feeRate(chain string, book bool) (int64, error) {
-	if chain == usdID {
+	if isUSD(chain) {
 		return 0, nil
 	}
 	if err := w.quietErr(); err != nil { // it doesn't answer: say so in plain words, not with the last request's error

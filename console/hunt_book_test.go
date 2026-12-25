@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // A small robot for the order book (separate programs): two wallets place
@@ -81,7 +83,7 @@ func huntBook(t *testing.T, chain string, seed int64, long time.Duration) {
 		} else {
 			worth -= orderCost(-d, e.price)
 		}
-		if worth > int64(len(b.trades))+1 {
+		if worth > 1 {
 			fail("the two are %s richer: %d coins and %d cents more", fmtUSD(worth), coins-coins0, cash-cash0)
 		}
 	}
@@ -105,7 +107,8 @@ func huntBook(t *testing.T, chain string, seed int64, long time.Duration) {
 			fail("%d fills are still not signed", n)
 		}
 		coins, cash := have()
-		if coins != coins0 || cash != cash0 {
+		// (A buyer pays the next whole cent, a seller gets the last one.)
+		if coins != coins0 || cash > cash0 || cash0-cash > int64(len(e.alice.hist)+len(e.bob.hist)) {
 			fail("everything is signed, and together they have %d coins and %d cents more", coins-coins0, cash-cash0)
 		}
 		for _, o := range b.orders {
@@ -132,7 +135,7 @@ func huntBook(t *testing.T, chain string, seed int64, long time.Duration) {
 			if rnd.Intn(2) == 0 { // its owner's wallet closes before it can sign
 				var r PlaceResp
 				v, _ := w.vaultID(chain)
-				r, err = x.place(PlaceReq{Account: w.Account, Chain: chain, VaultID: v, Side: s.Side, Price: s.Price, Sats: s.Sats, PriceUnit: perDollar,
+				r, err = x.place(PlaceReq{Account: w.Account, Chain: chain, VaultID: v, Side: s.Side, Price: s.Price, Sats: s.Sats, PriceUnit: perDollar, Proto: centProto,
 					Trigger: s.Trigger, Above: s.Above, Until: s.Until, FillNow: s.FillNow})
 				if id = r.OrderID; err == nil {
 					w.mu.Lock()

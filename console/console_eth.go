@@ -5,16 +5,15 @@ package main
 
 import (
 	"bytes"
+	http "castlekeep-console/nethttp"
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
-	"net/http"
 	"os"
 	"os/exec"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -435,20 +434,14 @@ func (e *EthEngine) ethCallTo(contract, data string) ([]byte, error) {
 	return hex.DecodeString(strings.TrimPrefix(s, "0x"))
 }
 
-var revertRe = []*regexp.Regexp{
-	regexp.MustCompile(`reverted with reason string '([^']*)'`),
-	regexp.MustCompile(`execution reverted: ([^"\\]*)`),
-}
-
 func revertReason(err error) string {
 	s := err.Error()
 	var sol *solRefused
 	if errors.As(err, &sol) && s != "" {
 		return strings.ToUpper(s[:1]) + strings.TrimSuffix(s[1:], ".") + "."
 	}
-	for _, re := range revertRe {
-		if m := re.FindStringSubmatch(s); m != nil {
-			r := strings.TrimSpace(m[1])
+	for _, r := range []string{after(s, "reverted with reason string '", "'"), after(s, "execution reverted: ", `"\`)} {
+		if r != "" {
 			return strings.ToUpper(r[:1]) + r[1:] + "."
 		}
 	}
@@ -682,7 +675,7 @@ func (e *EthEngine) start() error {
 		if err := e.deployPQ(); err != nil {
 			return err
 		}
-		if e.cfg.Info.ID == "eth" {
+		if usdOn(e.cfg.Info.ID) != "" {
 			if err := e.deployUSD(); err != nil {
 				return err
 			}
@@ -1381,6 +1374,11 @@ type ethChainVault struct {
 	bestNonce, bestUser                            int64
 	hasBest, closed                                bool
 	gone                                           bool // Solana: over, and its account is gone too
+}
+
+// there: the contract has this vault. (Of one that isn't, everything is 0.)
+func (cv ethChainVault) there() bool {
+	return cv.user != "" && (!strings.HasPrefix(cv.user, "0x") || hexBig(cv.user).Sign() > 0)
 }
 
 func vaultRead(id *big.Int) string { return calldata("vaults(uint256)", wordInt(id)) }

@@ -5,8 +5,8 @@ package main
 // browser wallet). Made from the price candles (chart_prices.go).
 
 import (
+	http "castlekeep-console/nethttp"
 	"encoding/json"
-	"net/http"
 	"slices"
 	"sort"
 	"time"

@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // Encrypted backups on the watchtower (watchtower_backup.go): the key made from

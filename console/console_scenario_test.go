@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // Scenario tests. Each test starts a real local test chain (btcd, ltcd, or
@@ -93,6 +95,7 @@ func engine(t *testing.T, chain string) Engine {
 			sim := newSolSim()
 			sol := solLight(solEndpoint(httptest.NewServer(sim).URL, 86400))
 			sol.sol.sim, sol.cfg.DefaultPrice = sim, dollars(evmChains[0].Price) // (the same numbers as on Ethereum)
+			sol.cfg.Info.ID = solID
 			engines_[chain] = sol
 			return sol
 		default:

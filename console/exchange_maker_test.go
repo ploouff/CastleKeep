@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // Market maker tests (exchange_maker.go): the exchange's own quotes on the order
@@ -156,8 +158,8 @@ func runMaker(t *testing.T, chain string) {
 		_, err := e.bob.PlaceOrder(chain, "buy", ask, lot)
 		e.ok(err)
 		e.expectShare("Bob", e.bob, share+lot)
-		if got := cash - e.x.Cash(e.bob.Account); got != orderCost(lot, ask) {
-			t.Fatalf("Bob's cash went down by %s, want %s", fmtUSD(got), fmtUSD(orderCost(lot, ask)))
+		if got := cash - e.x.Cash(e.bob.Account); got != tradeCost(true, lot, ask) {
+			t.Fatalf("Bob's cash went down by %s, want %s", fmtUSD(got), fmtUSD(tradeCost(true, lot, ask)))
 		}
 	})
 

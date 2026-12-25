@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // One-step buys (wallet_buy.go): the wallet locks a deposit, asks for the
@@ -61,7 +63,7 @@ func TestBuyLive(t *testing.T) {
 	q, err = l.w.BuyQuote(BuyReq{Chain: "eth", Sats: 5_000_000})
 	l.ok(err)
 	fee := capacityFee(5_000_000)
-	if q.Lock != buyDeposit(fee) || q.Add != 5_000_000 || q.Fee != fee || q.Blocks != 2 || q.Most != roundPrice(q.Price+q.Price/100) || q.Cost != orderCost(5_000_000, q.Price) {
+	if q.Lock != buyDeposit(fee) || q.Add != 5_000_000 || q.Fee != fee || q.Blocks != 2 || q.Most != roundPrice(q.Price+q.Price/100) || q.Cost != tradeCost(true, 5_000_000, q.Price) {
 		t.Fatalf("the quote: %+v", q)
 	}
 	if v := page(); v.Vault != nil || v.Buy != nil || !v.CanBuy {

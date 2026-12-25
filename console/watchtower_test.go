@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // The separate watchtower: the wallet keeps it up to date while trading, then

@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // Ethereum in the separate exchange and wallet programs: the exchange runs

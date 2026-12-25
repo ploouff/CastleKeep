@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // Accounts (watchtower_accounts.go): sign-up, sign-in on another device (which

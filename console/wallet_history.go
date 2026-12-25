@@ -18,7 +18,7 @@ package main
 // Test networks only. Not audited.
 
 import (
-	"net/http"
+	http "castlekeep-console/nethttp"
 	"sort"
 	"time"
 )
@@ -41,6 +41,7 @@ type hEntry struct {
 	Note  string `json:",omitempty"` // trades: "Trade now", "order #3", "swap"
 	With  string `json:",omitempty"` // swaps: the other coin's chain
 	At    string `json:",omitempty"` // which exchange (wallet_exchanges.go); "" = the first
+	Who   string `json:",omitempty"` // sent: the friend, when paid by username (wallet_friends.go)
 }
 
 // hTotal is a coin's trades in short: how much was bought and sold, for how much.
@@ -101,18 +102,19 @@ func (w *Wallet) addHistUndo(e hEntry) func() {
 }
 
 // noteTrade remembers one of the wallet's trades (w.mu held): what it cost
-// or brought in is what the exchange moves in cash: orderCost and its fee.
-func (w *Wallet) noteTrade(chain, side string, price, sats, fee int64, note, with string) {
+// or brought in is what the exchange moves in cash, with its fee.
+func (w *Wallet) noteTrade(chain string, n tradeNote, note string) {
+	side, price, sats, fee, with := n.Side, n.Price, n.Sats, n.Fee, n.With
 	if price <= 0 || sats <= 0 {
 		return
 	}
-	if chain == usdID { // (in a swap the coin's own entry says it all)
+	if isUSD(chain) { // (in a swap the coin's own entry says it all)
 		if with == "" {
-			w.addHist(hEntry{Kind: map[string]string{"buy": "movein", "sell": "moveout"}[side], Chain: chain, Sats: sats, Cents: orderCost(sats, price)})
+			w.addHist(hEntry{Kind: map[string]string{"buy": "movein", "sell": "moveout"}[side], Chain: chain, Sats: sats, Cents: n.cents()})
 		}
 		return
 	}
-	cents := orderCost(sats, price) - fee
+	cents := n.cents() - fee
 	if side == "buy" {
 		cents += 2 * fee
 	}

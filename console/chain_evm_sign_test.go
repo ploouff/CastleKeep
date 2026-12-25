@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // Local signing (chain_evm_sign.go): the separate programs on Polygon with the

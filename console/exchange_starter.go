@@ -16,14 +16,13 @@ package main
 // networks only. Not audited.
 
 import (
+	http "castlekeep-console/nethttp"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"maps"
 	"math/big"
-	"net/http"
 	"os"
-	"regexp"
 	"strings"
 	"time"
 
@@ -109,7 +108,7 @@ func addrHash(addr string) string {
 // starterChain says whether chain can have starter coins, and its name and
 // ticker (x.mu held).
 func (x *Exchange) starterChain(chain string) (name, ticker string, ok bool) {
-	if chain == usdID {
+	if isUSD(chain) {
 		return "", "", false
 	}
 	if xe := x.evm[chain]; xe != nil {
@@ -272,8 +271,6 @@ func (x *Exchange) starterUTXO(xc *xChain, script []byte, sats int64, what strin
 	fmt.Printf("Sent %s to a new wallet as %s (%s).\n", fmtCoin(sats, xc.cfg.Info.Ticker), what, tx.TxHash())
 	return StarterResp{Sats: sats, Tx: tx.TxHash().String(), Op: wire.OutPoint{Hash: tx.TxHash(), Index: 0}}, nil
 }
-
-var evmAddrRe = regexp.MustCompile(`^0x[0-9a-fA-F]{40}$`)
 
 // starterEVM sends sats to addr from the exchange's address (x.mu held).
 func (x *Exchange) starterEVM(xe *xEth, addr string, sats int64, what string) (StarterResp, error) {

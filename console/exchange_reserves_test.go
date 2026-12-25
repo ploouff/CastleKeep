@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // Proof of reserves (exchange_reserves.go): the sum tree by itself, then an

@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // Damaged files: the exchange's, a wallet's and the watchtower's files with

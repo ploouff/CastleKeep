@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // Bugs the robot (hunt_test.go) found, each with a test of its own: what a
@@ -11,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -215,6 +218,56 @@ func TestEVMNotAnswered(t *testing.T) {
 	}
 }
 
+// TestDepositNeverPaid: the wallet stopped before it sent a deposit, and now
+// its address can't pay for it. It's given up instead of being waited for for
+// ever, and it can't happen later, after the wallet said it didn't.
+func TestDepositNeverPaid(t *testing.T) {
+	old := sendAgainEvery
+	sendAgainEvery = 0
+	defer func() { sendAgainEvery = old }()
+	s := newSplitEth(t, "eth")
+	rpcClient.Transport = onSend(func(r *http.Request) (*http.Response, error) { return nil, errors.New("the line went dead") })
+	err := s.w.EthOpen("eth", oneCoin, false)
+	rpcClient.Transport = nil
+	s.ok(err)
+	we := s.w.evm["eth"]
+	had, first := we.c.balance(we.addr), we.vault.openTx
+	has := func(wei *big.Int) {
+		t.Helper()
+		if _, err := s.ee.call("hardhat_setBalance", we.addr, "0x"+wei.Text(16)); err != nil {
+			if _, err = s.ee.call("anvil_setBalance", we.addr, "0x"+wei.Text(16)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	has(big.NewInt(1e15))
+	for i := 0; i < 3; i++ {
+		s.mine(1)
+	}
+	if we = s.w.evm["eth"]; we.vault != nil {
+		t.Fatalf("still waiting for a deposit it can't pay: %+v", we.vault)
+	}
+	if n := s.w.notices[len(s.w.notices)-1]; !strings.Contains(n.Text, "didn't go through") {
+		t.Fatalf("it said %q", n.Text)
+	}
+	has(had)
+	b, err := s.w.fileData()
+	s.ok(err)
+	s.from2(b, func(w *Wallet) { w.AttachEVM("eth", s.ee.Endpoint()) })
+	we = s.w.evm["eth"]
+	for i := 0; i < 3; i++ {
+		s.mine(1)
+	}
+	if we.vault != nil || we.c.balance(we.addr).Cmp(had) != 0 {
+		t.Fatal("the deposit happened after all")
+	}
+	s.ok(s.w.EthOpen("eth", oneCoin, false))
+	s.mine(1)
+	if _, _, n, _ := s.w.EthVault("eth"); n != 1 || we.vault.openTx == first || we.c.receipt(first) == 1 {
+		t.Fatalf("%d states in the next one", n)
+	}
+}
+
 // TestEVMPromisedCoins: coins a waiting transaction needs can't be sent
 // again. (Hardhat takes both, and then never makes a block again.)
 func TestEVMPromisedCoins(t *testing.T) {
@@ -406,7 +459,6 @@ func TestReservesNodeSilent(t *testing.T) {
 				rpc := e.x.chains[chain].c.rpc
 				dead, derr := dialChain("http://127.0.0.1:1")
 				e.ok(derr)
-				dead.rpc.Shutdown()
 				e.x.chains[chain].c.rpc = dead.rpc
 				_, err = e.x.ReservesNow()
 				e.x.chains[chain].c.rpc = rpc
@@ -471,11 +523,11 @@ func TestOrdersHoldCoins(t *testing.T) {
 				e.refused(e.alice.Capacity(chain, oneCoin), "Cancel an order first")
 			}
 			// Buying: cash and the exchange's side.
-			e.cash(e.bob, 2*orderCost(oneCoin, e.price))
+			e.cash(e.bob, 2*tradeCost(true, oneCoin, e.price))
 			cash := e.x.Cash(e.bob.Account)
 			bid, err := e.bob.PlaceOrder(chain, "buy", e.price-e.price/100, oneCoin*3/4)
 			e.ok(err)
-			if h := hold(e.bob); h.Buy != oneCoin*3/4 || h.Cash != orderCost(oneCoin*3/4, e.price-e.price/100) {
+			if h := hold(e.bob); h.Buy != oneCoin*3/4 || h.Cash != tradeCost(true, oneCoin*3/4, e.price-e.price/100) {
 				t.Fatalf("set aside: %+v", h)
 			}
 			e.refused(trade(e.bob, "buy", oneCoin/4+capacityFee(oneCoin)+1), "you can buy at most")
@@ -485,7 +537,7 @@ func TestOrdersHoldCoins(t *testing.T) {
 				t.Fatalf("a buy of half a coin asks the exchange for %d more", q.Add)
 			}
 			e.x.mu.Lock()
-			e.x.cash[e.bob.Account] = orderCost(oneCoin*3/4, e.price) + 100
+			e.x.cash[e.bob.Account] = tradeCost(true, oneCoin*3/4, e.price) + 100
 			e.x.mu.Unlock()
 			e.refused(trade(e.bob, "buy", oneCoin/8), "set $")
 			e.x.mu.Lock()
@@ -912,7 +964,7 @@ func TestBookNoGiveaway(t *testing.T) {
 				t.Helper()
 				id, err := w.vaultID(chain)
 				e.ok(err)
-				_, err = e.x.place(PlaceReq{Account: w.Account, Chain: chain, VaultID: id, Side: side, Price: price, Sats: sats, PriceUnit: perDollar})
+				_, err = e.x.place(PlaceReq{Account: w.Account, Chain: chain, VaultID: id, Side: side, Price: price, Sats: sats, PriceUnit: perDollar, Proto: centProto})
 				e.ok(err)
 			}
 			unsigned := func() (n int) {
@@ -926,7 +978,7 @@ func TestBookNoGiveaway(t *testing.T) {
 
 			// Cheap coins: Alice "sells" at a tenth of the price.
 			low := e.price / 10
-			e.cash(e.bob, orderCost(sats, e.price*2))
+			e.cash(e.bob, tradeCost(true, sats, e.price*2))
 			share, cash := e.share(e.bob), e.x.Cash(e.bob.Account)
 			place(e.alice, "sell", low)
 			_, err := e.bob.PlaceOrder(chain, "buy", low, sats)
@@ -984,7 +1036,7 @@ func TestBookNoGiveaway(t *testing.T) {
 			e.mine()
 			e.mine()
 			high := e.price * 2
-			e.cash(e.alice, orderCost(sats, high)*2)
+			e.cash(e.alice, tradeCost(true, sats, high)*2)
 			place(e.alice, "buy", high)
 			now, err := e.bob.Place(chain, OrderSpec{Side: "sell", Price: high, Sats: sats, FillNow: true})
 			e.ok(err)
@@ -1008,7 +1060,7 @@ func TestBookNoGiveaway(t *testing.T) {
 			e.expectShare("Alice", e.alice, aShare-sats)
 			e.bob.Tick()
 			e.expectShare("Bob", e.bob, share+sats)
-			if got := cash - e.x.Cash(e.bob.Account); got != orderCost(sats, low) || unsigned() != 0 {
+			if got := cash - e.x.Cash(e.bob.Account); got != tradeCost(true, sats, low) || unsigned() != 0 {
 				t.Fatalf("Bob paid %s, and %d fills are left", fmtUSD(got), unsigned())
 			}
 

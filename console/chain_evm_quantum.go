@@ -14,7 +14,6 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
-	"regexp"
 	"strconv"
 	"strings"
 )
@@ -121,7 +120,17 @@ func (e *EthEngine) codeIs(addr, bin string) bool {
 	return err == nil && want != "" && strings.ToLower(strings.TrimPrefix(code, "0x")) == want
 }
 
-var chainCodeRe = regexp.MustCompile(`61([0-9a-f]{4})8061([0-9a-f]{4})5f395ff3fe`)
+// codeSize finds how long the code that stays is, and where it starts, in the
+// piece that returns it: 61 <size> 80 61 <from> 5f 39 5f f3 fe.
+func codeSize(bin string) (size, from string) {
+	const end = "5f395ff3fe"
+	for i := 0; i+24 <= len(bin); i++ {
+		if s := bin[i : i+24]; s[:2] == "61" && s[6:10] == "8061" && s[14:] == end && only(s[2:6]+s[10:14], isHexed) {
+			return s[2:6], s[10:14]
+		}
+	}
+	return "", ""
+}
 
 // chainCode is what a contract's compiled code (hex) leaves on the chain. The
 // first part only runs once, and ends by saying how long the rest is and where
@@ -129,12 +138,12 @@ var chainCodeRe = regexp.MustCompile(`61([0-9a-f]{4})8061([0-9a-f]{4})5f395ff3fe
 // coins and then fail to pay them out.
 func chainCode(bin string) string {
 	bin = strings.ToLower(strings.TrimSpace(bin))
-	m := chainCodeRe.FindStringSubmatch(bin)
-	if m == nil {
+	s, f := codeSize(bin)
+	if s == "" {
 		return ""
 	}
-	size, _ := strconv.ParseInt(m[1], 16, 32)
-	from, _ := strconv.ParseInt(m[2], 16, 32)
+	size, _ := strconv.ParseInt(s, 16, 32)
+	from, _ := strconv.ParseInt(f, 16, 32)
 	if 2*(from+size) > int64(len(bin)) {
 		return ""
 	}

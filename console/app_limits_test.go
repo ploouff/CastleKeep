@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // Limits on a shared server (app_limits.go). Test networks only.

@@ -74,7 +74,7 @@ func (c *chainConn) coinsTo(script []byte, params *chaincfg.Params) []utxo {
 	if err != nil {
 		return nil
 	}
-	txs, err := c.rpc.SearchRawTransactions(addr, 0, 1000, false, nil)
+	txs, err := c.rpc.SearchRawTransactions(addr, 0, 1000)
 	if err != nil {
 		return nil // also "no transactions yet"
 	}
@@ -130,9 +130,14 @@ func (x *Exchange) scan(xc *xChain) {
 // the user presses "Check for coins".
 const scanOld, scanOldNow = 2, 40
 
-// scan picks up coins sent to the wallet on signet (w.mu held).
+// scan picks up coins sent to the wallet, on signet and on private chains whose
+// node has an address index (w.mu held).
 func (w *Wallet) scan(wc *wChain, now bool) int64 {
-	if wc.cfg.Network != "signet" || (!now && time.Since(wc.lastScan) < 15*time.Second) {
+	every := 15 * time.Second
+	if wc.cfg.Network != "signet" {
+		every = 3 * time.Second // (its node is on this computer)
+	}
+	if wc.cfg.Network != "signet" && !wc.cfg.AddrIndex || !now && time.Since(wc.lastScan) < every {
 		return 0
 	}
 	wc.lastScan = time.Now()

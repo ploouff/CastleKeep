@@ -21,6 +21,7 @@ package main
 
 import (
 	"bytes"
+	http "castlekeep-console/nethttp"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
@@ -28,7 +29,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"sort"
 	"strings"
 	"time"
@@ -767,7 +767,7 @@ func (x *Exchange) reservesSet(r ReservesSetReq) (XReservesView, error) {
 		if *r.Chain != "" && x.evm[*r.Chain] == nil {
 			return XReservesView{}, userErr("The exchange doesn't run that chain.")
 		}
-		if x.evm[solID] != nil && *r.Chain == solID {
+		if isSol(*r.Chain) {
 			return XReservesView{}, userErr("Snapshots can't be recorded on Solana. Pick one of the Ethereum-style networks.")
 		}
 		x.reserves.Chain = *r.Chain
@@ -833,7 +833,7 @@ func (x *Exchange) reservesLoad(r *reservesRec) {
 // reservesPage serves the public page.
 func reservesPage(w http.ResponseWriter, r *http.Request) {
 	b, _ := exchangeFS.ReadFile("web/reserves.html")
-	servePage(w, string(b))
+	servePage(w, r, string(b))
 }
 
 // ------------------------------------------------------------------ wallet
@@ -1186,7 +1186,7 @@ func (w *Wallet) reservesRecordCheck(s ReservesSnap, list ReservesResp, add func
 	}
 	if we.exchAddr == "" {
 		var info EthInfoResp
-		if err := w.call("/v1/eth/info", EthChainReq{a.Chain}, &info); err != nil || !evmAddrRe.MatchString(info.ExchAddr) {
+		if err := w.call("/v1/eth/info", EthChainReq{a.Chain}, &info); err != nil || !isEVMAddr(info.ExchAddr) {
 			add(what, "later", "Couldn't learn the exchange's address on %s.", name)
 			return
 		}

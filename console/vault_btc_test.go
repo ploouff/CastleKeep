@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // Tests for the separate exchange and wallet programs (Bitcoin and

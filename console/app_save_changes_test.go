@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // Saving only what changed (app_save_changes.go).

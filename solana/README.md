@@ -3,12 +3,14 @@
 The vault program for Solana. The wallet, the exchange and the watchtower use it (separate programs and
 browser wallet). On your computer they run on a small stand-in for Solana, written in Go, that follows the same
 rules and can skip time; the program itself has run on a private Solana chain, also with the whole wallet and
-exchange on it (`TestSolanaPublic`). It hasn't been on a public network. Test networks only. Not audited.
+exchange on it (`TestSolanaPublic`). It is up on devnet, Solana's public test network. A second program does the same for
+dollar vaults. Test networks only. Not audited.
 
 | Path | What it is |
 | --- | --- |
 | `programs/castlevault/src/lib.rs` | The vault program |
 | `programs/castlevault/tests/vault.rs` | Its tests, on a simulated Solana |
+| `programs/castlevault-usd/` | The dollar vault program, with a test dollar that anyone can make |
 | `programs/accepts-anything/` | For the tests only: a program that says yes to anything |
 | `build.sh` | Builds it, runs the tests, puts the result in `console/contract/CastleVaultSOL.so` |
 | `../console/chain_sol*.go` | Castlekeep's side in Go: addresses and transactions, the wallet and exchange, the stand-in chain, and the public set-up |

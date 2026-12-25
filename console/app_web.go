@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // go run . web: the browser wallet's page. It builds the wallet for the
@@ -127,9 +129,7 @@ func (a *webApp) handler(pass map[string]string) (http.Handler, error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", a.page)
 	mux.HandleFunc("/boot.js", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-cache")
-		io.WriteString(w, bootJS)
+		serveText(w, r, "text/javascript; charset=utf-8", bootJS) // app_own_pages.go
 	})
 	mux.HandleFunc("/version", versionHandler(a.version, a.sourceName)) // app_version.go
 	frontRoutes(mux)
@@ -264,7 +264,13 @@ func (a *webApp) page(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	b, _ := webFS.ReadFile("web/index.html")
-	servePage(w, withFront(withVersion(string(b), a.version(), "\n<script src=\"boot.js\"></script>"))) // app_own_pages.go, app_front.go, app_version.go
+	// The browser starts getting the wallet along with the page.
+	v := a.version()
+	early := fmt.Sprintf(`
+<link rel="preload" href="%s?v=%s" as="fetch" type="application/wasm" crossorigin>
+<link rel="preload" href="%s?v=%s" as="script">
+<script src="boot.js"></script>`, wasmFile, v, loaderFile, v)
+	servePage(w, r, withFront(withVersion(string(b), v, early))) // app_own_pages.go, app_front.go, app_version.go
 }
 
 // version is the build stamp of the wallet being served, "" until it is built.
@@ -314,6 +320,10 @@ func (a *webApp) file(name, kind string) http.HandlerFunc {
 		}
 		w.Header().Set("Content-Type", kind)
 		w.Header().Set("Cache-Control", "no-cache") // ask again each visit; unchanged files answer 304
+		if v := a.version(); v != "" && r.URL.Query().Get("v") == v {
+			// Asked for by its version: the browser needn't ask for this one again.
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		}
 		w.Header().Set("Vary", "Accept-Encoding")
 		http.ServeContent(w, r, name, info.ModTime(), f)
 	}
@@ -354,17 +364,33 @@ func webBuild(src, dir, loader string, say func(string)) error {
 	}
 	say("Building the browser wallet with " + strings.TrimSpace(string(version)) + " (a minute or two the first time)…")
 	tmp := filepath.Join(dir, wasmFile+".tmp")
-	overlay, clean, err := unixPages(src)
+	overlay, mod, clean, err := webSources(src)
 	if err != nil {
 		return err
 	}
 	defer clean()
-	cmd := exec.Command(goCmd, "build", "-trimpath", "-buildvcs=false", "-overlay", overlay, "-ldflags=-s -w -buildid=", "-o", tmp, ".")
-	cmd.Dir = src
-	cmd.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm", "CGO_ENABLED=0")
-	if out, err := cmd.CombinedOutput(); err != nil {
+	build := func(more ...string) error {
+		args := append([]string{"build", "-trimpath", "-buildvcs=false", "-overlay", overlay, "-ldflags=-s -w -buildid=", "-o", tmp}, more...)
+		cmd := exec.Command(goCmd, append(args, ".")...)
+		cmd.Dir = src
+		cmd.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm", "CGO_ENABLED=0")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("go build failed: %v\n%s", err, out)
+		}
+		return nil
+	}
+	if mod != "" {
+		if err = build("-modfile", mod); err != nil {
+			say("This Go can't leave out the signing library's table, so the wallet is a bit bigger. (" + err.Error() + ")")
+			mod = ""
+		}
+	}
+	if mod == "" {
+		err = build()
+	}
+	if err != nil {
 		os.Remove(tmp)
-		return fmt.Errorf("go build failed: %v\n%s", err, out)
+		return err
 	}
 	if loader == "" {
 		if loader, err = findLoader(goCmd); err != nil {
@@ -387,26 +413,29 @@ func webBuild(src, dir, loader string, say func(string)) error {
 	return os.WriteFile(filepath.Join(dir, stampFile), []byte(stamp), 0o644)
 }
 
-// unixPages lets the build read the embedded pages and contracts with Linux's
-// line endings also when this copy of the source has Windows' (git gives it
-// those there): the wallet then comes out the same, byte for byte, everywhere
-// (app_extension.go). It answers a list for go build -overlay.
-func unixPages(src string) (list string, clean func(), err error) {
+// webSources lists what the build reads instead of what's in src: for go build
+// -overlay, and a go.mod for -modfile ("" = the usual one). It lets the build
+// read the embedded pages and contracts with Linux's line endings also when
+// this copy of the source has Windows' (git gives it those there): the wallet
+// then comes out the same, byte for byte, everywhere (app_extension.go). And
+// it leaves out what a browser can do without.
+func webSources(src string) (list, mod string, clean func(), err error) {
 	tmp, err := os.MkdirTemp("", "castlekeep-build-")
 	if err != nil {
-		return "", nil, err
+		return "", "", nil, err
 	}
-	clean = func() { os.RemoveAll(tmp) }
+	undo := func() { os.RemoveAll(tmp) }
+	clean = undo
 	defer func() {
 		if err != nil {
-			clean()
+			undo()
 		}
 	}()
 	use := map[string]string{}
 	for _, folder := range []string{"web", "contract"} {
 		files, err := os.ReadDir(filepath.Join(src, folder))
 		if err != nil {
-			return "", nil, err
+			return "", "", nil, err
 		}
 		for _, f := range files {
 			if f.IsDir() {
@@ -414,26 +443,100 @@ func unixPages(src string) (list string, clean func(), err error) {
 			}
 			at, err := filepath.Abs(filepath.Join(src, folder, f.Name()))
 			if err != nil {
-				return "", nil, err
+				return "", "", nil, err
 			}
 			b, err := os.ReadFile(at)
 			if err != nil {
-				return "", nil, err
+				return "", "", nil, err
 			}
 			if u := bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n")); len(u) != len(b) && !bytes.Contains(b, []byte{0}) {
 				use[at] = filepath.Join(tmp, folder+"-"+f.Name())
 				if err := os.WriteFile(use[at], u, 0o644); err != nil {
-					return "", nil, err
+					return "", "", nil, err
 				}
 			}
 		}
 	}
+	if mod, err = leaveOut(src, tmp, use); err != nil {
+		return "", "", nil, err
+	}
 	b, err := json.Marshal(map[string]any{"Replace": use})
 	if err != nil {
-		return "", nil, err
+		return "", "", nil, err
 	}
 	list = filepath.Join(tmp, "overlay.json")
-	return list, clean, os.WriteFile(list, b, 0o644)
+	return list, mod, clean, os.WriteFile(list, b, 0o644)
+}
+
+// leaveOut has the build use a copy of the signing library without its big
+// table: the wallet works that out itself (chain_btc_points.go). The copy is in
+// dir, and for the build (use, its -overlay) it's a folder in src, so that it
+// has the same name everywhere. It answers the go.mod to build with; "" if
+// the library can't be found or looks different (then the table stays in).
+func leaveOut(src, dir string, use map[string]string) (string, error) {
+	const lib, file = "github.com/decred/dcrd/dcrec/secp256k1/v4", "compressedbytepoints.go"
+	run := func(args ...string) (string, error) {
+		cmd := exec.Command(goTool(), args...)
+		cmd.Dir = src
+		out, err := cmd.Output()
+		return strings.TrimSpace(string(out)), err
+	}
+	from, err := run("list", "-m", "-f", "{{.Dir}}", lib)
+	if err == nil && from == "" { // it isn't on this computer yet
+		if _, err = run("mod", "download"); err == nil {
+			from, err = run("list", "-m", "-f", "{{.Dir}}", lib)
+		}
+	}
+	if b, no := os.ReadFile(filepath.Join(from, file)); err != nil || no != nil || !strings.Contains(string(b), "var compressedBytePoints = \"") {
+		return "", nil
+	}
+	const folder = "secp256k1-small"
+	src, err = filepath.Abs(src)
+	if err != nil {
+		return "", err
+	}
+	err = filepath.WalkDir(from, func(path string, f fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(from, path)
+		if err != nil {
+			return err
+		}
+		if f.IsDir() {
+			return os.MkdirAll(filepath.Join(dir, folder, rel), 0o755)
+		}
+		if strings.HasSuffix(rel, "_test.go") || rel != "go.mod" && !strings.HasSuffix(rel, ".go") {
+			return nil
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if rel == file {
+			b = []byte("package secp256k1\n\nvar compressedBytePoints = \"\"\n")
+		}
+		at := filepath.Join(dir, folder, rel)
+		use[filepath.Join(src, folder, rel)] = at
+		return os.WriteFile(at, b, 0o644)
+	})
+	if err != nil {
+		return "", err
+	}
+	mod, err := os.ReadFile(filepath.Join(src, "go.mod"))
+	if err != nil {
+		return "", err
+	}
+	sum, err := os.ReadFile(filepath.Join(src, "go.sum"))
+	if err != nil {
+		return "", err
+	}
+	mod = append(mod, fmt.Sprintf("\nreplace %s => ./%s\n", lib, folder)...)
+	at := filepath.Join(dir, "go.mod")
+	if err := os.WriteFile(at, mod, 0o644); err != nil {
+		return "", err
+	}
+	return at, os.WriteFile(filepath.Join(dir, "go.sum"), sum, 0o644)
 }
 
 // goTool is the go command: the one on the PATH, or the one this program was
@@ -489,7 +592,7 @@ func sourceStamp(src, goVersion string) (string, error) {
 		rel, _ := filepath.Rel(src, p)
 		rel = filepath.ToSlash(rel)
 		if d.IsDir() {
-			if rel != "." && rel != "web" && rel != "contract" {
+			if rel != "." && rel != "web" && rel != "contract" && rel != "nethttp" {
 				return filepath.SkipDir
 			}
 			return nil

@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // When a wallet that nobody is looking at has something to do (wallet_rest.go):

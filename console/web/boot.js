@@ -73,11 +73,13 @@
     s.src = src; s.onload = ok; s.onerror = () => fail(new Error("Couldn't load " + src + "."));
     document.head.appendChild(s);
   });
-  const boot = loadScript("wasm_exec.js").then(async () => {
+  // The page names the newest ones, so the browser can keep them (app_web.go).
+  const newest = name => { const l = document.querySelector(`link[rel=preload][href^="${name}?v="]`); return l ? l.getAttribute("href") : name; };
+  const boot = loadScript(newest("wasm_exec.js")).then(async () => {
     const go = new Go();
     let inst;
     try {
-      inst = await WebAssembly.instantiateStreaming(realFetch("castlekeep.wasm"), go.importObject);
+      inst = await WebAssembly.instantiateStreaming(realFetch(newest("castlekeep.wasm")), go.importObject);
     } catch (e) {
       const r = await realFetch("castlekeep.wasm");
       if (!r.ok) throw new Error("The server didn't send the wallet (" + r.status + "). Reload in a minute.");

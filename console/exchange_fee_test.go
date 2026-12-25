@@ -1,7 +1,10 @@
+//go:build !js
+
 package main
 
 import (
 	"io"
+	"math/big"
 	"math/rand"
 	"net/http"
 	"net/http/httptest"
@@ -11,10 +14,10 @@ import (
 )
 
 // TestFeeMaths: the sums both sides work out must never ask for more than
-// there is, and an order in parts must never cost more than in one go.
+// there is, and never leave the exchange with less than the exact sum.
 func TestFeeMaths(t *testing.T) {
 	for _, c := range []struct{ cost, rate, fee int64 }{
-		{10_000, 50, 50}, {10_000, 10, 10}, {199, 50, 0}, {200, 50, 1}, {999, 10, 0}, {1000, 10, 1},
+		{10_000, 50, 50}, {10_000, 10, 10}, {1, 50, 1}, {199, 50, 1}, {200, 50, 1}, {201, 50, 2}, {999, 10, 1}, {1000, 10, 1}, {1001, 10, 2},
 		{10_000, 0, 0}, {0, 50, 0}, {-500, 50, 0}, {1_000_000_000_000_000, 200, 20_000_000_000_000},
 	} {
 		if got := feeOf(c.cost, c.rate); got != c.fee {
@@ -36,27 +39,119 @@ func TestFeeMaths(t *testing.T) {
 		if withFee(true, c, rate) > cents || withFee(true, c+1, rate) <= cents {
 			t.Fatalf("%d cents at %d: %d isn't the most", cents, rate, c)
 		}
-		// In parts it's no more than set aside for the whole.
+		// A buyer pays at least the exact sum, a seller gets at most that.
 		price, sats := 1+rnd.Int63n(100_000*perDollar), 1+rnd.Int63n(1000*unit)
-		a := rnd.Int63n(sats + 1)
-		whole := withFee(true, orderCost(sats, price), rate)
-		if p := withFee(true, orderCost(a, price), rate) + withFee(true, orderCost(sats-a, price), rate); p > whole {
-			t.Fatalf("%d at %d (fee %d): in two parts %d, whole %d", sats, price, rate, p, whole)
+		exact := new(big.Int).Mul(big.NewInt(sats), big.NewInt(price))
+		whole := func(n int64) *big.Int { return new(big.Int).Mul(big.NewInt(n), big.NewInt(centParts)) }
+		if b := tradeCost(true, sats, price); whole(b).Cmp(exact) < 0 || whole(b-1).Cmp(exact) >= 0 {
+			t.Fatalf("buying %d at %d costs %d", sats, price, b)
+		}
+		if s := tradeCost(false, sats, price); whole(s).Cmp(exact) > 0 || whole(s+1).Cmp(exact) <= 0 {
+			t.Fatalf("selling %d at %d brings %d", sats, price, s)
 		}
 		// A swap never needs more cash than it brings.
 		p2 := 1 + rnd.Int63n(100_000*perDollar)
 		brings, gets, takes, fee := swapSums("btc", sats, 0, price, p2, rate)
-		if takes > brings || brings+fee != orderCost(sats, price) || orderCost(gets, p2) != takes {
+		if takes > brings || brings+fee != orderCost(sats, price) || tradeCost(true, gets, p2) != takes {
 			t.Fatalf("swap %d at %d for %d (fee %d): %d %d %d %d", sats, price, p2, rate, brings, gets, takes, fee)
 		}
 		brings, gets, takes, fee = swapSums(usdID, cents*usdCent, 0, perDollar, p2, rate)
-		if brings != cents || takes > brings || orderCost(gets, p2)+fee != takes {
+		if brings != cents || takes > brings || tradeCost(true, gets, p2)+fee != takes {
 			t.Fatalf("%d cents for coins at %d (fee %d): %d %d %d %d", cents, p2, rate, brings, gets, takes, fee)
 		}
 		// Exactly that many coins, paid with dollars: the sale is what it takes.
-		need := withFee(true, orderCost(sats, price), rate)
+		need := withFee(true, tradeCost(true, sats, price), rate)
 		if brings, gets, takes, _ = swapSums(usdID, need*usdCent, sats, perDollar, price, rate); brings != takes || gets != sats {
 			t.Fatalf("%d for %d: %d %d %d", sats, need, brings, gets, takes)
+		}
+	}
+}
+
+// TestFeeParts: an order that fills in parts, some of which don't happen, costs
+// what it does in one go: never more than was set aside, never less than the
+// exact sum. The wallet agrees with each part, in whatever order it signs them,
+// and not with one that takes a cent too many.
+func TestFeeParts(t *testing.T) {
+	rnd := rand.New(rand.NewSource(2))
+	for i := 0; i < 20_000; i++ {
+		limit, sats := 1+rnd.Int63n(1<<uint(1+rnd.Intn(36))), 1000+rnd.Int63n(1<<uint(1+rnd.Intn(36)))
+		side := []string{"buy", "sell"}[rnd.Intn(2)]
+		o := &bookOrder{side: side, price: limit, left: sats, fee: rnd.Int63n(feeMost + 1)}
+		w := &wOrder{Side: side, Fee: o.fee}
+		var legs []*fillLeg
+		var paid int64 // what the buyer paid, or the seller got, with every fill so far
+		aside, exact := o.needs(), new(big.Int)
+		add := func(l *fillLeg, n int64) {
+			paid += n * l.cash()
+			e := new(big.Int).Mul(big.NewInt(l.sats), big.NewInt(l.price))
+			exact.Add(exact, e.Mul(e, big.NewInt(n)))
+		}
+		drops := 0
+		for o.left > 0 && len(legs) < 40 {
+			n, price := 1+rnd.Int63n(o.left), limit
+			if side == "buy" {
+				price -= rnd.Int63n(limit/50 + 1)
+			} else {
+				price += rnd.Int63n(limit/50 + 1)
+			}
+			o.left -= n
+			l := &fillLeg{order: o, side: side, sats: n, price: price, priced: true}
+			l.costs, l.fees = o.take(n, price)
+			if rnd.Intn(8) == 0 {
+				o.undo(l)
+				drops++
+				continue
+			}
+			add(l, 1)
+			legs = append(legs, l)
+			if side == "buy" && paid+o.needs() > aside+2*int64(min(drops, 1)) { // (a fill that didn't happen can cost a part of a cent)
+				t.Fatalf("a buy at %d (fee %d): %d paid and %d to go, set aside %d", limit, o.fee, paid, o.needs(), aside)
+			}
+		}
+		// Against the exact sum of the coins, before the fee.
+		var costs, fees int64
+		for _, l := range legs {
+			costs, fees = costs+l.costs, fees+l.fees
+		}
+		q, r := new(big.Int).QuoRem(exact, big.NewInt(centParts), new(big.Int))
+		want := q.Int64()
+		if side == "buy" && r.Sign() > 0 {
+			want++
+		}
+		if off := costs - want; off < -int64(drops) || off > int64(drops) {
+			t.Fatalf("a %s at %d in %d parts (%d dropped) came to %d, want %d", side, limit, len(legs), drops, costs, want)
+		}
+		if off := fees - feeOf(costs, o.fee); off < -int64(drops) || off > int64(drops) {
+			t.Fatalf("a %s at %d in %d parts (%d dropped): a fee of %d, want %d", side, limit, len(legs), drops, fees, feeOf(costs, o.fee))
+		}
+		rnd.Shuffle(len(legs)/2, func(a, b int) { legs[2*a], legs[2*a+1] = legs[2*a+1], legs[2*a] })
+		for _, l := range legs {
+			c, f, over, ok := w.agrees(FillOffer{Sats: l.sats, Price: l.price, Priced: true, Cost: l.costs, Fee: l.fees})
+			if !ok || c != l.costs || f != l.fees {
+				t.Fatalf("the wallet doesn't agree with %+v (%d over)", l, over)
+			}
+			w.Over = over
+		}
+	}
+
+	// An exchange that takes a cent more each time doesn't get far.
+	w, took := &wOrder{Side: "buy", Fee: 10}, 0
+	for ; took < 100; took++ {
+		cost, _ := divRest(100_001, 65_000*perDollar, centParts)
+		_, _, over, ok := w.agrees(FillOffer{Sats: 100_001, Price: 65_000 * perDollar, Priced: true, Cost: cost + 1, Fee: feeOf(cost+1, 10)})
+		if !ok {
+			break
+		}
+		w.Over = over
+	}
+	if took < 3 || took > 15 {
+		t.Fatalf("the wallet let the exchange skim %d fills", took)
+	}
+	for _, f := range []FillOffer{{Cost: 6502, Fee: 7}, {Cost: 6499, Fee: 7}, {Cost: 6500, Fee: 8}, {Cost: 6500, Fee: 5}} {
+		if f.Sats, f.Price, f.Priced = 100_000, 65_000*perDollar, true; true {
+			if _, _, _, ok := (&wOrder{Side: "buy", Fee: 10}).agrees(f); ok {
+				t.Fatalf("the wallet agrees with %+v", f)
+			}
 		}
 	}
 }
@@ -97,7 +192,7 @@ func (e *finishEnv) paid(what string, want, fee int64, f func()) {
 		case h.Kind == "sell" || h.Kind == "moveout":
 			cents += h.Cents
 		}
-		if h.With == usdID { // a coin's own entry says the dollars moved too
+		if h.With == usdThird { // a coin's own entry says the dollars moved too
 			if h.Kind == "buy" {
 				cents += h.Cents
 			} else {
@@ -195,7 +290,7 @@ func TestFeeOrders(t *testing.T) {
 	for _, chain := range []string{"btc", third} {
 		e.fees(50, 10)
 		price := roundPrice(e.price(chain) * 9 / 10)
-		cost := orderCost(sats, price)
+		cost := tradeCost(true, sats, price)
 		fee := feeOf(cost, 10)
 
 		// Set aside with its fee, and not placed without cash for that.
@@ -213,8 +308,13 @@ func TestFeeOrders(t *testing.T) {
 		e.fees(200, 200)
 		left := int64(sats)
 		for i, part := range []int64{1_234_567, 3_000_001, sats - 4_234_568} {
-			c := orderCost(part, price)
-			e.paid(chain+" part", -c-feeOf(c, 10), feeOf(c, 10), func() {
+			var done int64 // what it came to before this part, and the fee: all parts together cost what one would
+			if i > 0 {
+				done = tradeCost(true, sats-left, price)
+			}
+			c := tradeCost(true, sats-left+part, price) - done
+			f := feeOf(done+c, 10) - feeOf(done, 10)
+			e.paid(chain+" part", -c-f, f, func() {
 				e.house(chain, "sell", price, part)
 				if i == 1 {
 					e.x.mu.Lock()
@@ -231,7 +331,7 @@ func TestFeeOrders(t *testing.T) {
 				t.Fatalf("%s: %+v", chain, m)
 			}
 		}
-		if cash := e.x.Cash(e.w.Account); cash < 0 || cash > 4 || hold() != 0 {
+		if cash := e.x.Cash(e.w.Account); cash != 0 || hold() != 0 {
 			t.Fatalf("%s: %d cents left, %d set aside", chain, cash, hold())
 		}
 		// A sale, at the rate there is now.
@@ -268,7 +368,7 @@ func TestFeeOrders(t *testing.T) {
 
 	// Two of a pair share what's set aside, fee and all.
 	price := roundPrice(e.price("btc") * 9 / 10)
-	cost := orderCost(sats, price)
+	cost := tradeCost(true, sats, price)
 	e.setCash(cost + feeOf(cost, 10))
 	first, err := e.w.PlaceOrder("btc", "buy", price, sats)
 	e.ok(err)
@@ -287,31 +387,31 @@ func TestFeeDollars(t *testing.T) {
 	e.fees(50, 10)
 	// Moving dollars is free both ways.
 	e.paid("moving in", -800_000, 0, func() { e.moveIn(8000 * unit) })
-	e.paid("moving out", 1_000, 0, func() { e.ok(e.w.EthOrder(usdID, "sell", 10*unit)) })
+	e.paid("moving out", 1_000, 0, func() { e.ok(e.w.EthOrder(usdThird, "sell", 10*unit)) })
 	e.setCash(0)
 	const sats = 3_000_000
 	for _, chain := range []string{"btc", third} {
 		cost := orderCost(sats, e.price(chain))
 		fee := feeOf(cost, 50)
-		usd, share := e.agree(usdID), e.agree(chain)
+		usd, share := e.agree(usdThird), e.agree(chain)
 		e.paid(chain+" bought with dollars", 0, fee, func() {
-			q, err := e.w.BuyQuote(BuyReq{Chain: chain, Sats: sats, With: usdID})
+			q, err := e.w.BuyQuote(BuyReq{Chain: chain, Sats: sats, With: usdThird})
 			e.ok(err)
 			if q.Cost != cost || q.TradeFee != fee || q.Rate != 50 {
 				t.Fatalf("%s: %+v", chain, q)
 			}
-			_, err = e.w.BuyWith(BuyReq{Chain: chain, Sats: sats, With: usdID})
+			_, err = e.w.BuyWith(BuyReq{Chain: chain, Sats: sats, With: usdThird})
 			e.ok(err)
 		})
-		if got := usd - e.agree(usdID); got != (cost+fee)*usdCent || e.agree(chain) != share+sats {
+		if got := usd - e.agree(usdThird); got != (cost+fee)*usdCent || e.agree(chain) != share+sats {
 			t.Fatalf("%s: paid %s", chain, fmtCoin(got, "USD"))
 		}
-		usd = e.agree(usdID)
+		usd = e.agree(usdThird)
 		e.paid(chain+" sold for dollars", 0, fee, func() {
-			_, err := e.w.SellToDollars(chain, sats)
+			_, err := e.w.SellToDollars(chain, usdThird, sats)
 			e.ok(err)
 		})
-		if got := e.agree(usdID) - usd; got != (cost-fee)*usdCent {
+		if got := e.agree(usdThird) - usd; got != (cost-fee)*usdCent {
 			t.Fatalf("%s: got %s", chain, fmtCoin(got, "USD"))
 		}
 
@@ -319,11 +419,11 @@ func TestFeeDollars(t *testing.T) {
 		price := roundPrice(e.price(chain) * 9 / 10)
 		cost = orderCost(sats, price)
 		fee = feeOf(cost, 10)
-		usd = e.agree(usdID)
-		_, err := e.w.Place(chain, OrderSpec{Side: "buy", Price: price, Sats: sats, With: usdID})
+		usd = e.agree(usdThird)
+		_, err := e.w.Place(chain, OrderSpec{Side: "buy", Price: price, Sats: sats, With: usdThird})
 		e.ok(err)
 		e.x.mu.Lock()
-		held := e.x.dollarsHeld(e.w.evm[usdID].vault.key())
+		held := e.x.dollarsHeld(payKey(usdThird, e.w.evm[usdThird].vault.key()))
 		e.x.mu.Unlock()
 		if held != cost+fee {
 			t.Fatalf("%s: %d set aside in the vault, want %d", chain, held, cost+fee)
@@ -332,18 +432,18 @@ func TestFeeDollars(t *testing.T) {
 			e.house(chain, "sell", price, sats)
 			e.w.Tick()
 		})
-		if got := usd - e.agree(usdID); got != (cost+fee)*usdCent {
+		if got := usd - e.agree(usdThird); got != (cost+fee)*usdCent {
 			t.Fatalf("%s: the order took %s", chain, fmtCoin(got, "USD"))
 		}
-		usd = e.agree(usdID)
-		_, err = e.w.Place(chain, OrderSpec{Side: "sell", Price: price, Sats: sats, With: usdID})
+		usd = e.agree(usdThird)
+		_, err = e.w.Place(chain, OrderSpec{Side: "sell", Price: price, Sats: sats, With: usdThird})
 		e.ok(err)
 		e.house(chain, "buy", price, sats)
-		for i := 0; i < 8 && (e.w.intoVault != 0 || e.agree(usdID) == usd); i++ {
+		for i := 0; i < 8 && (len(e.w.intoVault) != 0 || e.agree(usdThird) == usd); i++ {
 			e.w.intoNext = time.Time{}
 			e.w.Tick()
 		}
-		if got := e.agree(usdID) - usd; got != (cost-fee)*usdCent || e.x.Cash(e.w.Account) != 0 {
+		if got := e.agree(usdThird) - usd; got != (cost-fee)*usdCent || e.x.Cash(e.w.Account) != 0 {
 			t.Fatalf("%s: %s came in, %d cents stayed behind", chain, fmtCoin(got, "USD"), e.x.Cash(e.w.Account))
 		}
 	}
@@ -418,7 +518,7 @@ func TestFeeBuy(t *testing.T) {
 		for i := 0; i < 5 && e.buyNow(third).End == ""; i++ {
 			e.mineAll()
 		}
-		b, cost := e.buyNow(third), orderCost(want, e.price(third))
+		b, cost := e.buyNow(third), tradeCost(true, want, e.price(third))
 		if now == 100 && (b.OK || !strings.Contains(b.End, "fee is 1% now, and it was 0.5%") || e.x.Cash(e.w.Account) != cash) {
 			t.Fatalf("the fee went up: %+v, %d cents moved", b, cash-e.x.Cash(e.w.Account))
 		}
@@ -450,14 +550,14 @@ func TestFeeAgreed(t *testing.T) {
 	e.refused(e.w.call("/v1/order", OrderReq{VaultID: e.w.chains["btc"].vault.id, Side: "buy", Sats: sats, UHash: uh}, &off), "your wallet doesn't show it yet")
 	var eo EthStateOffer
 	e.refused(e.w.call("/v1/eth/order", EthOrderReq{VaultID: e.w.evm[third].vault.key(), Side: "sell", Sats: sats, Chain: third}, &eo), "takes a fee of 0.5%")
-	e.refused(e.w.call("/v1/book/place", PlaceReq{Account: e.w.Account, Chain: third, VaultID: e.w.evm[third].vault.key(), Side: "sell", Price: e.price(third), Sats: sats, PriceUnit: perDollar}, &PlaceResp{}), "takes a fee of 0.1%")
+	e.refused(e.w.call("/v1/book/place", PlaceReq{Account: e.w.Account, Chain: third, VaultID: e.w.evm[third].vault.key(), Side: "sell", Price: e.price(third), Sats: sats, PriceUnit: perDollar, Proto: centProto}, &PlaceResp{}), "takes a fee of 0.1%")
 	leg := func(c string) SwapLeg {
 		if isEVM(c) {
 			return SwapLeg{Chain: c, VaultID: e.w.evm[c].vault.key()}
 		}
 		return SwapLeg{Chain: c, VaultID: e.w.chains[c].vault.id, UHash: uh}
 	}
-	e.refused(e.w.call("/v1/swap", SwapReq{Account: e.w.Account, From: leg(third), To: leg("btc"), Sats: sats, Proto: swapProto, PriceFrom: e.price(third), PriceTo: e.price("btc")}, &SwapResp{}), "takes a fee of 0.5%")
+	e.refused(e.w.call("/v1/swap", SwapReq{Account: e.w.Account, From: leg(third), To: leg("btc"), Sats: sats, Proto: centProto, PriceFrom: e.price(third), PriceTo: e.price("btc")}, &SwapResp{}), "takes a fee of 0.5%")
 	same("an old wallet")
 
 	// The fee changes just after the wallet looked.
@@ -554,7 +654,7 @@ func TestFeeSetting(t *testing.T) {
 	if i := info(); i.Fee != 50 || i.FeeBook != 10 {
 		t.Fatalf("%+v", i)
 	}
-	if i, err := e.x.info(InfoReq{usdID}); err != nil || i.Fee != 0 || i.FeeBook != 0 {
+	if i, err := e.x.info(InfoReq{usdThird}); err != nil || i.Fee != 0 || i.FeeBook != 0 {
 		t.Fatalf("dollars: %+v, %v", i, err)
 	}
 	e.fees(0, 25)

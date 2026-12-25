@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // The PIN lock (wallet_pin.go), deleting an account (watchtower_accounts.go)

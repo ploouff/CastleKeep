@@ -13,11 +13,11 @@ package main
 
 import (
 	"bytes"
+	http "castlekeep-console/nethttp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
-	"net/http"
 	"sort"
 	"strings"
 	"sync"

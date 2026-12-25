@@ -7,10 +7,9 @@ package main
 // written from the QR code standard (ISO/IEC 18004); no outside library.
 
 import (
+	http "castlekeep-console/nethttp"
 	"errors"
 	"fmt"
-	"net/http"
-	"regexp"
 	"strings"
 )
 
@@ -421,12 +420,10 @@ func (c *qrCode) svg(label string) string {
 	return b.String()
 }
 
-var qrText = regexp.MustCompile(`^[0-9A-Za-z]{1,120}$`) // an address
-
 // qrAPI is /api/qr?text=: an address as a QR code.
 func qrAPI(rw http.ResponseWriter, r *http.Request) {
 	text := r.URL.Query().Get("text")
-	if !qrText.MatchString(text) {
+	if text == "" || len(text) > 120 || !only(text, func(c byte) bool { return isDigit(c) || isLetter(c) }) { // (an address)
 		http.Error(rw, "Not an address.", http.StatusBadRequest)
 		return
 	}

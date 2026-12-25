@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // The browser extension (app_extension.go): what's in it, that it's built the
@@ -186,7 +188,7 @@ func TestExtensionSource(t *testing.T) {
 		os.Mkdir(filepath.Join(dir, "contract"), 0o755)
 	}
 	os.WriteFile(filepath.Join(windows, "contract", "p.so"), []byte("\x00\r\n"), 0o644) // (not text: left alone)
-	if list, clean, err := unixPages(unix); err != nil {
+	if list, _, clean, err := webSources(unix); err != nil {
 		t.Fatal(err)
 	} else {
 		if b, _ := os.ReadFile(list); string(b) != `{"Replace":{}}` {
@@ -194,7 +196,7 @@ func TestExtensionSource(t *testing.T) {
 		}
 		clean()
 	}
-	list, clean, err := unixPages(windows)
+	list, _, clean, err := webSources(windows)
 	if err != nil {
 		t.Fatal(err)
 	}

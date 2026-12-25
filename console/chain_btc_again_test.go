@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // A home test chain forgets every waiting transaction when it stops (it keeps
@@ -14,8 +16,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/btcsuite/btcd/rpcclient"
 )
 
 // keptEnv is an exchange and a wallet on a chain that can be stopped and
@@ -152,7 +152,7 @@ func TestNodeSilentIsNotSpent(t *testing.T) {
 
 // withoutTxOut is a connection to the node at addr that refuses gettxout, as
 // a busy server's gateway can.
-func withoutTxOut(t *testing.T, addr string) *rpcclient.Client {
+func withoutTxOut(t *testing.T, addr string) *btcRPC {
 	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		if bytes.Contains(b, []byte(`"gettxout"`)) {

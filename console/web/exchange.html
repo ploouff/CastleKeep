@@ -334,7 +334,7 @@ async function refresh() {
         const status = c.Note ? `<span class="warn">${esc(c.Note)}</span>` : `<span class="ok">Ready</span>`;
         const addr = c.Address ? `<span class="mono" style="word-break:break-all">${esc(c.Address)}</span>
           <div class="row" style="margin-top:4px"><button class="btn sm" data-copy="${esc(c.Address)}">${copied === c.Address && Date.now() - copiedAt < 2500 ? "Copied" : "Copy"}</button>
-          ${c.Explorer ? `<a href="${esc(c.Explorer)}/address/${esc(c.Address)}${c.ID === "sol" ? "?cluster=devnet" : ""}" target="_blank" rel="noopener">Explorer</a>` : ""}
+          ${c.Explorer ? `<a href="${esc(c.Explorer)}/address/${esc(c.Address)}${/^(usd)?sol$/.test(c.ID) ? "?cluster=devnet" : ""}" target="_blank" rel="noopener">Explorer</a>` : ""}
           ${c.Faucet ? `<a href="${esc(c.Faucet)}" target="_blank" rel="noopener">Get more (faucet)</a>` : ""}</div>`
           : `<span class="muted">Private test chain</span>`;
         return `<tr><td style="white-space:nowrap">${label(c.ID)}</td><td class="amt">${esc(coin(c.Wallet, t))}</td>
@@ -362,7 +362,7 @@ async function refresh() {
         <div style="font:600 17px var(--display)">${coinIcon(c, 20)} ${esc(c.Name || c.Ticker)} <span class="muted">${esc(c.Ticker)}</span></div>
         <div class="big">${esc(money(c.Price))}</div>
         ${live[c.ID] ? `<div class="ok" style="font-size:13.5px">live</div>`
-          : c.ID === "usd" ? `<div class="muted" style="font-size:13.5px">always $1</div>`
+          : /^usd/.test(c.ID) ? `<div class="muted" style="font-size:13.5px">always $1</div>`
           : `<div class="row"><input type="number" min="0.000001" step="any" placeholder="New price ($)" data-price="${esc(c.ID)}" aria-label="New ${esc(c.Ticker)} price in dollars">
           <button class="btn" data-setprice="${esc(c.ID)}">Set price</button></div>`}
         <div class="row" role="group" aria-label="${esc(c.Ticker)} exchange behaviour">${Object.keys(modes).map(m =>

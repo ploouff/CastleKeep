@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // Starter coins (exchange_starter.go): a new wallet can get a little test coin

@@ -12,8 +12,8 @@ package main
 // Test networks only. Not audited.
 
 import (
+	http "castlekeep-console/nethttp"
 	"fmt"
-	"net/http"
 	"strconv"
 	"time"
 )

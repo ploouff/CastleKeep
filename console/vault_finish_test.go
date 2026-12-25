@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // Trades that happen completely or not at all (vault_finish.go): the wallet
@@ -94,6 +96,9 @@ func (e *finishEnv) restartExchange() {
 	x, err := NewExchange(e.conns())
 	e.ok(err)
 	x.AttachEVM(third, e.ee.Endpoint(), e.ee.cfg.DefaultPrice)
+	for _, ee := range e.more {
+		x.AttachEVM(ee.Info().ID, ee.Endpoint(), ee.cfg.DefaultPrice)
+	}
 	loaded, err := x.Load(filepath.Join(e.dir, "exchange.json"))
 	e.ok(err)
 	if !loaded {
@@ -115,6 +120,9 @@ func (e *finishEnv) restartWallet() {
 	w, err := NewWallet(e.w.base, cfgs, rpc)
 	e.ok(err)
 	w.AttachEVM(third, e.ee.Endpoint())
+	for _, ee := range e.more {
+		w.AttachEVM(ee.Info().ID, ee.Endpoint())
+	}
 	loaded, err := w.Load(filepath.Join(e.dir, "wallet.json"))
 	e.ok(err)
 	if !loaded {

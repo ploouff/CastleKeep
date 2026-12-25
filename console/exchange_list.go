@@ -16,7 +16,6 @@ package main
 import (
 	"net/url"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -95,11 +94,15 @@ type exchangeListing struct {
 	list []ExchangeEntry
 }
 
-var goodPath = regexp.MustCompile(`^/(exchange|x/[a-z0-9_-]{1,32})$`)
+// goodPath: /exchange, or /x/ and a short name.
+func goodPath(p string) bool {
+	name, ok := strings.CutPrefix(p, "/x/")
+	return p == "/exchange" || ok && name != "" && len(name) <= 32 && only(name, func(c byte) bool { return isSmall(c) || isDigit(c) || c == '_' || c == '-' })
+}
 
 func (l *exchangeListing) add(e ExchangeEntry) (empty, error) {
 	u, err := url.Parse(e.URL)
-	if err != nil || u.Scheme != "http" || !isLoopback(u.Host) || !goodPath.MatchString(e.Path) || !validName(e.Name) || e.Name == "" ||
+	if err != nil || u.Scheme != "http" || !isLoopback(u.Host) || !goodPath(e.Path) || !validName(e.Name) || e.Name == "" ||
 		len(e.ID) == 0 || len(e.ID) > 64 {
 		return empty{}, userErr("That isn't an exchange on this computer.")
 	}

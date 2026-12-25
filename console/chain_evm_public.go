@@ -26,11 +26,11 @@ package main
 // Test networks only. Not audited.
 
 import (
+	http "castlekeep-console/nethttp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
-	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -102,7 +102,7 @@ func secsText(s float64) string {
 
 // contractWord is what the people of a network call the code that holds the vaults.
 func contractWord(chain string) string {
-	if chain == solID {
+	if isSol(chain) {
 		return "program"
 	}
 	return "contract"
@@ -419,7 +419,7 @@ func (p *publicEVM) check() {
 			if saved := keptPQContract(p.file); saved != "" && p.light().pqCodeOK(saved) {
 				p.pqContract = saved
 			}
-			if saved := keptUSDContract(p.file); saved != "" && p.c.ID == "eth" && p.light().codeIs(saved, castleVaultUSDBin) {
+			if saved := keptUSDContract(p.file); saved != "" && usdOn(p.c.ID) != "" && usdLight(p.light(), saved).codeOK(saved) {
 				p.usd = saved
 			}
 			p.mu.Unlock()
@@ -481,11 +481,11 @@ func (p *publicEVM) register(at evmContracts) error {
 		fmt.Printf("%s: CastleVaultPQ2 (quantum-resistant) contract at %s\n", p.c.netName(), pq)
 	}
 	if usd != "" && !strings.EqualFold(usd, p.usd) {
-		if p.c.ID != "eth" || !p.light().codeIs(usd, castleVaultUSDBin) {
-			return userErr("There's no CastleVaultUSD contract (this version's code) at %s on %s.", usd, p.c.Network)
+		if usdOn(p.c.ID) == "" || !usdLight(p.light(), usd).codeOK(usd) {
+			return userErr("There's no CastleVaultUSD %s (this version's code) at %s on %s.", contractWord(p.c.ID), usd, p.c.Network)
 		}
 		p.usd, changed = usd, true
-		fmt.Printf("%s: CastleVaultUSD (dollars) contract at %s\n", p.c.netName(), usd)
+		fmt.Printf("%s: CastleVaultUSD (dollars) %s at %s\n", p.c.netName(), contractWord(p.c.ID), usd)
 	}
 	if changed {
 		if err := saveContract(p.file, evmContracts{p.contract, p.pqContract, p.usd, p.old, p.oldPQ}); err != nil {
@@ -509,8 +509,8 @@ func (r ContractReq) contracts() evmContracts {
 // ------------------------------------------------------------------ the exchange
 
 // evmSetup puts the contracts on a public network once the exchange's
-// address has test coins (CastleVault2 first, then CastleVaultPQ2 and, on
-// Ethereum, CastleVaultUSD), and tells the chains program where they are
+// address has test coins (CastleVault2 first, then CastleVaultPQ2 and, on the
+// networks with dollars, CastleVaultUSD), and tells the chains program where they are
 // (x.mu held).
 func (x *Exchange) evmSetup(xe *xEth) {
 	if !xe.c.public {
@@ -521,10 +521,7 @@ func (x *Exchange) evmSetup(xe *xEth) {
 		return
 	}
 	have := evmContracts{Main: xe.c.contract, PQ: xe.q.contract}
-	usd := x.evm[usdID]
-	if xe.id != "eth" {
-		usd = nil
-	}
+	usd := x.evm[usdOn(xe.id)]
 	if usd != nil {
 		have.USD = usd.c.contract
 	}
@@ -553,8 +550,9 @@ func (x *Exchange) evmSetup(xe *xEth) {
 	if xe.deployTx != "" {
 		switch xe.c.receipt(xe.deployTx) {
 		case 0:
-			xe.c.lost(xe.deployTx)
-			return
+			if !xe.c.lost(xe.deployTx) {
+				return
+			}
 		case 1:
 			if addr := xe.c.createdAt(xe.deployTx); addr != "" && c.codeIs(addr, bin) {
 				c.contract, xe.setupNote, xe.deployTx = addr, "", ""
@@ -603,7 +601,7 @@ func (x *Exchange) evmSetup(xe *xEth) {
 
 // evmSetup finds and checks the contracts on a public network (w.mu held).
 func (w *Wallet) evmSetup(we *wEth) {
-	if we.id == usdID {
+	if isUSD(we.id) {
 		w.usdSetup(we)
 		return
 	}

@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // The bug hunt: a robot that uses Castlekeep at random. Two exchanges, three
@@ -48,15 +50,15 @@ import (
 var huntChains = []string{"btc", "ltc", third}
 
 // huntEVM: the coin's vaults are in a contract on the third chain. Dollars
-// (vault_dollars.go) are there too when that's Ethereum.
-func huntEVM(c string) bool { return c == third || c == usdID }
+// (vault_dollars.go) are there too, if it has them.
+func huntEVM(c string) bool { return c == third || c == usdThird }
 
 // huntCoins are the coins with vaults: the chains', and dollars.
 func huntCoins() []string {
-	if third != "eth" {
+	if usdOn(third) == "" {
 		return huntChains
 	}
-	return append(append([]string{}, huntChains...), usdID)
+	return append(append([]string{}, huntChains...), usdThird)
 }
 
 // huntCrash is what a program "stops" with: the robot catches it.
@@ -413,6 +415,19 @@ func (t *huntT) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	t.h.serve(&t.huntProg, tw.Handler(), rw, r)
 }
 
+// closeAtEnd stops a server when the run is over. A request inside a program
+// that stopped with a lock held never ends, so it isn't waited for.
+func (h *hunt) closeAtEnd(srv *httptest.Server) {
+	h.t.Cleanup(func() {
+		done := make(chan struct{})
+		go func() { srv.Close(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+		}
+	})
+}
+
 // serve answers a request; nothing leaves a program that stopped meanwhile.
 func (h *hunt) serve(p *huntProg, hd http.Handler, rw http.ResponseWriter, r *http.Request) {
 	rec := httptest.NewRecorder()
@@ -441,7 +456,7 @@ func (h *hunt) conns(p *huntProg) (map[string]UTXOConfig, map[string]string) {
 				}
 			}
 			srv.Start()
-			h.t.Cleanup(srv.Close)
+			h.closeAtEnd(srv)
 			p.lines[c] = strings.TrimPrefix(srv.URL, "http://")
 		}
 	}
@@ -541,7 +556,7 @@ func newHunt(t *testing.T, seed int64) *hunt {
 		x.x.SetName(name)
 		h.asServer(x.x, nil)
 		x.srv = httptest.NewServer(x)
-		t.Cleanup(x.srv.Close)
+		h.closeAtEnd(x.srv)
 		h.xs = append(h.xs, x)
 		x.x.SaveTo(x.file)
 		for _, c := range []string{"btc", "ltc"} {
@@ -560,10 +575,10 @@ func newHunt(t *testing.T, seed int64) *hunt {
 	h.newTower()
 	h.asServer(nil, h.tw.tw)
 	h.tw.srv = httptest.NewServer(h.tw)
-	t.Cleanup(h.tw.srv.Close)
+	h.closeAtEnd(h.tw.srv)
 	h.tw.tw.SaveTo(h.tw.file)
 	h.ok(h.ee.FundAddress(h.tw.tw.evm[third].addr(h.tw.tw), 10*unit))
-	for i, name := range []string{"ann", "bob", "cat"} {
+	for i, name := range []string{"ann", "bob", "cat", "dan"} {
 		w := &huntW{huntProg: huntProg{h: h, name: name, file: filepath.Join(h.dir, "wallet-"+name+".json")}}
 		h.newWallet(w)
 		w.w.SetName(name)
@@ -572,6 +587,9 @@ func newHunt(t *testing.T, seed int64) *hunt {
 		h.ok(w.w.FindExchanges())
 		if i < 2 {
 			w.w.UseTower(h.tw.srv.URL)
+		}
+		if name == "dan" { // has only cash: the exchange has to send the first coins (exchange_first.go)
+			continue
 		}
 		for _, c := range []string{"btc", "ltc"} {
 			for k := 0; k < 2; k++ {
@@ -1075,10 +1093,11 @@ func (h *hunt) near(at int, chain string, percent float64) int64 {
 func (h *hunt) oneStep() {
 	h.step++
 	if r := rand.New(rand.NewSource(h.seed*1_000_003 + int64(h.step))); h.seed%3 == 2 && r.Intn(25) == 0 { // the operator changes a fee
-		x := h.xs[r.Intn(len(h.xs))]
-		h.as(&x.huntProg, func() {
-			x.x.setFees(FeesReq{r.Int63n(feeMost + 1), r.Int63n(feeMost + 1)})
-		})
+		if x := h.xs[r.Intn(len(h.xs))]; !x.dead {
+			h.as(&x.huntProg, func() {
+				x.x.setFees(FeesReq{r.Int63n(feeMost + 1), r.Int63n(feeMost + 1)})
+			})
+		}
 	}
 	// Programs that stopped come back after a while.
 	for _, p := range h.progs() {
@@ -1204,8 +1223,79 @@ func (h *hunt) oneStep() {
 		return
 	}
 	key := h.vaultKey(w, at, chain)
+	h.agree(at, &req)
 	h.do(w, at, req)
 	h.noteExit(w, at, chain, key, req.Action)
+}
+
+// agree puts the fee the page showed in a request, as the page does: mostly
+// the exchange's fee now, sometimes an older one.
+func (h *hunt) agree(at int, r *ActionReq) {
+	book := r.Action == "place" || r.Action == "edit"
+	if r.Fee != nil || !book && r.Action != "order" && r.Action != "buy" && r.Action != "convert" || h.chance(0.3) {
+		return
+	}
+	fee := int64(h.n(feeMost + 1))
+	if x := h.xs[at].x; h.chance(0.9) && !h.xs[at].dead { // (one that stopped may have done so with its lock held)
+		x.mu.Lock()
+		fee = map[bool]int64{true: x.fees.Book, false: x.fees.Now}[book]
+		x.mu.Unlock()
+	}
+	r.Fee = &fee
+}
+
+// quote asks the page what a buy or a one-step swap takes.
+func (h *hunt) quote(w *huntW, at int, r BuyReq) (q BuyQuote) {
+	h.as(&w.huntProg, func() {
+		b, _ := json.Marshal(r)
+		rec := httptest.NewRecorder()
+		w.page.ServeHTTP(rec, httptest.NewRequest("POST", "/api/buy"+map[bool]string{true: "?ex=x1"}[at > 0], bytes.NewReader(b)))
+		if err := json.Unmarshal(rec.Body.Bytes(), &q); err != nil {
+			h.wrong("%s's page got a quote for %s it can't read: %v", w.name, b, err)
+		}
+		if strings.Contains(q.Error, "Something went wrong") && !h.faults {
+			h.wrong("%s's page got %q for %s", w.name, q.Error, b)
+		}
+	})
+	return
+}
+
+// convert is a one-step swap into chain, or a buy as the page asks for it:
+// with a quote first.
+func (h *hunt) convert(w *huntW, at int, chain string) (req ActionReq) {
+	req = ActionReq{Chain: chain, Action: "convert"}
+	var from []string
+	for _, c := range huntCoins() {
+		if u, _ := h.share(w, at, c); u > 0 && c != chain && (c != usdThird || h.chance(0.05)) {
+			from = append(from, c)
+		}
+	}
+	if len(from) == 0 || h.chance(0.3) {
+		q := h.quote(w, at, BuyReq{Chain: chain, Sats: h.amount(unit / 20)})
+		if h.chance(0.2) && q.Can > 0 {
+			q = h.quote(w, at, BuyReq{Chain: chain, Sats: q.Can})
+		}
+		if q.Error == "" && q.Cost < 0 || q.CostMost < q.Cost || q.TradeFeeMost < q.TradeFee {
+			h.wrong("%s at %s got a quote that doesn't add up: %+v", w.name, h.xs[at].name, q)
+		}
+		return ActionReq{Chain: chain, Action: "buy", Sats: q.Sats, Price: q.Most, Fee: &q.Rate}
+	}
+	req.With = huntPick(h, from...)
+	u, _ := h.share(w, at, req.With)
+	give := h.amount(u)
+	q := h.quote(w, at, BuyReq{Chain: chain, With: req.With, Give: give})
+	if (h.chance(0.25) || q.Give > q.Can && h.chance(0.8)) && q.Can > 0 { // Max
+		q = h.quote(w, at, BuyReq{Chain: chain, With: req.With, Give: q.Can})
+		give = q.Give
+	}
+	if w.dead { // it stopped while asking
+		return ActionReq{}
+	}
+	if q.Error == "" && (q.Least > q.Sats || q.Give != give) {
+		h.wrong("%s at %s got a quote for a swap that doesn't add up: %+v", w.name, h.xs[at].name, q)
+	}
+	req.Sats, req.Least, req.Fee = give, q.Least, &q.Rate
+	return req
 }
 
 // together does several things at the same moment, as different people and
@@ -1232,6 +1322,7 @@ func (h *hunt) together() {
 			continue
 		}
 		key := h.vaultKey(w, at, chain)
+		h.agree(at, &req)
 		run(func() { h.do(w, at, req) })
 		after = append(after, func() { h.noteExit(w, at, chain, key, req.Action) })
 	}
@@ -1276,19 +1367,19 @@ func (h *hunt) together() {
 func (h *hunt) request(w *huntW, at int, chain string) (req ActionReq) {
 	user, exch := h.share(w, at, chain)
 	req.Chain = chain
-	if chain == usdID {
+	if chain == usdThird {
 		return h.requestUSD(w, at, user, exch)
 	}
-	dollars := huntHas(huntCoins(), usdID) && h.chance(0.35) // from or into the dollar vault
+	dollars := huntHas(huntCoins(), usdThird) && h.chance(0.35) // from or into the dollar vault
 	defer func() {
 		if !dollars {
 			return
 		}
 		switch {
 		case req.Action == "order" && req.Side == "sell":
-			req.To = usdID
+			req.To = usdThird
 		case req.Action == "buy", req.Action == "place":
-			req.With = usdID
+			req.With = usdThird
 		}
 	}()
 	switch k := h.n(100); {
@@ -1320,10 +1411,14 @@ func (h *hunt) request(w *huntW, at int, chain string) (req ActionReq) {
 	case k < 67:
 		req.Action, req.ID = "edit", h.someOrder(w, at)
 		req.Price, req.Sats = h.near(at, chain, 3), h.amount(unit/20)
+	case k < 70:
+		req = h.convert(w, at, chain)
 	case k < 73:
 		req.Action, req.Sats, req.Price = "buy", h.amount(unit/20), h.near(at, chain, 3)
 	case k < 74:
 		req.Action = "stopbuy"
+	case k < 77:
+		req = h.convert(w, at, chain)
 	case k < 82:
 		req.Action, req.To = "swap", huntPick(h, huntCoins()...)
 		req.Sats = h.amount(user)
@@ -1366,7 +1461,7 @@ func huntHas(l []string, s string) bool {
 
 // requestUSD is request for dollars.
 func (h *hunt) requestUSD(w *huntW, at int, user, exch int64) (req ActionReq) {
-	req.Chain = usdID
+	req.Chain = usdThird
 	cents := func(most int64) int64 {
 		n := h.amount(most)
 		if h.chance(0.95) {
@@ -1397,7 +1492,7 @@ func (h *hunt) requestUSD(w *huntW, at int, user, exch int64) (req ActionReq) {
 	case k < 87:
 		req.Action = "claim"
 	case k < 93:
-		h.send(w, usdID)
+		h.send(w, usdThird)
 	default:
 		h.look(w, at)
 	}
@@ -1434,7 +1529,7 @@ func (h *hunt) goodSwap(w *huntW, at int, req *ActionReq) {
 		return
 	}
 	req.Chain, req.To, req.Sats = from, to, h.amount(most)
-	if from == usdID && h.chance(0.9) {
+	if from == usdThird && h.chance(0.9) {
 		req.Sats = req.Sats / usdCent * usdCent
 	}
 }
@@ -1533,7 +1628,7 @@ func (h *hunt) send(w *huntW, chain string) {
 	var q SendQuote
 	var err error
 	req := SendReq{Chain: chain, Sats: h.amount(unit / 10), All: h.chance(0.05)}
-	if chain == usdID {
+	if chain == usdThird {
 		req.Sats = h.amount(500*unit) / usdCent * usdCent
 	}
 	if to.dead {

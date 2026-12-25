@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // What's different about Solana in the wallet and the exchange, on the

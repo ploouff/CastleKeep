@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 import (
@@ -438,6 +440,42 @@ func TestOldCopyLeaving(t *testing.T) {
 
 // TestOldCopyCapacity: buying capacity asked for after the copy was made, on
 // its way or already in the contract, but not in a state yet.
+// TestOldCopySettled: the vault an old copy finds again, or has as open, is
+// settled just before or just after that, and the exchange hasn't noticed yet.
+func TestOldCopySettled(t *testing.T) {
+	askAtOnce(t)
+	for _, had := range []bool{false, true} { // the copy has the vault
+		for _, first := range []bool{false, true} { // it's settled before the copy is opened
+			t.Run(fmt.Sprintf("had %v, before %v", had, first), func(t *testing.T) {
+				s := newSplit(t, "btc")
+				copied := s.copyFile()
+				s.open()
+				if had {
+					copied = s.copyFile()
+				}
+				mine := s.w
+				if first {
+					s.ok(mine.Settle("btc"))
+				}
+				s.from2(copied, nil)
+				s.w.Tick()
+				if !first {
+					if v := s.vault(); v == nil || v.closed != "" || !v.sure {
+						t.Fatalf("the copy has the vault as %+v", v)
+					}
+					s.ok(mine.Settle("btc"))
+					s.w.Tick()
+				}
+				if v := s.vault(); v == nil || v.closed != "settled" {
+					t.Fatalf("the copy has the settled vault as %+v", v)
+				}
+				s.mine(1)
+				s.ok(s.lock(oneCoin / 4))
+			})
+		}
+	}
+}
+
 func TestOldCopyCapacity(t *testing.T) {
 	askAtOnce(t)
 	for _, mined := range []bool{false, true} {

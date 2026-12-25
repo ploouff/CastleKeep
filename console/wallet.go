@@ -130,14 +130,16 @@ type Wallet struct {
 	histOld map[string]hTotal // trades too old for hist, in short; saved
 	values  []hValue          // the account's value over time; saved
 
-	alerts     []wAlert         // price alerts (wallet_alerts.go); saved
-	alertsDone []wAlertDone     // the last few that went off; saved
-	favs       []string         // favourite coins, kept at the top of Markets (chart_markets.go); saved
-	buyMu      sync.Mutex       // held while a one-step buy does a step (taken before mu)
-	buys       map[string]*wBuy // one-step buys by chain (wallet_buy.go); saved
-	intoVault  int64            // cents from limit orders on their way to the dollar vault (moveInTick, vault_dollars.go); saved
-	intoNext   time.Time        // when it's tried again
-	twoStepNew []byte           // two-step sign-in key being set up, until it is turned on (watchtower_twostep.go); not saved
+	alerts     []wAlert            // price alerts (wallet_alerts.go); saved
+	alertsDone []wAlertDone        // the last few that went off; saved
+	favs       []string            // favourite coins, kept at the top of Markets (chart_markets.go); saved
+	buyMu      sync.Mutex          // held while a one-step buy does a step (taken before mu)
+	buys       map[string]*wBuy    // one-step buys by chain (wallet_buy.go); saved
+	intoVault  map[string]int64    // cents from limit orders on their way to the dollar vault (moveInTick, vault_dollars.go); saved
+	intoNext   time.Time           // when it's tried again
+	paid       wPaid               // being paid by username (wallet_friends.go); whether it's on is saved
+	friends    map[string]*wFriend // who this wallet paid by username; saved
+	twoStepNew []byte              // two-step sign-in key being set up, until it is turned on (watchtower_twostep.go); not saved
 
 	// several exchanges (wallet_exchanges.go)
 	main     *Wallet                   // the wallet at the first exchange; nil: this is it
@@ -513,7 +515,7 @@ func (w *Wallet) orderAt(chain, side string, sats, most, agreed int64) error {
 		w.dropNow(chain)
 		return overPrice{off.Price, most}
 	}
-	err = w.utxoAgree(chain, v, off, want, tradeNote{Kind: "now", Side: side, Price: off.Price, Sats: sats, Fee: feeOf(orderCost(sats, off.Price), rate), Buy: most > 0})
+	err = w.utxoAgree(chain, v, off, want, tradeNote{Kind: "now", Side: side, Price: off.Price, Sats: sats, Fee: feeOf(tradeCost(side == "buy", sats, off.Price), rate), Buy: most > 0})
 	if err != nil {
 		w.dropNow(chain) // (only an offer that wasn't signed)
 	}
@@ -915,6 +917,7 @@ func (wc *wChain) checkTheirs(tx *wire.MsgTx, all []spliceIn) error {
 // Tick is the user's watchtower and wallet upkeep. It runs after every block.
 func (w *Wallet) Tick() {
 	go w.lookForExchanges() // wallet_exchanges.go
+	w.cardTick()            // wallet_friends.go
 	for _, e := range w.everywhere() {
 		go e.knock(false)
 		e.evmWarm()
@@ -954,7 +957,10 @@ func (w *Wallet) tick() {
 	for _, c := range evmAll() {
 		ids = append(ids, c.ID)
 	}
-	for _, c := range append(ids, usdID) {
+	for _, n := range usdNets {
+		ids = append(ids, n.ID)
+	}
+	for _, c := range ids {
 		if _, err := w.vaultID(c); err == nil {
 			w.signFills(c) // finishes what's unfinished first
 		}
@@ -991,6 +997,9 @@ func (w *Wallet) watch(wc *wChain, v *wVault) {
 			v.log("What closed your vault didn't make it into a block: something else spent the coins first")
 			v.reopen()
 		}
+	}
+	if v.closed == "" && len(v.states) > 0 && time.Since(v.ended) >= lookAgain {
+		w.settledSince(wc, v)
 	}
 	if v.closed == "" {
 		for gi, g := range v.gens {

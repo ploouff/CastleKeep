@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // One wallet at two exchanges, North and South, on the same test chains.
@@ -41,7 +43,7 @@ func newTwo(t *testing.T) *twoEnv {
 	x, err := NewExchange(cfgs, rpc)
 	s.ok(err)
 	x.SetName("South")
-	addr := x.AttachEth(s.ee.Endpoint(), s.ee.cfg.DefaultPrice)
+	addr := x.AttachEVM(third, s.ee.Endpoint(), s.ee.cfg.DefaultPrice)
 	for id, eng := range map[string]*UTXOEngine{"btc": s.btc, "ltc": s.ltc} {
 		op, err := eng.Faucet(x.WalletScript(id), 10*unit)
 		s.ok(err)
@@ -98,7 +100,7 @@ func (e *twoEnv) restartWallet() {
 	cfgs, rpc := e.conns()
 	w, err := NewWallet(e.w.base, cfgs, rpc)
 	e.ok(err)
-	w.AttachEth(e.ee.Endpoint())
+	w.AttachEVM(third, e.ee.Endpoint())
 	ask := e.w.list.ask
 	e.w.Save()
 	loaded, err := w.Load(filepath.Join(e.dir, "wallet.json"))
@@ -118,7 +120,7 @@ func (e *twoEnv) restartWallet() {
 func (e *twoEnv) page() http.Handler {
 	cfgs, _ := e.conns()
 	ep := e.ee.Endpoint()
-	engines := walletEngines(e.w, cfgs, map[string]*EthEndpoint{"eth": &ep}, "http://127.0.0.1:1", true, func(string) {})
+	engines := walletEngines(e.w, cfgs, map[string]*EthEndpoint{third: &ep}, "http://127.0.0.1:1", true, func(string) {})
 	return &exchangePages{w: e.w, engines: engines, pages: map[string]http.Handler{}}
 }
 
@@ -474,7 +476,7 @@ func TestExchangeList(t *testing.T) {
 		{"South", "exchange-south.json", "/x/south", "candles-south.json"},
 	} {
 		f := exchangeFile(c[0])
-		if f != c[1] || exchangePath(c[0]) != c[2] || filepath.Base(candlesFor(filepath.Join("a", f))) != c[3] || !goodPath.MatchString(c[2]) {
+		if f != c[1] || exchangePath(c[0]) != c[2] || filepath.Base(candlesFor(filepath.Join("a", f))) != c[3] || !goodPath(c[2]) {
 			t.Fatalf("%q: %s %s %s", c[0], f, exchangePath(c[0]), candlesFor(f))
 		}
 	}

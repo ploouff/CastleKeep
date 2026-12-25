@@ -8,9 +8,9 @@ package main
 
 import (
 	"bytes"
+	http "castlekeep-console/nethttp"
 	"encoding/json"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"

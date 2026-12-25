@@ -1436,6 +1436,47 @@ go test -run "TestFeeMaths|TestFeeTrades|TestFeeOrders|TestFeeDollars|TestFeeBuy
    shows 0.75% a few seconds later. If you press **Buy** before it does, nothing is bought, and a message says what the fee is now.
 7. Put it back to `0.5`. **Taken today** shows what the trades above brought in.
 
+## BJ. Dollars on Base and Solana (separate programs and browser wallet)
+
+Automatic tests:
+```
+go test -run "TestDollars.*(Base|Solana)|TestDollarsTwoNetworks|TestSolanaSameDollars" -v -timeout 30m
+```
+
+1. Start the programs (part C), open a wallet and press **Add test funds**.
+2. On **Trade**, open the **Dollars** tab. Under **Network** pick **Base**, move in $2,000 and mine a block. Do the same with **Solana**.
+   If it says the exchange is still making its test dollars, mine a block and try again.
+3. Open another coin's tab and choose **Buy**. **Pay with** lists your cash and each dollar vault that has something in it. Buy a little with each.
+4. Under **Order book**, choose **Sell** and pick one of them under **Get paid in**. When the order fills, the dollars are in that vault.
+5. Back on **Dollars**, move some out again: they're on the exchange at once, without a block.
+
+## BK. Paying a friend by username (browser wallet)
+
+Automatic tests:
+```
+go test -run "TestFriendCard|TestPayFriendBitcoin|TestPayFriendEthereum|TestFriendsLimit" -v -timeout 10m
+```
+
+1. Start the programs (part C) and the browser wallet. Make two accounts, for example `sam1` in one browser window and `ann1` in a private one.
+2. As sam1, open **Account** and press **Turn on** under **Payments by username**. It shows sam1's check code.
+3. As ann1, get a test coin, open **Wallet**, type `sam1` under **To** and an amount, and press **Check**. It shows sam1's address and the same check code.
+4. Press **Send** and mine a block. sam1's wallet has the coins a few seconds later, and **History** of ann1 says **to sam1**.
+5. As ann1, type a name nobody has, and your own: each gets a plain message, and nothing is sent.
+6. As sam1, delete the account (in the settings), then make a new wallet with the same username and turn it on. As ann1, press **Check** again: a red
+   box says it's another wallet than last time, and **Send** stays off until you tick that sam1 told you the new code.
+7. As sam1, press **Turn off**: ann1's next **Check** says so.
+
+## BL. A page that opens faster (browser wallet)
+
+Automatic tests:
+```
+go test -run "TestPointTable|TestTextChecks|TestPageSentOnce|TestNodeAskedAgain" -v -timeout 5m
+```
+
+1. Start the browser wallet (`go run . web`) and open it with the browser's developer tools (F12) on **Network**.
+2. The first time, `castlekeep.wasm` is a bit over 3 MB (it was 6.6).
+3. Load the page again: `castlekeep.wasm` and `wasm_exec.js` come from the browser's own store, and the page itself is answered with 304.
+
 ## What a failure looks like
 
 - Automatic tests: a `--- FAIL` line with the expected and actual values.

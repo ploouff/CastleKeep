@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 import (
@@ -239,6 +241,13 @@ func TestFirstCoinsRefused(t *testing.T) {
 	e.setCash(1 << 40)
 	cash := e.x.Cash(e.w.Account)
 	e.refused(ask("eth", firstMost+1, 1<<40, ref()), "between")
+	for _, chain := range []string{"btc", "eth"} { // (no fee is taken for them, so only as many as a vault can need)
+		top := firstTop(e.price(chain))
+		if worth := orderCost(top, e.price(chain)); worth > firstWorth || top < 10*firstLeast || chain == "btc" && worth < firstWorth*9/10 {
+			t.Fatalf("up to %s of first %s", fmtCash(worth), chain)
+		}
+		e.refused(ask(chain, top+1, 1<<40, ref()), "between")
+	}
 	e.refused(ask("btc", 0, 1<<40, ref()), "between")
 	e.refused(ask("btc", -5, 1<<40, ref()), "between")
 	e.refused(ask("nope", 100_000, 1<<40, ref()), "Unknown chain")
@@ -434,22 +443,67 @@ func (e *finishEnv) elsewhere() wire.OutPoint {
 func TestFirstCoinsDollars(t *testing.T) {
 	e := dollarEnv(t)
 	e.newcomer(3)
-	if e.w.evm[usdID] == nil {
+	if e.w.evm[usdThird] == nil {
 		t.Fatal("the new wallet has no dollar vaults")
 	}
 	cash := e.x.Cash(e.w.Account)
-	q, err := e.w.BuyQuote(BuyReq{Chain: usdID, Sats: 500 * unit})
+	q, err := e.w.BuyQuote(BuyReq{Chain: usdThird, Sats: 500 * unit})
 	e.ok(err)
-	if q.First == 0 || q.FirstTicker != "ETH" || q.Lock != 0 {
+	if q.First == 0 || q.FirstTicker != evmTicker(third) || q.Lock != 0 {
 		t.Fatalf("the quote: %+v", q)
 	}
 	e.moveIn(500 * unit)
-	b := e.paidFirst("dollars", usdID, q, cash)
-	if got := e.agree(usdID); got != 500*unit {
+	b := e.paidFirst("dollars", usdThird, q, cash)
+	if got := e.agree(usdThird); got != 500*unit {
 		t.Fatalf("the vault has %d", got)
 	}
-	if left := e.inPurse("eth"); left <= 0 || left >= b.First {
+	if left := e.inPurse(third); left <= 0 || left >= b.First {
 		t.Fatalf("%d of %d left for later fees", left, b.First)
 	}
 	e.agreeCash()
+}
+
+// TestFirstCoinsDollarsLeft: a wallet's dollars are to come along into its new
+// vault, and some are sent away while it waits for its first coins. What's
+// still there comes along. And however often opening the vault is refused, the
+// buy ends once its time is up.
+func TestFirstCoinsDollarsLeft(t *testing.T) {
+	e := dollarEnv(t)
+	start := func() *wBuy {
+		e.newcomer(3)
+		us, them := e.w.evm[usdThird], e.x.evm[usdThird]
+		_, err := them.c.sendRaw(map[string]string{"from": them.addr, "to": tokenOf(them.c.contract),
+			"data": calldata("mint(address,uint256)", wordAddr(us.addr), wordInt(toWei(300*unit)))}, &TxInfo{}, "sent", "refused")
+		e.ok(err)
+		e.mineAll()
+		e.w.reads.sent("")
+		_, err = e.w.Buy(usdThird, 500*unit, 0)
+		e.ok(err)
+		b := e.w.buys[usdThird]
+		if b.First == 0 || b.Lock != 300*unit {
+			t.Fatalf("the buy: %+v", b)
+		}
+		return b
+	}
+	b := start()
+	e.w.mu.Lock()
+	b.Lock += 70 * unit // (as if there had been more when it started)
+	e.w.mu.Unlock()
+	e.until(usdThird, 6)
+	if b := e.buyNow(usdThird); !b.OK || b.Lock != 300*unit {
+		t.Fatalf("locked %+v", b)
+	}
+	if got := e.agree(usdThird); got != 800*unit {
+		t.Fatalf("the vault has %d", got)
+	}
+
+	b = start()
+	e.w.mu.Lock()
+	b.Until = time.Now().Unix() - 1
+	e.w.mu.Unlock()
+	e.mineAll() // the first coins are here
+	e.w.Tick()
+	if b := e.buyNow(usdThird); b.End == "" || b.OK || b.Locked || !strings.Contains(b.End, "it took more than") {
+		t.Fatalf("after its time: %+v", b)
+	}
 }

@@ -34,9 +34,9 @@ package main
 // answer. The user then exits. Test networks only. Not audited.
 
 import (
+	http "castlekeep-console/nethttp"
 	"errors"
 	"fmt"
-	"net/http"
 	"sort"
 	"strings"
 	"time"
@@ -52,7 +52,11 @@ const safeProto = 2
 // swapProto says a wallet can sign a swap's selling side first (vault_swap.go).
 const swapProto = 3
 
-const oldWallet = "This wallet is older than the exchange, which now finishes trades in a safer order. Update the wallet (git pull) and try again."
+// centProto says a wallet rounds a trade's cents the way the exchange does
+// (tradeCost), and checks what it says a fill comes to.
+const centProto = 4
+
+const oldWallet = "This wallet is older than the exchange. Reload the page, or update your wallet or the extension, and try again."
 
 const noCapacity = "No buying capacity is being added."
 
@@ -461,9 +465,20 @@ type tradeNote struct {
 	Price, Sats int64  `json:",omitempty"`
 	Fee         int64  `json:",omitempty"` // in cents
 	Order       int    `json:",omitempty"` // a fill's order
+	Priced      bool   `json:",omitempty"` // a fill: Cost is what it came to before the fee, in cents,
+	Cost        int64  `json:",omitempty"`
+	Over        int64  `json:",omitempty"` // and wOrder.Over after it
 	With        string `json:",omitempty"` // a swap's other coin
 	Late        bool   `json:",omitempty"` // the user was told it isn't finished, so tell them when it is
 	Buy         bool   `json:",omitempty"` // the trade of a one-step buy (wallet_buy.go)
+}
+
+// cents is what the trade moved, before the fee.
+func (n tradeNote) cents() int64 {
+	if n.Priced {
+		return n.Cost
+	}
+	return tradeCost(n.Side == "buy", n.Sats, n.Price)
 }
 
 // late: the wallet was started again since, so the user hears how it ended.
@@ -488,10 +503,10 @@ func (w *Wallet) tradeDone(chain string, n tradeNote) {
 	t := w.tickerOf(chain)
 	switch n.Kind {
 	case "now":
-		w.noteTrade(chain, n.Side, n.Price, n.Sats, n.Fee, "Trade now", "")
+		w.noteTrade(chain, n, "Trade now")
 		if n.Buy {
-			w.buyDone(chain, n.Price, n.Sats, n.Fee)
-		} else if n.Late && chain == usdID {
+			w.buyDone(chain, n.Price, n.Sats, n.cents(), n.Fee)
+		} else if n.Late && isUSD(chain) {
 			w.notify(chain, map[string]string{"buy": fmtCoin(n.Sats, t) + " moved into your vault.", "sell": fmtCoin(n.Sats, t) + " moved to the exchange."}[n.Side])
 		} else if n.Late {
 			w.notify(chain, fmt.Sprintf("Your trade is finished: you %s %s at %s.", map[string]string{"buy": "bought", "sell": "sold"}[n.Side], fmtCoin(n.Sats, t), fmtPrice(n.Price)))
@@ -502,20 +517,26 @@ func (w *Wallet) tradeDone(chain string, n tradeNote) {
 		}
 		if o := w.orders[n.Order]; o != nil {
 			o.Left -= n.Sats
-			if o.Side == "sell" && o.With == usdID {
-				w.intoVault += orderCost(n.Sats, n.Price) - n.Fee // the money goes on into the dollar vault (moveInTick)
+			if n.Priced {
+				o.Over = n.Over
 			}
-			w.noteTrade(chain, n.Side, n.Price, n.Sats, n.Fee, fmt.Sprintf("order #%d", o.ID), n.With)
+			if gets := n.cents() - n.Fee; o.Side == "sell" && isUSD(o.With) && gets > 0 {
+				if w.intoVault == nil {
+					w.intoVault = map[string]int64{}
+				}
+				w.intoVault[o.With] += gets // the money goes on into the dollar vault (moveInTick)
+			}
+			w.noteTrade(chain, n, fmt.Sprintf("order #%d", o.ID))
 			w.noteFill(o, FillOffer{OrderID: o.ID, Side: n.Side, Price: n.Price, Sats: n.Sats}) // wallet_notices.go
 		}
 	case "swap-buy":
-		w.noteTrade(chain, "buy", n.Price, n.Sats, n.Fee, "swap", n.With)
+		w.noteTrade(chain, n, "swap")
 		w.swapBought()
 		if n.Buy { // a one-step buy, paid from the dollar vault
-			w.buyDone(chain, n.Price, n.Sats, n.Fee)
+			w.buyDone(chain, n.Price, n.Sats, n.cents(), n.Fee)
 		}
 	case "swap-sell":
-		w.noteTrade(chain, "sell", n.Price, n.Sats, n.Fee, "swap", n.With)
+		w.noteTrade(chain, n, "swap")
 		w.swapSold()
 	case "capacity":
 		if we := w.evm[chain]; we != nil && we.vault != nil {
@@ -1055,6 +1076,8 @@ type wSwap struct {
 	Sold               bool         `json:",omitempty"` // the selling side is
 	Late               bool         `json:",omitempty"`
 	Order              int          `json:",omitempty"` // it's a fill of this order, paid from the dollar vault
+	Priced             bool         `json:",omitempty"` // that fill: what the coins cost is as the exchange said,
+	Over               int64        `json:",omitempty"` // which leaves this in wOrder.Over
 	OneStep            bool         `json:",omitempty"` // it's the trade of a one-step buy (wallet_buy.go)
 }
 
@@ -1065,8 +1088,8 @@ func (w *Wallet) halfHist(s *wSwap) {
 	if !s.SellFirst {
 		first, side, sats, price = s.To, "buy", s.Got, s.PriceTo
 	}
-	if first == usdID {
-		w.noteTrade(usdID, side, price, sats, 0, "", "")
+	if isUSD(first) {
+		w.noteTrade(first, tradeNote{Side: side, Price: price, Sats: sats}, "")
 		return
 	}
 	hist, at := w.first().hist, ""
@@ -1074,7 +1097,7 @@ func (w *Wallet) halfHist(s *wSwap) {
 		at = w.key
 	}
 	for i := len(hist) - 1; i >= 0; i-- {
-		if e := &hist[i]; e.At == at && e.Chain == first && e.Kind == side && e.Sats == sats && e.Note == "swap" && e.With == usdID {
+		if e := &hist[i]; e.At == at && e.Chain == first && e.Kind == side && e.Sats == sats && e.Note == "swap" && isUSD(e.With) {
 			e.Note, e.With = "Trade now", ""
 			return
 		}
@@ -1096,14 +1119,14 @@ func (s *wSwap) half() bool { return s.Bought || s.Sold }
 // note is what's written down once a side is finished.
 func (s *wSwap) note(buy bool) tradeNote {
 	fee := s.Fee
-	if buy != (s.From == usdID) { // it's on the coin's side, and with two coins on the sale
+	if buy != (isUSD(s.From)) { // it's on the coin's side, and with two coins on the sale
 		fee = 0
 	}
 	switch {
 	case !buy:
 		return tradeNote{Kind: "swap-sell", Side: "sell", Price: s.PriceFrom, Sats: s.Sats, Fee: fee, With: s.To}
 	case s.Order != 0:
-		return tradeNote{Kind: "fill", Side: "buy", Price: s.PriceTo, Sats: s.Got, Fee: fee, With: s.From, Order: s.Order}
+		return tradeNote{Kind: "fill", Side: "buy", Price: s.PriceTo, Sats: s.Got, Fee: fee, With: s.From, Order: s.Order, Priced: s.Priced, Cost: s.Sats/usdCent - fee, Over: s.Over}
 	}
 	return tradeNote{Kind: "swap-buy", Side: "buy", Price: s.PriceTo, Sats: s.Got, Fee: fee, With: s.From, Buy: s.OneStep}
 }
@@ -1114,7 +1137,7 @@ func (w *Wallet) halfText(s *wSwap) string {
 	switch {
 	case !s.SellFirst:
 		return fmt.Sprintf("you bought %s with your cash, but the %s wasn't sold.", bought, sold)
-	case s.From == usdID:
+	case isUSD(s.From):
 		return fmt.Sprintf("the %s you paid is cash on the exchange now, but the %s wasn't bought.", sold, bought)
 	}
 	return fmt.Sprintf("you sold %s for cash, but the %s wasn't bought.", sold, bought)
@@ -1225,7 +1248,7 @@ func (w *Wallet) swapRest() error {
 	have, left := "You have the "+fmtCoin(s.Got, w.tickerOf(s.To)), fmt.Sprintf("the %s isn't sold yet", fmtCoin(s.Sats, w.tickerOf(s.From)))
 	if s.SellFirst {
 		have, left = "You sold the "+fmtCoin(s.Sats, w.tickerOf(s.From)), fmt.Sprintf("the %s isn't bought yet", fmtCoin(s.Got, w.tickerOf(s.To)))
-		if s.From == usdID {
+		if isUSD(s.From) {
 			have = "You paid the " + fmtCoin(s.Sats, "USD")
 		}
 	}

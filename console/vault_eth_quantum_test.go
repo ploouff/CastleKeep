@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // The quantum-resistant vault: the contract on a test node, and the rules

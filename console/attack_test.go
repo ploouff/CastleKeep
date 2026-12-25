@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // Attacks tried on purpose while reading the code the way a thief would
@@ -13,9 +15,11 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/btcsuite/btcd/btcec/v2"
 	"github.com/btcsuite/btcd/wire"
@@ -204,7 +208,7 @@ func TestPagePolicy(t *testing.T) {
 		}
 		page := string(b)
 		rec := httptest.NewRecorder()
-		servePage(rec, page)
+		servePage(rec, httptest.NewRequest("GET", "/", nil), page)
 		p := rec.Header().Get("Content-Security-Policy")
 		if n := strings.Count(page, "<script"); n == 0 || strings.Count(p, "'sha256-") != n {
 			t.Errorf("%s: %d scripts, but the policy names %d", name, n, strings.Count(p, "'sha256-"))
@@ -455,7 +459,7 @@ func TestAttackHalfSwap(t *testing.T) {
 	for _, dir := range [][2]string{{"btc", third}, {third, "btc"}} {
 		from, to := dir[0], dir[1]
 		sats := map[string]int64{"btc": 100_000, third: 1_000_000}[from]
-		req := SwapReq{Account: w.Account, From: leg(from), To: leg(to), Sats: sats, Proto: swapProto, PriceFrom: e.price(from), PriceTo: e.price(to)}
+		req := SwapReq{Account: w.Account, From: leg(from), To: leg(to), Sats: sats, Proto: centProto, PriceFrom: e.price(from), PriceTo: e.price(to)}
 
 		// Without the cash for it: the coins only come after the sale.
 		cash(0)
@@ -489,7 +493,7 @@ func TestAttackHalfSwap(t *testing.T) {
 		w.mu.Unlock()
 
 		// With it: buying is all it can do, and the cash for it is gone.
-		cost := orderCost(coinsFor(orderCost(sats, e.price(from)), e.price(to)), e.price(to))
+		cost := tradeCost(true, coinsFor(orderCost(sats, e.price(from)), e.price(to)), e.price(to))
 		cash(cost)
 		req.From, req.To = leg(from), leg(to)
 		r = SwapResp{}
@@ -518,6 +522,246 @@ func TestAttackHalfSwap(t *testing.T) {
 		e.ok(err)
 		if c := x.Cash(w.Account); c != 0 || e.agree(to) != v0+r.Got {
 			t.Fatalf("%s to %s: cash %s after half a swap", from, to, fmtUSD(c))
+		}
+	}
+}
+
+// TestAttackTinyTrades: a robot makes lots of trades worth less than a cent or
+// two. Whatever it does, it never gets coins or cash for nothing, and splitting
+// up a trade doesn't get it out of the fee.
+func TestAttackTinyTrades(t *testing.T) {
+	askAtOnce(t)
+	e := newFinish(t)
+	e.ready("btc", third)
+	e.setCash(10_000)
+	e.x.mu.Lock()
+	e.x.shared = false
+	e.x.mu.Unlock()
+	// What the wallet has gained, in parts of a cent.
+	worth := func() (n int64) {
+		n = e.x.Cash(e.w.Account) * centParts
+		return n + e.agree("btc")*e.price("btc") + e.agree(third)*e.price(third)
+	}
+	under := func(chain string) int64 {
+		cents := orderCost(1000, e.price(chain)) + 2 // (the least that can be traded is 0.00001)
+		return coinsFor(cents, e.price(chain)) - 1
+	}
+	for _, rate := range []int64{0, 50} {
+		e.fees(rate, rate)
+		was, taken := worth(), e.feesTaken()
+		never := func(what string, trades int64) {
+			t.Helper()
+			gain, fees := worth()-was, e.feesTaken()-taken
+			if gain > 0 || rate > 0 && (fees < trades || gain > -trades*centParts) {
+				t.Fatalf("%s at a fee of %d: %d parts of a cent gained in %d trades, %d cents of fees", what, rate, gain, trades, fees)
+			}
+			was, taken = worth(), e.feesTaken()
+		}
+		for _, chain := range []string{"btc", third} {
+			// As many coins as cost just under a whole number of cents: rounded
+			// down, up to a cent of them would be free each time.
+			n := under(chain)
+			for i := 0; i < 4; i++ {
+				e.ok(e.trade(chain, "buy", n))
+			}
+			never(chain+" buys", 4)
+			e.ok(e.trade(chain, "sell", 4*n))
+			never(chain+" sales", 1)
+
+			// Orders of the same size, and one that fills in such parts.
+			price := e.price(chain)
+			for _, side := range []string{"buy", "sell"} {
+				house := map[string]string{"buy": "sell", "sell": "buy"}[side]
+				cash := e.x.Cash(e.w.Account)
+				_, err := e.w.PlaceOrder(chain, side, price, 4*n)
+				e.ok(err)
+				for i := 0; i < 4; i++ {
+					e.house(chain, house, price, n)
+					e.w.Tick()
+				}
+				c := tradeCost(side == "buy", 4*n, price)
+				want := c - feeOf(c, rate)
+				if side == "buy" {
+					want = -c - feeOf(c, rate)
+				}
+				if got := e.x.Cash(e.w.Account) - cash; got != want {
+					t.Fatalf("%s: a %s of %d in 4 parts moved %d cents, want %d", chain, side, 4*n, got, want)
+				}
+				never(chain+" order", 1)
+			}
+		}
+		for _, c := range [][2]string{{"btc", third}, {third, "btc"}} {
+			n := under(c[0])
+			for i := 0; i < 3; i++ {
+				e.ok(e.w.Swap(c[0], c[1], n))
+			}
+			never("swaps from "+c[0], 3)
+		}
+	}
+}
+
+// TestAttackSkim: an exchange that takes a cent too many for each part of an
+// order. The wallet signs a few (their cents can come out of order), and then
+// no more; a sum that's plainly wrong, never.
+func TestAttackSkim(t *testing.T) {
+	askAtOnce(t)
+	e := newFinish(t)
+	e.ready("btc", third)
+	e.fees(0, 0)
+	price := e.price(third)
+	const part = 1_000_000
+	skim := func(by int64) { // the exchange changes its mind after the match
+		e.x.mu.Lock()
+		defer e.x.mu.Unlock()
+		for _, l := range e.x.books[third].legs {
+			if !l.done && !l.order.house {
+				l.costs += by
+			}
+		}
+	}
+	id, err := e.w.PlaceOrder(third, "buy", price, 40*part)
+	e.ok(err)
+	cash := e.x.Cash(e.w.Account)
+	e.house(third, "sell", price, part)
+	skim(2)
+	e.w.Tick()
+	if e.mine1(third, id).Left != 39*part || e.x.Cash(e.w.Account) != cash || e.agree(third) == 0 || e.w.orders[id].Left != 40*part {
+		t.Fatalf("the wallet signed a fill for two cents too many: %+v", e.w.orders[id])
+	}
+	skim(-2)
+	e.w.Tick()
+	if e.w.orders[id].Left != 39*part {
+		t.Fatalf("the right sum isn't signed: %+v", e.w.orders[id])
+	}
+	signed := 0
+	for ; signed < 38; signed++ {
+		left := e.w.orders[id].Left
+		e.house(third, "sell", price, part)
+		skim(1)
+		e.w.Tick()
+		if e.w.orders[id].Left == left {
+			break
+		}
+	}
+	exact := tradeCost(true, int64(signed+1)*part, price)
+	if took := cash - e.x.Cash(e.w.Account) - exact; signed == 38 || took > 11 {
+		t.Fatalf("the exchange took %d cents too many over %d parts", took, signed)
+	}
+}
+
+// TestAttackExchangeGas: on a shared server one account can't have the exchange
+// watch, or pay the network for, as many vaults and deposits as it likes. And
+// wallets that work out cents another way are asked to update.
+func TestAttackExchangeGas(t *testing.T) {
+	askAtOnce(t)
+	e := newFinish(t)
+	e.ready("btc", third)
+	x, w := e.x, e.w
+	lim := DefaultLimits()
+	lim.Vaults, lim.Adds = 1, 2
+	x.SetLimits(lim)
+	shared := func(on bool) { // (only for what's asked here: this wallet doesn't sign its requests)
+		x.mu.Lock()
+		x.shared = on
+		x.mu.Unlock()
+	}
+	shared(true)
+	_, err := x.ethOpen(EthOpenReq{Chain: third, Account: w.Account, VaultID: "12345"})
+	e.refused(err, "at most 1")
+	_, err = x.ethOpen(EthOpenReq{Chain: third, Account: "someone-else", VaultID: "12345"})
+	e.refused(err, "on the chain yet")
+	id := w.evm[third].vault.key()
+	add := func(chain string) error {
+		shared(true)
+		defer shared(false)
+		if chain == third {
+			_, err := x.ethCapacity(EthCapacityReq{VaultID: id, Sats: buyAddLeast, Chain: third})
+			if err == nil {
+				w.evm[third].vault.capPending, w.evm[third].vault.capSats = true, buyAddLeast
+			}
+			return err
+		}
+		return x.addRoom(w.Account, chain)
+	}
+	for i := 0; i < 2; i++ {
+		e.ok(add(third))
+		e.ok(add("btc"))
+		for j := 0; j < 5 && x.evm[third].vaults[id].fundTx != ""; j++ {
+			e.mineAll()
+			w.Tick()
+			x.Tick()
+		}
+	}
+	e.refused(add(third), "2 times today")
+	e.refused(add("btc"), "2 times today")
+	e.ok(x.addRoom(w.Account, "btc")) // (not a shared one: no limit)
+
+	for _, r := range []PlaceReq{
+		{Account: w.Account, Chain: third, VaultID: id, Side: "sell", Price: e.price(third), Sats: 100_000, PriceUnit: perDollar},
+		{Account: w.Account, Chain: third, VaultID: id, Side: "buy", Price: e.price(third), Sats: 100_000, PriceUnit: perDollar, Proto: swapProto},
+	} {
+		_, err := x.place(r)
+		e.refused(err, "older than the exchange")
+	}
+}
+
+// TestOldOrdersCents: an order from before the exchange kept count of parts of a
+// cent costs what was set aside for it then, to the last cent.
+func TestOldOrdersCents(t *testing.T) {
+	askAtOnce(t)
+	e := newFinish(t)
+	e.ready(third)
+	e.fees(50, 10)
+	price := roundPrice(e.price(third) * 9 / 10)
+	const sats = 7_654_321
+	floor := func(n int64) (int64, int64) { c := orderCost(n, price); return c, mulDiv64(c, 10, 10_000) }
+	c, f := floor(sats)
+	if c == tradeCost(true, sats, price) || f == feeOf(c, 10) {
+		t.Fatal("these sums come out even: nothing is tested")
+	}
+	e.setCash(1_000_000)
+	for _, side := range []string{"buy", "sell"} {
+		id, err := e.w.PlaceOrder(third, side, price, sats)
+		if side == "sell" { // (above the price, so it waits)
+			price = roundPrice(e.price(third) * 11 / 10)
+			c, f = floor(sats)
+			id, _, err = e.w.Replace(third, id, price, sats, 0)
+		}
+		e.ok(err)
+		// Saved as an older version did.
+		e.x.mu.Lock()
+		err = e.x.saveNow()
+		e.x.fold(time.Now().Add(foldEvery))
+		e.x.mu.Unlock()
+		e.ok(err)
+		file := filepath.Join(e.dir, "exchange.json")
+		b, err := os.ReadFile(file)
+		e.ok(err)
+		was := strings.ReplaceAll(string(b), `,"Cents":true`, "")
+		if was == string(b) {
+			t.Fatalf("the file doesn't say it: %s", b)
+		}
+		e.ok(os.WriteFile(file, []byte(was), 0o600))
+		e.restartExchange()
+		want, cash := c-f, e.x.Cash(e.w.Account)
+		if side == "buy" {
+			want = -c - f
+		}
+		e.x.mu.Lock()
+		for _, o := range e.x.books[third].orders {
+			if o.id == id {
+				if n := o.needs(); side == "buy" && n != c+f {
+					t.Fatalf("%d set aside, want %d", n, c+f)
+				}
+			}
+		}
+		e.x.mu.Unlock()
+		for _, n := range []int64{1_234_567, 2_000_001, sats - 3_234_568} {
+			e.house(third, map[string]string{"buy": "sell", "sell": "buy"}[side], price, n)
+			e.w.Tick()
+		}
+		if got := e.x.Cash(e.w.Account) - cash; got != want || e.w.orders[id].Left != 0 {
+			t.Fatalf("an old %s moved %d cents, want %d: %+v", side, got, want, e.w.orders[id])
 		}
 	}
 }

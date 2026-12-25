@@ -182,9 +182,7 @@ func (x *Exchange) AttachEVM(chain string, ep EthEndpoint, price int64) string {
 	withOlder(xe.c, ep.OldContract, castleVaultOldBin) // chain_evm_versions.go
 	xe.q = pqLight(xe.c)
 	x.evm[chain] = xe
-	if chain == "eth" {
-		x.attachUSD(xe, ep) // chain_evm_dollars.go
-	}
+	x.attachUSD(xe, ep) // chain_evm_dollars.go
 	return xe.addr
 }
 
@@ -261,6 +259,11 @@ func (x *Exchange) ethOpen(r EthOpenReq) (EthStateOffer, error) {
 	if !ok {
 		return EthStateOffer{}, userErr("Bad vault number.")
 	}
+	if known == nil {
+		if err := x.evmRoom(xe, r.Account); err != nil {
+			return EthStateOffer{}, err
+		}
+	}
 	c := xe.c
 	if pq {
 		if c = xe.q; c.contract == "" {
@@ -272,7 +275,7 @@ func (x *Exchange) ethOpen(r EthOpenReq) (EthStateOffer, error) {
 		return EthStateOffer{}, userErr("Bad vault number.")
 	}
 	cv, err := c.readVaultID(id)
-	if err != nil || cv.amount == 0 && !(c.dollars && hexBig(cv.user).Sign() > 0) { // (a dollar vault can start empty)
+	if err != nil || cv.amount < 0 || cv.amount == 0 && !(c.dollars && cv.there()) { // (a dollar vault can start empty)
 		return EthStateOffer{}, userErr("That vault isn't on the chain yet.")
 	}
 	if !strings.EqualFold(cv.exchange, xe.addr) || cv.exitDelay != xe.delay || cv.closed || cv.exitStart != 0 {
@@ -365,11 +368,13 @@ func (x *Exchange) ethOrder(r EthOrderReq) (EthStateOffer, error) {
 	if err := feeAgreed(r.Fee, rate); err != nil {
 		return EthStateOffer{}, err
 	}
-	fee := feeOf(orderCost(r.Sats, xe.price), rate)
-	cost := withFee(r.Side == "buy", orderCost(r.Sats, xe.price), rate)
+	buy := r.Side == "buy"
+	cost := tradeCost(buy, r.Sats, xe.price)
+	fee := feeOf(cost, rate)
+	cost = withFee(buy, cost, rate)
 	user, exch := l.UserSats-r.Sats, l.ExchSats+r.Sats
 	label := fmt.Sprintf("Sold %s at %s", fmtCoin(r.Sats, xe.ticker), fmtPrice(xe.price))
-	if xe.id == usdID {
+	if isUSD(xe.id) {
 		label = "Moved " + fmtCoin(r.Sats, xe.ticker) + " to the exchange"
 	}
 	switch r.Side {
@@ -392,7 +397,7 @@ func (x *Exchange) ethOrder(r EthOrderReq) (EthStateOffer, error) {
 		}
 		user, exch = l.UserSats+r.Sats, l.ExchSats-r.Sats
 		label = fmt.Sprintf("Bought %s at %s", fmtCoin(r.Sats, xe.ticker), fmtPrice(xe.price))
-		if xe.id == usdID {
+		if isUSD(xe.id) {
 			label = "Moved " + fmtCoin(r.Sats, xe.ticker) + " into the vault"
 		}
 	default:
@@ -476,8 +481,11 @@ func (x *Exchange) ethCapacity(r EthCapacityReq) (empty, error) {
 	if x.freeToTrade(xe.id, r.VaultID, "sell", fee, v.latest().UserSats, "") != nil {
 		return empty{}, userErr(feeHeld)
 	}
-	if xe.id == usdID && !xe.stocked {
+	if isUSD(xe.id) && !xe.stocked {
 		return empty{}, userErr("The exchange is getting its test dollars ready. That takes a block or two.")
+	}
+	if err := x.addRoom(v.account, xe.id); err != nil {
+		return empty{}, err
 	}
 	value, data := xe.cv(v).fundCall(xe.addr, v.id, r.Sats)
 	info := &TxInfo{Label: "Exchange locks buying capacity"}
@@ -489,7 +497,7 @@ func (x *Exchange) ethCapacity(r EthCapacityReq) (empty, error) {
 	if _, err := xe.cv(v).send(xe.addr, value, data, info, "fund sent", "fund refused"); err != nil {
 		v.fundTx, v.fundAmt, v.pend = tx, amt, pend
 		x.save()
-		return empty{}, userErr("The contract refused the exchange's deposit: %s", revertReason(err))
+		return empty{}, userErr("The %s refused the exchange's deposit: %s", contractWord(xe.id), revertReason(err))
 	}
 	v.log("Sent %s of buying capacity", fmtCoin(r.Sats, xe.ticker))
 	x.save()
@@ -570,7 +578,7 @@ func (x *Exchange) ethTick() {
 }
 
 func (x *Exchange) evmTick(xe *xEth) {
-	if xe.id == usdID {
+	if isUSD(xe.id) {
 		x.usdStock(xe)
 	} else {
 		x.evmSetup(xe)
@@ -728,9 +736,7 @@ func (w *Wallet) AttachEVM(chain string, ep EthEndpoint) string {
 	withOlder(we.c, ep.OldContract, castleVaultOldBin) // chain_evm_versions.go
 	we.q = pqLight(we.c)
 	w.evm[chain] = we
-	if chain == "eth" {
-		w.attachUSD(we, ep) // chain_evm_dollars.go
-	}
+	w.attachUSD(we, ep) // chain_evm_dollars.go
 	return we.addr
 }
 
@@ -810,7 +816,7 @@ func (w *Wallet) EthOpen(chain string, sats int64, pq bool) error {
 		return err
 	}
 	if err != nil {
-		return userErr("Couldn't read the contract.")
+		return userErr("Couldn't read the %s.", contractWord(we.id))
 	}
 	before := we.vault
 	v := &wEthVault{looks: looks{sure: true}, id: id, userLast: -1}
@@ -822,7 +828,7 @@ func (w *Wallet) EthOpen(chain string, sats int64, pq bool) error {
 		if errors.Is(err, errUser) {
 			return err // it wasn't sent
 		}
-		return userErr("The contract refused the deposit: %s", revertReason(err))
+		return userErr("The %s refused the deposit: %s", contractWord(we.id), revertReason(err))
 	}
 	if sats > 0 {
 		we.vault.log("Locked %s into vault #%s. %s", fmtCoin(sats, we.ticker), vaultName(id), we.c.confirms())
@@ -1140,7 +1146,7 @@ func (w *Wallet) ethOrderAt(chain, side string, sats, most, agreed int64) error 
 		w.dropNow(we.id)
 		return overPrice{off.Price, most}
 	}
-	err = w.ethAgree(we, v, off, want, v.lockedNow(), tradeNote{Kind: "now", Side: side, Price: off.Price, Sats: sats, Fee: feeOf(orderCost(sats, off.Price), rate), Buy: most > 0})
+	err = w.ethAgree(we, v, off, want, v.lockedNow(), tradeNote{Kind: "now", Side: side, Price: off.Price, Sats: sats, Fee: feeOf(tradeCost(side == "buy", sats, off.Price), rate), Buy: most > 0})
 	if err != nil {
 		w.dropNow(we.id) // (only an offer that wasn't signed)
 	}
@@ -1261,7 +1267,7 @@ func (w *Wallet) EthSettle(chain string) error {
 	before, reopen := w.closeSaved(v, "settled")
 	if _, err := we.cv(v).send(we.addr, nil, data, &TxInfo{Label: "Settle", before: before}, "sent", "refused"); err != nil {
 		reopen()
-		return userErr("The contract refused the settlement: %s", revertReason(err))
+		return userErr("The %s refused the settlement: %s", contractWord(we.id), revertReason(err))
 	}
 	return nil
 }
@@ -1288,7 +1294,7 @@ func (w *Wallet) EthExit(chain string) error {
 	if _, err := we.cv(v).send(we.addr, nil, data, &TxInfo{Label: "Exit request", before: before}, "sent", "refused"); err != nil {
 		v.exitTx = was
 		w.save()
-		return userErr("The contract refused the exit request: %s", revertReason(err))
+		return userErr("The %s refused the exit request: %s", contractWord(we.id), revertReason(err))
 	}
 	return nil
 }
@@ -1303,7 +1309,7 @@ func (w *Wallet) EthClaim(chain string) error {
 	before, reopen := w.closeSaved(v, "finalized")
 	if _, err := we.cv(v).send(we.addr, nil, we.cv(v).finalizeCall(v.id), &TxInfo{Label: "Pay out", before: before}, "sent", "refused"); err != nil {
 		reopen()
-		return userErr("The contract refused the payout: %s", revertReason(err))
+		return userErr("The %s refused the payout: %s", contractWord(we.id), revertReason(err))
 	}
 	return nil
 }
@@ -1317,7 +1323,7 @@ func (w *Wallet) ethTick() {
 
 func (w *Wallet) evmTick(we *wEth) {
 	w.evmSetup(we)
-	if w.main == nil && we.id != usdID { // the address is the same at every exchange, and for dollars
+	if w.main == nil && !isUSD(we.id) { // the address is the same at every exchange, and for dollars
 		we.c.sendAgain()
 	}
 	if w.main == nil && we.c.sol != nil {

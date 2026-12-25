@@ -8,8 +8,8 @@ package main
 // two pages of the same wallet don't both say so.
 
 import (
+	http "castlekeep-console/nethttp"
 	"encoding/json"
-	"net/http"
 	"strings"
 	"time"
 )

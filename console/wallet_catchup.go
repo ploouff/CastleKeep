@@ -37,6 +37,7 @@ package main
 
 import (
 	"bytes"
+	http "castlekeep-console/nethttp"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -45,7 +46,6 @@ import (
 	"fmt"
 	"maps"
 	"math/big"
-	"net/http"
 	"sort"
 	"strings"
 	"time"
@@ -216,7 +216,7 @@ func (xe *xEth) lookOwned(owner string) (keys []string, more bool, err error) {
 		return keys, more, nil
 	}
 	if more, err = xe.scanOwners(); err != nil {
-		return nil, false, userErr("The exchange couldn't read the contract. Try again in a moment.")
+		return nil, false, userErr("The exchange couldn't read the %s. Try again in a moment.", contractWord(xe.id))
 	}
 	for key, user := range xe.owners {
 		if v := xe.vaults[key]; !strings.EqualFold(user, owner) || v != nil && (len(v.states) > 0 || v.closed) {
@@ -225,7 +225,7 @@ func (xe *xEth) lookOwned(owner string) (keys []string, more bool, err error) {
 		pq, id, _ := parseEthVault(xe.id, key)
 		cv, err := map[bool]*EthEngine{false: xe.c, true: xe.q}[pq].at(id).readVaultID(id)
 		if err != nil {
-			return nil, false, userErr("The exchange couldn't read the contract. Try again in a moment.")
+			return nil, false, userErr("The exchange couldn't read the %s. Try again in a moment.", contractWord(xe.id))
 		}
 		if cv.closed {
 			delete(xe.owners, key)
@@ -446,6 +446,7 @@ type looks struct {
 	behind  bool      // the file was from before the newest state; the wallet has caught up since
 	taken   int       // the last state it took over from the exchange, plus 1 (0: none); saved
 	offer   []byte    // an offer is out that the file doesn't know: the hash of our secret in it (letGo)
+	ended   time.Time // when the chain was last asked whether another copy of the wallet settled it (settledSince)
 	blocked bool      // the wallet can neither finish that offer nor drop it: see settleOnly
 	dropped time.Time // when dropLeft last tried
 	secrets secrets   // for new states
@@ -515,13 +516,25 @@ func (w *Wallet) catchUp(wc *wChain, v *wVault) error {
 		}
 	}
 	v.sure = true
-	// It may have been settled since.
-	if tx := v.def.settleTx(v.gen(), v.latest()); v.closed == "" && wc.c.isSeen(tx) {
-		v.settleTx, v.closeTx, v.closed = tx, tx, "settled"
-		wc.learn(tx)
-		v.log("Settled: your share is back in your wallet")
-	}
+	w.settledSince(wc, v)
 	return w.saveNow()
+}
+
+// settledSince: a vault this copy of the wallet has as open was settled after
+// the copy was made, or by another copy.
+func (w *Wallet) settledSince(wc *wChain, v *wVault) bool {
+	v.ended = time.Now()
+	if v.closed != "" {
+		return false
+	}
+	tx := v.def.settleTx(v.gen(), v.latest())
+	if !wc.c.isSeen(tx) {
+		return false
+	}
+	v.settleTx, v.closeTx, v.closed = tx, tx, "settled"
+	wc.learn(tx)
+	v.log("Settled: your share is back in your wallet")
+	return true
 }
 
 // calledOff: the file is from the moment a trade was being agreed, and it was
@@ -976,7 +989,9 @@ func (w *Wallet) findVault(wc *wChain) error {
 		if left[v] {
 			w.watch(wc, v) // it may be closed already, with the user's share still to come
 		}
-		if s := v.published; s != nil && v.publishedBy == "user" && s.uIdx >= 0 {
+		if v.closed == "" && w.settledSince(wc, v) {
+			w.notify(wc.id, fmt.Sprintf("This copy of your wallet was from before you opened a vault here that you have settled since. Your share of it, %s, is in your wallet.", fmtCoin(v.latest().UserSats, wc.cfg.Info.Ticker)))
+		} else if s := v.published; s != nil && v.publishedBy == "user" && s.uIdx >= 0 {
 			w.notify(wc.id, fmt.Sprintf("This copy of your wallet was from before you opened a vault here that you have left since. It collects your share of it by itself: %s.", fmtCoin(s.uAmt, wc.cfg.Info.Ticker)))
 		} else {
 			w.notify(wc.id, foundAgain(v.latest().UserSats, wc.cfg.Info.Ticker))
@@ -1091,7 +1106,7 @@ func (w *Wallet) ethTakeOver(we *wEth, v *wEthVault, r LookResp) error {
 	}
 	cv, err := we.cv(v).readVaultID(v.id)
 	if err != nil {
-		return laterErr{userErr("Your wallet couldn't read the contract. Try again in a moment.")}
+		return laterErr{userErr("Your wallet couldn't read the %s. Try again in a moment.", contractWord(we.id))}
 	}
 	if l.UserSats < 0 || l.ExchSats < 0 || l.UserSats+l.ExchSats > cv.amount && !cv.closed {
 		return bad("its newest state doesn't fit the vault")
@@ -1246,14 +1261,14 @@ func (w *Wallet) ethVaultFrom(we *wEth, pq bool, id *big.Int, r LookResp) (*wEth
 	cv, err := c.readVaultID(id)
 	switch {
 	case err != nil:
-		return nil, 0, laterErr{userErr("Your wallet couldn't read the contract. Try again in a moment.")}
+		return nil, 0, laterErr{userErr("Your wallet couldn't read the %s. Try again in a moment.", contractWord(we.id))}
 	case cv.closed || !we.ours(cv):
 		return nil, 0, errors.New("it isn't this wallet's, or it has closed")
 	}
 	if pq {
 		uk, ek, err := c.readKeys(id)
 		if err != nil {
-			return nil, 0, laterErr{userErr("Your wallet couldn't read the contract. Try again in a moment.")}
+			return nil, 0, laterErr{userErr("Your wallet couldn't read the %s. Try again in a moment.", contractWord(we.id))}
 		}
 		v.pq = &pqSide{book: pqBookFrom(bookSeed(we.key, ek), 0), theirKey: ek, theirMax: -1}
 		if len(r.Exch) > 0 && !bytes.Equal(ek, r.Exch) || !bytes.Equal(uk, v.pq.book.Key()) {
