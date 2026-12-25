@@ -303,7 +303,7 @@ p.stdio[4].on("data", d => {
     else if (m.method === "Log.entryAdded" && /Content Security Policy/.test(m.params.entry.text)) errors.push(m.params.entry.text);
   }
 });
-const send = (method, params, sessionId) => new Promise((a, b) => { waits.set(++n, [a, b]); p.stdio[3].write(JSON.stringify({id: n, method, params: params || {}, sessionId}) + "\0"); });
+const send = (method, params, sessionId) => new Promise((a, b) => { const from = new Error(method); waits.set(++n, [a, e => { from.message = e.message; b(from); }]); p.stdio[3].write(JSON.stringify({id: n, method, params: params || {}, sessionId}) + "\0"); });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let page;
 const ev = async (expression, userGesture) => {
@@ -348,7 +348,7 @@ setImmediate(async () => {
     await run(out);
     out.errors = errors;
     console.log("RESULT " + JSON.stringify(out));
-  } catch (e) { console.log("FAILED " + e.message + "\n" + errors.join("\n")); process.exitCode = 1; }
+  } catch (e) { console.log("FAILED " + (e.stack || e) + "\n" + errors.join("\n")); process.exitCode = 1; }
   await Promise.race([send("Browser.close").catch(() => {}), sleep(3000)]);
   await sleep(500); p.kill(); process.exit();
 });
@@ -417,6 +417,7 @@ async function run(out) {
   // It shows the wallet in the full page, and buys with it.
   await close("small.html"); await open("small.html");
   await shows("/Dollars.*10,000\\.00.*Bitcoin/", "the wallet's money");
+  await until("!!localStorage.getItem(castlekeepExtension.last)", "what it keeps for the next time");
   out.before = await ev("localStorage.getItem(castlekeepExtension.last) || ''");
   out.first = await text(); out.name = await ev("document.getElementById('title').textContent"); out.keepers = !!(await own("keeper.html"));
   await click("[data-coin=btc]"); await shows("/Wallet .* BTC/", "the coin");
@@ -436,13 +437,14 @@ async function run(out) {
   await close("small.html"); page = keeper;
   await ev("{ const now = Date.now.bind(Date); window.later = m => { Date.now = () => now() + m * 60000; }; later(11); }");
   out.stays = !(await gone("keeper.html", 7)); // (it has a buy to finish)
+  await ev("later(0)"); // (or it closes as soon as the buy is done, before it's asked how that went)
   for (let i = 0; i < 12; i++) {
     const s = await ev("castlekeepWallet.api('GET', '/api/state?chain=btc', '').then(r => JSON.parse(r.body))");
     if (s.buy && s.buy.end) { out.bought = s.buy.end; out.states = s.vault.states.length; out.user = s.vault.userSats; break; }
     await ev("castlekeepWallet.api('POST', '/api/action', JSON.stringify({chain: 'btc', action: 'mine', n: 1})).then(() => 1)");
     await sleep(2500);
   }
-  out.rests = await gone("keeper.html", 12);
+  await ev("later(11)"); out.rests = await gone("keeper.html", 12);
 
   // It opens again by itself, and the full page takes the wallet back.
   await open("small.html"); await shows("/Bought .* BTC/", "how the buy ended");

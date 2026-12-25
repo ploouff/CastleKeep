@@ -231,8 +231,7 @@ about a day.
 ## G. The other EVM chains (Polygon, Base, BNB Chain, Avalanche)
 
 They run the same contract as Ethereum, each on its own local test chain, and appear as their
-own tabs (one-program console and separate programs alike). The coin icons are simple
-coloured badges drawn by the page.
+own tabs (one-program console and separate programs alike). Each has its coin's logo.
 
 1. On the Polygon tab: lock `1`, Mine 1 block, sell `0.4`. Your cash goes up by $0.40 (POL's
    test price is $1).

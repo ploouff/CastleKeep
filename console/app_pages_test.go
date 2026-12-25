@@ -61,3 +61,46 @@ func TestAdminPages(t *testing.T) {
 		}
 	}
 }
+
+// TestCoinLogos: every coin has its logo, and the wallet's page, the admin page
+// and the extension's small window draw the same ones.
+func TestCoinLogos(t *testing.T) {
+	var first map[string]string
+	for _, file := range []string{"web/index.html", "web/exchange.html", "web/extension-small.js"} {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, rest, ok := strings.Cut(string(raw), "const LOGOS = {")
+		if !ok {
+			t.Fatalf("%s: no logos", file)
+		}
+		list, _, _ := strings.Cut(rest, "};")
+		logos := map[string]string{}
+		for _, m := range regexp.MustCompile(`(?m)^\s*(\w+): '(.*)',\r?$`).FindAllStringSubmatch(list, -1) {
+			logos[m[1]] = m[2]
+		}
+		ids := []string{"btc", "ltc", solID}
+		for _, c := range evmChains {
+			ids = append(ids, c.ID)
+		}
+		for _, id := range ids {
+			if logos[id] == "" {
+				t.Errorf("%s: no logo for %s", file, id)
+			}
+		}
+		if first == nil {
+			first = logos
+		}
+		for id := range logos {
+			if logos[id] != first[id] {
+				t.Errorf("%s: %s isn't the logo web/index.html has", file, id)
+			}
+		}
+		// Solana's colours are defined once in the page itself.
+		page := strings.Replace(file, ".js", ".html", 1)
+		if raw, err = os.ReadFile(page); err != nil || !strings.Contains(string(raw), `id="solG"`) {
+			t.Errorf("%s: Solana's colours are missing (%v)", page, err)
+		}
+	}
+}
