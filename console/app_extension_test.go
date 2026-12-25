@@ -65,8 +65,9 @@ func TestExtension(t *testing.T) {
 	if err := json.Unmarshal(files["manifest.json"], &m); err != nil {
 		t.Fatal(err)
 	}
-	// ("offscreen" is the hidden page its wallet runs in, for the small window.)
-	if strings.Join(m.Permissions, " ") != "offscreen" || len(m.Hosts)+len(m.Reachable)+len(m.Scripts) != 0 || m.Outside != nil {
+	// ("offscreen" is the hidden page its wallet runs in; the others are for
+	// notifications while no page of it is open. None gives it a web page.)
+	if strings.Join(m.Permissions, " ") != "alarms notifications offscreen storage" || len(m.Hosts)+len(m.Reachable)+len(m.Scripts) != 0 || m.Outside != nil {
 		t.Fatalf("the extension asks for more than the servers its user picks: %s", files["manifest.json"])
 	}
 	for _, o := range m.Optional {
@@ -474,6 +475,92 @@ async function run(out) {
 }
 `
 
+// Swapping in the small window, then notifications with every page closed.
+const extensionAlertSteps = `
+const post = (u, b) => ev("fetch('" + u + "', {method: 'POST', body: " + JSON.stringify(JSON.stringify(b)) + "}).then(r => r.json()).then(r => { if (r.error || r.Error) throw new Error(r.error || r.Error); return r; })");
+const act = (chain, b) => post("/api/action", Object.assign({chain}, b));
+const text = () => ev("document.getElementById('main').innerText.replace(/\\s+/g, ' ')");
+const shows = (re, what) => until(re + ".test(document.getElementById('main').innerText.replace(/\\s+/g, ' ')) && !document.getElementById('main').classList.contains('old')", what);
+const usd = async v => { const r = await fetch(server + "/test-price?usd=" + v); if (!r.ok) throw new Error("the price: " + await r.text()); };
+// The part without a page (button.js). It may rest in between: then it starts
+// again, and what it said is asked of the notes it wrote down.
+const worker = async x => {
+  let t;
+  for (let i = 0; i < 50 && !t; i++) { t = (await send("Target.getTargets")).targetInfos.find(t => t.type === "service_worker" && t.url.includes(id)); if (!t) await sleep(100); }
+  if (!t) throw new Error("the extension's worker isn't there");
+  const was = page;
+  page = (await send("Target.attachToTarget", {targetId: t.targetId, flatten: true})).sessionId;
+  try { return await ev(x); } finally { await send("Target.detachFromTarget", {sessionId: page}).catch(() => {}); page = was; }
+};
+const listen = () => worker("(() => { if (self.said) return; self.said = []; const real = chrome.notifications.create.bind(chrome.notifications); chrome.notifications.create = (id, o) => { said.push(o.title + ': ' + o.message); return real(id, o); }; })()");
+const said = () => worker("said.splice(0).join(' | ')");
+const look1 = async () => { await listen(); await worker("look()"); };
+const watching = (x, what) => (async () => { for (let i = 0; i < 100; i++) { const w = await worker("chrome.storage.local.get('watch').then(x => x.watch || {})"); if (x(w)) return w; await sleep(200); } throw new Error("waited too long for " + what + ": " + JSON.stringify(await worker("chrome.storage.local.get()"))); })();
+async function run(out) {
+  await usd(50000);
+  await type("bwServerIn", server); await press("bwServer");
+  await until("window.castlekeepExtension.server === '" + server + "' && !!window.castlekeepWallet", "the wallet");
+  await ev("document.querySelector('[data-bwtab=local]').click()");
+  await type("bwName", "Tiny"); await ev("document.getElementById('bwName').form.requestSubmit()", true);
+  await until(opened + " && S.walletSats > 0", "the wallet's first coins");
+  await act("ltc", {action: "faucet"}); await act("ltc", {action: "mine", n: 1});
+  await act("btc", {action: "lock", sats: 30000000}); await act("btc", {action: "mine", n: 1});
+
+  // A swap in the small window.
+  await open("small.html"); await shows("/Bitcoin.*Litecoin/", "the wallet's coins");
+  await click("[data-coin=btc]"); await shows("/Swap/", "the coin"); await click("[data-act=swap]");
+  await until("!!document.getElementById('into')", "the coins to swap into");
+  await ev("(() => { const u = document.querySelector('[data-p=unit]'); if (/In BTC/.test(u.textContent)) u.click(); const a = document.getElementById('amt'); a.value = '0.005'; a.dispatchEvent(new Event('input', {bubbles: true})); })()");
+  await until("!document.querySelector('[data-p=go]').disabled", "what the swap comes to");
+  out.plan = await text();
+  await click("[data-p=go]"); await shows("/Swapping /", "the swap to start");
+  for (let i = 0; i < 12; i++) {
+    const m = (await text()).match(/Swapped .*? LTC/);
+    if (m) { out.swapped = m[0]; break; }
+    await see("index.html"); await act("ltc", {action: "mine", n: 1}); await see("small.html"); await sleep(1500);
+  }
+
+  // A price alert, made in the small window, and an order that waits.
+  await close("small.html"); await open("small.html"); await shows("/Bitcoin/", "the wallet's coins");
+  await click("[data-coin=btc]"); await shows("/Price alert/", "the coin"); await click("[data-act=alert]");
+  await until("!!document.getElementById('ap')", "the page for alerts");
+  await type("ap", "55000"); await ev("document.getElementById('ap').form.requestSubmit()", true);
+  await shows("/Rises to/", "the new alert"); out.added = await text();
+  await close("small.html"); await see("index.html");
+  out.ltc = await ev("fetch('/api/state?chain=ltc').then(r => r.json()).then(s => s.vault ? s.vault.userSats : 0)");
+  await act("btc", {action: "place", side: "sell", price: 58000e6, sats: 1000000});
+  out.watch = await watching(w => w.waiting && (w.alerts || []).length === 1, "what to look out for");
+
+  // Everything closed: it tells once, and opens the wallet for the order.
+  await close("index.html"); out.slept = await gone("index.html", 5) && !(await own("keeper.html"));
+  await usd(60000);
+  await look1(); out.text = await said();
+  out.keeper = !!(await own("keeper.html"));
+  for (let i = 0; i < 60 && !/filled/.test(out.fill || ""); i++) { out.fill = (out.fill || "") + await said(); await sleep(250); }
+  await look1(); out.again = await said();
+  await open("index.html"); await until(opened, "the full page again");
+  out.settled = await ev("fetch('/api/alerts').then(r => r.json()).then(v => !(v.Alerts || []).length && (v.Done || []).length === 1)");
+
+  // With a PIN it can't open the wallet by itself: it says so once.
+  await act("btc", {action: "place", side: "sell", price: 90000e6, sats: 1000000});
+  await ev("castlekeepWallet.pin('set', '', 'river-stone-4488').then(() => 1)");
+  await watching(w => w.waiting && w.pin, "the PIN");
+  await close("index.html"); await gone("index.html", 5);
+  await look1(); await look1(); out.pinNote = await said();
+
+  // Notifications switched off: it doesn't look any more, and says nothing.
+  await open("index.html"); await until("document.getElementById('bwPinIn') && !document.getElementById('bwPin').hidden && !!window.castlekeepWallet", "the question for the PIN");
+  await type("bwPinIn", "river-stone-4488"); await press("bwPin"); await until(opened, "the full page after the PIN");
+  await act("btc", {action: "cancel", id: await ev("S.book.Mine.find(o => o.Status === 'open').ID")});
+  await post("/api/alerts", {Op: "add", Alert: {ID: "later", Chain: "btc", Ticker: "BTC", Price: 70000e6, Up: true}});
+  await ev("(() => { document.getElementById('setBtn').click(); const n = document.getElementById('setNote'); if (!n.checked || n.disabled) throw new Error('notifications are off already: ' + n.checked + ' ' + n.disabled + ' ' + Notification.permission + ' ' + localStorage.getItem('ck-notes-off')); n.click(); })()");
+  await watching(w => w.off && !w.waiting && (w.alerts || []).length === 1, "the switch");
+  out.quiet = !(await worker("chrome.alarms.get('look')"));
+  await close("index.html"); await gone("index.html", 5); await usd(75000);
+  await look1(); out.off = await said();
+}
+`
+
 // An account whose username isn't its wallet's name: the wallet Tiny, made
 // into the account Second. It opens again by itself after signing in, in the
 // small window, the full page and the website (without the extension).
@@ -526,7 +613,8 @@ async function run(out) {
   // What versions before 1.1.1 left: the wallet still goes by its old name, and
   // that was kept instead of the username. Both are put right.
   await close("keeper.html"); await gone("keeper.html", 5);
-  await open("manifest.json"); out.old = await ev(old("ck-account@" + server.replace("http://", ""))); await close("manifest.json");
+  await open("manifest.json"); await until("location.pathname === '/manifest.json' && document.readyState === 'complete'", "a page of it without the wallet");
+  out.old = await ev(old("ck-account@" + server.replace("http://", ""))); await close("manifest.json");
   out.healed = await small();
   await click("#full"); await gone("small.html", 5); await see("index.html"); await until(opened, "the full page");
   out.who = await ev("S.who + ' ' + document.title");
@@ -653,15 +741,56 @@ func TestExtensionSmallWindow(t *testing.T) {
 	}
 }
 
+// TestExtensionAlerts swaps in the small window, then closes every page: the
+// extension still tells about a price alert, once, and opens the wallet for an
+// order that waits.
+func TestExtensionAlerts(t *testing.T) {
+	var out struct {
+		ID, Plan, Swapped, Added, Text, Again, Fill, Off, PinNote string
+		Keeper, Slept, Settled, Quiet                             bool
+		LTC                                                       int64
+		Watch                                                     struct {
+			Waiting, Pin, Off bool
+			Alerts            []wAlert
+		}
+		Errors []string
+	}
+	inExtension(t, extensionAlertSteps, &out, "ltc")
+	t.Logf("swap: %s\nalert: %s\norder: %s", out.Plan, out.Text, out.Fill)
+	switch {
+	case !strings.Contains(out.Plan, "You get ≈ ") || !strings.Contains(out.Plan, "At least ") || !strings.HasPrefix(out.Swapped, "Swapped 0.005 BTC for ") || out.LTC <= 0:
+		t.Fatalf("the swap says %q, then %q (%d in the vault)", out.Plan, out.Swapped, out.LTC)
+	case !strings.Contains(out.Added, "Rises to "):
+		t.Fatalf("the new alert reads %q", out.Added)
+	case !out.Slept || !out.Watch.Waiting || out.Watch.Pin || out.Watch.Off || len(out.Watch.Alerts) != 1:
+		t.Fatalf("with every page closed (%v) it looks out for %+v", out.Slept, out.Watch)
+	case !regexp.MustCompile(`^Castlekeep price alert: BTC rose to \$[\d,.]+ \(your alert at \$[\d,.]+\)\.$`).MatchString(out.Text):
+		t.Fatalf("the price alert says %q", out.Text)
+	case !out.Keeper:
+		t.Fatal("nobody opened the wallet for the order that waits")
+	case !regexp.MustCompile(`Order #\d+ filled: sold 0\.01 BTC at \$`).MatchString(out.Fill):
+		t.Fatalf("about the order it says %q", out.Fill)
+	case out.Again != "" || !out.Settled:
+		t.Fatalf("a minute later it says %q; off the wallet's list: %v", out.Again, out.Settled)
+	case out.PinNote != "Castlekeep: Your open orders wait until you unlock Castlekeep.":
+		t.Fatalf("with a PIN it says %q", out.PinNote)
+	case out.Off != "" || !out.Quiet:
+		t.Fatalf("with notifications off it says %q; still looking every minute: %v", out.Off, !out.Quiet)
+	case len(out.Errors) > 0:
+		t.Fatalf("errors in its pages: %q", out.Errors)
+	}
+}
+
 // inExtension runs steps in a hidden browser with the extension, reads what
-// they leave into out, and answers its server's name.
-func inExtension(t *testing.T, steps string, out any) string {
+// they leave into out, and answers its server's name. more: its server's
+// chains besides Bitcoin.
+func inExtension(t *testing.T, steps string, out any, more ...string) string {
 	node, err := exec.LookPath("node")
 	browser := aBrowser()
 	if err != nil || browser == "" {
 		t.Skip("needs Node, and Edge or Chrome")
 	}
-	s := newBrowserSite(t)
+	s := newBrowserSite(t, more...)
 	if s.app.source, err = sourceID("."); err != nil {
 		t.Fatal(err)
 	}

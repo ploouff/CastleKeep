@@ -1,0 +1,161 @@
+<!-- The website's front page (app_front.go): what Castlekeep is, for someone
+     with no wallet in this browser yet (web/boot.js, front). The pictures are
+     of the real pages, front-*.webp: take them again when those change much. -->
+<style>
+html:has(#fpPage){overflow:hidden;scrollbar-gutter:auto}
+.fp{position:fixed;inset:0;z-index:1001;overflow:auto;background:var(--paper);color:var(--ink);font:16px/1.55 var(--body)}
+.fp a{color:inherit}
+.fp h1,.fp h2,.fp p,.fp ul,.fp dl,.fp dd{margin:0;padding:0}
+.fp-in{width:min(1180px,100% - 48px);margin:0 auto}
+.fp-top{position:sticky;top:0;z-index:2;background:var(--panel);border-bottom:1px solid var(--rule)}
+.fp-top .fp-in{display:flex;align-items:center;gap:10px;min-height:58px}
+.fp-top svg{width:28px;height:28px;flex:none}
+.fp-top b{font:600 24px/1 var(--display);letter-spacing:.02em}
+.fp-top .nettag{margin:0 auto 0 2px}
+.fp .btn{font-weight:600}
+.fp .btn.big{padding:12px 20px;font-size:17px;border-radius:8px}
+.fp-hero{overflow:hidden;padding:56px 0 64px}
+.fp-hero .fp-in{display:grid;grid-template-columns:minmax(0,430px) minmax(0,1fr);gap:56px;align-items:center}
+.fp h1{font:600 clamp(36px,4.7vw,56px)/1.04 var(--display);letter-spacing:-.005em;text-wrap:balance}
+.fp-lede{margin-top:20px!important;font-size:18px;color:var(--steel);text-wrap:pretty}
+.fp-do{display:flex;flex-wrap:wrap;gap:10px;margin-top:28px}
+.fp-small{margin-top:16px!important;font-size:14px;color:var(--steel)}
+/* the picture runs off the right edge on a wide screen */
+.fp-shots{position:relative;align-self:stretch;min-height:440px}
+.fp-shots img{display:block;border:1px solid var(--rule);background:var(--panel);height:auto}
+.fp-shots .wide{position:absolute;left:0;top:0;width:900px;max-width:none;border-radius:12px}
+.fp-shots .slim{position:absolute;left:-34px;bottom:-26px;width:206px;border-radius:12px;border-color:var(--steel)}
+.fp-band{padding:64px 0;border-top:1px solid var(--rule)}
+.fp-band.on{background:var(--panel)}
+.fp h2{font:600 clamp(27px,3vw,36px)/1.12 var(--display);text-wrap:balance}
+.fp-two{display:grid;grid-template-columns:minmax(0,380px) minmax(0,1fr);gap:56px;align-items:center}
+.fp-pick{display:flex;flex-direction:column;gap:4px;margin-top:22px}
+.fp-pick button{display:block;width:100%;padding:12px 14px;border:0;border-left:3px solid var(--rule);background:none;text-align:left;cursor:pointer;font:inherit;color:var(--steel)}
+.fp-pick button b{display:block;font-weight:600;color:var(--ink)}
+.fp-pick button span{display:none;margin-top:3px}
+.fp-pick button:hover{border-color:var(--steel)}
+.fp-pick button[aria-checked=true]{border-color:var(--pine);background:var(--pine-tint)}
+.fp-pick button[aria-checked=true] span{display:block;color:var(--ink)}
+.fp-draw{width:100%;height:auto;font-family:var(--body)}
+.fp-draw text{fill:var(--ink);font-size:15px;font-weight:600;text-anchor:middle}
+.fp-draw .soft{fill:var(--steel);font-size:13px;font-weight:400}
+.fp-draw .box{fill:var(--card);stroke:var(--rule);stroke-width:1.5}
+.fp-draw .wire{fill:none;stroke:var(--rule);stroke-width:2}
+.fp-draw .sign{fill:none;stroke:var(--pine);stroke-width:3;stroke-dasharray:180;stroke-dashoffset:180;transition:stroke-dashoffset .5s ease .1s}
+.fp-draw .key{fill:none;stroke:var(--pine);stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.fp-draw .wheel{transform-box:fill-box;transform-origin:center;transition:transform .8s cubic-bezier(.3,.8,.3,1)}
+.fp-draw .mine{fill:var(--pine)}.fp-draw .its{fill:var(--slate)}
+.fp-draw .mine,.fp-draw .its{transition:width .6s ease,x .6s ease}
+.fp-draw .them,.fp-draw .out,.fp-draw .wait,.fp-draw .both{transition:opacity .4s}
+.fp-draw .out,.fp-draw .wait{opacity:0}
+.fp-draw .arc{fill:none;stroke:var(--amber);stroke-width:6;stroke-linecap:round;stroke-dasharray:352;stroke-dashoffset:352}
+.fp-draw[data-now=trade] .sign,.fp-draw[data-now=both] .sign,.fp-draw[data-now=alone] .sign.you{stroke-dashoffset:0}
+.fp-draw[data-now=both] .wheel{transform:rotate(90deg)}
+.fp-draw[data-now=alone] .wheel{transform:rotate(90deg);transition-delay:1.5s}
+.fp-draw[data-now=both] .out{opacity:1;transition-delay:.6s}
+.fp-draw[data-now=alone] .out{opacity:1;transition-delay:1.8s}
+.fp-draw[data-now=alone] .wait{opacity:1}
+.fp-draw[data-now=alone] .arc{stroke-dashoffset:0;transition:stroke-dashoffset 1.5s linear .2s}
+.fp-draw[data-now=alone] .them{opacity:.28}
+.fp-draw[data-now=both] .bar,.fp-draw[data-now=alone] .bar{opacity:.35}
+.fp-coins{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin-top:26px!important;border:1px solid var(--rule);border-radius:12px;overflow:hidden;background:var(--rule-soft);gap:1px;list-style:none}
+.fp-coins li{display:grid;grid-template-columns:32px minmax(0,1fr);gap:2px 11px;align-items:center;padding:15px 16px;background:var(--panel)}
+.fp-coins li>svg:first-child,.fp-coins .fp-ic{width:32px;height:32px;grid-row:1/3}
+.fp-coins b{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fp-coins span{font-size:15px;font-variant-numeric:tabular-nums;color:var(--steel)}
+.fp-coins .up,.fp-coins .down{white-space:nowrap;color:var(--pine)}.fp-coins .down{color:var(--red)}
+.fp-coins li>span span span{color:inherit}
+.fp-ext img{display:block;width:min(270px,100%);height:auto;margin:0 auto;border:1px solid var(--rule);border-radius:12px}
+.fp-ext ul{margin:20px 0 26px;list-style:none}
+.fp-ext li{padding:9px 0;border-top:1px solid var(--rule)}
+.fp-ext li:last-child{border-bottom:1px solid var(--rule)}
+.fp-foot{padding:30px 0 44px;border-top:1px solid var(--rule);font-size:14px;color:var(--steel)}
+.fp-foot .fp-in{display:flex;flex-wrap:wrap;gap:10px 32px;justify-content:space-between}
+.fp-foot p{max-width:62ch}
+@media (min-width:901px){.fp-ext .fp-two{grid-template-columns:minmax(0,1fr) minmax(0,460px)}}
+@media (max-width:900px){
+  .fp-hero{padding:36px 0 44px}
+  .fp-hero .fp-in,.fp-two{grid-template-columns:minmax(0,1fr);gap:34px}
+  .fp-shots{min-height:0;padding-bottom:26px}
+  .fp-shots .wide{position:static;width:100%;max-width:100%}
+  .fp-shots .slim{left:auto;right:-6px;bottom:0;width:29%;min-width:104px}
+  .fp-band{padding:44px 0}
+  .fp-coins{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (max-width:680px){.fp-top .nettag,#fpExt{display:none}.fp-top b{margin-right:auto}} /* (no extensions on phones) */
+@media (max-width:480px){
+  .fp-in{width:calc(100% - 32px)}
+  .fp-top .nettag,.fp-top svg{display:none}
+  .fp-top b{margin-right:auto;font-size:21px}
+  .fp-do .btn{flex:1}
+  .fp-coins li{padding:12px 11px;gap:1px 9px;grid-template-columns:26px minmax(0,1fr)}
+  .fp-coins .fp-ic{width:26px;height:26px}
+  .fp-coins span{font-size:13.5px}
+  .fp-lede{font-size:17px}
+}
+@media (prefers-reduced-motion:reduce){.fp-draw *{transition:none!important}}
+</style>
+<template id="ckFront">
+<div class="fp" id="fpPage" tabindex="-1">
+  <header class="fp-top"><div class="fp-in">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="2" y="4" width="28" height="24" rx="5" fill="#2D5D4C"/><circle cx="16" cy="16" r="5.5" fill="none" stroke="#fff" stroke-width="2.5"/><path d="M16 7.5v3M16 21.5v3M7.5 16h3M21.5 16h3" stroke="#fff" stroke-width="2.5"/></svg>
+    <b>Castlekeep</b><span class="nettag">Test network</span>
+    <button class="btn" type="button" data-fp="in">Sign in</button>
+    <button class="btn primary" type="button" data-fp="up">New account</button>
+  </div></header>
+  <main>
+  <section class="fp-hero"><div class="fp-in">
+    <div>
+      <h1>Trade from a vault the exchange can't empty</h1>
+      <p class="fp-lede">Your coins sit in a vault that takes two signatures: yours and the exchange's. If the exchange ever disappears, you get out on your own.</p>
+      <div class="fp-do"><button class="btn primary big" type="button" data-fp="up">Create an account</button><button class="btn big" type="button" data-fp="in">Sign in</button></div>
+      <p class="fp-small">Test networks only: the coins have no value. <button class="link" type="button" data-fp="local">Try it without an account</button></p>
+    </div>
+    <div class="fp-shots">
+      <img class="wide" data-shot="trade" width="1280" height="800" alt="The Trade page: a price chart, your vault, and buying and selling beside it">
+      <img class="slim" data-shot="small" width="360" height="600" alt="The small window of the browser extension, with your balance and coins">
+    </div>
+  </div></section>
+
+  <section class="fp-band on"><div class="fp-in fp-two">
+    <div>
+      <h2>Two signatures, or a wait</h2>
+      <div class="fp-pick" role="radiogroup" aria-label="How the vault opens">
+        <button type="button" role="radio" aria-checked="true" data-now="trade"><b>While you trade</b><span>After every trade you both sign the new split of the vault. The coins stay where they are.</span></button>
+        <button type="button" role="radio" aria-checked="false" data-now="both"><b>When you're done</b><span>You both sign, and your share goes to your wallet with the next block.</span></button>
+        <button type="button" role="radio" aria-checked="false" data-now="alone"><b>If the exchange is gone</b><span>You ask to leave. After a waiting time your share comes out with your signature alone.</span></button>
+      </div>
+    </div>
+    <svg class="fp-draw" id="fpDraw" data-now="trade" viewBox="0 0 640 330" role="img" aria-label="A vault between you and the exchange, each with a key">
+      <path class="wire" d="M150 130H250M490 130H390"/><path class="sign you" d="M150 130H250"/><path class="sign" d="M490 130H390"/>
+      <g><rect class="box" x="20" y="75" width="130" height="110" rx="12"/><g class="key"><circle cx="66" cy="118" r="11"/><path d="M77 118h30M99 118v9M107 118v7"/></g><text x="85" y="165">You</text></g>
+      <g class="them"><rect class="box" x="490" y="75" width="130" height="110" rx="12"/><g class="key" style="stroke:var(--slate)"><circle cx="536" cy="118" r="11"/><path d="M547 118h30M569 118v9M577 118v7"/></g><text x="555" y="165">Exchange</text></g>
+      <rect x="250" y="60" width="140" height="140" rx="22" fill="#2D5D4C"/>
+      <g class="wheel" fill="none" stroke="#fff" stroke-width="7"><circle cx="320" cy="130" r="26"/><path d="M320 88v16M320 156v16M278 130h16M346 130h16"/></g>
+      <g class="wait"><circle cx="320" cy="130" r="56" fill="none" stroke="#fff" stroke-opacity=".18" stroke-width="6"/><circle class="arc" cx="320" cy="130" r="56" transform="rotate(-90 320 130)"/><text class="soft" x="320" y="40">Waiting time</text></g>
+      <g class="bar"><rect class="mine" x="250" y="222" width="92" height="12" rx="6"/><rect class="its" x="346" y="222" width="44" height="12" rx="6"/><text class="soft" x="296" y="256">yours</text><text class="soft" x="368" y="256">its</text></g>
+      <g class="out"><path d="M216 285H85V200" fill="none" stroke="var(--pine)" stroke-width="3" stroke-dasharray="7 6"/><path d="M77 208l8-10 8 10" fill="none" stroke="var(--pine)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><text x="320" y="290">Your share, to your wallet</text></g>
+    </svg>
+  </div></section>
+
+  <section class="fp-band" id="fpPrices" hidden><div class="fp-in">
+    <h2 id="fpPricesT">Prices now</h2>
+    <ul class="fp-coins" id="fpCoins"></ul>
+    <p class="fp-small" id="fpPricesN"></p>
+  </div></section>
+
+  <section class="fp-band on fp-ext" id="fpExt"><div class="fp-in fp-two">
+    <div><img data-shot="coin" width="360" height="600" loading="lazy" alt="Bitcoin's page in the small window: its price, a chart, and buying, selling and swapping"></div>
+    <div>
+      <h2>One click away in your browser</h2>
+      <ul><li>See your balance, buy, sell, swap and send from a small window.</li><li>Get told when an order fills or a price is reached, also with Castlekeep closed.</li><li>The wallet's code stays on your computer.</li></ul>
+      <a class="btn big" href="extension" style="display:inline-block;text-decoration:none">Get the extension</a>
+    </div>
+  </div></section>
+  </main>
+  <footer class="fp-foot"><div class="fp-in">
+    <p>Castlekeep is a prototype on test networks. Its coins and dollars have no value, and nobody has audited it. Don't use it with real coins.</p>
+    <a href="exchange/reserves">Proof of reserves</a>
+  </div></footer>
+</div>
+</template>

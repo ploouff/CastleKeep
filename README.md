@@ -72,8 +72,8 @@ Exit output    (reached by an exit request both sides pre-sign when the vault op
 | [`console/`](console/) | A clickable web app for **Bitcoin, Litecoin, Ethereum, Polygon, Base, BNB Chain and Avalanche**. Lock, trade, settle, exit, move the chain forward and switch the exchange between honest, offline and malicious. **Start here.** |
 | `Start Castlekeep.bat` | Windows: double-click to run the test chains, two exchanges, a watchtower and your wallet in one window (`go run . start`). |
 | `Join a server.bat` | Windows: double-click to run your wallet against a friend's server. Asks for your name and the server's address the first time. |
-| Browser wallet | `go run . web` serves a page where the wallet itself runs inside the browser (Go built for WebAssembly), so on a server friends only need a link. See [SERVER.md](SERVER.md). |
-| Browser extension | `go run . extension` packs the same browser wallet as an extension for Chrome, Edge or Brave, so its code is on your own computer instead of being sent by the server at every visit. Its toolbar button opens a small window: your money, charts, buy, sell, send and receive. |
+| Browser wallet | `go run . web` serves a page where the wallet itself runs inside the browser (Go built for WebAssembly), so on a server friends only need a link. Someone new first sees a front page that says what Castlekeep is. See [SERVER.md](SERVER.md). |
+| Browser extension | `go run . extension` packs the same browser wallet as an extension for Chrome, Edge or Brave, so its code is on your own computer instead of being sent by the server at every visit. Its toolbar button opens a small window: your money, charts, buy, sell, swap, send and receive. It also tells you when an order fills or a price alert goes off while Castlekeep is closed (the browser has to be running). |
 | [`console/contract/`](console/contract/) | `CastleVault.sol`, the Ethereum smart contract, and its versions for quantum-resistant and dollar vaults, and the Solana program. |
 | [`prototype/`](prototype/) | The original Bitcoin command-line version that runs four scenarios and checks every result. |
 | [`solana/`](solana/) | The Solana vault program and its tests, plus notes on other coins. |
@@ -98,7 +98,8 @@ All chains share **one test account**: the Home page of the console shows every 
 after the other. If your cash on the exchange covers the coin you buy, that side goes first and the cash is set
 aside meanwhile. If it doesn't, your sale goes first, because it pays for the rest. It is not one
 transaction (and not a hash-locked "atomic swap"): if it stops between the two, your wallet finishes it
-later, or you have the sale's money as cash.
+later, or you have the sale's money as cash. In the separate programs and the browser wallet you don't need a vault
+of the coin you want: one button opens it, gets the exchange's coins into it, and then swaps.
 
 Everything runs on local test chains by default. The separate programs can also run on
 public test networks, where coins come from faucets and have no value: Bitcoin's signet,
@@ -240,8 +241,8 @@ This is a proof of concept, not a product.
 - [x] A page a newcomer can follow: a five-step first try, plain-language word list, and test-only buttons behind a "Test tools" switch
 - [x] Shared mode for a server friends can use (signed requests, an operator token, a gateway to the Bitcoin node, limits on requests, accounts, vaults and orders) and a step-by-step guide: [SERVER.md](SERVER.md)
 - [x] One command for the separate programs (`go run . start`), one address for a friend's server (`-server`), and a tidier page: one-row account bar, lock box in the vault, a message after every action
-- [x] A wallet that runs in the browser, so friends of a server only need a link (`go run . web`)
-- [x] The same wallet as a browser extension, so the server can't change its code (`go run . extension`), with a small window behind its toolbar button
+- [x] A wallet that runs in the browser, so friends of a server only need a link (`go run . web`), with a front page for new visitors
+- [x] The same wallet as a browser extension, so the server can't change its code (`go run . extension`), with a small window behind its toolbar button, and pop-up alerts for orders and prices also while it's closed
 - [x] Starter coins: the server can give each new wallet a little test coin, so friends don't need a faucet (off until the operator turns it on)
 - [x] Quantum-resistant vaults on the EVM chains: hash-based one-time keys checked by a second contract (separate programs and browser wallet; our own build)
 - [x] Hidden-key vaults on Bitcoin and Litecoin: older SegWit scripts with new keys for every step, and a new wallet address for every use, so keys stay off the chain until coins move (separate programs and browser wallet)

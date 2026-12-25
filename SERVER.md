@@ -341,7 +341,9 @@ server's address once and the browser asks whether the extension may talk to it.
 anywhere else. The extension doesn't update by itself: after you update the server it says so, and they
 get the new one from the same page and unpack it over the old folder, then press the round arrow on the extension's card
 (removing the extension first would remove its wallets). Its button in the toolbar opens a small window with
-their money, charts, buy, sell, send and receive. The page shows the download's fingerprint; it's also in
+their money, charts, buy, sell, swap, send and receive. While Castlekeep is closed (and the browser is running) it asks
+your server for prices once a minute, only for someone with a price alert, and tells them when it's reached or an
+order fills. The page shows the download's fingerprint; it's also in
 `journalctl -u castlekeep-web`. Anyone can check it by building the extension from the source
 with the same version of Go (`go run . extension` in `console`), which gives the same file byte for byte.
 
@@ -466,6 +468,11 @@ reload the page. Until the exchange's Solana address has test SOL (step 7), they
 it. Friends with the browser extension download it again to get this update's fixes. To leave Solana out, add
 `-coins btc,eth,pol,base,bnb,avax` to the chains program's line in `castlekeep-chains.service` (step 4), then
 `systemctl daemon-reload && systemctl restart castlekeep-chains`.
+
+**The update that added swapping in one step, pop-up alerts and the front page** needs nothing done by hand. Someone who
+opens your server's address for the first time now sees what Castlekeep is before the sign-in box; friends with a wallet in
+that browser go straight in, as before. Friends with the browser extension download it again for the **Swap** button in its
+small window and for the alerts.
 
 ## Daily copies of the exchange's and watchtower's files
 

@@ -258,6 +258,11 @@ The price of what you buy comes out of your cash as soon as the exchange signs i
 balance can dip below zero for that moment), and the money from the sale goes back in once
 your wallet signs the selling side, so a completed swap leaves your cash unchanged.
 
+You don't need a vault of the coin you want, or enough of the exchange's coins in it: as with buying
+[in one step](#one-account-and-swapping-coins), the page lists what's missing and what it costs, and one button does it all. The
+coin you give is only touched at the very end, and only if you still get the least you agreed to (at
+first 1% less than the price now). **Stop** it before that and nothing was swapped.
+
 ### Several exchanges
 
 One wallet can use several exchanges at once. Each exchange is its own program with its own
@@ -664,6 +669,7 @@ folder. A file ending in `_test.go` holds the tests for the file it's named afte
 | `app_save_daily.go` | Daily copies of the exchange's and watchtower's files |
 | `app_save_password.go` | Files protected with a password |
 | `app_web.go` | `go run . web`: builds the browser wallet and serves its page |
+| `app_front.go`, `web/front.html`, `web/front-*.webp` | The website's front page for new visitors, and its pictures |
 | `app_browser_js.go` | The wallet as it runs inside the browser (`app_browser_other.go`: nothing, for the normal build) |
 | `app_term_other.go` | Typing a password without showing it (`app_term_js.go`: not in the browser) |
 | `app_version.go` | The "Castlekeep was updated" bar |

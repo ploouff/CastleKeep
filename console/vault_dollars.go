@@ -64,7 +64,20 @@ func (o *buyVault) ready() bool {
 
 // payFrom says what's wrong with paying from the dollar vault, "" if nothing
 // is; busy: it passes by itself.
-func (o *buyVault) payFrom() (why string, busy bool) {
+func (o *buyVault) payFrom(t string) (why string, busy bool) {
+	if t != "USD" { // a swap that gives a coin (wallet_buy.go)
+		switch {
+		case !o.open:
+			return "You have no " + t + " in a vault. Lock some first.", false
+		case o.leaving != "":
+			return "Your " + t + " vault is closing.", false
+		case o.fault != "":
+			return "Your " + t + " vault has a problem: " + dot(o.fault) + " Request an exit.", false
+		case !o.ready():
+			return "Your " + t + " vault is waiting for a block.", true
+		}
+		return "", false
+	}
 	switch {
 	case !o.open:
 		return "You have no dollars in a vault. Move some in first.", false
@@ -158,7 +171,7 @@ func (w *Wallet) moveInTick() {
 	}
 	w.intoNext = time.Now().Add(buyRetry)
 	o := w.buyLookVault(usdID)
-	why, busy := o.payFrom()
+	why, busy := o.payFrom("USD")
 	if why != "" {
 		if !busy { // it was settled or left since: the money stays where it is
 			w.intoVault = 0

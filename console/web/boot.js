@@ -29,7 +29,7 @@
     return ready.then(() => unlocked).then(() => {
       if (dead) throw new Error("The wallet in this page stopped.");
       return window.castlekeepWallet.api((init && init.method) || "GET", path, (init && init.body) || "");
-    }).then(r => new Response(r.body, {status: r.status, headers: {"Content-Type": r.type || "application/json"}}));
+    }).finally(() => { if (EXT && init && init.method === "POST") EXT.soon(); }).then(r => new Response(r.body, {status: r.status, headers: {"Content-Type": r.type || "application/json"}}));
   };
 
   const valid = n => /^[A-Za-z0-9_-]{1,32}$/.test(n);
@@ -86,6 +86,9 @@
     go.run(inst.instance).finally(() => { dead = true; });
     await loaded;
   });
+
+  const LOADING = "Loading the wallet (a few MB, quicker next time)…";
+  let booted = false, bootNo = ""; // the wallet's program is here; or why not
 
   // ------------------------------------------------------------ the start screen
   const css = `
@@ -222,6 +225,7 @@
   </div>
   <p class="bw-status" id="bwStatus" role="status" aria-live="polite"></p>
   <p class="hint" id="bwOther" hidden><button class="link" type="button" id="bwOtherGo">Sign in to an account instead</button></p>
+  <p class="hint" id="bwAbout" hidden><button class="link" type="button" id="bwAboutGo">What is Castlekeep?</button></p>
   <p class="hint" id="bwAt" hidden>Server: <b id="bwAtHost"></b> · <button class="link" type="button" id="bwAtGo">Use another</button></p>
   <p class="hint tt bw-keys">Your wallet runs inside this page. Its keys are made here and never sent to the server unlocked, so the exchange can't move your coins on its own.</p>
 </div>`;
@@ -247,6 +251,7 @@
     $("bwFile").onchange = () => { const f = $("bwFile").files[0]; $("bwFile").value = ""; if (f) loadBackup(f); };
     $("bwSrv").onclick = () => { $("bwRestore").hidden = false; $("bwRName").value = $("bwRName").value || $("bwName").value.trim(); ($("bwRName").value ? $("bwRPass") : $("bwRName")).focus(); };
     $("bwOtherGo").onclick = () => leave("");
+    $("bwAboutGo").onclick = front;
     $("bwRestore").onsubmit = e => { e.preventDefault(); restoreServer($("bwRName").value.trim(), $("bwRPass").value); };
   }
 
@@ -264,8 +269,75 @@
     say("");
     $("bwTabs").hidden = /^(pin|server|open)$/.test(t);
     $("bwAt").hidden = !EXT || t === "server" || !!openName;
+    $("bwAbout").hidden = !!EXT || !$("ckFront") || !/^(in|up|local)$/.test(t) || !!openName;
     const first = {server: "bwServerIn", in: $("bwUser").value ? "bwPass" : "bwUser", up: "bwNUser", local: "bwName", pin: "bwPinIn"}[t];
     if (first) setTimeout(() => $(first).focus(), 0);
+  }
+
+  // ------------------------------------------------------------ the front page
+  // What Castlekeep is, for someone new to the website (web/front.html, which
+  // the server puts into the page: app_front.go). The extension has none.
+  const COINS = {btc: "Bitcoin", ltc: "Litecoin", eth: "Ethereum", pol: "Polygon", base: "Base", bnb: "BNB Chain", avax: "Avalanche", sol: "Solana"};
+  // newcomer: nothing in this browser says that a wallet was ever open here
+  // (ck-notice is there from the first wallet on, and stays after signing out).
+  function newcomer() {
+    try {
+      for (let i = 0; i < localStorage.length; i++) if (/^(castlekeep:|ck-(wallet|account|notice)$)/.test(localStorage.key(i))) return false;
+      return true;
+    } catch (e) { return false; }
+  }
+  function front() {
+    const t = $("ckFront");
+    if (EXT || !t || $("fpPage")) return;
+    document.body.appendChild(t.content.cloneNode(true));
+    const page = $("fpPage"), rest = [...document.body.children].filter(e => e !== page && !e.inert);
+    for (const e of rest) e.inert = true; // the Tab key stays on this page
+    const shots = () => { for (const i of page.querySelectorAll("[data-shot]")) i.src = `front-${i.dataset.shot}-${document.documentElement.dataset.theme === "dark" ? "dark" : "light"}.webp`; };
+    shots();
+    addEventListener("ck-theme", shots);
+    let timer = 0;
+    const close = to => {
+      clearInterval(timer);
+      removeEventListener("ck-theme", shots);
+      page.remove();
+      for (const e of rest) e.inert = false;
+      tab(to);
+      if (!booted) say(LOADING, "busy"); else if (bootNo) say(bootNo, "bad");
+    };
+    for (const b of page.querySelectorAll("[data-fp]")) b.onclick = () => close(b.dataset.fp);
+    // The drawing: what opens the vault, in three cases.
+    const picks = [...page.querySelectorAll("button[data-now]")];
+    const pick = b => { for (const x of picks) { x.setAttribute("aria-checked", String(x === b)); x.tabIndex = x === b ? 0 : -1; } $("fpDraw").dataset.now = b.dataset.now; };
+    pick(picks[0]);
+    picks.forEach((b, i) => {
+      b.onclick = () => pick(b);
+      b.onkeydown = e => {
+        const step = {ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1}[e.key];
+        if (!step) return;
+        e.preventDefault();
+        const next = picks[(i + step + picks.length) % picks.length];
+        pick(next); next.focus();
+      };
+    });
+    const load = () => { if (!document.hidden) prices().catch(() => {}); };
+    load();
+    timer = setInterval(load, 30000);
+    page.focus();
+  }
+  // prices fills the front page's list; without an answer it stays away.
+  async function prices() {
+    const r = await realFetch("exchange/v1/markets", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
+    if (!r.ok) return;
+    const list = ((await r.json()).Coins || []).filter(c => COINS[c.Chain] && c.Price > 0);
+    if (!$("fpCoins") || !list.length) return;
+    $("fpCoins").innerHTML = list.map(c => {
+      const now = c.Price / 1e6, ch = c.Open24 > 0 ? (c.Price / c.Open24 - 1) * 100 : 0;
+      const p = "$" + now.toLocaleString("en-US", now >= 1 ? {minimumFractionDigits: 2, maximumFractionDigits: 2} : {maximumSignificantDigits: 4});
+      const up = ch >= 0, way = Math.abs(ch) < .005 ? "" : ` <span class="${up ? "up" : "down"}"><span class="vh">${up ? "up" : "down"}</span><span aria-hidden="true">${up ? "▲" : "▼"}</span> ${Math.abs(ch).toFixed(2)}%</span>`;
+      return `<li><span class="fp-ic">${coinIcon(c.Chain, 32)}</span><b>${COINS[c.Chain]}</b><span>${p}${way}</span></li>`;
+    }).join("");
+    $("fpPricesN").textContent = list.every(c => c.Live) ? "Real-world prices, with the change over 24 hours. The coins you trade here are test coins." : "Test prices, with the change over 24 hours.";
+    $("fpPrices").hidden = false;
   }
 
   function say(text, kind) {
@@ -337,7 +409,9 @@
     document.title = "Castlekeep: " + name;
     $("bwShade").remove();
     showBox();
-    started();
+    // (the extension first takes alerts off the list that went off while no page was open)
+    if (EXT) Promise.race([EXT.watch(window.castlekeepWallet, () => held), new Promise(r => setTimeout(r, 2000))]).then(started);
+    else started();
     tellNow();
   }
   const tellNow = () => { if (EXT && held) EXT.tell({op: "now", key: held}); }; // (its small window asks again at once)
@@ -354,6 +428,9 @@
       if (!openName || locked) return {gone: true};
       if (m.method === "POST") used = Date.now();
       try { return await wallet.api(m.method, m.url, m.body); } catch (e) { return {error: msgOf(e)}; }
+    case "fired": // a price alert went off (extension-button.js); a page that already said so answers no
+      if (!openName || locked) return null;
+      try { return {fired: !!JSON.parse((await wallet.api("POST", "/api/alerts", JSON.stringify({Op: "fired", ID: m.alert, Msg: m.text}))).body).Fired}; } catch (e) { return null; }
     case "used": used = Date.now(); return null;
     case "lock": await lockNow().catch(() => {}); return {ok: true};
     case "unlock":
@@ -369,6 +446,7 @@
   // Another device signed in (app_browser_js.go's watch): back to the start screen, saying why.
   window.castlekeepElsewhere = msg => {
     try { sessionStorage.setItem(OUT, JSON.stringify({msg, user: account()})); } catch (e) {}
+    if (EXT) EXT.unwatch();
     location.reload();
   };
 
@@ -496,7 +574,7 @@
       rememberAcct("");
       if (all) {
         gone = true;
-        if (EXT) EXT.forget();
+        if (EXT) { EXT.forget(); EXT.unwatch(); }
         try { sessionStorage.setItem(OUT, JSON.stringify({deleted: openName})); } catch (e) {}
         location.reload();
         return;
@@ -796,7 +874,7 @@
   // to: something else to do there.
   function leave(name, to) {
     leaving = true;
-    if (EXT) EXT.forget();
+    if (EXT) { EXT.forget(); EXT.unwatch(); }
     if (!to) remember("");
     try { if (name || to) sessionStorage.setItem(OUT, JSON.stringify(to || {left: name})); } catch (e) {}
     location.reload();
@@ -829,7 +907,7 @@
       try {
         await window.castlekeepWallet.signOut();
         rememberAcct("");
-        if (EXT) EXT.forget();
+        if (EXT) { EXT.forget(); EXT.unwatch(); }
         location.reload();
       } catch (e) {
         busy = false;
@@ -877,8 +955,9 @@
       open(name);
     } else {
       tab("in");
-      say("Loading the wallet (a few MB, quicker next time)…", "busy");
-      boot.then(() => say(""), e => say(msgOf(e) + " Reload the page to try again.", "bad"));
+      say(LOADING, "busy");
+      boot.then(() => { booted = true; say(""); }, e => { booted = true; bootNo = msgOf(e) + " Reload the page to try again."; say(bootNo, "bad"); });
+      if (newcomer()) front();
     }
   });
 })();

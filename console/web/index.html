@@ -847,6 +847,7 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
     </div>
     <div class="field" style="margin-top:8px"><select id="swapTo" aria-label="Coin to buy" style="flex:1"></select></div>
     <p class="hint" id="swapEst"></p>
+    <div class="buyplan" id="swapPlan" hidden></div>
     <button class="btn primary block" id="swap" style="margin-top:10px"><span class="tt">Sign and swap</span><span class="plain">Swap</span></button>
     <p class="hint tt" id="swapHint">The exchange signs the new state for the coin you buy first. Only then do you sign the sale, so you never give up one coin without already holding the other.</p>
     </div>
@@ -2096,8 +2097,64 @@ function renderSwap() {
   $("swapEst").textContent = to && amt > 0 && !(S.price > 0 && to.price > 0) ? "" : to && amt > 0
     ? `${say("You'd get about", "≈")} ${coinOf(Math.floor(amt * S.price / to.price * 1e8), to.ticker, 6)} (${usd(amt * S.price / PD)})${say(".")}`
     : (others.length ? "" : "Start another chain to swap into it.");
-  const v = S.vault;
   $("swap").disabled = busy || !to || !!tradeWhy();
+  $("swapPlan").hidden = true;
+  if (!S.canBuy) return;
+  // The separate wallet does it in one step, also with no vault for the other
+  // coin yet (wallet_buy.go): this is what that takes.
+  const key = swapKey(), q = swp.q && swp.key === key ? swp.q : null;
+  if (swp.q && swp.from === c.id && swp.q.Chain === (to && to.chain) && swp.q.Can > 0) capInput("swapAmt", swp.q.Can);
+  if (!to || tradeWhy()) return;
+  if (!q) swapChanged();
+  $("swap").disabled = busy || !q || !!q.Error;
+  if (!(amt > 0)) return;
+  const est = $("swapEst"), t = to.ticker;
+  est.classList.toggle("why", !!(q && q.Error));
+  if (q && q.Error) {
+    if (q.NeedCoins) { est.innerHTML = `${esc(brief(q.Error))}${say("", ".")} <a href="#/wallet" data-goto="${esc(to.chain)}">Get some</a>`; return; }
+    est.textContent = q.Error;
+    return;
+  }
+  if (!q) return;
+  est.textContent = "";
+  $("swapPlan").hidden = false;
+  setHTML("swapPlan", `<dl class="sumlist">${[["You get about", esc(coinOf(q.Sats, t, 6))], ["At least", esc(coinOf(q.Least, t, 6))],
+    q.Lock > 0 && ["Locked in your vault", esc(coinOf(q.Lock, t))], q.Fee > 0 && ["Fee", esc(coinOf(q.Fee, t))],
+    q.Blocks > 0 && ["Time", blocksIn(to.chain, q.Blocks)]].filter(Boolean).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>`
+    + (q.Blocks > 0 ? say(`<p class="hint">Your wallet gets the ${esc(t)} vault ready first. Your ${esc(c.ticker)} stays yours until then. If the prices move too far, it waits until they're back.</p>`) : ""));
+}
+const tickerOf = id => (chains.find(c => c.id === id) || {ticker: String(id).toUpperCase()}).ticker;
+$("swapEst").addEventListener("click", e => { // (coins for the other vault: that coin's Wallet page)
+  const a = e.target.closest("[data-goto]");
+  if (a) goChain(a.dataset.goto);
+});
+const swp = {key: "", q: null, from: "", asking: "", asked: 0, at: 0};
+const swapSats = () => Math.round((parseFloat($("swapAmt").value) || 0) * 1e8);
+const swapKey = () => [exs.key, S.chain.id, $("swapTo").value, swapSats()].join("|");
+const blocksIn = (id, n) => { const c = chains.find(c => c.id === id) || {}; return !isPublic(c) ? `${n} block${n === 1 ? "" : "s"}` : c.signet ? `about ${n * 10} minutes` : "under a minute"; };
+// loadSwap asks what a swap takes, like loadPlan for buying.
+async function loadSwap() {
+  if (!S || !S.ready || busy || document.hidden || !S.canBuy || S.chain.id === "usd" || document.body.dataset.page !== "trade" || !$("swapTo").value || tradeWhy()) return;
+  const key = swapKey(), now = Date.now(), from = S.chain.id;
+  if (key === swp.key && now - swp.at < 5000 || now - swp.asked < 1500 && key === swp.asking) return;
+  swp.asked = now; swp.asking = key;
+  let q;
+  try {
+    q = await (await fetch(api("/api/buy"), {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({Chain: $("swapTo").value, With: from, Give: swapSats()})})).json();
+  } catch (e) { q = {Error: "Lost contact with the wallet. Is it still running?"}; }
+  if (!S || !S.ready || key !== swapKey()) return;
+  Object.assign(swp, {key, q, from, at: Date.now()});
+  if (!busy) renderSwap();
+}
+let swapSoon = 0;
+function swapChanged() { clearTimeout(swapSoon); swapSoon = setTimeout(loadSwap, 350); }
+setInterval(loadSwap, 1000);
+async function doSwap() {
+  const to = $("swapTo").value, sats = swapSats();
+  if (!S.canBuy) return act({action: "swap", to, sats});
+  if (!swp.q || swp.key !== swapKey()) return;
+  const more = swp.q.Blocks > 0; // (then the other coin's page shows how far it is)
+  if (await act({chain: to, action: "convert", with: S.chain.id, sats, least: swp.q.Least}) && more) goChain(to);
 }
 
 // Dollars show once the exchange has them ready (an older one has none).
@@ -2667,7 +2724,7 @@ const blocksWait = (c, n) => !isPublic(c) ? `Needs ${n} block${n === 1 ? "" : "s
 function renderBuy(steps) {
   const c = S.chain, t = esc(c.ticker), b = S.buy, going = buyGoing();
   $("buyCard").hidden = !b;
-  if (b) setHTML("buyCard", `<div class="top"><b>${c.id === "usd" ? (going ? `Moving ${coin(b.sats)} into your vault` : b.ok ? esc(b.end) : "Not moved") : going ? "Buying " + coin(b.sats) : b.ok ? esc(b.end) : "Not bought"}</b>
+  if (b) setHTML("buyCard", `<div class="top"><b>${c.id === "usd" ? (going ? `Moving ${coin(b.sats)} into your vault` : b.ok ? esc(b.end) : "Not moved") : going ? (b.give ? `Swapping ${esc(coinOf(b.give, tickerOf(b.with)))} into ${t}` : "Buying " + coin(b.sats)) : b.ok ? esc(b.end) : b.give ? "Not swapped" : "Not bought"}</b>
       <button class="btn mini" type="button" data-buy="stop">${going ? "Stop" : "OK"}</button></div>`
     + (going ? `<ol>${b.steps.map((s, i) => `<li class="${s.state}"${s.state === "now" ? ' aria-current="step"' : ""}><span class="n">${s.state === "done" ? "✓" : i + 1}</span><span>${esc(s.text)}</span></li>`).join("")}</ol>
       <p>${esc(b.why || (b.block ? (isPublic(c) ? "Waiting for the next block" + (c.signet ? " (about 10 minutes)" : "") + "." : "Waiting for a block.") : "Working on it."))}${b.block && !isPublic(c) && c.mineButtons.length ? ` <button class="btn mini" type="button" data-buy="mine">${esc(c.mineButtons[0].label)}</button>` : ""}</p>`
@@ -3336,6 +3393,7 @@ function renderSettings() {
   $("setNote").checked = canNotify() && perm === "granted";
   $("setNoteHint").textContent = !can ? say("This browser can't show them for this page. Messages still show on the page itself.", "Not available here.")
     : perm === "denied" ? say("Blocked in this browser. To allow them, use the icon beside the page's address. Messages still show on the page itself.", "Blocked in this browser.")
+    : window.castlekeepExtension ? say("When an order fills or a price alert goes off, also with Castlekeep closed. Your browser has to be running.")
     : say("When an order fills or a price alert goes off, also while you're on another tab. A page of this wallet has to be open.");
   $("setGuide").checked = !startHidden;
   $("setAcctRow").hidden = $("browserBox").hidden;
@@ -3390,6 +3448,7 @@ pollAnnounce();
 $("setTheme").addEventListener("click", e => { const b = e.target.closest("[data-pick]"); if (b) ckTheme.set(b.dataset.pick); });
 $("setNote").onchange = async e => {
   remember("ck-notes-off", !e.target.checked);
+  if (window.castlekeepExtension) castlekeepExtension.soon();
   if (e.target.checked && Notification.permission === "default") { try { await Notification.requestPermission(); } catch (err) {} }
   renderSettings(); renderAlerts();
 };
@@ -3513,6 +3572,10 @@ const signedDollars = c => (c > 0 ? "+" : c < 0 ? "−" : "") + dollarsOf(c);
 // (until they press Got it). The newest entry first; id goes up with each.
 // Someone opening the page for the first time sees none of it.
 const NEWS = [
+  {id: 17, when: "December 2026", items: [
+    "<b>Swap into any coin.</b> You don't need a vault of the coin you want any more: one button opens it, gets the exchange's coins into it, and then swaps. Your own coin is only touched at the very end.",
+    "<b>The browser extension</b> has a <b>Swap</b> button in its small window, and price alerts there too. It tells you when an order fills or a price is reached, also with Castlekeep closed, as long as the browser is running. Switch that off under <b>Settings</b>. The extension doesn't change by itself: download it again with <b>Get it</b>.",
+  ]},
   {id: 16, when: "December 2026", items: [
     "<b>Solana.</b> A new coin on its public test network, devnet: receive, send, lock, buy and sell, like the others. Your wallet has an address for it already; free test SOL comes from faucet.solana.com.",
     "<b>You stay signed in while the server is updated.</b> Opening your wallet at that moment used to sign you out. The last prices stay on the page meanwhile, too.",
@@ -4004,7 +4067,7 @@ function renderAlerts() {
   put("alertHint", esc((perm === "granted" ? "This browser shows a notification when it happens"
     : perm === "denied" || perm === "none" ? "Notifications are off for this page (see Settings), so it shows a message here"
     : "This browser will ask whether this page may show notifications")
-    + ", while a page of this wallet is open. " + (al.inWallet ? "Alerts are kept in the wallet, so they come with it to another device." : "Alerts are kept in this browser only.")));
+    + (window.castlekeepExtension ? ", also with Castlekeep closed, as long as your browser is running. " : ", while a page of this wallet is open. ") + (al.inWallet ? "Alerts are kept in the wallet, so they come with it to another device." : "Alerts are kept in this browser only.")));
   const list = al.list, done = al.done;
   put("alertList", list.map(a => `<li><span>${esc(a.ticker)} ${a.up ? "rises" : "falls"} to <b>${money(a.price)}</b></span><button class="link" type="button" data-unalert="${esc(a.id)}">Remove</button></li>`).join("")
     + done.slice().reverse().map(d => `<li class="done"><span>Went off ${esc(new Date(d.at).toLocaleString([], {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"}))}: ${esc(d.msg)}</span></li>`).join(""));
@@ -4235,7 +4298,7 @@ $("order").onclick = async () => {
   if (await act({action: "buy", sats: plan.q.Sats, price: S.chain.id === "usd" ? 0 : plan.q.Most, ...(payUSD() ? {with: "usd"} : {})})) { $("buyMost").value = ""; plan.key = ""; plan.q = null; render(); }
 };
 $("orderAmt").oninput = () => { delete $("orderAmt").dataset.fresh; render(); };
-$("swap").onclick = () => act({action: "swap", to: $("swapTo").value, sats: Math.round((parseFloat($("swapAmt").value) || 0) * 1e8)});
+$("swap").onclick = doSwap;
 $("swapAmt").oninput = () => { if (S && S.ready) renderSwap(); };
 $("swapTo").onchange = () => { if (S && S.ready) renderSwap(); };
 $("steal").onclick = () => act({action: "steal"});

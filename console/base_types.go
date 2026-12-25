@@ -65,7 +65,8 @@ type ActionReq struct {
 	FillNow bool   `json:"fillNow"` // place: match what it can now and cancel the rest
 	Address string `json:"address"` // send: where to (wallet_send.go)
 	All     bool   `json:"all"`     // send: everything the wallet can send
-	With    string `json:"with"`    // buy: "usd" pays from the dollar vault (vault_dollars.go)
+	With    string `json:"with"`    // buy: "usd" pays from the dollar vault (vault_dollars.go); convert: the coin to give
+	Least   int64  `json:"least"`   // convert: the least to get for it (wallet_buy.go)
 }
 
 type Event struct {

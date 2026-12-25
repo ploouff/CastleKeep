@@ -47,6 +47,13 @@ const (
 	stampFile  = "build.stamp"  // which sources the wasm was built from
 )
 
+// The website's front page and its pictures (app_front.go; the browser build,
+// which serves no website, goes without).
+var (
+	withFront   = func(page string) string { return page }
+	frontRoutes = func(*http.ServeMux) {}
+)
+
 func runWeb(args []string) {
 	fl := flag.NewFlagSet("web", flag.ExitOnError)
 	port := fl.Int("port", 9500, "port for the page")
@@ -125,6 +132,7 @@ func (a *webApp) handler(pass map[string]string) (http.Handler, error) {
 		io.WriteString(w, bootJS)
 	})
 	mux.HandleFunc("/version", versionHandler(a.version, a.sourceName)) // app_version.go
+	frontRoutes(mux)
 	mux.HandleFunc("/extension", a.extensionHelp)
 	mux.HandleFunc("/extension.zip", a.extensionZip)
 	mux.HandleFunc("/"+loaderFile, a.file(loaderFile, "text/javascript; charset=utf-8"))
@@ -256,7 +264,7 @@ func (a *webApp) page(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	b, _ := webFS.ReadFile("web/index.html")
-	servePage(w, withVersion(string(b), a.version(), "\n<script src=\"boot.js\"></script>")) // app_own_pages.go, app_version.go
+	servePage(w, withFront(withVersion(string(b), a.version(), "\n<script src=\"boot.js\"></script>"))) // app_own_pages.go, app_front.go, app_version.go
 }
 
 // version is the build stamp of the wallet being served, "" until it is built.

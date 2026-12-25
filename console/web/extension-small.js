@@ -59,6 +59,7 @@
 
   // ------------------------------------------------------------- what's known
   let host = null;       // where the wallet runs: {who, state, text, name, pinOn}
+  let alerts = null;     // the wallet's price alerts
   let chains = [], acct = null, mkt = {}, hist = null, orders = null, exs = null, old = false;
   let snap = null;       // the coin that's shown: /api/state
   let view = {name: "home"}, busy = false;
@@ -74,7 +75,7 @@
 
   // ------------------------------------------------------------- asking the wallet
   const losing = new Set();
-  const clear = () => { acct = snap = hist = orders = null; };
+  const clear = () => { acct = snap = hist = orders = alerts = null; };
   function lost() { if (host && host.pinOn) clear(); host = null; old = !!acct; for (const f of [...losing]) f(new Error("Your wallet moved. One moment…")); }
   async function call(url, body) {
     if (!host || host.state !== "open") throw new Error("Your wallet is still opening.");
@@ -238,7 +239,7 @@
     view = v; form = {};
     const c = v.chain ? chainOf(v.chain) : null, top = v.name === "home" || v.name === "activity";
     $("title").textContent = v.name === "home" ? (host && host.name || W.name) : v.name === "activity" ? "Activity"
-      : v.name === "pick" ? {buy: "Buy", sell: "Sell", send: "Send", get: "Receive"}[v.next] : ({coin: "", buy: "Buy ", sell: "Sell ", send: "Send ", get: "Receive "}[v.name]) + (v.name === "coin" ? nameOf : plainName)(v.chain);
+      : v.name === "pick" ? {buy: "Buy", sell: "Sell", swap: "Swap", send: "Send", get: "Receive"}[v.next] : ({coin: "", buy: "Buy ", sell: "Sell ", swap: "Swap ", send: "Send ", get: "Receive ", alert: "Price alert: "}[v.name]) + (v.name === "coin" ? nameOf : plainName)(v.chain);
     $("back").hidden = top;
     for (const b of $("nav").children) b.dataset.go === (v.name === "activity" ? "activity" : "home") ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current");
     main.innerHTML = pages[v.name].html(c);
@@ -252,7 +253,7 @@
   function draw() { if (stage.now === "wallet") { pages[view.name].draw(view.chain ? chainOf(view.chain) : null); main.classList.toggle("old", old); line(); } }
   const back = () => go(view.name === "coin" || view.name === "pick" ? {name: "home"} : view.from || {name: "home"});
 
-  const acts = id => `<div class="acts">${[["buy", "Buy", "M12 5v14M5 12h14"], ["sell", "Sell", "M5 12h14"], ["send", "Send", "M7 17L17 7M9 7h8v8"], ["get", "Receive", "M17 7L7 17M15 17H7V9"]]
+  const acts = id => `<div class="acts">${[["buy", "Buy", "M12 5v14M5 12h14"], ["sell", "Sell", "M5 12h14"], ["swap", "Swap", "M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4"], ["send", "Send", "M7 17L17 7M9 7h8v8"], ["get", "Receive", "M17 7L7 17M15 17H7V9"]]
     .map(([k, t, d]) => `<button type="button" data-act="${k}"${id ? ` data-chain="${esc(id)}"` : ""}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>${t}</button>`).join("")}</div>`;
   const seg = (name, list, on, cls) => `<div class="seg ${cls || ""}" role="group">${list.map(([k, t, small]) => `<button type="button" data-${name}="${esc(k)}" aria-pressed="${k === on}">${t}${small ? `<small>${small}</small>` : ""}</button>`).join("")}</div>`;
   const facts = list => list.filter(Boolean).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
@@ -372,14 +373,15 @@
         const els = h && h.elseSats || 0, many = exList().length > 1;
         put(part("have"), row("Wallet", wallet) + (snap && snap.walletPending > 0 ? row("On its way", snap.walletPending) : "")
           + row(many && (v || h && h.vaultSats) ? `Vault at ${esc(exName(exKey()))}` : "Vault", v ? v.userSats || (chip && chip[0] === "wait" ? v.userDeposit || v.locked : 0) : 0, chip) + (els ? row("Other vaults", els) : ""));
-        put(part("more"), `<button class="btn block" type="button" data-do="trade">Limit orders and vault</button>`);
+        const n = (alerts || []).filter(a => a.Chain === c.id).length;
+        put(part("more"), `<div class="twob"><button class="btn" type="button" data-act="alert" data-chain="${esc(c.id)}">Price alert${n ? ` <span class="chip open">${n}</span>` : ""}</button><button class="btn" type="button" data-do="trade">Orders and vault</button></div>`);
       },
     },
     pick: {
       html: () => `<ul class="card" data-p="coins"></ul>`,
       draw: () => {
         if (!acct) return;
-        const n = view.next, sats = h => n === "sell" ? h.vaultSats + (h.elseSats || 0) + h.walletSats : h.walletSats;
+        const n = view.next, sats = h => n === "sell" || n === "swap" ? h.vaultSats + (h.elseSats || 0) + h.walletSats : h.walletSats;
         const hs = acct.holdings.filter(h => h.chain !== "usd" && (n === "buy" || n === "get" || sats(h) > 0)).sort((a, b) => (b.valueCents || 0) - (a.valueCents || 0));
         put(part("coins"), hs.map(h => { const c = chainOf(h.chain); return `<li><button class="row" type="button" data-act="${n}" data-chain="${esc(h.chain)}"><span class="ic">${icon(c)}</span><span><b>${esc(plainName(h.chain))}</b><small>${esc(c.ticker)}</small></span><span></span><span class="r"><b>${esc(coinOf(sats(h), c.ticker, 6))}</b><small>${h.price ? dollars(worth(sats(h), h.price)) : ""}</small></span></button></li>`; }).join("")
           || `<li class="empty">No coins yet.</li>`);
@@ -387,6 +389,19 @@
     },
     buy: {html: c => deal(c, "buy"), draw: c => drawDeal(c, "buy")},
     sell: {html: c => deal(c, "sell"), draw: c => drawDeal(c, "sell")},
+    swap: {html: swapForm, draw: drawSwap},
+    // It goes off as a notification of the browser (extension-button.js).
+    alert: {
+      html: () => `<form data-form="alert"><label for="ap">Tell me when the price reaches</label><div class="field"><input id="ap" inputmode="decimal" autocomplete="off" aria-label="Price in dollars" autofocus><button class="btn primary">Add alert</button></div>
+        <div class="under"><span data-p="nowp"></span></div><p class="why" data-p="why" role="status"></p></form><div data-p="alerts"></div>`,
+      draw: c => {
+        const p = priceOf(c.id), list = (alerts || []).filter(a => a.Chain === c.id);
+        put(part("nowp"), p ? "Now " + money(p) : "");
+        const w = part("why");
+        w.className = "why" + (form.error ? " bad" : ""); w.textContent = form.error || (X.quiet() ? "Notifications are off in Settings." : "");
+        put(part("alerts"), !list.length ? "" : `<ul class="card" style="margin-top:14px">${list.map(a => `<li class="row two"><span><b>${a.Up ? "Rises" : "Falls"} to ${money(a.Price)}</b></span><button class="btn mini" type="button" data-unalert="${esc(a.ID)}" aria-label="Remove the alert at ${money(a.Price)}">Remove</button></li>`).join("")}</ul>`);
+      },
+    },
     send: {
       html: c => `<form data-form="send"><label for="to">To</label><div class="field"><input id="to" autocomplete="off" spellcheck="false" placeholder="${c.id === "sol" ? "A Solana address" : c.evm ? "0x…" : c.signet ? "tb1…" : c.id === "ltc" ? "rltc1…" : "bcrt1…"}" autofocus></div>
         <label for="amt">Amount (${esc(c.ticker)})</label><div class="field"><input id="amt" inputmode="decimal" autocomplete="off" placeholder="0"><button class="btn" type="button" data-do="sendmax">Max</button></div>
@@ -456,7 +471,7 @@
     const b = snap && snap.buy;
     if (!b) return "";
     const on = !b.end, m = c.mineButtons && c.mineButtons[0];
-    return `<div class="card going"><div class="top"><b>${on ? `Buying ${esc(coinOf(b.sats, c.ticker))}` : b.ok ? esc(b.end) : "Not bought"}</b><button class="btn mini" type="button" data-do="stopbuy">${on ? "Stop" : "OK"}</button></div>${
+    return `<div class="card going"><div class="top"><b>${on ? b.give ? `Swapping ${esc(coinOf(b.give, chainOf(b.with).ticker))} into ${esc(c.ticker)}` : `Buying ${esc(coinOf(b.sats, c.ticker))}` : b.ok ? esc(b.end) : b.give ? "Not swapped" : "Not bought"}</b><button class="btn mini" type="button" data-do="stopbuy">${on ? "Stop" : "OK"}</button></div>${
       on ? `<ol class="steps">${b.steps.map((s, i) => `<li class="${esc(s.state)}"><span class="n">${s.state === "done" ? "✓" : i + 1}</span><span>${esc(s.text)}</span></li>`).join("")}</ol><p>${esc(b.why || (b.block ? "Waiting for the next block." : "Working on it."))}${b.block && !isPublic(c) && m ? ` <button class="btn mini" type="button" data-do="mine">${esc(m.label)}</button>` : ""}</p>`
         : b.ok ? "" : `<p>${esc(b.end)}.</p>`}</div>`;
   }
@@ -502,6 +517,60 @@
     b.textContent = busy ? (buy ? "Buying…" : "Selling…") : label;
     b.disabled = busy || !sats || !!err || !(buy ? q : o);
   }
+  // Swapping gives a coin from its vault for another one. The wallet gets the
+  // other coin's vault ready by itself (wallet_buy.go, "convert").
+  let into = "";
+  try { into = localStorage.getItem("ck-into") || ""; } catch (e) {}
+  const intoList = c => (acct && acct.holdings || []).filter(h => h.chain !== "usd" && h.chain !== c.id && h.ready).map(h => h.chain);
+  const intoOf = c => { const l = intoList(c); return l.includes(into) ? into : l[0] || ""; };
+  const swapFor = c => [c.id, "swap", typed(c), intoOf(c)].join("|");
+  function swapForm() {
+    return `<div data-p="note"></div><form data-form="swap" data-p="form"><div class="amt"><span data-p="sign"></span><input id="amt" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="Amount to swap" autofocus><span data-p="tick"></span></div>
+    <div class="under"><span data-p="about"></span><span><button class="link" type="button" data-do="unit" data-p="unit"></button> &nbsp;<button class="link" type="button" data-do="max">Max</button></span></div>
+    <label for="into">Into</label><div class="field" data-p="into"></div>
+    <div data-p="ex"></div><dl class="facts" data-p="facts"></dl><p class="why" data-p="why" role="status"></p><button class="btn primary block" data-p="go"></button></form><div data-p="lockbox"></div>`;
+  }
+  function drawSwap(c) {
+    const sats = typed(c), id = intoOf(c), to = chainOf(id), ready = form.quotes && form.offerFor === swapFor(c), q = ready && form.quotes[form.ex] || null, price = snap && snap.price || priceOf(c.id);
+    put(part("note"), trouble());
+    const lockFirst = form.offers && !form.offers.some(e => e.Vault || e.Down);
+    part("form").hidden = !!lockFirst;
+    drawLock(c, lockFirst);
+    put(part("sign"), unit === "usd" ? "$" : ""); put(part("tick"), unit === "usd" ? "" : esc(c.ticker));
+    put(part("about"), !price ? "" : unit === "usd" ? "≈ " + esc(coinOf(sats, c.ticker, 6)) : "≈ " + dollars(worth(sats, price)));
+    put(part("unit"), unit === "usd" ? "In " + esc(c.ticker) : "In dollars");
+    put(part("into"), `<span class="ic">${icon(to)}</span><select id="into">${intoList(c).map(h => `<option value="${esc(h)}"${h === id ? " selected" : ""}>${esc(plainName(h))}</option>`).join("")}</select>`);
+    const list = (form.offers || []).filter(e => e.Vault === "open" && !e.Down);
+    put(part("ex"), list.length < 2 ? "" : `<span class="fl">Exchange</span>` + seg("ex", list.map(e => { const o = ready && form.quotes[e.Key]; return [e.Key, esc(e.Name), sats && o && !o.Error ? esc(coinOf(o.Sats, to.ticker, 6)) : ""]; }), form.ex));
+    const busyVault = form.offers && !list.length && !lockFirst;
+    const err = busyVault ? `Your ${c.ticker} vault isn't ready yet.` : sats && q ? bare(q.Error || "") : "", said = !!err && trouble().includes(esc(err));
+    put(part("facts"), !sats || !q || err ? "" : facts([["You get", "≈ " + esc(coinOf(q.Sats, to.ticker, 6))], ["At least", esc(coinOf(q.Least, to.ticker, 6))],
+      q.Lock > 0 && ["Locked in your vault", esc(coinOf(q.Lock, to.ticker))], q.Fee > 0 && ["Fee", esc(coinOf(q.Fee, to.ticker))], q.Blocks > 0 && ["Time", blocks(to, q.Blocks)]]));
+    const w = part("why");
+    w.className = "why" + (err ? " bad" : "");
+    put(w, said ? "" : esc(err) + (q && q.NeedCoins && err ? ` <button class="link" type="button" data-act="get" data-chain="${esc(id)}">Get some</button>` : ""));
+    const b = part("go");
+    b.textContent = busy ? "Swapping…" : "Swap" + (sats ? " " + coinOf(sats, c.ticker) : "");
+    b.disabled = busy || !sats || !!err || !q;
+  }
+  // Ask every exchange that has a vault of this coin what it comes to there.
+  async function askSwap() {
+    const c = chainOf(view.chain), f = form, sats = typed(c), id = intoOf(c), n = f.n = (f.n || 0) + 1;
+    if (!id) return;
+    try {
+      const v = await call(`/api/exchanges?chain=${encodeURIComponent(c.id)}&side=sell&sats=${sats}`);
+      if (f !== form || n !== f.n) return;
+      f.offers = v.List || [];
+      const list = f.offers.filter(e => e.Vault === "open" && !e.Down), quotes = {};
+      await Promise.all(list.map(async e => { quotes[e.Key] = await call(at("/api/buy", e.Key), {Chain: id, With: c.id, Give: sats}).catch(x => ({Error: x.message})); }));
+      if (f !== form || n !== f.n || sats !== typed(c) || id !== intoOf(c)) return;
+      const good = list.filter(e => !quotes[e.Key].Error).sort((a, b) => quotes[b.Key].Sats - quotes[a.Key].Sats);
+      if (!f.hand || !quotes[f.ex]) f.ex = (good[0] || list.find(e => e.Key === exKey()) || list[0] || {Key: exKey()}).Key;
+      f.quotes = quotes; f.offer = f.offers.find(e => e.Key === f.ex) || null; f.offerFor = swapFor(c);
+      draw();
+    } catch (e) { /* asked again below */ }
+  }
+  const ask = auto => view.name === "swap" ? askSwap() : askDeal(auto);
   // Selling is out of a vault: without one, this locks the coins first.
   function drawLock(c, on) {
     const box = part("lockbox");
@@ -510,7 +579,7 @@
     const most = snap ? snap.maxLock > 0 ? snap.maxLock : Math.max(0, snap.walletSats - (c.evm ? 1e6 : 3000)) : 0, v = snap && snap.vault, wait = v && v.status !== "closed" && v.status !== "open";
     form.most = most;
     put(box, !snap ? "" : wait ? "" : most <= 0 ? `<p>No ${esc(c.ticker)} in your wallet. <button class="link" type="button" data-act="get" data-chain="${esc(c.id)}">Get some</button></p>`
-      : `<form data-form="lock"><p><b>Lock ${esc(c.ticker)} in your vault to sell it</b></p><label for="lk">Amount (${esc(c.ticker)})</label><div class="field"><input id="lk" inputmode="decimal" autocomplete="off" value="${plain(Math.min(most, 1e8))}"><button class="btn" type="button" data-do="lockmax">Max</button></div>
+      : `<form data-form="lock"><p><b>Lock ${esc(c.ticker)} in your vault to ${view.name} it</b></p><label for="lk">Amount (${esc(c.ticker)})</label><div class="field"><input id="lk" inputmode="decimal" autocomplete="off" value="${plain(Math.min(most, 1e8))}"><button class="btn" type="button" data-do="lockmax">Max</button></div>
         <button class="btn primary block">Lock</button></form>`);
   }
   const cashAt = key => !acct ? 0 : key === exKey() || !key ? acct.cashCents : ((acct.elsewhere || []).find(e => e.key === key) || {}).cashCents || 0;
@@ -536,10 +605,13 @@
     } catch (e) { /* asked again below */ }
   }
   let soon = 0;
-  const askSoon = () => { clearTimeout(soon); soon = setTimeout(askDeal, 250); };
+  const askSoon = () => { clearTimeout(soon); soon = setTimeout(ask, 250); };
   async function most() {
     const c = chainOf(view.chain), f = form;
-    if (view.name === "sell") { const e = (f.offers || []).find(e => e.Key === f.ex); f.max = e ? Math.max(0, e.User - (e.Hold || 0)) : 0; }
+    if (view.name === "swap") {
+      const q = (f.quotes || {})[f.ex], e = (f.offers || []).find(e => e.Key === f.ex), free = e ? Math.max(0, e.User - (e.Hold || 0)) : 0;
+      f.max = !q ? 0 : q.Can < free ? Math.floor(q.Can * .995) : free; // (the exchange's room moves with the prices)
+    } else if (view.name === "sell") { const e = (f.offers || []).find(e => e.Key === f.ex); f.max = e ? Math.max(0, e.User - (e.Hold || 0)) : 0; }
     else {
       try { f.max = (await call(at("/api/buy", f.ex), {Chain: c.id, Sats: 1e4, Most: 0, With: paying()})).Can || 0; } catch (e) { toast(e.message, true); return; }
       f.max = Math.floor(f.max / 1e4) * 1e4; // (a little room for the price to move)
@@ -559,6 +631,23 @@
       if (buy) setBought(c.id);
       if (ex !== exKey()) await pick(ex);
       go({name: "coin", chain: c.id});
+    },
+    async swap() {
+      const c = chainOf(view.chain), id = intoOf(c), sats = typed(c), ex = form.ex, q = form.quotes && form.quotes[ex];
+      if (!q || form.offerFor !== swapFor(c) || part("go").disabled) return;
+      if (!await act({chain: id, action: "convert", with: c.id, sats, least: q.Least}, ex, q.Blocks ? "" : undefined)) return;
+      if (q.Blocks) setBought(id);
+      if (ex !== exKey()) await pick(ex);
+      go({name: "coin", chain: id});
+    },
+    async alert() {
+      const c = chainOf(view.chain), p = Math.round(read($("ap").value) * PD), now = priceOf(c.id);
+      form.error = !(p > 0) ? "Type a price in dollars." : !now ? "There's no price for this coin yet." : p === now ? "That's the price now." : "";
+      if (!form.error) {
+        try { alerts = await alertsDo({Op: "add", Alert: {ID: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), Chain: c.id, Ticker: c.ticker, Price: p, Up: p > now}}); $("ap").value = ""; toast("Alert added"); }
+        catch (e) { form.error = e.message; }
+      }
+      draw(); $("ap").focus();
     },
     async lock() {
       const c = chainOf(view.chain), sats = Math.min(form.most, Math.round(read($("lk").value) * 1e8));
@@ -597,6 +686,7 @@
       $("pin").value = ""; $("pin").focus();
     },
   };
+  const alertsDo = async body => { const v = await call("/api/alerts", body); if (v.Error) throw new Error(v.Error); return v.Alerts || []; };
   const pick = async key => { try { exs = await call("/api/exchanges", {Op: "pick", Key: key, On: !!(exs && exs.Auto)}); } catch (e) {} };
 
   // ------------------------------------------------------------- clicks
@@ -605,14 +695,17 @@
     if (view.name === "send" && stage.now === "wallet") { if (e.target.id === "amt") form.all = false; form.quote = null; form.req = null; form.error = ""; form.checking = false; draw(); }
     else if (e.target.id === "amt") { form.sats = 0; draw(); askSoon(); }
   });
-  main.addEventListener("change", e => { if (e.target.id === "exsel") { form.ex = e.target.value; form.hand = true; draw(); askDeal(false); } });
+  main.addEventListener("change", e => {
+    if (e.target.id === "into") { into = e.target.value; try { localStorage.setItem("ck-into", into); } catch (x) {} draw(); askSwap(); }
+    if (e.target.id === "exsel") { form.ex = e.target.value; form.hand = true; draw(); askDeal(false); }
+  });
   document.addEventListener("click", async e => {
     const b = e.target.closest("button");
     if (!b || b.disabled) return;
     const d = b.dataset, c = view.chain ? chainOf(view.chain) : null;
     if (d.go) go({name: d.go});
     else if (b.id === "back") back();
-    else if (b.id === "full") full(view.chain, {coin: "trade", buy: "trade", sell: "trade", send: "wallet", get: "wallet", activity: "history"}[view.name] || "");
+    else if (b.id === "full") full(view.chain, {coin: "trade", buy: "trade", sell: "trade", swap: "trade", alert: "trade", send: "wallet", get: "wallet", activity: "history"}[view.name] || "");
     else if (b.id === "lock") { b.disabled = true; await X.ask({op: "lock", key: W.key}, 5000); b.disabled = false; X.forget(); clear(); view = {name: "home"}; lost(); beat(); }
     else if (d.coin === "usd") full("usd", "trade");
     else if (d.coin) go({name: "coin", chain: d.coin});
@@ -620,7 +713,8 @@
     else if (d.val) { valRange = d.val; draw(); }
     else if (d.range) { coinRange = d.range; draw(); loadCandles(); }
     else if (d.pay != null) { payWith = d.pay; try { payWith ? localStorage.setItem("ck-pay", payWith) : localStorage.removeItem("ck-pay"); } catch (x) {} if (form.max) { form.max = 0; form.sats = 0; } draw(); askDeal(); }
-    else if (d.ex && d.cancel == null) { form.ex = d.ex; form.hand = true; draw(); askDeal(false); }
+    else if (d.ex && d.cancel == null) { form.ex = d.ex; form.hand = true; draw(); ask(false); }
+    else if (d.unalert) { try { alerts = await alertsDo({Op: "remove", ID: d.unalert}); } catch (x) { toast(x.message, true); } draw(); }
     else if (d.cancel) act({chain: d.chain, action: "cancel", id: +d.cancel}, d.ex, "Order cancelled");
     else switch (d.do) {
     case "full": full(); break;
@@ -667,8 +761,9 @@
       snap = s;
       if (id === bought && !s.buy && !busy) setBought("");
     }],
+    alerts: [10000, () => view.name === "coin" || view.name === "alert", async () => { alerts = await alertsDo(); }],
     candles: [30000, () => view.name === "coin", loadCandles],
-    deal: [5000, () => view.name === "buy" || view.name === "sell", () => askDeal()],
+    deal: [5000, () => /^(buy|sell|swap)$/.test(view.name), () => ask()],
     notes: [4000, () => true, notices],
   };
   async function refresh(now) {

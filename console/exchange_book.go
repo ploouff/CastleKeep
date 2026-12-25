@@ -1188,7 +1188,7 @@ func (w *Wallet) Place(chain string, s OrderSpec) (int, error) {
 			return 0, userErr("There are no dollar vaults here.")
 		}
 		o := w.buyLookVault(usdID)
-		if why, _ := o.payFrom(); why != "" {
+		if why, _ := o.payFrom("USD"); why != "" {
 			return 0, userErr("%s", why)
 		}
 		if s.Side == "buy" {

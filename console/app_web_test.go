@@ -10,12 +10,14 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -250,7 +252,7 @@ type browserSite struct {
 	site *httptest.Server
 }
 
-func newBrowserSite(t *testing.T) *browserSite {
+func newBrowserSite(t *testing.T, more ...string) *browserSite { // more: chains besides Bitcoin (ltc)
 	dir := t.TempDir()
 	app := &webApp{dir: dir}
 	if err := webBuild(".", dir, "", func(s string) { t.Log(s) }); err != nil {
@@ -258,38 +260,59 @@ func newBrowserSite(t *testing.T) *browserSite {
 	}
 	app.built = true
 	e := engine(t, "btc").(*UTXOEngine)
-	cfgs := map[string]UTXOConfig{"btc": e.cfg}
-	x, err := NewExchange(cfgs, map[string]string{"btc": e.RPCAddr()})
+	ids, nodes := append([]string{"btc"}, more...), map[string]*UTXOEngine{}
+	cfgs, rpcs := map[string]UTXOConfig{}, map[string]string{}
+	for _, id := range ids {
+		n := engine(t, id).(*UTXOEngine)
+		nodes[id], cfgs[id], rpcs[id] = n, n.cfg, n.RPCAddr()
+	}
+	x, err := NewExchange(cfgs, rpcs)
 	if err != nil {
 		t.Fatal(err)
 	}
 	x.Shared()
-	op, err := e.Faucet(x.WalletScript("btc"), 10*unit)
-	if err != nil {
-		t.Fatal(err)
+	for id, n := range nodes {
+		op, err := n.Faucet(x.WalletScript(id), 10*unit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		x.AddCoins(id, op, 10*unit)
 	}
-	x.AddCoins("btc", op, 10*unit)
 	exch := httptest.NewServer(x.Handler())
 	t.Cleanup(exch.Close)
 	// The chains service, as the chains program answers on a shared server.
 	cm := http.NewServeMux()
 	cm.Handle("/chains", handle(func(empty) ([]ChainStatus, error) {
-		return []ChainStatus{{ID: "btc", RPC: e.RPCAddr(), Progress: "Ready", Ready: true, Gateway: "/rpc/btc", Shared: true}}, nil
+		var list []ChainStatus
+		for _, id := range ids {
+			list = append(list, ChainStatus{ID: id, RPC: rpcs[id], Progress: "Ready", Ready: true, Gateway: "/rpc/" + id, Shared: true})
+		}
+		return list, nil
 	}))
-	cm.Handle("/rpc/btc", rpcGateway(e.RPCAddr, nil))
+	for id, n := range nodes {
+		cm.Handle("/rpc/"+id, rpcGateway(n.RPCAddr, nil))
+	}
 	cm.Handle("/faucet", handle(func(r FaucetReq) (FaucetResp, error) {
-		op, err := e.Faucet(r.Script, r.Sats)
+		n := nodes[r.Chain]
+		if n == nil {
+			return FaucetResp{}, errors.New("no such chain")
+		}
+		op, err := n.Faucet(r.Script, r.Sats)
 		return FaucetResp{op, r.Sats}, err
 	}))
 	cm.Handle("/mine", handle(func(r MineReq) (empty, error) {
-		err := e.Mine(r.N)
+		n := nodes[r.Chain]
+		if n == nil {
+			return empty{}, errors.New("no such chain")
+		}
+		err := n.Mine(r.N)
 		x.Tick()
 		return empty{}, err
 	}))
 	chains := httptest.NewServer(cm)
 	t.Cleanup(chains.Close)
 	// The watchtower, which also keeps encrypted backups (watchtower_backup.go).
-	tw, err := NewTower(cfgs, map[string]string{"btc": e.RPCAddr()})
+	tw, err := NewTower(cfgs, rpcs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,12 +323,19 @@ func newBrowserSite(t *testing.T) *browserSite {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// (/test-tower?away=1: the watchtower restarts, so only the web server in front answers for it.)
+	// (/test-tower?away=1: the watchtower restarts, so only the web server in front answers for it.
+	// /test-price?usd=50000: that's Bitcoin's price now, and the exchange quotes around it.)
 	var away atomic.Bool
 	pages := ownPagesAnd(extensionOrigin(), h)
 	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/test-tower" {
 			away.Store(r.URL.Query().Get("away") != "")
+		} else if r.URL.Path == "/test-price" {
+			usd, _ := strconv.ParseInt(r.URL.Query().Get("usd"), 10, 64)
+			x.DefaultMaker()
+			if _, err := x.admin(AdminReq{Chain: "btc", Price: dollars(usd)}); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+			}
 		} else if away.Load() && strings.HasPrefix(r.URL.Path, "/tower/") && r.Method == http.MethodPost {
 			w.Header().Set("Access-Control-Allow-Origin", r.Header.Get("Origin"))
 			w.WriteHeader(http.StatusBadGateway)
