@@ -2,6 +2,9 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
+	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -49,7 +52,7 @@ func TestQR(t *testing.T) {
 		t.Fatal("214 bytes didn't fail")
 	}
 	c, _ := qrEncode([]byte("otpauth://totp/Castlekeep:sam?secret=ABC&issuer=Castlekeep"))
-	if s := c.svg(); !strings.HasPrefix(s, "<svg") || !strings.Contains(s, `fill="#fff"`) {
+	if s := c.svg("a code"); !strings.HasPrefix(s, "<svg") || !strings.Contains(s, `fill="#fff"`) {
 		t.Fatalf("svg: %.80s", s)
 	}
 }
@@ -164,3 +167,26 @@ func qrRead(c *qrCode) ([]byte, error) {
 type errShort string
 
 func (e errShort) Error() string { return string(e) }
+
+// The page's own QR codes, of addresses to receive at (the extension's small
+// window): only what an address looks like, and never a way to put HTML in.
+func TestQRAddress(t *testing.T) {
+	ask := func(text string) (int, string) {
+		r := httptest.NewRequest("GET", "/api/qr?"+url.Values{"text": {text}}.Encode(), nil)
+		rec := httptest.NewRecorder()
+		qrAPI(rec, r)
+		return rec.Code, rec.Body.String()
+	}
+	for _, a := range []string{"tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx", "0x52908400098527886E0F7030069857D2E4169EE7", "4Nd1mYw9oY3bXrS7o4dXq9PZ6wq6g3v7wT8tq2o1aBcD"} {
+		var v struct{ SVG string }
+		code, body := ask(a)
+		if err := json.Unmarshal([]byte(body), &v); code != 200 || err != nil || !strings.HasPrefix(v.SVG, "<svg") {
+			t.Fatalf("%s: %d %s", a, code, body)
+		}
+	}
+	for _, a := range []string{"", "<b>x</b>", "a b", "\"onload=x", strings.Repeat("a", 500)} {
+		if code, body := ask(a); code == 200 {
+			t.Fatalf("%q got a code: %s", a, body)
+		}
+	}
+}

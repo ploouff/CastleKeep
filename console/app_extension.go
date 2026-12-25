@@ -17,7 +17,11 @@ package main
 //   - go run . web gives it out at /extension, with the steps.
 //
 // It works as in web/extension.js (which server) and web/boot.js (the start
-// screen). Test networks only.
+// screen). The button in the browser's toolbar opens a small window
+// (web/extension-small.html): balances, prices, buying, selling, sending and
+// receiving. The wallet doesn't run in that window, which closes at every click
+// beside it, but in a hidden page of the extension (web/extension-keeper.js),
+// or in the full page while that's open. Test networks only.
 
 import (
 	"archive/zip"
@@ -37,6 +41,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -47,10 +52,16 @@ var (
 	extensionJS string
 	//go:embed web/extension-button.js
 	extensionButtonJS string
+	//go:embed web/extension-keeper.js
+	extensionKeeperJS string
+	//go:embed web/extension-small.html
+	extensionSmallHTML string
+	//go:embed web/extension-small.js
+	extensionSmallJS string
 )
 
 const (
-	extensionVersion = "1.0.0"
+	extensionVersion = "1.1.0"
 	extensionZip     = "castlekeep-extension.zip"
 
 	// extensionKey is a public key that only gives the extension its name to
@@ -77,8 +88,9 @@ func extensionID() string {
 func extensionOrigin() string { return "chrome-extension://" + extensionID() }
 
 // extensionManifest tells the browser what the extension may do: talk to
-// servers the user allows, one by one, and nothing else. No access to other
-// pages, and no page can reach into it.
+// servers the user allows, one by one, and have a hidden page of its own for
+// the wallet ("offscreen"). No access to other pages, and no page can reach
+// into it.
 func extensionManifest(source string) ([]byte, error) {
 	icons := map[string]string{}
 	for _, n := range extensionIcons {
@@ -94,7 +106,8 @@ func extensionManifest(source string) ([]byte, error) {
 		"key":                    extensionKey,
 		"minimum_chrome_version": "116",
 		"icons":                  icons,
-		"action":                 map[string]any{"default_title": "Open Castlekeep", "default_icon": icons},
+		"action":                 map[string]any{"default_title": "Castlekeep", "default_icon": icons, "default_popup": "small.html"},
+		"permissions":            []string{"offscreen"},
 		"background":             map[string]any{"service_worker": "button.js"},
 		// Asked for one server at a time, once it's chosen (web/extension.js).
 		"optional_host_permissions": []string{"https://*/*", "http://127.0.0.1/*", "http://localhost/*"},
@@ -117,6 +130,24 @@ func extensionPage(source string) (page string, scripts map[string]string) {
 	return withVersion(page, source, "\n<script src=\"extension.js\"></script>\n<script src=\"boot.js\"></script>"), scripts
 }
 
+var pageColours = regexp.MustCompile(`(?ms)^:root(\[data-theme=dark\])?\{.*?^\}\n`)
+
+// extensionSmall is the small window's page, in the wallet page's colours.
+func extensionSmall() string {
+	b, _ := webFS.ReadFile("web/index.html")
+	colours := pageColours.FindAllString(strings.ReplaceAll(string(b), "\r\n", "\n"), -1)
+	return strings.Replace(strings.ReplaceAll(extensionSmallHTML, "\r\n", "\n"), "/*COLOURS*/\n", strings.Join(colours, ""), 1)
+}
+
+// extensionKeeper is the hidden page the wallet runs in while only the small
+// window is used.
+const extensionKeeper = `<!doctype html>
+<meta charset="utf-8">
+<title>Castlekeep</title>
+<script src="extension.js"></script>
+<script src="keeper.js"></script>
+`
+
 const extensionReadme = `Castlekeep browser extension (test networks only: the coins have no value)
 
 To add it to Chrome, Edge or Brave:
@@ -125,11 +156,14 @@ To add it to Chrome, Edge or Brave:
      bar (edge://extensions in Edge).
   3. Turn on "Developer mode".
   4. Press "Load unpacked" and pick this folder.
-  5. Press the Castlekeep button in the toolbar (it may be under the puzzle
-     piece) and type your server's address.
+  5. A page opens: type your server's address and allow it.
 
-To update it: put the new files in this same folder, then press the round arrow
-at Castlekeep on the extensions page. Your wallets stay.
+Press the Castlekeep button in the toolbar for the small window. If you don't
+see it, press the puzzle piece and then the pin beside Castlekeep.
+
+To update it: put the new files in this same folder, over the old ones, then
+press the round arrow at Castlekeep on the extensions page. Your wallets stay.
+Removing the extension first would remove them.
 
 Before you remove the extension: sign out of your account in it, or download a
 backup of your wallet. Removing it removes the wallets kept in it.
@@ -149,6 +183,10 @@ func extensionFiles(dir, source string) (map[string][]byte, error) {
 		"index.html":    []byte(page),
 		"extension.js":  unix(extensionJS),
 		"button.js":     unix(extensionButtonJS),
+		"small.html":    []byte(extensionSmall()),
+		"small.js":      unix(extensionSmallJS),
+		"keeper.html":   []byte(extensionKeeper),
+		"keeper.js":     unix(extensionKeeperJS),
 		"boot.js":       unix(bootJS),
 		"README.txt":    []byte(strings.ReplaceAll(extensionReadme, "\n", "\r\n")),
 	}
@@ -257,7 +295,8 @@ func runExtension(args []string) {
 	fmt.Println("  1. Type chrome://extensions in the address bar (edge://extensions in Edge).")
 	fmt.Println(`  2. Turn on "Developer mode".`)
 	fmt.Println(`  3. Press "Load unpacked" and pick the folder above.`)
-	fmt.Println("  4. Press the Castlekeep button in the toolbar and type your server's address.")
+	fmt.Println("  4. A page opens: type your server's address and allow it.")
+	fmt.Println("The Castlekeep button in the toolbar (under the puzzle piece, where you can pin it) opens the small window.")
 	fmt.Println(`If it's already there, press the round arrow at Castlekeep on that page instead.`)
 	fmt.Println()
 	fmt.Println("To give it to a friend: " + zipBeside(*out))
@@ -350,8 +389,14 @@ func (a *webApp) extensionHelp(w http.ResponseWriter, r *http.Request) {
 <p class="s">Its fingerprint (SHA-256): <code>%s</code><br>Anyone who builds it from the same source with the same Go gets the same one: <code>go run . extension</code>. On Windows, <code>certutil -hashfile %s SHA256</code> shows a file's.</p>`,
 			float64(len(e.zip))/1e6, html.EscapeString(e.print), extensionZip)
 	}
-	servePage(w, strings.Replace(extensionHelpPage, "{{GET}}", get, 1))
+	at := "this server's address"
+	if serverName.MatchString(r.Host) { // (it's only shown, to whoever asked)
+		at += " (<code>" + html.EscapeString(r.Host) + "</code>)"
+	}
+	servePage(w, strings.NewReplacer("{{GET}}", get, "{{AT}}", at).Replace(extensionHelpPage))
 }
+
+var serverName = regexp.MustCompile(`^[a-zA-Z0-9.-]{1,100}(:[0-9]{1,5})?$`)
 
 const extensionHelpPage = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Castlekeep browser extension</title>
 <style>
@@ -370,12 +415,13 @@ h1{font-size:28px;margin:0 0 .3em}h2{font-size:18px;margin:1.6em 0 .4em}li{margi
 <li>Type <code>chrome://extensions</code> in the address bar (<code>edge://extensions</code> in Edge).</li>
 <li>Turn on <b>Developer mode</b>.</li>
 <li>Press <b>Load unpacked</b> and pick the folder.</li>
-<li>Press the Castlekeep button in the toolbar (it may be under the puzzle piece), type this server's address and allow it.</li>
+<li>A page opens. Type {{AT}} and allow it.</li>
 </ol>
+<p>The Castlekeep button in the toolbar opens a small window with your money, prices, buying, selling, sending and receiving. If you don't see the button, press the puzzle piece, then the pin beside Castlekeep.</p>
 <h2>Bring your wallet</h2>
 <p>With an account, sign in as usual. That signs you out here. From then on, type your password only in the extension. Without one, download a backup here and load it there, and don't use both copies.</p>
 <h2>Update it</h2>
-<p>Unpack the new download over the old folder, then press the round arrow at Castlekeep on the extensions page. Your wallets stay.</p>
+<p>Unpack the new download over the old folder, replacing the files in it. Then press the round arrow at Castlekeep on the extensions page. Your wallets stay. Don't remove the extension first: that would remove them.</p>
 <h2>Before you remove it</h2>
 <p>Sign out of your account in it, or download a backup. Removing the extension removes the wallets kept in it.</p>
 <p><a href="./">Back to the wallet</a></p>

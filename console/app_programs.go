@@ -1003,6 +1003,7 @@ func pageMux(w *Wallet, engines []Engine) http.Handler {
 	mux.HandleFunc("/api/send", sendAPI(w))                // wallet_send.go
 	mux.HandleFunc("/api/buy", buyAPI(w))                  // wallet_buy.go
 	mux.HandleFunc("/api/announce", announceAPI(w))        // exchange_announce.go
+	mux.HandleFunc("/api/qr", qrAPI)                       // watchtower_twostep_qr.go
 	return mux
 }
 

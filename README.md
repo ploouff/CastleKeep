@@ -73,7 +73,7 @@ Exit output    (reached by an exit request both sides pre-sign when the vault op
 | `Start Castlekeep.bat` | Windows: double-click to run the test chains, two exchanges, a watchtower and your wallet in one window (`go run . start`). |
 | `Join a server.bat` | Windows: double-click to run your wallet against a friend's server. Asks for your name and the server's address the first time. |
 | Browser wallet | `go run . web` serves a page where the wallet itself runs inside the browser (Go built for WebAssembly), so on a server friends only need a link. See [SERVER.md](SERVER.md). |
-| Browser extension | `go run . extension` packs the same browser wallet as an extension for Chrome, Edge or Brave, so its code is on your own computer instead of being sent by the server at every visit. |
+| Browser extension | `go run . extension` packs the same browser wallet as an extension for Chrome, Edge or Brave, so its code is on your own computer instead of being sent by the server at every visit. Its toolbar button opens a small window: your money, charts, buy, sell, send and receive. |
 | [`console/contract/`](console/contract/) | `CastleVault.sol`, the Ethereum smart contract, and its versions for quantum-resistant and dollar vaults, and the Solana program. |
 | [`prototype/`](prototype/) | The original Bitcoin command-line version that runs four scenarios and checks every result. |
 | [`solana/`](solana/) | The Solana vault program and its tests, plus notes on other coins. |
@@ -241,7 +241,7 @@ This is a proof of concept, not a product.
 - [x] Shared mode for a server friends can use (signed requests, an operator token, a gateway to the Bitcoin node, limits on requests, accounts, vaults and orders) and a step-by-step guide: [SERVER.md](SERVER.md)
 - [x] One command for the separate programs (`go run . start`), one address for a friend's server (`-server`), and a tidier page: one-row account bar, lock box in the vault, a message after every action
 - [x] A wallet that runs in the browser, so friends of a server only need a link (`go run . web`)
-- [x] The same wallet as a browser extension, so the server can't change its code (`go run . extension`)
+- [x] The same wallet as a browser extension, so the server can't change its code (`go run . extension`), with a small window behind its toolbar button
 - [x] Starter coins: the server can give each new wallet a little test coin, so friends don't need a faucet (off until the operator turns it on)
 - [x] Quantum-resistant vaults on the EVM chains: hash-based one-time keys checked by a second contract (separate programs and browser wallet; our own build)
 - [x] Hidden-key vaults on Bitcoin and Litecoin: older SegWit scripts with new keys for every step, and a new wallet address for every use, so keys stay off the chain until coins move (separate programs and browser wallet)

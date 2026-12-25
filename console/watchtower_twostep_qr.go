@@ -1,13 +1,16 @@
 package main
 
 // A small QR code maker, for two-step sign-in's setup (watchtower_twostep.go):
-// an authenticator app scans the code instead of the setup key being typed.
+// an authenticator app scans the code instead of the setup key being typed. The
+// extension's small window shows the wallet's addresses with it (qrAPI).
 // Byte mode, error correction level M, versions 1 to 10 (up to 213 bytes),
 // written from the QR code standard (ISO/IEC 18004); no outside library.
 
 import (
 	"errors"
 	"fmt"
+	"net/http"
+	"regexp"
 	"strings"
 )
 
@@ -402,11 +405,11 @@ func rsRemainder(data, div []byte) []byte {
 }
 
 // svg draws the code with a light border four modules wide (always dark on
-// light, so it scans in dark mode too).
-func (c *qrCode) svg() string {
+// light, so it scans in dark mode too). label is what it's read aloud as.
+func (c *qrCode) svg(label string) string {
 	var b strings.Builder
 	n := c.size + 8
-	fmt.Fprintf(&b, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" shape-rendering="crispEdges" role="img" aria-label="QR code for an authenticator app"><rect width="%d" height="%d" fill="#fff"/><path fill="#000" d="`, n, n, n, n)
+	fmt.Fprintf(&b, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" shape-rendering="crispEdges" role="img" aria-label="%s"><rect width="%d" height="%d" fill="#fff"/><path fill="#000" d="`, n, n, label, n, n)
 	for y := 0; y < c.size; y++ {
 		for x := 0; x < c.size; x++ {
 			if c.dark[y][x] {
@@ -416,4 +419,21 @@ func (c *qrCode) svg() string {
 	}
 	b.WriteString(`"/></svg>`)
 	return b.String()
+}
+
+var qrText = regexp.MustCompile(`^[0-9A-Za-z]{1,120}$`) // an address
+
+// qrAPI is /api/qr?text=: an address as a QR code.
+func qrAPI(rw http.ResponseWriter, r *http.Request) {
+	text := r.URL.Query().Get("text")
+	if !qrText.MatchString(text) {
+		http.Error(rw, "Not an address.", http.StatusBadRequest)
+		return
+	}
+	c, err := qrEncode([]byte(text))
+	if err != nil {
+		http.Error(rw, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(rw, map[string]string{"SVG": c.svg("QR code for the address")})
 }
