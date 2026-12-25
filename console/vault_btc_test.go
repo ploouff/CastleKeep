@@ -321,7 +321,7 @@ func runSplit(t *testing.T, chain string, hidden bool) {
 		v := s.vault()
 		us, uh := newSecret()
 		var off StateOffer
-		s.ok(call(s.w.base, "/v1/order", OrderReq{v.id, "sell", 10_000_000, uh}, &off))
+		s.ok(call(s.w.base, "/v1/order", OrderReq{v.id, "sell", 10_000_000, uh, 0}, &off))
 		err := call(s.w.base, "/v1/order/commit", CommitReq{v.id, off.Index, make([]byte, 64), v.latest().uSecret}, nil)
 		s.refused(err, "doesn't check out")
 		// A wrong secret: refused too.
@@ -331,7 +331,7 @@ func runSplit(t *testing.T, chain string, hidden bool) {
 		// The exchange signed the user's copy of that offer, so it makes no
 		// other until the secret for it is handed over.
 		_, uh2 := newSecret()
-		again := func() error { return call(s.w.base, "/v1/order", OrderReq{v.id, "sell", 10_000_000, uh2}, &off) }
+		again := func() error { return call(s.w.base, "/v1/order", OrderReq{v.id, "sell", 10_000_000, uh2, 0}, &off) }
 		s.refused(again(), "neither finished nor dropped")
 		s.ok(call(s.w.base, "/v1/order/drop", DropReq{chain, v.id, make([]byte, 32)}, nil)) // not its secret: nothing changes
 		s.refused(again(), "neither finished nor dropped")

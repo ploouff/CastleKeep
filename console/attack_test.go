@@ -82,7 +82,7 @@ func TestAttackFakeDeposit(t *testing.T) {
 		s.mine(1)
 		_, uh2 := newSecret()
 		var off StateOffer
-		if err := s.w.call("/v1/order", OrderReq{keys.VaultID, "sell", amt / 2, uh2}, &off); err != nil {
+		if err := s.w.call("/v1/order", OrderReq{keys.VaultID, "sell", amt / 2, uh2, 0}, &off); err != nil {
 			return err
 		}
 		n, err := def.buildState(g, 1, 0, off.Label, off.UserSats, off.ExchSats, off.RHash, uh2)

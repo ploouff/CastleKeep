@@ -232,7 +232,7 @@ func TestSplitQuantumPages(t *testing.T) {
 	// The exchange refuses a signature from a page it has seen, even a
 	// correct one for the new state.
 	var off EthStateOffer
-	s.ok(call(s.w.base, "/v1/eth/order", EthOrderReq{v.key(), "sell", 10_000_000, "eth"}, &off))
+	s.ok(call(s.w.base, "/v1/eth/order", EthOrderReq{v.key(), "sell", 10_000_000, "eth", 0}, &off))
 	reused := v.pq.book.signPage(2, we.q.message("castlekeep-state", v.id, int64(off.Nonce), off.UserSats))
 	s.refused(call(s.w.base, "/v1/eth/commit", EthCommitReq{v.key(), off.Nonce, reused, "eth"}, nil), "doesn't check out")
 

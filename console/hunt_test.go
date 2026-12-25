@@ -552,6 +552,9 @@ func newHunt(t *testing.T, seed int64) *hunt {
 		if h.chance(0.5) {
 			x.x.DefaultMaker()
 		}
+		if h.seed%3 != 0 { // (its own numbers, so the seeds do what they did before there were fees)
+			x.x.DefaultFees()
+		}
 	}
 	h.tw = &huntT{huntProg: huntProg{h: h, name: "tower", file: filepath.Join(h.dir, "tower.json")}}
 	h.newTower()
@@ -1071,6 +1074,12 @@ func (h *hunt) near(at int, chain string, percent float64) int64 {
 
 func (h *hunt) oneStep() {
 	h.step++
+	if r := rand.New(rand.NewSource(h.seed*1_000_003 + int64(h.step))); h.seed%3 == 2 && r.Intn(25) == 0 { // the operator changes a fee
+		x := h.xs[r.Intn(len(h.xs))]
+		h.as(&x.huntProg, func() {
+			x.x.setFees(FeesReq{r.Int63n(feeMost + 1), r.Int63n(feeMost + 1)})
+		})
+	}
 	// Programs that stopped come back after a while.
 	for _, p := range h.progs() {
 		if p.dead && h.step >= p.wake {

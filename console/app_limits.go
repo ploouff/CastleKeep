@@ -239,7 +239,7 @@ func serveHTTP(ln net.Listener, h http.Handler) error {
 // seconds, so the page's reads (Wallet.look) reuse an answer for
 // readCacheFor. The wallet's own checks (a swap's prices, say) always ask
 // afresh (Wallet.call).
-var pageReads = map[string]bool{"/v1/info": true, "/v1/cashbalance": true, "/v1/book": true, "/v1/eth/info": true, "/v1/starter/info": true, candlesPath: true, marketsPath: true, announcePath: true}
+var pageReads = map[string]bool{"/v1/info": true, "/v1/cashbalance": true, "/v1/book": true, "/v1/eth/info": true, "/v1/starter/info": true, "/v1/first/info": true, candlesPath: true, marketsPath: true, announcePath: true}
 
 // Any other call (an order, a settlement, test cash...) forgets the reused
 // answers, so the page shows the wallet's own changes at once. Except this
@@ -267,10 +267,27 @@ func (c *readCache) sent(path string) {
 	if pageReads[path] || path == fillsPath || path == reservesPath || path == reservesProof {
 		return
 	}
+	c.forget()
+}
+
+// forget forgets every answer.
+func (c *readCache) forget() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.gen++
 	c.answers = nil
+}
+
+// again forgets that a read got no answer, so the next one asks afresh instead
+// of repeating that.
+func (c *readCache) again(path string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for k, a := range c.answers {
+		if a.err != nil && strings.HasPrefix(k, path+" ") {
+			delete(c.answers, k)
+		}
+	}
 }
 
 // look answers one of the page's reads from a recent answer, or runs send.

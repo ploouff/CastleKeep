@@ -281,6 +281,15 @@ wallets from one internet connection a day, and the number of wallets a day you 
 same box (10 to begin with). The coins come out of the exchange's wallet, which also pays
 when people buy coins, so keep enough in it for both.
 
+**First coins** need nothing from you: when somebody without any of a coin buys it, the exchange sends the little they need to
+open a vault and takes the price, with the network's fee, out of their cash. At most 5 times a day for each wallet and network.
+These coins come out of the exchange's wallet too.
+
+**The trading fee** is on by itself after an update: 0.5% when friends buy, sell or swap, and 0.1% on limit orders, all in test
+dollars. Change it on your admin page: **Prices**, then **Trading fees**. 0 means none, and 2% is the most. Friends see it on its own
+line before each trade. Somebody who had the page open during the update has to reload it before the next trade. Each exchange has its own
+fees, so a second one can be cheaper.
+
 **Proof of reserves** is on by itself after an update. Once an hour, if anything changed, the
 exchange writes down what it owes every wallet and records a digest of it in a transaction
 from its Sepolia address to itself, so that address pays a small fee each time (it skips the

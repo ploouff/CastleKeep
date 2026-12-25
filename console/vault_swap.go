@@ -47,6 +47,7 @@ type SwapReq struct {
 	// Paying with dollars: exactly this much of To. Sats must be what it
 	// costs at PriceTo. 0: as much as the money from the sale buys.
 	Got int64 `json:",omitempty"`
+	Fee int64 `json:",omitempty"` // the rate the wallet agreed to (exchange_fee.go)
 }
 type SwapOfferLeg struct {
 	UTXO *StateOffer
@@ -96,7 +97,7 @@ func (x *Exchange) priceOf(chain string) (int64, string, error) {
 // (set(true); set(false) takes it back). pendSide is how the commit treats
 // cash ("swap-buy", "fill-sell", ...); fill is ticked off with the trade.
 // after is the sale that has to be signed first, if any (saleOf).
-func (x *Exchange) swapLeg(l SwapLeg, account, side string, sats, cost int64, label, pendSide string, fill *fillLeg, after string) (SwapOfferLeg, func(on bool), error) {
+func (x *Exchange) swapLeg(l SwapLeg, account, side string, sats, cost, fee int64, label, pendSide string, fill *fillLeg, after string) (SwapOfferLeg, func(on bool), error) {
 	if isEVM(l.Chain) {
 		xe, v, err := x.ethVault(l.Chain, l.VaultID)
 		if err != nil {
@@ -127,7 +128,7 @@ func (x *Exchange) swapLeg(l SwapLeg, account, side string, sats, cost int64, la
 		off := SwapOfferLeg{Eth: &EthStateOffer{l.VaultID, st.Index, label, user, exch, 0}}
 		return off, func(on bool) {
 			if v.pend = nil; on {
-				v.pend = &xEthPend{kind: "order", side: pendSide, cost: cost, st: st, leg: fill, after: after}
+				v.pend = &xEthPend{kind: "order", side: pendSide, cost: cost, fee: fee, st: st, leg: fill, after: after}
 			}
 		}, nil
 	}
@@ -180,7 +181,7 @@ func (x *Exchange) swapLeg(l SwapLeg, account, side string, sats, cost int64, la
 	off := SwapOfferLeg{UTXO: &StateOffer{Index: st.Index, Label: label, UserSats: user, ExchSats: exch, RHash: rh, ExchSigU: sig}}
 	return off, func(on bool) {
 		if v.pend = nil; on {
-			v.pend = &xPending{kind: "order", side: pendSide, sats: sats, cost: cost, at: time.Now(), st: st, leg: fill, after: after}
+			v.pend = &xPending{kind: "order", side: pendSide, sats: sats, cost: cost, fee: fee, at: time.Now(), st: st, leg: fill, after: after}
 		}
 	}, nil
 }
@@ -295,17 +296,21 @@ func (x *Exchange) swap(r SwapReq) (SwapResp, error) {
 	if err := wholeCents(r.From.Chain, r.Sats); err != nil {
 		return SwapResp{}, err
 	}
-	proceeds := orderCost(r.Sats, pf)
-	got := coinsFor(proceeds, pt)
-	if r.Got != 0 {
-		if got = r.Got; r.From.Chain != usdID || got < 0 || orderCost(got, pt) != proceeds {
-			return SwapResp{}, userErr("%s isn't what %s costs.", fmtCoin(r.Sats, tf), fmtCoin(got, tt))
-		}
+	rate := x.feeOn(feeCoin(r.From.Chain, r.To.Chain), false)
+	if err := feeAgreed(r.Fee, rate); err != nil {
+		return SwapResp{}, err
+	}
+	brings, got, cost, fee := swapSums(r.From.Chain, r.Sats, r.Got, pf, pt, rate)
+	if r.Got != 0 && (r.From.Chain != usdID || r.Got < 0 || cost != brings) {
+		return SwapResp{}, userErr("%s isn't what %s costs.", fmtCoin(r.Sats, tf), fmtCoin(r.Got, tt))
+	}
+	feeSell, feeBuy := fee, int64(0)
+	if r.From.Chain == usdID {
+		feeSell, feeBuy = 0, fee
 	}
 	if got <= 0 {
 		return SwapResp{}, userErr("That's too little %s to buy any %s.", tf, tt)
 	}
-	cost := orderCost(got, pt)
 	sellLabel := fmt.Sprintf("Swapped %s for %s (sold at %s)", fmtCoin(r.Sats, tf), fmtCoin(got, tt), fmtPrice(pf))
 	buyLabel := fmt.Sprintf("Swapped %s for %s (bought at %s)", fmtCoin(r.Sats, tf), fmtCoin(got, tt), fmtPrice(pt))
 	switch usdID {
@@ -326,11 +331,11 @@ func (x *Exchange) swap(r SwapReq) (SwapResp, error) {
 			return SwapResp{}, err
 		}
 	}
-	buy, setBuy, err := x.swapLeg(r.To, r.Account, "buy", got, cost, buyLabel, "swap-buy", nil, after)
+	buy, setBuy, err := x.swapLeg(r.To, r.Account, "buy", got, cost, feeBuy, buyLabel, "swap-buy", nil, after)
 	if err != nil {
 		return SwapResp{}, userErr("Can't buy %s: %s", fmtCoin(got, tt), strings.TrimSuffix(err.Error(), "."))
 	}
-	sell, setSell, err := x.swapLeg(r.From, r.Account, "sell", r.Sats, proceeds, sellLabel, "swap-sell", nil, "")
+	sell, setSell, err := x.swapLeg(r.From, r.Account, "sell", r.Sats, brings, feeSell, sellLabel, "swap-sell", nil, "")
 	if err != nil {
 		return SwapResp{}, err
 	}
@@ -342,20 +347,21 @@ func (x *Exchange) swap(r SwapReq) (SwapResp, error) {
 		return SwapResp{}, err
 	}
 	// Each side's cash moves when that side is finished (commit, ethCommit).
-	return SwapResp{Sell: sell, Buy: buy, Got: got, Proceeds: proceeds, PriceFrom: pf, PriceTo: pt, SellFirst: after != ""}, nil
+	return SwapResp{Sell: sell, Buy: buy, Got: got, Proceeds: orderCost(r.Sats, pf), PriceFrom: pf, PriceTo: pt, SellFirst: after != ""}, nil
 }
 
 // ------------------------------------------------------------------ wallet side
 
 // Swap sells sats of one coin's vault and buys another coin's with the money.
 func (w *Wallet) Swap(from, to string, sats int64) error {
-	return w.swapFor(from, to, sats, 0, 0, 0)
+	return w.swapFor(from, to, sats, 0, 0, 0, anyFee)
 }
 
 // swapFor is Swap, or with got a one-step buy (wallet_buy.go) paid from the
 // dollar vault: exactly got of to, at most per coin or less. With least it's a
 // swap in one step: as much of to as sats of from buys, and at least that.
-func (w *Wallet) swapFor(from, to string, sats, got, most, least int64) error {
+// agreed is the most the fee's rate may be (feeNow).
+func (w *Wallet) swapFor(from, to string, sats, got, most, least, agreed int64) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if from == to {
@@ -414,13 +420,21 @@ func (w *Wallet) swapFor(from, to string, sats, got, most, least int64) error {
 	// we ask again. Prices from a live feed move every few seconds.
 	var r SwapResp
 	var prices [2]int64
+	var rate, want, fee int64
 	for try := 1; ; try++ {
 		for i, c := range []string{from, to} {
 			var info InfoResp
 			if err := w.call("/v1/info", InfoReq{c}, &info); err != nil {
 				return err
 			}
-			prices[i] = info.Price
+			if prices[i] = info.Price; c == feeCoin(from, to) {
+				if rate, err = info.rate(false); err != nil {
+					return err
+				}
+			}
+		}
+		if agreed != anyFee && rate > agreed {
+			return overFee{rate, agreed}
 		}
 		if got > 0 {
 			if prices[0] != perDollar {
@@ -429,13 +443,13 @@ func (w *Wallet) swapFor(from, to string, sats, got, most, least int64) error {
 			if prices[1] > most {
 				return overPrice{prices[1], most}
 			}
-			sats = orderCost(got, prices[1]) * usdCent
+			sats = withFee(true, orderCost(got, prices[1]), rate) * usdCent
 		}
-		if gets := coinsFor(orderCost(sats, prices[0]), prices[1]); least > 0 && gets < least {
-			return underLeast{gets, least, w.tickerOf(to)}
+		if _, want, _, fee = swapSums(from, sats, got, prices[0], prices[1], rate); least > 0 && want < least {
+			return underLeast{want, least, w.tickerOf(to)}
 		}
 		*sf.offered = true
-		err := w.ask(st.offered, "/v1/swap", SwapReq{Account: w.Account, From: sf.leg, To: st.leg, Sats: sats, Proto: swapProto, PriceFrom: prices[0], PriceTo: prices[1], Got: got}, &r)
+		err := w.ask(st.offered, "/v1/swap", SwapReq{Account: w.Account, From: sf.leg, To: st.leg, Sats: sats, Proto: swapProto, PriceFrom: prices[0], PriceTo: prices[1], Got: got, Fee: rate}, &r)
 		*sf.offered = *st.offered
 		if err == nil {
 			break
@@ -444,13 +458,8 @@ func (w *Wallet) swapFor(from, to string, sats, got, most, least int64) error {
 			return err
 		}
 	}
-	// The amounts must follow from those prices exactly.
-	proceeds := orderCost(sats, prices[0])
-	want := got
-	if want == 0 {
-		want = coinsFor(proceeds, prices[1])
-	}
-	if r.PriceFrom != prices[0] || r.PriceTo != prices[1] || r.Proceeds != proceeds || r.Got != want {
+	// The amounts must follow from those prices and the fee exactly.
+	if r.PriceFrom != prices[0] || r.PriceTo != prices[1] || r.Proceeds != orderCost(sats, prices[0]) || r.Got != want {
 		return userErr("The exchange's swap doesn't match its own prices. Refusing.")
 	}
 	if (isEVM(to) && r.Buy.Eth == nil) || (!isEVM(to) && r.Buy.UTXO == nil) {
@@ -459,7 +468,7 @@ func (w *Wallet) swapFor(from, to string, sats, got, most, least int64) error {
 	if (isEVM(from) && r.Sell.Eth == nil) || (!isEVM(from) && r.Sell.UTXO == nil) {
 		return userErr("The exchange's swap is missing the selling side.")
 	}
-	return w.swapStart(&wSwap{From: from, To: to, Sats: sats, Got: r.Got, PriceFrom: prices[0], PriceTo: prices[1],
+	return w.swapStart(&wSwap{From: from, To: to, Sats: sats, Got: r.Got, PriceFrom: prices[0], PriceTo: prices[1], Fee: fee,
 		Sell: r.Sell, Want: sf.before - sats, Buy: r.Buy, WantBuy: st.before + r.Got, SellFirst: r.SellFirst, OneStep: got > 0 || least > 0})
 }
 

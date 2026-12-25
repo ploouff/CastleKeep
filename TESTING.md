@@ -1401,6 +1401,41 @@ go test -run "TestFrontPage" -v
 Its pictures (`console/web/front-*.webp`) are of the real pages, each in light and dark. When those pages change a lot, take new ones
 under the same names: 2560 by 1600 for the Trade page, 720 by 1200 for the small window.
 
+## BH. First coins (separate programs and browser wallet)
+
+Automatic tests:
+```
+go test -run "TestFirstCoins" -v -timeout 10m
+```
+
+A private test chain gives a new wallet 2 coins, so empty it first to see this:
+
+1. Start the programs (part C) and open a new wallet. On **Wallet**, send all its SOL (or another coin) to an address that isn't
+   yours, and mine a block.
+2. Press the wallet in the top corner and **Add test funds**.
+3. On **Trade**, choose **Buy** and type `0.1`. The list has a line **To open your vault**, with a price, and **Total** includes it.
+4. Press **Buy** and mine a block for each step. The card starts with **Get ... SOL to start with**; at the end your cash went
+   down by the total, and **History** shows both purchases.
+5. Try again with another empty coin and press **Stop** after the first step: the coins you paid for stay in your wallet.
+6. The same works for **Swap**, and for moving dollars into a vault without any ETH. Both take it out of your cash.
+
+## BI. The trading fee (separate programs and browser wallet)
+
+Automatic tests:
+```
+go test -run "TestFeeMaths|TestFeeTrades|TestFeeOrders|TestFeeDollars|TestFeeBuy|TestFeeAgreed|TestFeeSetting" -v -timeout 10m
+```
+
+1. Start the programs (part C), open a wallet and press **Add test funds**.
+2. On **Trade**, choose **Buy** and type `0.6` on Solana. The list has **Fee (0.5%)** in dollars, and **Total** is the price of the
+   coins plus the fee. Buy it: your cash goes down by exactly what the card says at the end.
+3. Choose **Sell**: **You get** is the price less the fee. **Swap** shows the fee too.
+4. Under **Order book**, type a price and an amount: the line there says **Fee (0.1%)**.
+5. **History** shows the fee of each trade, and so does the downloaded spreadsheet.
+6. On the exchange's admin page, open **Prices**. Under **Trading fees** type `0.75` in the first box and press **Save**. The wallet's page
+   shows 0.75% a few seconds later. If you press **Buy** before it does, nothing is bought, and a message says what the fee is now.
+7. Put it back to `0.5`. **Taken today** shows what the trades above brought in.
+
 ## What a failure looks like
 
 - Automatic tests: a `--- FAIL` line with the expected and actual values.

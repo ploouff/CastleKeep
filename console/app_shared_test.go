@@ -64,7 +64,7 @@ func TestSharedExchange(t *testing.T) {
 
 	t.Run("OthersVaultsAndCashRefused", func(t *testing.T) {
 		_, uh := newSecret()
-		expectRefused(t, mallory.call("/v1/order", OrderReq{v.id, "buy", 1000, uh}, &StateOffer{}), "isn't yours")
+		expectRefused(t, mallory.call("/v1/order", OrderReq{v.id, "buy", 1000, uh, 0}, &StateOffer{}), "isn't yours")
 		expectRefused(t, mallory.call("/v1/settle", SettleReq{VaultID: v.id}, &SettleResp{}), "isn't yours")
 		expectRefused(t, mallory.call("/v1/cashbalance", CashReq{s.w.Account}, &CashResp{}), "isn't yours")
 		expectRefused(t, mallory.call("/v1/cash", CashReq{s.w.Account}, &CashResp{}), "isn't yours")

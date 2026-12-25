@@ -280,7 +280,9 @@ func (w *Wallet) heard(err error) {
 	if !w.many.Load() || !unreachable(err) {
 		return
 	}
-	w.quiet.CompareAndSwap(nil, &exchQuiet{next: time.Now().Add(knockEvery)})
+	if w.quiet.CompareAndSwap(nil, &exchQuiet{next: time.Now().Add(knockEvery)}) {
+		w.reads.forget() // so that the page doesn't go on as if it were there
+	}
 }
 
 // unreachable: nobody was there, or only the web server in front of it.
@@ -472,6 +474,8 @@ type ExchOffer struct {
 	Why    string `json:",omitempty"` // why not
 	Total  int64  // cents: what buying costs in all, or what selling brings in
 	Fee    int64  // in the coin: for adding the exchange's coins; its value is in Total
+	Rate   int64  `json:",omitempty"` // its fee on the trade, hundredths of a percent; it's in Total
+	Charge int64  `json:",omitempty"` // that in cents
 	Blocks int    // how many blocks it waits for
 	Best   bool
 	Worse  int64 // cents worse than the best one
@@ -522,15 +526,22 @@ func (w *Wallet) offer(chain, side string, sats int64, with string) ExchOffer {
 		o.Fee, o.Blocks = q.Fee, q.Blocks
 		if q.Price > 0 {
 			o.Price = q.Price
-			o.Total = orderCost(sats, q.Price) + orderCost(q.Fee, q.Price)
+			o.Rate, o.Charge = q.Rate, q.TradeFee
+			o.Total = orderCost(sats, q.Price) + orderCost(q.Fee, q.Price) + q.TradeFee
 		}
 		if o.Can = err == nil; !o.Can {
 			o.Why = err.Error()
 		}
 		return o
 	}
-	o.Total = orderCost(sats, info.Price)
+	rate, err := info.rate(false)
+	if chain == usdID {
+		rate, err = 0, nil
+	}
+	o.Rate, o.Charge, o.Total = rate, feeOf(orderCost(sats, info.Price), rate), withFee(false, orderCost(sats, info.Price), rate)
 	switch {
+	case err != nil:
+		o.Why = err.Error()
 	case info.Price <= 0:
 		o.Why = "It has no price for this coin yet."
 	case info.Mode == "offline":

@@ -450,8 +450,9 @@ func TestBuyRefused(t *testing.T) {
 	wc := e.w.chains["ltc"]
 	coins := wc.coins
 	wc.coins = nil
-	if q := refused("ltc", sats, "You need a little LTC in your wallet first"); !q.NeedCoins {
-		t.Fatalf("no coins: %+v", q)
+	e.w.reads.sent("")
+	if q, err := e.w.BuyQuote(BuyReq{Chain: "ltc", Sats: sats}); err != nil || q.First == 0 { // the exchange sends them (exchange_first_test.go)
+		t.Fatalf("no coins: %+v, %v", q, err)
 	}
 	wc.coins = coins
 

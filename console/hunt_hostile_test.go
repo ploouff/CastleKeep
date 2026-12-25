@@ -606,6 +606,9 @@ func TestHostile(t *testing.T) {
 		add("/v1/order/drop", DropReq{Chain: "btc", VaultID: id, USecret: make([]byte, 32)}, DropReq{Chain: "eth", VaultID: key})
 		add("/v1/starter", StarterReq{Account: w.Account, Chain: "btc", Script: w.WalletScript("btc")}, StarterReq{Account: w.Account, Chain: "eth", Addr: w.EthAddress("eth")})
 		add("/v1/starter/info", StarterInfoReq{w.Account, "btc"})
+		add("/v1/first/info", FirstInfoReq{"btc"})
+		add("/v1/first", FirstReq{Account: w.Account, Chain: "btc", Ref: newToken()[:24], Sats: 100_000, MaxCents: 1 << 40, Script: w.WalletScript("btc")},
+			FirstReq{Account: w.Account, Chain: "eth", Ref: newToken()[:24], Sats: 100_000, MaxCents: 1 << 40, Addr: w.EthAddress("eth")})
 		add("/v1/vault/look", LookReq{Account: w.Account, Chain: "btc", VaultID: id})
 		add(reservesProof, ReservesProofReq{w.Account, 0})
 		add("tower/v1/tower/forget", TowerAuth{w.Account, w.towerToken})
@@ -617,6 +620,7 @@ func TestHostile(t *testing.T) {
 	add("/v1/tick", struct{}{})
 	add("/v1/admin", AdminReq{Chain: "btc", Mode: "offline"}, AdminReq{Chain: "eth", Price: dollars(1)})
 	add("/v1/admin/health", struct{}{})
+	add("/v1/admin/fees", FeesReq{0, 0})
 	add("/v1/admin/maker", MakerSetReq{On: true, Levels: []int64{50}, USD: 1000})
 	add("/v1/admin/prices", PricesSetReq{true})
 	add("/v1/admin/reserves", ReservesSetReq{Now: true})

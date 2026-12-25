@@ -532,7 +532,7 @@ func TestOldCopyOffer(t *testing.T) {
 		s.mine(1)
 		old := s.copyFile()
 		id := s.w.evm["eth"].vault.key()
-		_, err := s.x.ethOrder(EthOrderReq{id, "sell", unit / 10, "eth"})
+		_, err := s.x.ethOrder(EthOrderReq{id, "sell", unit / 10, "eth", 0})
 		s.ok(err)
 		s.from2(old, func(w *Wallet) { w.AttachEVM("eth", s.ee.Endpoint()) })
 		s.w.Tick()

@@ -460,6 +460,7 @@ type orderRec struct {
 	Now                   bool   `json:",omitempty"` // fill now or cancel
 	Pay                   string `json:",omitempty"` // the dollar vault that pays for it
 	Over                  int64  `json:",omitempty"` // since when it's finished (tidyBooks)
+	Fee                   int64  `json:",omitempty"` // the rate it was placed with
 }
 
 type legRec struct {
@@ -491,6 +492,8 @@ type xSave struct {
 	Accounts   map[string]string    `json:",omitempty"` // shared mode: each account's key (app_shared.go)
 	AdminToken string               `json:",omitempty"` // shared mode: the operator's token
 	Starter    *starterRec          `json:",omitempty"` // starter coins: the setting and what was given (exchange_starter.go)
+	Firsts     []firstPay           `json:",omitempty"` // first coins sold lately (exchange_first.go)
+	Fees       *feeCfg              `json:",omitempty"` // the trading fee (exchange_fee.go)
 	Maker      *makerRec            `json:",omitempty"` // the exchange's own quotes and moving prices (exchange_maker.go)
 	CashSeq    map[string]int64     `json:",omitempty"` // how many times each account's cash changed (exchange_reserves.go)
 	Reserves   *reservesRec         `json:",omitempty"` // proof of reserves setting and snapshots (exchange_reserves.go)
@@ -719,8 +722,12 @@ func (x *Exchange) parts(all bool) *xParts {
 		s.Accounts = maps.Clone(x.acctKeys)
 	}
 	s.AdminToken = x.adminToken
-	s.Starter = x.starterRecord()
+	s.Starter, s.Firsts = x.starterRecord(), x.firsts
 	s.Maker = x.makerRecord()
+	if x.fees.Set {
+		f := x.fees
+		s.Fees = &f
+	}
 	s.CashSeq = maps.Clone(x.cashSeq)
 	s.Reserves = x.reservesRecord()
 	for id, xc := range x.chains {
@@ -781,7 +788,7 @@ func (x *Exchange) parts(all bool) *xParts {
 			if o.house {
 				continue // the exchange's own quotes are made again from the setting
 			}
-			if r := (orderRec{o.id, o.account, o.chain, o.vault, o.side, o.price, o.sats, o.left, o.seq, o.status, o.note, o.trigger, o.above, o.trail, o.t0, o.p0, o.link, o.until, o.ref, o.now, o.pay, o.over}); o.rec == nil || *o.rec != r {
+			if r := (orderRec{o.id, o.account, o.chain, o.vault, o.side, o.price, o.sats, o.left, o.seq, o.status, o.note, o.trigger, o.above, o.trail, o.t0, o.p0, o.link, o.until, o.ref, o.now, o.pay, o.over, o.fee}); o.rec == nil || *o.rec != r {
 				o.rec = &r
 			}
 			os[o.id] = o.rec
@@ -1044,7 +1051,7 @@ func (x *Exchange) Load(path string) (bool, error) {
 		for _, o := range br.Orders {
 			bo := &bookOrder{id: o.ID, account: o.Account, chain: o.Chain, vault: o.Vault, side: o.Side,
 				price: o.Price, sats: o.Sats, left: o.Left, seq: o.Seq, status: o.Status, note: o.Note, trigger: o.Trigger, above: o.Above,
-				trail: o.Trail, t0: o.T0, p0: o.P0, link: o.Link, until: o.Until, ref: o.Ref, now: o.Now, pay: o.Pay, over: o.Over}
+				trail: o.Trail, t0: o.T0, p0: o.P0, link: o.Link, until: o.Until, ref: o.Ref, now: o.Now, pay: o.Pay, over: o.Over, fee: o.Fee}
 			byID[o.ID] = bo
 			b.orders = append(b.orders, bo)
 		}
@@ -1080,10 +1087,14 @@ func (x *Exchange) Load(path string) (bool, error) {
 		x.adminToken = s.AdminToken
 	}
 	x.starterLoad(s.Starter)
+	x.firsts = s.Firsts
 	x.notice = s.Announce
 	x.feedLoad(s.Prices) // before the maker, so its quotes know which prices follow the real market
 	x.loadCandles(path)
 	x.makerLoad(s.Maker)
+	if f := s.Fees; f != nil && min(f.Now, f.Book) >= 0 && max(f.Now, f.Book) <= feeMost {
+		x.fees = *f
+	}
 	if s.CashSeq != nil {
 		x.cashSeq = s.CashSeq
 	}

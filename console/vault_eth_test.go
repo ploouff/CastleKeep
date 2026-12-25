@@ -204,7 +204,7 @@ func runSplitEVM(t *testing.T, chain string, pq bool) {
 		// A bad wallet signature: the exchange refuses it.
 		v := s.w.evm[s.chain].vault
 		var off EthStateOffer
-		s.ok(call(s.w.base, "/v1/eth/order", EthOrderReq{v.key(), "sell", 10_000_000, s.chain}, &off))
+		s.ok(call(s.w.base, "/v1/eth/order", EthOrderReq{v.key(), "sell", 10_000_000, s.chain, 0}, &off))
 		bad := make([]byte, 65)
 		if s.pq {
 			bad = make([]byte, pqSigLen)

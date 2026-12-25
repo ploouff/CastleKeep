@@ -356,6 +356,10 @@ func (x *Exchange) authorize(acct string, req any) error {
 		return mine(r.Account)
 	case StarterReq:
 		return mine(r.Account)
+	case FirstInfoReq:
+		return nil
+	case FirstReq:
+		return mine(r.Account)
 	}
 	return userErr("That request isn't allowed on a shared exchange.")
 }

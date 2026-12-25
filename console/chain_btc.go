@@ -267,6 +267,7 @@ type OrderReq struct {
 	Side    string
 	Sats    int64
 	UHash   []byte
+	Fee     int64 `json:",omitempty"` // the rate the wallet agreed to (exchange_fee.go)
 }
 type StateOffer struct {
 	Index              int

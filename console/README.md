@@ -100,6 +100,25 @@ it's worth nothing. Moving dollars has no fee besides Ethereum's gas, amounts ar
 $100,000 at a time, and limit orders use your cash, not the vault's dollars. You can't send them to
 another address from the wallet yet.
 
+### The trading fee (separate programs and browser wallet)
+
+An exchange can keep a little of each trade, in test dollars:
+
+- **Buy**, **Sell** and **Swap** at the exchange's price: 0.5%.
+- Orders in the order book: 0.1%, for both sides of a match. An order keeps the fee it was placed with.
+
+The page has a line for it (**Fee (0.5%)**), and **Total** or **You get** includes it. A buyer pays it on top, a seller gets that
+much less. A swap pays it once: out of the dollars the sale brings, or, when you pay from your dollar vault, on top. It's
+rounded down to a whole cent, so a trade under $2, or an order under $10, has none. Moving dollars in or out of a vault is free, **first coins** (below)
+are at cost, and the networks' own fees don't go to the exchange. The 0.2% for coins the exchange adds to your vault is
+separate: the page calls it **Vault fee**.
+
+Your wallet sends the fee it showed you along with the trade and checks the amounts before it signs. If the exchange has
+changed its fee since, nothing happens, and the page shows the new one. The wallet never agrees to more than 2%.
+
+The operator sets both on the admin page (**Prices**, then **Trading fees**), where 0 means none. It also shows what they brought in today
+and in the last 7 days.
+
 ### Buying new coins (all chains)
 
 Without help you can only buy back what you sold, because the vault only holds your coins.
@@ -121,7 +140,8 @@ the exchange's coins, or you have no vault, the page lists what your wallet will
 costs, and one button does it:
 
 1. Lock a small deposit in a new vault (only if you have none open): the exchange's 0.2% fee plus
-   0.001 of the coin. It stays yours.
+   0.001 of the coin. It stays yours. If your wallet has too little for that and the network's fees, the exchange sends it
+   first and takes its price, with the fee of sending it, out of your cash ("To open your vault").
 2. Ask the exchange for the coins that are missing, and wait for the block.
 3. Buy, once everything is in place.
 
@@ -685,6 +705,8 @@ folder. A file ending in `_test.go` holds the tests for the file it's named afte
 | `exchange_announce.go` | The operator's message at the top of every wallet's page |
 | `exchange_list.go` | Several exchanges: an exchange's name and file, and the chains program's list of who is running |
 | `exchange_starter.go` | Starter coins for new wallets on the public test networks |
+| `exchange_fee.go` | The fee on trades: the sums, the operator's setting, and the wallet's check of it |
+| `exchange_first.go` | First coins: what a new vault takes from the wallet, sent by the exchange and paid from the cash |
 | `exchange_reserves.go` | Proof of reserves |
 | `exchange_health.go` | Server health and activity on the admin page (`_unix`, `_windows`, `_other`: disk and memory per system) |
 
@@ -811,7 +833,7 @@ folder. A file ending in `_test.go` holds the tests for the file it's named afte
   offered. With **Test prices**, friends' trades set the coin's price, so two of them together can
   set it to anything: use **Real-world prices** on a server that others can reach (it's the default).
 - **The one-program console is the simple version:** flat fees on Bitcoin and Litecoin, no fee
-  bumping, and nothing is saved (restarting starts new chains). The separate programs do all three.
+  bumping, no trading fee, and nothing is saved (restarting starts new chains). The separate programs do all four.
 - **An older copy of a wallet needs the exchange to catch up.** It gets back its vaults, coins and
   cash, but not its History since then, and limit orders placed since are cancelled. A copy from the
   middle of a trade can sometimes only close that vault. If the exchange lies about what it missed,
