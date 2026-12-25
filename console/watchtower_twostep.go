@@ -213,7 +213,7 @@ func (w *Wallet) TwoStepStart() (TwoStepSetup, error) {
 	}
 	s := TwoStepSetup{Key: twoStepKeyText(key), URI: twoStepURI(key, user, host)}
 	if c, err := qrEncode([]byte(s.URI)); err == nil {
-		s.QR = c.svg()
+		s.QR = c.svg("QR code for an authenticator app")
 	}
 	w.mu.Lock()
 	w.twoStepNew = key

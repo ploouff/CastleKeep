@@ -23,10 +23,44 @@
     return u.origin;
   }
 
-  const server = get(); // the one this page was opened with
+  const server = get(), host = server ? new URL(server).host : ""; // the one this page was opened with
+
+  // The wallet runs in one place at a time: in the full page (boot.js), or for
+  // the small window (extension-small.js) in a hidden page of the extension
+  // (extension-keeper.js). They talk over this line, which only the
+  // extension's own pages can reach. hear answers what's asked (nothing: it's
+  // for another page); ask waits for an answer, at most so long (then null).
+  const line = new BroadcastChannel("castlekeep"), waits = new Map();
+  let hear = null;
+  line.onmessage = async e => {
+    const m = e.data;
+    if (!m || typeof m !== "object") return;
+    if (m.re) { const w = waits.get(m.re); if (w) w(m); return; }
+    const a = hear ? await hear(m) : null;
+    if (a && m.id) line.postMessage({...a, re: m.id});
+  };
+  const kept = k => { try { return localStorage.getItem(k + "@" + host) || ""; } catch (e) { return ""; } };
+
   window.castlekeepExtension = {
-    server,
-    host: server ? new URL(server).host : "",
+    server, host,
+    hear: fn => { hear = fn; },
+    tell: m => line.postMessage(m),
+    ask: (m, most) => new Promise(ok => {
+      const id = crypto.randomUUID(), done = a => { waits.delete(id); clearTimeout(t); ok(a); }, t = setTimeout(done, most, null);
+      waits.set(id, done);
+      line.postMessage({...m, id});
+    }),
+    // which is the wallet opened last here (boot.js keeps its name): an
+    // account's, or one that's only in this browser. key names it on the line,
+    // and its lock.
+    which: () => {
+      const acct = kept("ck-account"), name = acct || kept("ck-wallet");
+      return {acct: !!acct, name, key: name ? `${acct ? "account" : "wallet"}-${name.toLowerCase()}@${host}` : ""};
+    },
+    // The small window keeps the last numbers it showed, to have something to
+    // show while the wallet opens; never those of a wallet with a PIN.
+    last: "ck-small@" + host,
+    forget: () => { try { localStorage.removeItem("ck-small@" + host); } catch (e) {} },
     allowed: async () => !!server && chrome.permissions.contains(allow(server)),
     // choose asks the browser to let the extension talk to a server (it has to
     // be called straight from a click), checks that one is there and keeps it.

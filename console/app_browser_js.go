@@ -70,6 +70,16 @@ func browserMain() bool {
 		method, url, body := argStr(a, 0), argStr(a, 1), argStr(a, 2)
 		return promise(func() (any, error) { return bw.serve(method, url, body) })
 	}))
+	// busy(): whether the running wallet has something to do by itself, also
+	// while it's locked (wallet_rest.go).
+	api.Set("busy", js.FuncOf(func(_ js.Value, _ []js.Value) any {
+		return promise(func() (any, error) {
+			bw.mu.Lock()
+			w := bw.w
+			bw.mu.Unlock()
+			return w != nil && w.Busy(), nil
+		})
+	}))
 	// backup(): the running wallet's file, to download as a backup.
 	api.Set("backup", js.FuncOf(func(_ js.Value, _ []js.Value) any {
 		return promise(func() (any, error) { return bw.backup() })

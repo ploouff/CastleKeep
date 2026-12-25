@@ -1260,7 +1260,7 @@ go test -run "TestPin|TestDelete|TestAnnouncement|TestBrowserWallet" -v
    first. Afterwards the username is free again and signing in with it fails.
 3. **Messages.** On the exchange's admin page (**Overview**), write something under **Announcement** and
    press **Post**. Each wallet shows it at the top within a minute, until you close it there. **Take it down** removes it.
-4. **The clean look.** With **Test tools** off, the page has short labels and no explanations; only the
+4. **The clean look** (`TestExtensionInBrowser` also reads every page for long texts). With **Test tools** off, the page has short labels and no explanations; only the
    **Test network** tag stays. Turn it on: every explanation comes back, with the buttons that make the
    exchange go offline or cheat. Your wallet does the same either way.
 
@@ -1291,9 +1291,9 @@ The chain behind it is a stand-in for Solana (`console/README.md`, "About the So
 
 ## BD. The browser extension (browser wallet)
 
-Automatic tests (the last one opens Edge or Chrome, hidden, with an empty profile of its own):
+Automatic tests (the last two open Edge or Chrome, hidden, with an empty profile of their own):
 ```
-go test -run "TestExtension" -v
+go test -run "TestExtension|TestWalletBusy|TestQRAddress" -v
 ```
 
 1. Build it, in the `console` folder: `go run . extension`. It prints a folder and a fingerprint.
@@ -1305,6 +1305,17 @@ go test -run "TestExtension" -v
 5. Change something small in the source, for example a word in `web/index.html`, and restart `go run . web`. The extension
    says its server runs another version, and stays as it was. Undo the change afterwards.
 6. Build it twice: the fingerprint is the same.
+
+**The small window.** Press the puzzle piece in the browser's toolbar and pin Castlekeep, then press its button:
+
+1. It shows your total, a chart of it, and your coins. Press a coin for its price chart. The arrow at the top right opens the big page.
+2. **Buy** a little of a coin with a vault open, and close the window at once. Open it again a moment later: the buy went on.
+3. With no big page open, buy a coin you have no vault for and close everything. Mine two or three blocks on another
+   wallet's page, and open the window again: it says what was bought.
+4. Open the big page while the small window is there: both show the same wallet, and only one of them runs it.
+5. Set a PIN (**Settings**), close the big page and open the small window: it asks for the PIN, and shows no amounts
+   until then. The padlock locks both.
+6. **Receive** shows the address as text and as a QR code; **Send** shows the whole address again before it sends.
 
 ## BE. The attack review (separate programs)
 

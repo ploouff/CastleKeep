@@ -54,6 +54,9 @@ func TestExtension(t *testing.T) {
 		Policy      struct {
 			Pages string `json:"extension_pages"`
 		} `json:"content_security_policy"`
+		Action struct {
+			Popup string `json:"default_popup"`
+		} `json:"action"`
 		Icons map[string]string `json:"icons"`
 		Back  struct {
 			Worker string `json:"service_worker"`
@@ -62,7 +65,8 @@ func TestExtension(t *testing.T) {
 	if err := json.Unmarshal(files["manifest.json"], &m); err != nil {
 		t.Fatal(err)
 	}
-	if len(m.Permissions)+len(m.Hosts)+len(m.Reachable)+len(m.Scripts) != 0 || m.Outside != nil {
+	// ("offscreen" is the hidden page its wallet runs in, for the small window.)
+	if strings.Join(m.Permissions, " ") != "offscreen" || len(m.Hosts)+len(m.Reachable)+len(m.Scripts) != 0 || m.Outside != nil {
 		t.Fatalf("the extension asks for more than the servers its user picks: %s", files["manifest.json"])
 	}
 	for _, o := range m.Optional {
@@ -73,27 +77,40 @@ func TestExtension(t *testing.T) {
 	if s := policyPart(m.Policy.Pages, "script-src"); s != "'self' 'wasm-unsafe-eval'" {
 		t.Fatalf("its page may run scripts from %s", s)
 	}
-	for _, want := range append([]string{m.Back.Worker}, m.Icons["16"], m.Icons["32"], m.Icons["48"], m.Icons["128"]) {
+	for _, want := range append([]string{m.Back.Worker, m.Action.Popup}, m.Icons["16"], m.Icons["32"], m.Icons["48"], m.Icons["128"]) {
 		if len(files[want]) == 0 {
 			t.Fatalf("the manifest names %q, which isn't there", want)
 		}
 	}
 
-	// Its page only uses files of its own, in the order they run in.
-	page := string(files["index.html"])
-	if regexp.MustCompile(`(?i)<script>|<script [^>]*>[^<]|\son[a-z]+=["']|javascript:|(src|href)="(https?:)?//`).MatchString(page) {
-		t.Fatal("the page has a script inside, or something from elsewhere")
-	}
-	var order []string
-	for _, s := range regexp.MustCompile(`<script src="([^"]+)">`).FindAllStringSubmatch(page, -1) {
-		order = append(order, s[1])
-		if len(files[s[1]]) == 0 {
-			t.Fatalf("the page uses %s, which isn't there", s[1])
+	// Its pages only use files of their own, in the order they run in.
+	for name, want := range map[string]string{
+		"index.html":  "extension.js boot.js page-1.js page-2.js page-3.js",
+		"small.html":  "page-1.js extension.js small.js",
+		"keeper.html": "extension.js keeper.js",
+	} {
+		page := string(files[name])
+		if regexp.MustCompile(`(?i)<script>|<script [^>]*>[^<]|\son[a-z]+=["']|javascript:|(src|href)="(https?:)?//`).MatchString(page) {
+			t.Fatalf("%s has a script inside, or something from elsewhere", name)
+		}
+		var order []string
+		for _, s := range regexp.MustCompile(`<script src="([^"]+)">`).FindAllStringSubmatch(page, -1) {
+			order = append(order, s[1])
+			if len(files[s[1]]) == 0 {
+				t.Fatalf("%s uses %s, which isn't there", name, s[1])
+			}
+		}
+		if got := strings.Join(order, " "); got != want {
+			t.Fatalf("the scripts of %s are %s", name, got)
 		}
 	}
-	if got := strings.Join(order, " "); got != "extension.js boot.js page-1.js page-2.js page-3.js" {
-		t.Fatalf("the page's scripts are %s", got)
+	// The small window has the page's own colours, light and dark.
+	for _, want := range []string{"\n:root{\n", "\n:root[data-theme=dark]{\n", "--pine:", "--sel-bg:"} {
+		if small := string(files["small.html"]); !strings.Contains(small, want) || strings.Contains(small, "COLOURS") {
+			t.Fatalf("the small window's colours aren't the page's (%q)", want)
+		}
 	}
+	page := string(files["index.html"])
 	if !strings.Contains(page, `<meta name="ck-version" content="0123456789abcdef">`) {
 		t.Fatal("the page doesn't know its version")
 	}
@@ -265,8 +282,10 @@ func aBrowser() string {
 	return ""
 }
 
-// extensionRunner drives the browser: node ext.js <browser> <extension folder> <profile folder> <server>.
-const extensionRunner = `
+// extensionDriver drives the browser: node ext.js <browser> <extension folder>
+// <profile folder> <server>. A test's own steps come after it, as an async
+// function run(out); what it leaves in out is the result.
+const extensionDriver = `
 "use strict";
 const {spawn} = require("child_process");
 const [exe, folder, profile, server] = process.argv.slice(2);
@@ -305,15 +324,37 @@ const refused = async v => {
   return status();
 };
 const opened = "document.readyState === 'complete' && !document.getElementById('bwShade') && typeof S === 'object' && S && S.chain";
-(async () => {
-  const out = {};
-  out.id = (await send("Extensions.loadUnpacked", {path: folder})).id;
-  let tab;
-  for (let i = 0; i < 100 && !tab; i++) { await sleep(100); tab = (await send("Target.getTargets")).targetInfos.find(t => t.type === "page" && t.url.includes(out.id)); }
-  if (!tab) throw new Error("the extension didn't open its page");
-  page = (await send("Target.attachToTarget", {targetId: tab.targetId, flatten: true})).sessionId;
+// The extension's own pages: index.html, small.html, keeper.html.
+let id = "";
+const own = async name => (await send("Target.getTargets")).targetInfos.find(t => t.url.includes(id + "/" + name));
+const see = async name => { // the page to look at from now on, once it's there
+  let t;
+  for (let i = 0; i < 100 && !(t = await own(name)); i++) await sleep(100);
+  if (!t) throw new Error("the extension didn't open " + name);
+  page = (await send("Target.attachToTarget", {targetId: t.targetId, flatten: true})).sessionId;
   await send("Runtime.enable", {}, page); await send("Log.enable", {}, page);
-  await until("document.getElementById('bwServer') && !document.getElementById('bwServer').hidden", "the question which server");
+};
+const open = async name => { await send("Target.createTarget", {url: "chrome-extension://" + id + "/" + name}); await see(name); };
+const close = async name => { const t = await own(name); if (t) await send("Target.closeTarget", {targetId: t.targetId}); };
+const gone = async (name, most) => { for (let i = 0; i < most * 10; i++) { if (!(await own(name))) return true; await sleep(100); } return false; };
+setImmediate(async () => {
+  const out = {};
+  try {
+    id = out.id = (await send("Extensions.loadUnpacked", {path: folder})).id;
+    await see("index.html");
+    await until("document.getElementById('bwServer') && !document.getElementById('bwServer').hidden", "the question which server");
+    await run(out);
+    out.errors = errors;
+    console.log("RESULT " + JSON.stringify(out));
+  } catch (e) { console.log("FAILED " + e.message + "\n" + errors.join("\n")); process.exitCode = 1; }
+  await Promise.race([send("Browser.close").catch(() => {}), sleep(3000)]);
+  await sleep(500); p.kill(); process.exit();
+});
+`
+
+// The full page: choosing a server, an account, trading, opening again.
+const extensionSteps = `
+async function run(out) {
   out.plain = await refused("http://example.com");
   out.nobody = await refused("127.0.0.1:1");
   await type("bwServerIn", server.replace("http://", "") + "/a/page"); await press("bwServer");
@@ -333,20 +374,176 @@ const opened = "document.readyState === 'complete' && !document.getElementById('
   await until(opened, "the wallet to open again");
   out.states = await ev("fetch('/api/state?chain=btc').then(r => r.json()).then(s => s.vault.states.length)");
   out.kept = await ev("Object.keys(localStorage).filter(k => k.startsWith('castlekeep:')).join(' ')");
+  // Without Test tools no page explains itself at length; with them it does.
+  const wordy = async on => {
+    await ev("(() => { const b = document.getElementById('toolsOn'); if (b.checked !== " + on + ") b.click(); })()");
+    const found = [];
+    for (const p of ["home", "trade", "wallet", "history", "account"]) {
+      await ev("location.hash = '#/" + p + "'"); await sleep(700);
+      found.push(...await ev("[...document.querySelectorAll('main *, #app *')].filter(e => e.innerText && e.checkVisibility() && !e.closest('#news, details:not([open]) > :not(summary)') && [...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim()) && e.innerText.trim().length > 90).map(e => '" + p + ": ' + e.innerText.trim())"));
+    }
+    return [...new Set(found)];
+  };
+  out.explained = (await wordy(true)).length; out.wordy = await wordy(false);
   // Another server's wallets are kept apart.
   await ev("localStorage.setItem('ext-server', '" + server.replace("127.0.0.1", "localhost") + "')");
   await send("Page.reload", {}, page); await sleep(500);
   await until("document.getElementById('bwShade') && document.getElementById('bwStatus').textContent !== '' || !document.getElementById('bwIn').hidden", "the other server's start");
   out.other = await ev("castlekeepExtension.host + ': ' + (document.getElementById('bwUser').value || 'nobody') + ', ' + !document.getElementById('bwServer').hidden");
-  out.errors = errors;
-  console.log("RESULT " + JSON.stringify(out));
-})().catch(e => { console.log("FAILED " + e.message + "\n" + errors.join("\n")); process.exitCode = 1; }).finally(async () => {
-  await Promise.race([send("Browser.close").catch(() => {}), sleep(3000)]);
-  await sleep(500); p.kill(); process.exit();
-});
+}
+`
+
+// The small window: the wallet runs in the full page, then in the hidden one
+// (which finishes a buy with no window open, and rests once it has nothing to
+// do), then in the full page again, with a PIN too. One of them at a time.
+const extensionSmallSteps = `
+const text = () => ev("document.getElementById('main').innerText.replace(/\\s+/g, ' ')");
+const click = s => ev("document.querySelector(" + JSON.stringify(s) + ").click()", true);
+const shows = (re, what) => until(re + ".test(document.getElementById('main').innerText.replace(/\\s+/g, ' ')) && !document.getElementById('main').classList.contains('old')", what);
+const wallet = u => ev("castlekeepExtension.ask({op: 'api', key: castlekeepExtension.which().key, method: 'GET', url: '" + u + "', body: ''}, 20000).then(r => JSON.parse(r.body))");
+const held = () => ev("navigator.locks.query().then(q => q.held.map(l => l.name).filter(n => n.startsWith('castlekeep-')).join())");
+async function run(out) {
+  await open("small.html");
+  await until("/Set up/.test(document.getElementById('main').innerText)", "the way to set it up");
+  await see("index.html");
+  await type("bwServerIn", server); await press("bwServer");
+  await until("window.castlekeepExtension.server === '" + server + "' && !!window.castlekeepWallet", "the wallet");
+  await ev("document.querySelector('[data-bwtab=local]').click()");
+  await type("bwName", "Tiny"); await ev("document.getElementById('bwName').form.requestSubmit()", true);
+  await until(opened + " && S.walletSats > 0", "the wallet's first coins");
+  await ev("fetch('/api/action', {method: 'POST', body: JSON.stringify({chain: 'btc', action: 'cash'})}).then(r => r.json())");
+
+  // It shows the wallet in the full page, and buys with it.
+  await close("small.html"); await open("small.html");
+  await shows("/Dollars.*10,000\\.00.*Bitcoin/", "the wallet's money");
+  out.before = await ev("localStorage.getItem(castlekeepExtension.last) || ''");
+  out.first = await text(); out.name = await ev("document.getElementById('title').textContent"); out.keepers = !!(await own("keeper.html"));
+  await click("[data-coin=btc]"); await shows("/Wallet .* BTC/", "the coin");
+  await click("[data-act=buy]");
+  await ev("(() => { const a = document.getElementById('amt'); a.value = '100'; a.dispatchEvent(new Event('input', {bubbles: true})); })()");
+  await until("!document.querySelector('[data-p=go]').disabled", "what buying takes");
+  out.plan = await text();
+  await click("[data-p=go]"); await shows("/Buying .* BTC/", "the buy to start");
+
+  // The full page closes: the hidden one carries on.
+  await close("index.html");
+  await see("keeper.html"); const keeper = page; await see("small.html");
+  await shows("/Buying .* BTC/", "the buy in the hidden page");
+  out.lock = await held();
+  await close("small.html"); page = keeper;
+  await ev("{ const now = Date.now.bind(Date); window.later = m => { Date.now = () => now() + m * 60000; }; later(11); }");
+  out.stays = !(await gone("keeper.html", 7)); // (it has a buy to finish)
+  for (let i = 0; i < 12; i++) {
+    const s = await ev("castlekeepWallet.api('GET', '/api/state?chain=btc', '').then(r => JSON.parse(r.body))");
+    if (s.buy && s.buy.end) { out.bought = s.buy.end; out.states = s.vault.states.length; out.user = s.vault.userSats; break; }
+    await ev("castlekeepWallet.api('POST', '/api/action', JSON.stringify({chain: 'btc', action: 'mine', n: 1})).then(() => 1)");
+    await sleep(2500);
+  }
+  out.rests = await gone("keeper.html", 12);
+
+  // It opens again by itself, and the full page takes the wallet back.
+  await open("small.html"); await shows("/Bought .* BTC/", "how the buy ended");
+  await click("#full"); out.closes = await gone("small.html", 5);
+  await see("index.html"); await until(opened, "the full page");
+  out.handed = await gone("keeper.html", 5);
+  const s = await ev("fetch('/api/state?chain=btc').then(r => r.json())"); out.same = s.vault.states.length === out.states && s.vault.userSats === out.user;
+
+  // With a PIN: asked for in the small window, then not again in the full page.
+  await ev("castlekeepWallet.pin('set', '', '246810').then(() => 1)");
+  await open("small.html"); await shows("/Dollars/", "the wallet"); await close("index.html");
+  await until("!!document.getElementById('pin')", "the question for the PIN");
+  const unlock = async pin => { await ev("document.getElementById('pin').value = '" + pin + "'"); await ev("document.querySelector('form').requestSubmit()"); };
+  await unlock("111111"); await until("/Wrong PIN/.test(document.getElementById('main').innerText)", "the refusal of a wrong PIN");
+  await unlock("246810"); await shows("/Dollars/", "the wallet after the PIN");
+  // The exchange stops answering: it says so, and still counts the coins.
+  const small = page; await see("keeper.html"); const hidden = page;
+  await ev("{ const f = window.fetch; window.back = () => { window.fetch = f; }; window.fetch = (u, o) => String(u.url || u).includes('/exchange/') ? Promise.reject(new TypeError('Failed to fetch')) : f(u, o); }");
+  page = small; await shows("/isn't answering/", "the news that the exchange is away"); out.away = await text();
+  page = hidden; await ev("back()"); page = small;
+  await until("!/isn't answering/.test(document.getElementById('main').innerText)", "the exchange to be back");
+  out.cached = await ev("Object.keys(localStorage).filter(k => k.startsWith('ck-small@')).map(k => k + '=' + localStorage.getItem(k)).join(' ')");
+  await click("#full"); await gone("small.html", 5); await see("index.html"); await until(opened, "the full page without its PIN question");
+  // Locked from the small window, the full page is locked too.
+  await open("small.html"); await shows("/Dollars/", "the wallet"); await click("#lock"); await until("!!document.getElementById('pin')", "the lock");
+  await see("index.html"); out.locked = await ev("!!document.getElementById('bwShade')");
+}
 `
 
 func TestExtensionInBrowser(t *testing.T) {
+	var out struct {
+		ID, Plain, Nobody, Line, Kept, Other string
+		Acts, Errors, Wordy                  []string
+		Upd                                  bool
+		States, Explained                    int
+	}
+	host := inExtension(t, extensionSteps, &out)
+	switch {
+	case out.ID != extensionID():
+		t.Fatalf("the browser calls it %s, not %s", out.ID, extensionID())
+	case !strings.Contains(out.Plain, "https://"):
+		t.Fatalf("a server without encryption: %q", out.Plain)
+	case !strings.Contains(out.Nobody, "no Castlekeep server"):
+		t.Fatalf("no server there: %q", out.Nobody)
+	case strings.Join(out.Acts, " ") != "ok ok ok":
+		t.Fatalf("locking, mining and selling: %q", out.Acts)
+	case !strings.Contains(out.Line, host):
+		t.Fatalf("the Account page says %q", out.Line)
+	case out.Upd:
+		t.Fatal("it says its server runs another version, and it's the same")
+	case out.States != 2:
+		t.Fatalf("after opening again the vault has %d states", out.States)
+	case !strings.Contains(out.Kept, "castlekeep:"+host+":accounts/wallet-extra.json"):
+		t.Fatalf("it keeps %q", out.Kept)
+	case len(out.Wordy) > 0 || out.Explained < 5:
+		t.Fatalf("without Test tools the pages still explain: %q (with them: %d texts)", out.Wordy, out.Explained)
+	case !strings.HasPrefix(out.Other, "localhost") || !strings.Contains(out.Other, "nobody, true"):
+		t.Fatalf("at a server it has no permission for: %q", out.Other)
+	case len(out.Errors) > 0:
+		t.Fatalf("errors in its page: %q", out.Errors)
+	}
+}
+
+func TestExtensionSmallWindow(t *testing.T) {
+	var out struct {
+		ID, First, Name, Plan, Lock, Bought, Before, Cached, Away string
+		Keepers, Stays, Rests, Closes, Handed, Same, Locked       bool
+		States                                                    int
+		User                                                      int64
+		Errors                                                    []string
+	}
+	host := inExtension(t, extensionSmallSteps, &out)
+	t.Logf("first: %s\nplan: %s\nend: %s", out.First, out.Plan, out.Bought)
+	switch {
+	case out.Name != "Tiny" || out.Keepers:
+		t.Fatalf("with the full page open it shows %q; a hidden page as well: %v", out.Name, out.Keepers)
+	case !strings.Contains(out.Plan, "Total $100.00") || !strings.Contains(out.Plan, "Locked in your vault"):
+		t.Fatalf("buying for $100 says %q", out.Plan)
+	case out.Lock != "castlekeep-wallet-tiny@"+host:
+		t.Fatalf("the wallet runs as %q", out.Lock)
+	case !out.Stays:
+		t.Fatal("the hidden page closed in the middle of a buy")
+	case !strings.HasPrefix(out.Bought, "Bought "):
+		t.Fatalf("the buy ended with %q", out.Bought)
+	case !out.Rests:
+		t.Fatal("the hidden page stays open with nothing to do")
+	case !out.Closes || !out.Handed || !out.Same:
+		t.Fatalf("the full page took the wallet back: window closed %v, hidden page closed %v, same vault %v", out.Closes, out.Handed, out.Same)
+	case !regexp.MustCompile(`^The exchange isn't answering\. Your coins are still yours\. \$1[34]\d,\d{3}\.\d\d `).MatchString(out.Away):
+		t.Fatalf("while the exchange is away it shows %q", out.Away)
+	case !strings.Contains(out.Before, "cash"):
+		t.Fatalf("without a PIN it remembers what it showed last, for the next time: %q", out.Before)
+	case out.Cached != "ck-small@"+host+"-buy=btc": // (only the coin that was bought last)
+		t.Fatalf("with a PIN it still remembers %q", out.Cached)
+	case !out.Locked:
+		t.Fatal("locked in the small window, the full page stays open")
+	case len(out.Errors) > 0:
+		t.Fatalf("errors in its pages: %q", out.Errors)
+	}
+}
+
+// inExtension runs steps in a hidden browser with the extension, reads what
+// they leave into out, and answers its server's name.
+func inExtension(t *testing.T, steps string, out any) string {
 	node, err := exec.LookPath("node")
 	browser := aBrowser()
 	if err != nil || browser == "" {
@@ -381,7 +578,7 @@ func TestExtensionInBrowser(t *testing.T) {
 		}
 	}
 	script := filepath.Join(tmp, "ext.js")
-	if err := os.WriteFile(script, []byte(extensionRunner), 0o644); err != nil {
+	if err := os.WriteFile(script, []byte(extensionDriver+steps), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(node, script, browser, folder, filepath.Join(tmp, "profile"), s.site.URL)
@@ -393,36 +590,8 @@ func TestExtensionInBrowser(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("%v\n%s", err, b)
 	}
-	var out struct {
-		ID, Plain, Nobody, Line, Kept, Other string
-		Acts, Errors                         []string
-		Upd                                  bool
-		States                               int
-	}
-	if err := json.Unmarshal([]byte(res), &out); err != nil {
+	if err := json.Unmarshal([]byte(res), out); err != nil {
 		t.Fatal(err)
 	}
-	host := strings.TrimPrefix(s.site.URL, "http://")
-	switch {
-	case out.ID != extensionID():
-		t.Fatalf("the browser calls it %s, not %s", out.ID, extensionID())
-	case !strings.Contains(out.Plain, "https://"):
-		t.Fatalf("a server without encryption: %q", out.Plain)
-	case !strings.Contains(out.Nobody, "no Castlekeep server"):
-		t.Fatalf("no server there: %q", out.Nobody)
-	case strings.Join(out.Acts, " ") != "ok ok ok":
-		t.Fatalf("locking, mining and selling: %q", out.Acts)
-	case !strings.Contains(out.Line, "extension") || !strings.Contains(out.Line, host):
-		t.Fatalf("the Account page says %q", out.Line)
-	case out.Upd:
-		t.Fatal("it says its server runs another version, and it's the same")
-	case out.States != 2:
-		t.Fatalf("after opening again the vault has %d states", out.States)
-	case !strings.Contains(out.Kept, "castlekeep:"+host+":accounts/wallet-extra.json"):
-		t.Fatalf("it keeps %q", out.Kept)
-	case !strings.HasPrefix(out.Other, "localhost") || !strings.Contains(out.Other, "nobody, true"):
-		t.Fatalf("at a server it has no permission for: %q", out.Other)
-	case len(out.Errors) > 0:
-		t.Fatalf("errors in its page: %q", out.Errors)
-	}
+	return strings.TrimPrefix(s.site.URL, "http://")
 }

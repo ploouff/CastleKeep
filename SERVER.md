@@ -333,7 +333,9 @@ is on the friend's computer, so your server can't change what runs. Send them
 `https://castlekeep.example.com/extension`: it has the download and the steps. They type your
 server's address once and the browser asks whether the extension may talk to it. An account signs in there as
 anywhere else. The extension doesn't update by itself: after you update the server it says so, and they
-get the new one from the same page. The page shows the download's fingerprint; it's also in
+get the new one from the same page and unpack it over the old folder, then press the round arrow on the extension's card
+(removing the extension first would remove its wallets). Its button in the toolbar opens a small window with
+their money, charts, buy, sell, send and receive. The page shows the download's fingerprint; it's also in
 `journalctl -u castlekeep-web`. Anyone can check it by building the extension from the source
 with the same version of Go (`go run . extension` in `console`), which gives the same file byte for byte.
 
