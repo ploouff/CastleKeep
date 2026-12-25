@@ -826,6 +826,19 @@ type UserView struct {
 	BackupView
 }
 
+// goByUser: an account's wallet goes by the username, also one that had a name
+// of its own before it was made into an account. Only what it's called: its
+// ids at the exchanges, keys and vaults stay the same.
+func (w *Wallet) goByUser() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if b := w.backup; b != nil && b.user != "" {
+		for _, e := range w.allHeld() {
+			e.Name = b.user
+		}
+	}
+}
+
 // AccountUser is the wallet's account, if it has one.
 func (w *Wallet) AccountUser() string {
 	w.mu.Lock()

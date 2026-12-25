@@ -40,6 +40,24 @@
     if (a && m.id) line.postMessage({...a, re: m.id});
   };
   const kept = k => { try { return localStorage.getItem(k + "@" + host) || ""; } catch (e) { return ""; } };
+  // Versions before 1.1.1 could keep the name of the account's wallet instead
+  // of the username. Then it's the account here whose wallet has that name
+  // (boot.js does the same on the website).
+  function username(kept) {
+    const name = kept.toLowerCase(), store = `castlekeep:${host}:`, found = [];
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i), m = key.startsWith(store) && /^(?:testnets\/)?accounts\/wallet-(.+)\.json$/.exec(key.slice(store.length));
+        if (!m || /-old-\d+$/.test(m[1])) continue;
+        if (m[1] === name) return kept;
+        const f = JSON.parse(localStorage.getItem(key)), p = f.pin || {}, user = p.user || f.Backup && f.Backup.User;
+        if (user && String(p.name || f.Name).toLowerCase() === name) found.push(user);
+      }
+      if (found.length !== 1) return kept;
+      localStorage.setItem("ck-account@" + host, found[0]);
+      return found[0];
+    } catch (e) { return kept; }
+  }
 
   window.castlekeepExtension = {
     server, host,
@@ -54,7 +72,7 @@
     // account's, or one that's only in this browser. key names it on the line,
     // and its lock.
     which: () => {
-      const acct = kept("ck-account"), name = acct || kept("ck-wallet");
+      const at = kept("ck-account"), acct = at && username(at), name = acct || kept("ck-wallet");
       return {acct: !!acct, name, key: name ? `${acct ? "account" : "wallet"}-${name.toLowerCase()}@${host}` : ""};
     },
     // The small window keeps the last numbers it showed, to have something to

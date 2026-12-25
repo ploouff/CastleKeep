@@ -43,7 +43,7 @@
       if (!release && !(await take())) { state = "busy"; text = "Your wallet is open in a tab that isn't answering."; return; }
       state = "opening"; text = "";
       const say = t => { text = t; }, wallet = window.castlekeepWallet;
-      if (W.acct) name = await wallet.resume(W.name, X.server, say, typed || "");
+      if (W.acct) await wallet.resume(W.name, X.server, say, typed || ""); // (shown by its username)
       else {
         // (never a new one: that's for the full page)
         if (!(await wallet.wallets()).some(n => n.toLowerCase() === W.name.toLowerCase())) throw new Error(`${W.name}'s wallet isn't in this browser any more.`);
