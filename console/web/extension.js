@@ -59,6 +59,33 @@
     } catch (e) { return kept; }
   }
 
+  // What the extension looks out for while no page of the wallet is open
+  // (extension-button.js): the pages that run it (boot.js, extension-keeper.js)
+  // report it every few seconds, when it changed. Alerts that went off
+  // meanwhile are taken off the wallet's list first. A locked wallet only says
+  // whether it's needed.
+  const send = m => chrome.runtime.sendMessage(m).catch(() => null);
+  const quiet = () => { try { return localStorage.getItem("ck-notes-off") === "1"; } catch (e) { return false; } }; // (Settings)
+  let sent = "", telling = null, over = false;
+  async function reportNow(wallet, key) {
+    const get = async (url, body) => JSON.parse((await wallet.api(body ? "POST" : "GET", url, body ? JSON.stringify(body) : "")).body);
+    const pin = await wallet.pin("state"), w = {key, waiting: !!(await wallet.busy()), pin: !!pin.on, off: quiet()};
+    if (!pin.locked) {
+      const ex = await get("/api/exchanges").catch(() => ({})), at = (ex.List || []).find(e => e.Key === ex.Picked);
+      w.prices = at && at.URL || server + "/exchange";
+      w.alerts = ((await get("/api/alerts")).Alerts || []).map(a => ({id: a.ID, chain: a.Chain, ticker: a.Ticker, price: a.Price, up: !!a.Up}));
+    }
+    const is = JSON.stringify([w, !!pin.locked]);
+    if (is === sent || over) return;
+    const r = await send({report: w});
+    if (!r) return;
+    sent = is;
+    if (pin.locked || !r.fired.length) return;
+    for (const f of r.fired) await get("/api/alerts", {Op: "fired", ID: f.id, Msg: f.msg});
+    const done = r.fired.map(f => f.id);
+    await send({report: {...w, alerts: w.alerts.filter(a => !done.includes(a.id))}, done});
+  }
+
   window.castlekeepExtension = {
     server, host,
     hear: fn => { hear = fn; },
@@ -78,6 +105,19 @@
     // The small window keeps the last numbers it showed, to have something to
     // show while the wallet opens; never those of a wallet with a PIN.
     last: "ck-small@" + host,
+    // watch starts reporting, and is done once the first one is.
+    watch(wallet, key) {
+      const now = () => telling = telling || (key() && !over ? reportNow(wallet, key()) : Promise.resolve()).catch(() => {}).finally(() => { telling = null; });
+      let soon = 0;
+      this.soon = () => { clearTimeout(soon); soon = setTimeout(now, 400); };
+      this.reportNow = now;
+      setInterval(now, 10000);
+      return now();
+    },
+    soon: () => {}, reportNow: async () => {},
+    // unwatch: signed out, or signed in on another device: nothing to look out for here.
+    unwatch: () => { over = true; return send({report: {key: "", waiting: false, alerts: []}}); },
+    note: n => send({note: n}), quiet,
     forget: () => { try { localStorage.removeItem("ck-small@" + host); } catch (e) {} },
     allowed: async () => !!server && chrome.permissions.contains(allow(server)),
     // choose asks the browser to let the extension talk to a server (it has to
@@ -94,6 +134,7 @@
         if (s !== server) await chrome.permissions.remove(allow(s)).catch(() => {});
         throw new Error(`There's no Castlekeep server at ${s}, or it isn't running.`);
       }
+      if (s !== server) send({report: {key: "", waiting: false, alerts: []}});
       localStorage.setItem(KEY, s);
       return s;
     },

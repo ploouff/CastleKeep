@@ -61,7 +61,7 @@ var (
 )
 
 const (
-	extensionVersion = "1.1.3"
+	extensionVersion = "1.2.0"
 	extensionZip     = "castlekeep-extension.zip"
 
 	// extensionKey is a public key that only gives the extension its name to
@@ -88,9 +88,10 @@ func extensionID() string {
 func extensionOrigin() string { return "chrome-extension://" + extensionID() }
 
 // extensionManifest tells the browser what the extension may do: talk to
-// servers the user allows, one by one, and have a hidden page of its own for
-// the wallet ("offscreen"). No access to other pages, and no page can reach
-// into it.
+// servers the user allows, one by one, have a hidden page of its own for the
+// wallet ("offscreen"), and tell the user when an order fills or a price alert
+// goes off, also with its pages closed ("notifications", "alarms", "storage").
+// No access to other pages, and no page can reach into it.
 func extensionManifest(source string) ([]byte, error) {
 	icons := map[string]string{}
 	for _, n := range extensionIcons {
@@ -107,7 +108,7 @@ func extensionManifest(source string) ([]byte, error) {
 		"minimum_chrome_version": "116",
 		"icons":                  icons,
 		"action":                 map[string]any{"default_title": "Castlekeep", "default_icon": icons, "default_popup": "small.html"},
-		"permissions":            []string{"offscreen"},
+		"permissions":            []string{"alarms", "notifications", "offscreen", "storage"},
 		"background":             map[string]any{"service_worker": "button.js"},
 		// Asked for one server at a time, once it's chosen (web/extension.js).
 		"optional_host_permissions": []string{"https://*/*", "http://127.0.0.1/*", "http://localhost/*"},
@@ -161,6 +162,9 @@ To add it to Chrome, Edge or Brave:
 
 Press the Castlekeep button in the toolbar for the small window. If you don't
 see it, press the puzzle piece and then the pin beside Castlekeep.
+
+It tells you when an order fills or a price alert goes off, also while
+Castlekeep is closed, as long as the browser is running. Settings has a switch.
 
 To update it: put the new files in this same folder, over the old ones, then
 press the round arrow at Castlekeep on the extensions page. Your wallets stay.
@@ -418,7 +422,7 @@ h1{font-size:28px;margin:0 0 .3em}h2{font-size:18px;margin:1.6em 0 .4em}li{margi
 <li>Press <b>Load unpacked</b> and pick the folder.</li>
 <li>A page opens. Type {{AT}} and allow it.</li>
 </ol>
-<p>The Castlekeep button in the toolbar opens a small window with your money, prices, buying, selling, sending and receiving. If you don't see the button, press the puzzle piece, then the pin beside Castlekeep.</p>
+<p>The Castlekeep button in the toolbar opens a small window with your money, prices, buying, selling, swapping, sending and receiving. The extension also tells you when an order fills or a price alert goes off, as long as the browser is running. If you don't see the button, press the puzzle piece, then the pin beside Castlekeep.</p>
 <h2>Bring your wallet</h2>
 <p>With an account, sign in as usual. That signs you out here. From then on, type your password only in the extension. Without one, download a backup here and load it there, and don't use both copies.</p>
 <h2>Update it</h2>

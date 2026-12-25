@@ -4,7 +4,10 @@
 // isn't shown, and what it was doing goes on. The wallet only runs in one
 // place: when the full page opens it, this page hands it over and closes. It
 // also closes ten minutes after the small window was last open, unless the
-// wallet still has something to do (wallet_rest.go).
+// wallet still has something to do (wallet_rest.go). The extension's button
+// script opens it by itself when an order needs the wallet (extension-button.js).
+// What the wallet has to say while the small window is closed goes out as
+// notifications of the browser.
 (async () => {
   "use strict";
   const X = window.castlekeepExtension, W = X.which(), MIN = 60000;
@@ -14,7 +17,7 @@
   // state: opening, pin (its file needs the PIN), open, locked, busy (another
   // page has it and doesn't answer), out (signed in elsewhere), failed.
   let state = "opening", text = "", name = W.name, pinOn = false, pin = "";
-  let seen = Date.now(), used = Date.now(), doing = 0, stopping = false, release = null;
+  let seen = Date.now(), used = Date.now(), doing = 0, stopping = false, release = null, watched = false;
 
   const now = () => X.tell({op: "now", key: W.key}); // (the small window asks again at once)
   const loaded = new Promise(r => { window.castlekeepLoaded = r; });
@@ -52,13 +55,14 @@
       pinOn = (await wallet.pin("state")).on;
       pin = pinOn ? typed || "" : "";
       used = Date.now(); state = "open"; text = "";
+      if (!watched) { watched = true; X.watch(wallet, () => W.key); }
     } catch (e) {
       letGo();
       const m = msgOf(e);
       if (/^pin:|^Wrong PIN|^Too many wrong tries:/.test(m)) {
         state = "pin"; pinOn = true; text = m.replace(/^pin:/, "");
         if (text === "Type your PIN.") text = "";
-      } else { state = m.startsWith("elsewhere:") ? "out" : "failed"; text = m.replace(/^elsewhere:/, ""); }
+      } else { state = m.startsWith("elsewhere:") ? "out" : "failed"; text = m.replace(/^elsewhere:/, ""); if (state === "out") X.unwatch(); }
     }
     now();
   }
@@ -80,7 +84,23 @@
     if (stopping || state !== "open") return {gone: true};
     const acts = m.method === "POST";
     if (acts) { doing++; used = Date.now(); }
-    try { return await window.castlekeepWallet.api(m.method, m.url, m.body); } catch (e) { return {error: msgOf(e)}; } finally { if (acts) doing--; }
+    try { return await window.castlekeepWallet.api(m.method, m.url, m.body); } catch (e) { return {error: msgOf(e)}; } finally { if (acts) { doing--; X.soon(); } }
+  }
+  // tell: messages of the wallet (wallet_notices.go) the small window didn't
+  // show. A locked wallet only says that there's something.
+  let told = {run: "", id: 0};
+  async function tell() {
+    if (X.quiet() || state !== "open" && state !== "locked" || Date.now() - seen < 5000 && state === "open") return;
+    const n = await window.castlekeepWallet.news();
+    let k = {};
+    try { k = JSON.parse(localStorage.getItem("ck-notice") || "{}"); } catch (e) {}
+    const from = k.run === n.run ? k.seen || 0 : 0;
+    if (n.id <= from || told.run === n.run && n.id <= told.id) return;
+    told = n;
+    if (state === "locked") { await X.note({id: "locked", text: "There's news about your orders. Unlock Castlekeep to see it."}); return; }
+    const v = JSON.parse((await window.castlekeepWallet.api("GET", "/api/notices?since=" + from)).body);
+    try { localStorage.setItem("ck-notice", JSON.stringify({run: v.Run, seen: Math.max(from, ...v.Notices.map(n => n.ID))})); } catch (e) {}
+    for (const n of v.Notices.filter(n => n.T > Date.now() / 1000 - 600).slice(-3)) await X.note({id: v.Run + n.ID, text: n.Text, chain: n.Chain, at: "trade"});
   }
   // stop hands the wallet over: what's being sent is finished first. The full
   // page gets the PIN that was typed here, so it isn't asked for twice.
@@ -104,6 +124,10 @@
       if (!/^(opening|open|locked)$/.test(state)) await sleep(300); // (a page that has it answers first)
       return stopping ? null : {who: "keeper", state, text, name, pinOn};
     case "api": return call(m);
+    case "fired": { // a price alert went off (extension-button.js)
+      const r = await call({method: "POST", url: "/api/alerts", body: JSON.stringify({Op: "fired", ID: m.alert, Msg: m.text})});
+      return r.body ? {fired: !!JSON.parse(r.body).Fired} : null;
+    }
     case "used": used = Date.now(); return null;
     case "lock": await lock(); return {ok: true};
     case "unlock": await unlock(m.pin); return {state, text};
@@ -111,7 +135,7 @@
   });
   addEventListener("pagehide", () => X.tell({op: "bye", key: W.key}));
   // Another device signed in: this copy of the wallet must not go on.
-  window.castlekeepElsewhere = msg => { X.tell({op: "out", key: W.key, text: msg}); window.close(); };
+  window.castlekeepElsewhere = async msg => { X.tell({op: "out", key: W.key, text: msg}); await X.unwatch(); window.close(); };
 
   async function look() {
     const now = Date.now(), away = now - seen, idle = +localStorage.getItem(IDLE) || 0;
@@ -122,7 +146,8 @@
     // The full page has it by now.
     if (/^(pin|out|failed)$/.test(state) && (await navigator.locks.query()).held.some(l => l.name === "castlekeep-" + W.key)) window.close();
     if (state === "open" || state === "locked") {
-      if (away > 10 * MIN && !doing && !(await window.castlekeepWallet.busy())) window.close();
+      await tell().catch(() => {});
+      if (away > 10 * MIN && !doing && !(await window.castlekeepWallet.busy())) { await X.reportNow(); window.close(); }
     } else if (away > MIN) window.close();
   }
   now();

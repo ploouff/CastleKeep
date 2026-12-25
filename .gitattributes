@@ -2,3 +2,5 @@
 *.bat text eol=crlf
 # Shell scripts run on Linux servers.
 *.sh text eol=lf
+# Pictures stay as they are.
+*.webp binary

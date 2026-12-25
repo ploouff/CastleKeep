@@ -349,12 +349,13 @@ func (x *Exchange) swap(r SwapReq) (SwapResp, error) {
 
 // Swap sells sats of one coin's vault and buys another coin's with the money.
 func (w *Wallet) Swap(from, to string, sats int64) error {
-	return w.swapFor(from, to, sats, 0, 0)
+	return w.swapFor(from, to, sats, 0, 0, 0)
 }
 
 // swapFor is Swap, or with got a one-step buy (wallet_buy.go) paid from the
-// dollar vault: exactly got of to, at most per coin or less.
-func (w *Wallet) swapFor(from, to string, sats, got, most int64) error {
+// dollar vault: exactly got of to, at most per coin or less. With least it's a
+// swap in one step: as much of to as sats of from buys, and at least that.
+func (w *Wallet) swapFor(from, to string, sats, got, most, least int64) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if from == to {
@@ -430,6 +431,9 @@ func (w *Wallet) swapFor(from, to string, sats, got, most int64) error {
 			}
 			sats = orderCost(got, prices[1]) * usdCent
 		}
+		if gets := coinsFor(orderCost(sats, prices[0]), prices[1]); least > 0 && gets < least {
+			return underLeast{gets, least, w.tickerOf(to)}
+		}
 		*sf.offered = true
 		err := w.ask(st.offered, "/v1/swap", SwapReq{Account: w.Account, From: sf.leg, To: st.leg, Sats: sats, Proto: swapProto, PriceFrom: prices[0], PriceTo: prices[1], Got: got}, &r)
 		*sf.offered = *st.offered
@@ -456,7 +460,7 @@ func (w *Wallet) swapFor(from, to string, sats, got, most int64) error {
 		return userErr("The exchange's swap is missing the selling side.")
 	}
 	return w.swapStart(&wSwap{From: from, To: to, Sats: sats, Got: r.Got, PriceFrom: prices[0], PriceTo: prices[1],
-		Sell: r.Sell, Want: sf.before - sats, Buy: r.Buy, WantBuy: st.before + r.Got, SellFirst: r.SellFirst, OneStep: got > 0})
+		Sell: r.Sell, Want: sf.before - sats, Buy: r.Buy, WantBuy: st.before + r.Got, SellFirst: r.SellFirst, OneStep: got > 0 || least > 0})
 }
 
 // swapAgree finishes one side of a swap, or an order book fill.

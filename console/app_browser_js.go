@@ -80,6 +80,23 @@ func browserMain() bool {
 			return w != nil && w.Busy(), nil
 		})
 	}))
+	// news(): the number of the newest message for the page (wallet_notices.go),
+	// also while it's locked: {run, id}.
+	api.Set("news", js.FuncOf(func(_ js.Value, _ []js.Value) any {
+		return promise(func() (any, error) {
+			bw.mu.Lock()
+			w := bw.w
+			bw.mu.Unlock()
+			out := js.Global().Get("Object").New()
+			run, id := "", 0
+			if w != nil {
+				run, id = w.NewestNotice()
+			}
+			out.Set("run", run)
+			out.Set("id", id)
+			return out, nil
+		})
+	}))
 	// backup(): the running wallet's file, to download as a backup.
 	api.Set("backup", js.FuncOf(func(_ js.Value, _ []js.Value) any {
 		return promise(func() (any, error) { return bw.backup() })

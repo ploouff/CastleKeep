@@ -66,6 +66,16 @@ func (w *Wallet) Notices(since int) NoticesView {
 	return out
 }
 
+// NewestNotice is the newest message's number, without what it says: a wallet
+// locked with its PIN still tells the extension that there is one.
+func (w *Wallet) NewestNotice() (run string, id int) {
+	v := w.Notices(0)
+	if n := len(v.Notices); n > 0 {
+		id = v.Notices[n-1].ID
+	}
+	return v.Run, id
+}
+
 func noticesAPI(w *Wallet) http.HandlerFunc {
 	return func(rw http.ResponseWriter, r *http.Request) {
 		since, _ := strconv.Atoi(r.URL.Query().Get("since"))

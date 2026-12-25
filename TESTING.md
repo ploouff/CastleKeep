@@ -18,7 +18,7 @@ Each part stands on its own: pick what you want to try.
 | **The page** | [AQ. Pages](#aq-pages-every-version-of-the-wallet)<br>[AB. On a phone](#ab-on-a-phone)<br>[AG. Light or dark colours](#ag-light-or-dark-colours)<br>[AW. Your dollars and Settings](#aw-your-dollars-and-settings-every-version-of-the-wallet)<br>[AH. What's new](#ah-whats-new-wallet-page)<br>[AL. "Castlekeep was updated" bar](#al-castlekeep-was-updated-bar-wallet-page) |
 | **Networks** | [G. The other EVM chains](#g-the-other-evm-chains-polygon-base-bnb-chain-avalanche)<br>[F. Bitcoin signet](#f-bitcoin-signet-public-test-network)<br>[H. Public EVM test networks](#h-public-evm-test-networks-sepolia-amoy-base-sepolia-bnb-chain-testnet-fuji)<br>[O. Starter coins](#o-starter-coins-public-test-networks)<br>[BC. Solana](#bc-solana-separate-programs-and-browser-wallet) |
 | **When something goes wrong** | [J. The separate watchtower](#j-the-separate-watchtower-while-your-wallet-is-closed)<br>[AR. Trades that get interrupted](#ar-trades-that-get-interrupted-separate-programs-and-browser-wallet)<br>[AU. Deposits, and networks that don't answer](#au-deposits-and-networks-that-dont-answer-separate-programs-and-browser-wallet)<br>[AY. The bug hunt](#ay-the-bug-hunt-separate-programs)<br>[BE. The attack review](#be-the-attack-review-separate-programs) |
-| **A server and its admin pages** | [K. Shared mode](#k-shared-mode-a-server-friends-use)<br>[AI. Server health and activity](#ai-server-health-and-activity-admin-page)<br>[AJ. Accounts on the watchtower's page](#aj-accounts-on-the-watchtowers-page)<br>[AT. Pages on the admin and watchtower pages](#at-pages-on-the-admin-and-watchtower-pages)<br>[R. Proof of reserves](#r-proof-of-reserves-separate-programs-and-browser-wallet)<br>[W. Daily copies of the exchange's and watchtower's files](#w-daily-copies-of-the-exchanges-and-watchtowers-files)<br>[AK. Updating a server with one command](#ak-updating-a-server-with-one-command)<br>[BF. Many friends at once](#bf-many-friends-at-once-separate-programs) |
+| **A server and its admin pages** | [K. Shared mode](#k-shared-mode-a-server-friends-use)<br>[AI. Server health and activity](#ai-server-health-and-activity-admin-page)<br>[AJ. Accounts on the watchtower's page](#aj-accounts-on-the-watchtowers-page)<br>[AT. Pages on the admin and watchtower pages](#at-pages-on-the-admin-and-watchtower-pages)<br>[R. Proof of reserves](#r-proof-of-reserves-separate-programs-and-browser-wallet)<br>[W. Daily copies of the exchange's and watchtower's files](#w-daily-copies-of-the-exchanges-and-watchtowers-files)<br>[AK. Updating a server with one command](#ak-updating-a-server-with-one-command)<br>[BF. Many friends at once](#bf-many-friends-at-once-separate-programs)<br>[BG. The front page](#bg-the-front-page-browser-wallet) |
 
 At the end: [What a failure looks like](#what-a-failure-looks-like).
 
@@ -1087,6 +1087,11 @@ By hand, on the local test chains, on a coin where you have no open vault:
 5. **Stop:** start a buy and press **Stop**. Nothing is bought, and your deposit is in your vault.
 6. **Restart:** start a buy, close the wallet's window, start it again and mine: it carries on.
 
+**Swapping in one step** (`go test -run "TestConvert" -v`): on **Trade**, on a coin with an open vault, open
+**Swap into another coin** and pick a coin you have no vault for. It lists what you get, the least you
+accept, the fee and the time. Press the button and mine: the other coin's vault is opened and filled first, and
+only then is your coin swapped. **Stop** before that, and your coin wasn't touched.
+
 ## AW. Your dollars and Settings (every version of the wallet)
 
 No automatic test covers the page's layout; check it by hand.
@@ -1301,7 +1306,7 @@ The chain behind it is a stand-in for Solana (`console/README.md`, "About the pr
 
 ## BD. The browser extension (browser wallet)
 
-Automatic tests (the last two open Edge or Chrome, hidden, with an empty profile of their own):
+Automatic tests (some open Edge or Chrome, hidden, with an empty profile of their own):
 ```
 go test -run "TestExtension|TestWalletBusy|TestQRAddress" -v
 ```
@@ -1329,6 +1334,18 @@ go test -run "TestExtension|TestWalletBusy|TestQRAddress" -v
 7. Set a PIN of more than 12 letters and digits: it opens the small window too. Type `0,5` as an amount: it's read as 0.5.
 8. Stop the watchtower (or the page program) and open the window: your wallet still opens, or says the server isn't
    answering and goes on by itself once it's back. You stay signed in.
+9. **Swap:** press a coin with an open vault, then **Swap**. Pick the coin you want: it says what you get, at least
+   how much, and the fee. Mine a block or two: **Activity** and the coin's page say what was swapped.
+
+**Pop-up alerts.** These need the test prices (admin page, **Prices**), so you can change them by hand:
+
+1. In the small window press Bitcoin, then **Price alert**. Type a price above today's and press **Add alert**.
+2. Close the small window and every Castlekeep tab, but leave the browser running. On the admin page set Bitcoin's price
+   above your alert. Within a minute or so the browser shows it, once. Press it: the big page opens.
+3. Place a limit order on the big page (**Set your own price**) and close everything. Move the price past it: the
+   browser says the order was filled. The extension opened your wallet out of sight for that.
+4. Set a PIN and do the same: it can't open a locked wallet, so it says once that your orders wait until you unlock it.
+5. Switch **Notifications** off in **Settings**: nothing pops up any more.
 
 ## BE. The attack review (separate programs)
 
@@ -1365,6 +1382,24 @@ By hand:
 2. Stop them with Ctrl+C: it's gone, and everything is in `exchange.json`.
 3. Start them again, trade, and end the exchange's program in the Task Manager (**End task**) instead. Both files stay;
    start it again, and nothing is missing.
+
+## BG. The front page (browser wallet)
+
+Automatic tests (the second opens Edge or Chrome, hidden, with an empty profile of its own):
+```
+go test -run "TestFrontPage" -v
+```
+
+1. Start the programs (part C) and `go run . web`, and open `http://127.0.0.1:9500` in a private (InPrivate or
+   Incognito) window, which knows nothing of your wallets. The front page is there, with prices from your exchange.
+2. Press the three lines beside the drawing of the vault: it shows who signs, and how you get out without the exchange.
+3. **Sign in**, **New account** and **Try it without an account** open the start screen at the right place. **What is
+   Castlekeep?** at its bottom leads back.
+4. Start a wallet and reload: it opens straight away, without the front page. Sign out: the sign-in box, without it too.
+5. Make the window as narrow as a phone, and switch your computer to dark mode: the pictures change along.
+
+Its pictures (`console/web/front-*.webp`) are of the real pages, each in light and dark. When those pages change a lot, take new ones
+under the same names: 2560 by 1600 for the Trade page, 720 by 1200 for the small window.
 
 ## What a failure looks like
 
