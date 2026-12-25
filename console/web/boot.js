@@ -36,6 +36,23 @@
   const last = () => { try { return localStorage.getItem(LAST) || ""; } catch (e) { return ""; } };
   const remember = n => { try { n ? localStorage.setItem(LAST, n) : localStorage.removeItem(LAST); } catch (e) {} };
   const account = () => { try { return localStorage.getItem(ACCT) || ""; } catch (e) { return ""; } };
+  // Versions before this one could keep the name of the account's wallet
+  // instead of the username. Then it's the account here whose wallet has that
+  // name (extension.js does the same for the extension).
+  function mendAcct() {
+    const name = account().toLowerCase(), found = [];
+    if (!name) return;
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i), m = /^castlekeep:(?:testnets\/)?accounts\/wallet-(.+)\.json$/.exec(key);
+        if (!m || /-old-\d+$/.test(m[1])) continue;
+        if (m[1] === name) return;
+        const f = JSON.parse(localStorage.getItem(key)), p = f.pin || {}, user = p.user || f.Backup && f.Backup.User;
+        if (user && String(p.name || f.Name).toLowerCase() === name) found.push(user);
+      }
+    } catch (e) {}
+    if (found.length === 1) rememberAcct(found[0]);
+  }
   const rememberAcct = n => { try { n ? localStorage.setItem(ACCT, n) : localStorage.removeItem(ACCT); } catch (e) {} };
   const validUser = n => /^[A-Za-z0-9_-]{3,24}$/.test(n);
   // The watchtower's answers come as "The watchtower said: ..."; on the start screen the server is the one speaking.
@@ -308,7 +325,8 @@
     try { await lockTab(key, "This wallet"); } catch (e) {}
     if (lockRelease) old && old(); else lockRelease = old;
   }
-  // opened: the wallet is running; the page takes over. acct: it belongs to an account.
+  // opened: the wallet is running; the page takes over. acct: it belongs to an
+  // account, and name is the username.
   let openName = "", openAcct = false, leaving = false;
   function opened(name, acct) {
     openName = name; openAcct = !!acct; handed = "";
@@ -547,9 +565,9 @@
       await boot;
       await lockTab("account-" + user, "This account");
       const r = await fn();
-      rememberAcct(r.name); remember("");
-      opened(r.name, true);
-      const note = [done, r.elsewhere ? `${r.name} was signed in on ${r.elsewhere} (since ${r.since}); that device is signed out now.` : "",
+      rememberAcct(r.user); remember("");
+      opened(r.user, true);
+      const note = [done, r.elsewhere ? `${r.user} was signed in on ${r.elsewhere} (since ${r.since}); that device is signed out now.` : "",
         r.twoStepOff ? "Two-step sign-in is off now, since you used your recovery code. Turn it on again on the Account page." : "",
         r.pinOff ? "The PIN is off now. Set a new one in Settings." : ""].filter(Boolean).join(" ");
       if (note) setTimeout(() => window.toast ? window.toast(note, false, 12000) : alert(note), 1500);
@@ -615,8 +633,8 @@
     try {
       await boot;
       await lockTab("account-" + user, "This account");
-      const name = await window.castlekeepWallet.resume(user, SERVER, t => say(t, "busy"), pin || handed);
-      opened(name, true);
+      await window.castlekeepWallet.resume(user, SERVER, t => say(t, "busy"), pin || handed);
+      opened(user, true);
     } catch (e) {
       letGo();
       lockForm(false);
@@ -820,6 +838,7 @@
     screen();
     let out = null;
     try { out = JSON.parse(sessionStorage.getItem(OUT) || "null"); sessionStorage.removeItem(OUT); } catch (e) {}
+    if (EXT) EXT.which(); else mendAcct();
     const user = account(), name = last();
     if (EXT && (!SERVER || out && out.server)) {
       askServer();

@@ -336,6 +336,7 @@ const see = async name => { // the page to look at from now on, once it's there
 };
 const open = async name => { await send("Target.createTarget", {url: "chrome-extension://" + id + "/" + name}); await see(name); };
 const close = async name => { const t = await own(name); if (t) await send("Target.closeTarget", {targetId: t.targetId}); };
+const click = s => ev("document.querySelector(" + JSON.stringify(s) + ").click()", true);
 const gone = async (name, most) => { for (let i = 0; i < most * 10; i++) { if (!(await own(name))) return true; await sleep(100); } return false; };
 setImmediate(async () => {
   const out = {};
@@ -398,7 +399,6 @@ async function run(out) {
 // do), then in the full page again, with a PIN too. One of them at a time.
 const extensionSmallSteps = `
 const text = () => ev("document.getElementById('main').innerText.replace(/\\s+/g, ' ')");
-const click = s => ev("document.querySelector(" + JSON.stringify(s) + ").click()", true);
 const shows = (re, what) => until(re + ".test(document.getElementById('main').innerText.replace(/\\s+/g, ' ')) && !document.getElementById('main').classList.contains('old')", what);
 const wallet = u => ev("castlekeepExtension.ask({op: 'api', key: castlekeepExtension.which().key, method: 'GET', url: '" + u + "', body: ''}, 20000).then(r => JSON.parse(r.body))");
 const held = () => ev("navigator.locks.query().then(q => q.held.map(l => l.name).filter(n => n.startsWith('castlekeep-')).join())");
@@ -468,6 +468,105 @@ async function run(out) {
   await see("index.html"); out.locked = await ev("!!document.getElementById('bwShade')");
 }
 `
+
+// An account whose username isn't its wallet's name: the wallet Tiny, made
+// into the account Second. It opens again by itself after signing in, in the
+// small window, the full page and the website (without the extension).
+const extensionNameSteps = `
+const small = async () => {
+  await open("small.html");
+  await until("!!document.getElementById('main')", "the small window");
+  for (let i = 0; i < 150; i++) {
+    const t = await ev("document.getElementById('main').innerText.replace(/\\s+/g, ' ')");
+    if (/Signed out here|^Couldn't|Dollars/.test(t) && !(await ev("document.getElementById('main').classList.contains('old')"))) return await ev("document.getElementById('title').textContent") + ": " + t;
+    await sleep(200);
+  }
+  return "nothing";
+};
+const reopened = async () => {
+  await send("Page.reload", {}, page); await sleep(500);
+  await until("window.castlekeepWallet && (typeof S === 'object' && S && S.chain || document.getElementById('bwStatus') && document.getElementById('bwStatus').classList.contains('bad'))", "the page to open again");
+  return ev("document.getElementById('bwShade') ? document.getElementById('bwUser').value + ': ' + document.getElementById('bwStatus').textContent : 'open'");
+};
+const signIn = async () => {
+  await until("window.castlekeepWallet && document.getElementById('bwIn') && !document.getElementById('bwIn').hidden && !document.getElementById('bwUser').disabled", "the sign-in screen");
+  await ev("document.querySelector('[data-bwtab=in]').click()");
+  await type("bwUser", "second"); await type("bwPass", "a long sign-up password"); await press("bwIn");
+  await until(opened, "the account's wallet");
+};
+// old: the wallet Second's file and name as an older version left them.
+const old = key => "(() => { const k = Object.keys(localStorage).find(k => k.endsWith('accounts/wallet-second.json')), f = JSON.parse(localStorage.getItem(k)), was = f.Name;"
+  + " f.Name = 'Tiny'; localStorage.setItem(k, JSON.stringify(f)); localStorage.setItem('" + key + "', 'Tiny'); return was; })()";
+async function run(out) {
+  await type("bwServerIn", server); await press("bwServer");
+  await until("window.castlekeepExtension.server === '" + server + "' && !!window.castlekeepWallet", "the wallet");
+  await ev("document.querySelector('[data-bwtab=local]').click()");
+  await type("bwName", "Tiny"); await ev("document.getElementById('bwName').form.requestSubmit()", true);
+  await until(opened + " && S.walletSats > 0", "the wallet's first coins");
+  await ev("castlekeepMakeAccount('Second', 'a long sign-up password').then(() => 1)");
+  out.made = await reopened();
+  await ev("document.getElementById('outBtn').click()"); await ev("document.getElementById('bwOutGo').click()"); await sleep(500);
+  await signIn();
+  out.kept = await ev("localStorage.getItem('ck-account@' + castlekeepExtension.host)");
+  out.beside = await small(); await close("small.html"); // the full page has the wallet
+  await see("index.html"); out.again = await reopened();
+  await close("index.html"); await gone("index.html", 5);
+  out.alone = await small(); await close("small.html"); // the hidden page has it
+
+  // What versions before 1.1.1 left: the wallet still goes by its old name, and
+  // that was kept instead of the username. Both are put right.
+  await close("keeper.html"); await gone("keeper.html", 5);
+  await open("manifest.json"); out.old = await ev(old("ck-account@" + server.replace("http://", ""))); await close("manifest.json");
+  out.healed = await small();
+  await click("#full"); await gone("small.html", 5); await see("index.html"); await until(opened, "the full page");
+  out.who = await ev("S.who + ' ' + document.title");
+  out.healedKept = await ev("localStorage.getItem('ck-account@' + castlekeepExtension.host)");
+
+  // On the website.
+  await send("Target.createTarget", {url: server + "/"}); await sleep(300);
+  const web = (await send("Target.getTargets")).targetInfos.find(t => t.type === "page" && t.url.startsWith(server));
+  page = (await send("Target.attachToTarget", {targetId: web.targetId, flatten: true})).sessionId;
+  await send("Runtime.enable", {}, page);
+  await signIn(); out.web = await reopened();
+  await send("Page.navigate", {url: server + "/version"}, page); await until("location.pathname === '/version'", "a page without the wallet");
+  out.webOld = await ev(old("ck-account"));
+  await send("Page.navigate", {url: server + "/"}, page); await sleep(500);
+  await until(opened, "the website with the wallet's old name");
+  out.webKept = await ev("localStorage.getItem('ck-account')"); out.webWho = await ev("S.who + ' ' + document.title");
+}
+`
+
+func TestExtensionAccountName(t *testing.T) {
+	var out struct {
+		Made, Kept, Beside, Again, Alone, Old, Healed, HealedKept, Who, Web, WebOld, WebKept, WebWho string
+		Errors                                                                                       []string
+	}
+	inExtension(t, extensionNameSteps, &out)
+	for _, c := range []struct{ what, got, want string }{
+		{"the page after making the account", out.Made, "open"},
+		{"the name kept at sign-in", out.Kept, "Second"},
+		{"the page after signing in", out.Again, "open"},
+		{"the name put right", out.HealedKept, "Second"},
+		{"the website after signing in", out.Web, "open"},
+		{"the wallet's name in its file", out.Old, "Second"},
+		{"the wallet's name in its file on the website", out.WebOld, "Second"},
+		{"the full page's names", out.Who, "Second Castlekeep: Second, Bitcoin"},
+		{"the website's names", out.WebWho, "Second Castlekeep: Second, Bitcoin"},
+		{"the name put right on the website", out.WebKept, "Second"},
+	} {
+		if c.got != c.want {
+			t.Errorf("%s: %q, not %q", c.what, c.got, c.want)
+		}
+	}
+	for what, got := range map[string]string{"beside the full page": out.Beside, "alone": out.Alone, "with the wallet's name kept": out.Healed} {
+		if !strings.HasPrefix(got, "Second: ") || !strings.Contains(got, "Bitcoin") {
+			t.Errorf("the small window %s: %q", what, got)
+		}
+	}
+	if len(out.Errors) > 0 {
+		t.Errorf("errors in its pages: %q", out.Errors)
+	}
+}
 
 func TestExtensionInBrowser(t *testing.T) {
 	var out struct {

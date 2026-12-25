@@ -103,7 +103,7 @@ func browserMain() bool {
 	// username free? signUp(user, password, server, device, onProgress):
 	// a new wallet and account, answers {name, code}. signIn(user, password,
 	// server, device, onProgress) and recover(user, code, newPassword,
-	// server, device, onProgress): answer {name, elsewhere, since}.
+	// server, device, onProgress): answer {name, user, elsewhere, since}.
 	// resume(user, server, onProgress, pin): opens the wallet of an account kept
 	// in this browser (an error starting "elsewhere:" if another device
 	// signed in since). signOut(): sends the newest copy, signs out and
@@ -369,6 +369,7 @@ func (b *browserWallet) run(name, server string, acct bool, keys map[string]*sea
 			return nil, err
 		}
 	}
+	w.goByUser() // (after prep, which may have made the account)
 	w.SaveTo(file)
 	w.SetServer(server)
 	w.BackupAt(tower) // watchtower_backup.go
@@ -730,6 +731,7 @@ func (b *browserWallet) makeAccount(user, password, server, device string) (any,
 	if err != nil {
 		return nil, err
 	}
+	w.goByUser()
 	w.SaveTo(moved)
 	if _, err := readStored(moved); err != nil {
 		return nil, userErr("The account is made, but this browser wouldn't keep the wallet under it: %v. Sign in to it.", err)
@@ -799,6 +801,7 @@ func (b *browserWallet) signIn(user, password, code, appCode, server, device str
 	b.watch()
 	out := js.Global().Get("Object").New()
 	out.Set("name", name)
+	out.Set("user", c.User)
 	out.Set("elsewhere", c.Elsewhere)
 	out.Set("since", c.Since)
 	out.Set("twoStepOff", c.TwoStepOff)
