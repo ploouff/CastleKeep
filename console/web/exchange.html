@@ -159,6 +159,13 @@ a.tile:hover{border-color:var(--steel)}
       <button class="btn" data-starterday="1">Save</button></div>
     <table style="margin-top:10px"><thead><tr><th>Network</th><th>Each new wallet gets</th><th>Given today</th><th>In all</th></tr></thead><tbody id="starterRows"></tbody></table>
   </section>
+  <section class="panel" id="feesPanel" data-on="prices" hidden><h2>Trading fees</h2>
+    <p class="muted">What the exchange keeps of a trade, in test dollars. A buyer pays it on top, a seller gets that much less, and a swap pays it once. Wallets show it before a trade and refuse a higher one than they showed. An order in the order book keeps the fee it was placed with. Moving dollars in or out of a vault is free.</p>
+    <div class="row"><label for="feeNow">Buy, sell and swap (%)</label><input id="feeNow" type="number" min="0" step="0.01" style="width:90px">
+      <label for="feeBook">Orders in the order book (%)</label><input id="feeBook" type="number" min="0" step="0.01" style="width:90px">
+      <button class="btn" id="feeSave">Save</button></div>
+    <p class="muted" id="feeSum" style="margin:6px 0 0"></p>
+  </section>
   <section class="panel" id="makerPanel" data-on="prices" hidden><h2>Market maker</h2>
     <p class="muted">The exchange keeps its own buy and sell orders on every order book, a little below and above the price, so friends always have someone to trade with. A friend's order that reaches one fills against the exchange: one state change in that friend's own vault, like "Trade now", so it needs no extra coins (buying is still limited by the exchange's side of their vault). At the same price friends' orders fill first. With real-world prices the orders move with each new price, and a coin whose price source has gone quiet for 5 minutes gets none. With test prices, once a minute each price moves by a random step (prices have up to six decimals, so a coin at a few cents moves too), and the orders move with it.</p>
     <div class="row"><button class="btn" id="mkOn" aria-pressed="false">On</button>
@@ -377,6 +384,14 @@ async function refresh() {
           <div class="muted">${c.Sats > 0 ? "On" : "Off"}</div></td>
         <td>${c.Today} of ${st.PerDay}</td><td>${c.Total}</td></tr>`).join("");
     }
+    // What it takes on a trade (exchange_fee.go).
+    const fe = s.Fees;
+    $("feesPanel").hidden = !fe;
+    if (fe) {
+      if (!editing) { $("feeNow").value = fe.Now / 100; $("feeBook").value = fe.Book / 100; $("feeNow").max = $("feeBook").max = fe.Most / 100; }
+      const cents = c => "$" + (c / 100).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+      $("feeSum").textContent = `Taken today: ${cents(fe.Today)}. In the last 7 days: ${cents(fe.Week)}. Each can be at most ${fe.Most / 100}%.`;
+    }
     // The market maker: the exchange's own quotes and prices that move by themselves.
     const mk = s.Maker;
     $("makerPanel").hidden = !mk;
@@ -475,6 +490,11 @@ document.addEventListener("click", async e => {
       await post("/v1/admin/maker", {On: maker.On, Levels: levels, USD: parseInt($("mkUSD").value, 10) || 0,
         Step: Math.round((parseFloat($("mkStep").value) || 0) * 100), Off: off});
     }
+    if (b.id === "feeSave") {
+      const [now, book] = ["feeNow", "feeBook"].map(id => Math.round(parseFloat($(id).value) * 100));
+      if (!(now >= 0 && book >= 0)) { say("Type both fees, 0 for none."); return; }
+      await post("/v1/admin/fees", {Now: now, Book: book});
+    }
     if (b.dataset.starterday) {
       const n = parseInt($("starterDay").value, 10);
       if (n > 0) await post("/v1/admin/starter", {PerDay: n});
@@ -489,7 +509,8 @@ document.addEventListener("keydown", e => {
   const b = d.price ? document.querySelector(`[data-setprice="${d.price}"]`)
     : d.starteramt ? document.querySelector(`[data-starter="${d.starteramt}"]`)
     : e.target.id === "starterDay" ? document.querySelector("[data-starterday]")
-    : ["mkLevels", "mkUSD", "mkStep"].includes(e.target.id) ? $("mkSave") : null;
+    : ["mkLevels", "mkUSD", "mkStep"].includes(e.target.id) ? $("mkSave")
+    : ["feeNow", "feeBook"].includes(e.target.id) ? $("feeSave") : null;
   if (b) b.click();
 });
 document.addEventListener("focusin", e => { if (e.target.matches("input")) editing = true; });

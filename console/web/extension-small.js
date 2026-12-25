@@ -453,10 +453,10 @@
   };
   // what an entry of the wallet's history was: words, a detail, coins, dollars.
   function what(e, c) {
-    const t = c.ticker, s = coinOf(e.Sats || 0, t, 6), at = hist.Names && hist.Names[e.At || ""] || "", $$ = e.Cents ? dollars(e.Cents) : "";
+    const t = c.ticker, s = coinOf(e.Sats || 0, t, 6), at = hist.Names && hist.Names[e.At || ""] || "", $$ = e.Cents ? dollars(e.Cents) : "", more = [at, e.Fee && "fee " + dollars(e.Fee)].filter(Boolean).join(" · ");
     switch (e.Kind) {
-    case "buy": return ["Bought " + t, at, "+" + s, "−" + $$];
-    case "sell": return ["Sold " + t, at, "−" + s, "+" + $$];
+    case "buy": return ["Bought " + t, more, "+" + s, "−" + $$];
+    case "sell": return ["Sold " + t, more, "−" + s, "+" + $$];
     case "cash": return ["Test funds", at, "+" + $$, ""];
     case "send": return ["Sent " + t, "to " + shortId(e.Note), "−" + s, ""];
     case "starter": return ["Starter coins", "", "+" + s, ""];
@@ -491,6 +491,11 @@
     // (worked out once, when it's typed: it doesn't move with the price)
     return form.sats = form.sats || (unit === "usd" ? price ? Math.ceil(n * 1e14 / price) : 0 : Math.round(n * 1e8));
   }
+  // Everything a buy costs, with the fee and the coins the exchange sends first to open the vault.
+  const totalOf = q => { const now = q.Cost + (q.TradeFee || 0) + (q.First ? q.FirstCents : 0), most = q.CostMost + (q.TradeFeeMost || 0) + (q.First ? q.FirstMost : 0);
+    return dollars(now) + (most > now ? ` <span class="muted">(at most ${dollars(most)})</span>` : ""); };
+  // The exchange's fee on the trade, in the total (exchange_fee.go).
+  const feeRow = (rate, cents) => rate > 0 && [`Fee (${+(rate / 100).toFixed(2)}%)`, dollars(cents || 0)];
   function drawDeal(c, side) {
     const sats = typed(c), buy = side === "buy", o = form.offer && form.offerFor === askFor(c, side) ? form.offer : null, q = form.quote && form.offerFor === askFor(c, side) ? form.quote : null;
     const price = o && o.Price || snap && snap.price || priceOf(c.id), on = snap && snap.buy && !snap.buy.end;
@@ -507,9 +512,9 @@
     put(part("ex"), list.length < 2 ? "" : `<span class="fl">Exchange</span>` + (list.length > 3 ? `<div class="field"><select id="exsel" aria-label="Exchange">${list.map(e => `<option value="${esc(e.Key)}"${e.Key === form.ex ? " selected" : ""}>${esc(e.Name)}${e.Down ? "" : " · " + (sats && e.Total ? dollars(e.Total) : money(e.Price))}</option>`).join("")}</select></div>`
       : seg("ex", list.map(e => [e.Key, esc(e.Name), e.Down ? "not answering" : (sats && e.Total ? dollars(e.Total) : e.Price ? money(e.Price) : "–") + (e.Best && sats && !list.some(o => o.Worse < 0) ? " ✓" : "")]), form.ex)));
     const err = !sats ? "" : bare(buy ? q && q.Error || "" : o && !o.Can ? o.Why : ""), said = !!err && trouble().includes(esc(err));
-    put(part("facts"), !sats || !price || err ? "" : buy ? !q ? "" : facts([["Price", money(q.Price)], ["Total", dollars(q.Cost) + (q.CostMost > q.Cost ? ` <span class="muted">(at most ${dollars(q.CostMost)})</span>` : "")],
-      q.Lock > 0 && ["Locked in your vault", esc(coinOf(q.Lock, c.ticker))], q.Fee > 0 && ["Fee", esc(coinOf(q.Fee, c.ticker))], q.Blocks > 0 && ["Time", blocks(c, q.Blocks)]])
-      : facts([["Price", money(price)], ["You get", o ? dollars(o.Total) : "…"]]));
+    put(part("facts"), !sats || !price || err ? "" : buy ? !q ? "" : facts([["Price", money(q.Price)], feeRow(q.Rate, q.TradeFee), q.First > 0 && ["To open your vault", `${dollars(q.FirstCents)} <span class="muted">(${esc(coinOf(q.First, q.FirstTicker))})</span>`], ["Total", totalOf(q)],
+      q.Lock > 0 && ["Locked in your vault", esc(coinOf(q.Lock, c.ticker))], q.Fee > 0 && ["Vault fee", esc(coinOf(q.Fee, c.ticker))], q.Blocks > 0 && ["Time", blocks(c, q.Blocks)]])
+      : facts([["Price", money(price)], o && feeRow(o.Rate, o.Charge), ["You get", o ? dollars(o.Total) : "…"]]));
     const w = part("why");
     w.className = "why" + (err ? " bad" : "");
     put(w, said ? "" : esc(err) + (q && q.NeedCoins && err ? ` <button class="link" type="button" data-act="get" data-chain="${esc(c.id)}">Get some</button>` : q && q.NeedCash && err ? ` <button class="link" type="button" data-do="cash">Add test funds</button>` : ""));
@@ -544,8 +549,9 @@
     put(part("ex"), list.length < 2 ? "" : `<span class="fl">Exchange</span>` + seg("ex", list.map(e => { const o = ready && form.quotes[e.Key]; return [e.Key, esc(e.Name), sats && o && !o.Error ? esc(coinOf(o.Sats, to.ticker, 6)) : ""]; }), form.ex));
     const busyVault = form.offers && !list.length && !lockFirst;
     const err = busyVault ? `Your ${c.ticker} vault isn't ready yet.` : sats && q ? bare(q.Error || "") : "", said = !!err && trouble().includes(esc(err));
-    put(part("facts"), !sats || !q || err ? "" : facts([["You get", "≈ " + esc(coinOf(q.Sats, to.ticker, 6))], ["At least", esc(coinOf(q.Least, to.ticker, 6))],
-      q.Lock > 0 && ["Locked in your vault", esc(coinOf(q.Lock, to.ticker))], q.Fee > 0 && ["Fee", esc(coinOf(q.Fee, to.ticker))], q.Blocks > 0 && ["Time", blocks(to, q.Blocks)]]));
+    put(part("facts"), !sats || !q || err ? "" : facts([feeRow(q.Rate, q.TradeFee), ["You get", "≈ " + esc(coinOf(q.Sats, to.ticker, 6))], ["At least", esc(coinOf(q.Least, to.ticker, 6))],
+      q.First > 0 && ["To open your vault", `${dollars(q.FirstCents)} of your cash`],
+      q.Lock > 0 && ["Locked in your vault", esc(coinOf(q.Lock, to.ticker))], q.Fee > 0 && ["Vault fee", esc(coinOf(q.Fee, to.ticker))], q.Blocks > 0 && ["Time", blocks(to, q.Blocks)]]));
     const w = part("why");
     w.className = "why" + (err ? " bad" : "");
     put(w, said ? "" : esc(err) + (q && q.NeedCoins && err ? ` <button class="link" type="button" data-act="get" data-chain="${esc(id)}">Get some</button>` : ""));
@@ -626,7 +632,7 @@
     async deal() {
       const c = chainOf(view.chain), buy = view.name === "buy", q = form.quote, sats = typed(c), ex = form.ex;
       if (form.offerFor !== askFor(c, view.name) || part("go").disabled) return;
-      const ok = await act(buy ? {chain: c.id, action: "buy", sats, price: q.Most, ...(paying() ? {with: "usd"} : {})} : {chain: c.id, action: "order", side: "sell", sats, ...(paying() ? {to: "usd"} : {})}, ex, buy ? "" : `Sold ${coinOf(sats, c.ticker)} for ${dollars(form.offer.Total)}`);
+      const ok = await act(buy ? {chain: c.id, action: "buy", sats, price: q.Most, fee: q.Rate || 0, ...(paying() ? {with: "usd"} : {})} : {chain: c.id, action: "order", side: "sell", sats, fee: form.offer.Rate || 0, ...(paying() ? {to: "usd"} : {})}, ex, buy ? "" : `Sold ${coinOf(sats, c.ticker)} for ${dollars(form.offer.Total)}`);
       if (!ok) return;
       if (buy) setBought(c.id);
       if (ex !== exKey()) await pick(ex);
@@ -635,7 +641,7 @@
     async swap() {
       const c = chainOf(view.chain), id = intoOf(c), sats = typed(c), ex = form.ex, q = form.quotes && form.quotes[ex];
       if (!q || form.offerFor !== swapFor(c) || part("go").disabled) return;
-      if (!await act({chain: id, action: "convert", with: c.id, sats, least: q.Least}, ex, q.Blocks ? "" : undefined)) return;
+      if (!await act({chain: id, action: "convert", with: c.id, sats, least: q.Least, fee: q.Rate || 0}, ex, q.Blocks ? "" : undefined)) return;
       if (q.Blocks) setBought(id);
       if (ex !== exKey()) await pick(ex);
       go({name: "coin", chain: id});

@@ -62,6 +62,7 @@ type EthOrderReq struct {
 	VaultID, Side string
 	Sats          int64
 	Chain         string
+	Fee           int64 `json:",omitempty"` // the rate the wallet agreed to (exchange_fee.go)
 }
 type EthCapacityReq struct {
 	VaultID string
@@ -139,7 +140,8 @@ type xEthPend struct {
 	leg  *fillLeg // the order book fill it's for, if any: done once the trade is recorded
 	kind string   // "open", "order", "fund" (the exchange's deposit is on its way), "capacity"
 	side string
-	cost int64
+	cost int64 // the cash it moves, with the fee in it
+	fee  int64
 	st   *ethState
 	// It comes after this sale, which pays for it (saleOf, vault_swap.go); "" once that's signed.
 	after string
@@ -359,7 +361,12 @@ func (x *Exchange) ethOrder(r EthOrderReq) (EthStateOffer, error) {
 	if err := wholeCents(xe.id, r.Sats); err != nil {
 		return EthStateOffer{}, err
 	}
-	cost := orderCost(r.Sats, xe.price)
+	rate := x.feeOn(xe.id, false)
+	if err := feeAgreed(r.Fee, rate); err != nil {
+		return EthStateOffer{}, err
+	}
+	fee := feeOf(orderCost(r.Sats, xe.price), rate)
+	cost := withFee(r.Side == "buy", orderCost(r.Sats, xe.price), rate)
 	user, exch := l.UserSats-r.Sats, l.ExchSats+r.Sats
 	label := fmt.Sprintf("Sold %s at %s", fmtCoin(r.Sats, xe.ticker), fmtPrice(xe.price))
 	if xe.id == usdID {
@@ -392,7 +399,7 @@ func (x *Exchange) ethOrder(r EthOrderReq) (EthStateOffer, error) {
 		return EthStateOffer{}, userErr("Unknown order side.")
 	}
 	st := &ethState{Index: len(v.states), Label: label, UserSats: user, ExchSats: exch}
-	v.pend = &xEthPend{kind: "order", side: r.Side, cost: cost, st: st}
+	v.pend = &xEthPend{kind: "order", side: r.Side, cost: cost, fee: fee, st: st}
 	return EthStateOffer{r.VaultID, st.Index, label, user, exch, xe.price}, nil
 }
 
@@ -1097,11 +1104,11 @@ func (v *wEthVault) lockedNow() int64 {
 }
 
 func (w *Wallet) EthOrder(chain, side string, sats int64) error {
-	return w.ethOrderAt(chain, side, sats, 0)
+	return w.ethOrderAt(chain, side, sats, 0, anyFee)
 }
 
 // ethOrderAt is EthOrder for a one-step buy (wallet_buy.go) if most isn't 0.
-func (w *Wallet) ethOrderAt(chain, side string, sats, most int64) error {
+func (w *Wallet) ethOrderAt(chain, side string, sats, most, agreed int64) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	we, v, err := w.ethVault(chain)
@@ -1117,8 +1124,12 @@ func (w *Wallet) ethOrderAt(chain, side string, sats, most int64) error {
 	if err := w.finishFirst(we.id); err != nil {
 		return err
 	}
+	rate, err := w.feeNow(we.id, false, agreed)
+	if err != nil {
+		return err
+	}
 	var off EthStateOffer
-	if err := w.ask(&v.offered, "/v1/eth/order", EthOrderReq{v.key(), side, sats, we.id}, &off); err != nil {
+	if err := w.ask(&v.offered, "/v1/eth/order", EthOrderReq{v.key(), side, sats, we.id, rate}, &off); err != nil {
 		return err
 	}
 	want := v.latest().UserSats - sats
@@ -1129,7 +1140,7 @@ func (w *Wallet) ethOrderAt(chain, side string, sats, most int64) error {
 		w.dropNow(we.id)
 		return overPrice{off.Price, most}
 	}
-	err = w.ethAgree(we, v, off, want, v.lockedNow(), tradeNote{Kind: "now", Side: side, Price: off.Price, Sats: sats, Buy: most > 0})
+	err = w.ethAgree(we, v, off, want, v.lockedNow(), tradeNote{Kind: "now", Side: side, Price: off.Price, Sats: sats, Fee: feeOf(orderCost(sats, off.Price), rate), Buy: most > 0})
 	if err != nil {
 		w.dropNow(we.id) // (only an offer that wasn't signed)
 	}

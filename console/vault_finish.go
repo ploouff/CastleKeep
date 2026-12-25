@@ -209,12 +209,14 @@ func (x *Exchange) canPay(account, vault string, cost int64, fill bool) error {
 	return userErr("That costs %s and you have %s in cash.", fmtUSD(cost), fmtUSD(x.cash[account]))
 }
 
-// tradeCash moves a recorded trade's cash and ticks off the fill it was for.
-func (x *Exchange) tradeCash(account, side string, cost int64, leg *fillLeg) {
+// tradeCash moves a recorded trade's cash (the fee is in it) and ticks off the
+// fill it was for.
+func (x *Exchange) tradeCash(account, chain, side string, cost, fee int64, leg *fillLeg) {
 	if paysSide(side) {
 		cost = -cost
 	}
 	x.cashMove(account, cost)
+	x.statFee(chain, fee)
 	if leg != nil {
 		leg.done = true
 	}
@@ -226,7 +228,7 @@ func (x *Exchange) recordTrade(v *xVault, p *xPending) {
 	was := v.latest().UserSats
 	v.states = append(v.states, p.st)
 	v.pend = nil
-	x.tradeCash(v.account, p.side, p.cost, p.leg)
+	x.tradeCash(v.account, v.chain, p.side, p.cost, p.fee, p.leg)
 	x.saleSigned(p.side, saleOf(v.chain, v.id, p.st.Index))
 	v.log("State #%d signed: %s", p.st.Index, p.st.Label)
 	if p.leg == nil { // (a fill from the book was counted when it matched)
@@ -261,7 +263,7 @@ func (x *Exchange) ethRecord(xe *xEth, id string, v *xEthVault, p *xEthPend) {
 	v.states = append(v.states, p.st)
 	v.pend = nil
 	if p.kind == "order" {
-		x.tradeCash(v.account, p.side, p.cost, p.leg)
+		x.tradeCash(v.account, xe.id, p.side, p.cost, p.fee, p.leg)
 		x.saleSigned(p.side, saleOf(xe.id, id, p.st.Index))
 	}
 	v.log("State #%d signed: %s", p.st.Index, p.st.Label)
@@ -357,6 +359,7 @@ type xPendRec struct {
 	State      stateRec
 	Leg        int    `json:",omitempty"` // which of the coin's order book fills it's for, from 1
 	After      string `json:",omitempty"`
+	Fee        int64  `json:",omitempty"`
 }
 
 type xEthPendRec struct {
@@ -365,6 +368,7 @@ type xEthPendRec struct {
 	State      *ethStateRec `json:",omitempty"`
 	Leg        int          `json:",omitempty"`
 	After      string       `json:",omitempty"`
+	Fee        int64        `json:",omitempty"`
 }
 
 func (x *Exchange) legNo(chain string, leg *fillLeg) int {
@@ -390,7 +394,7 @@ func (x *Exchange) pendRecord(v *xVault) *xPendRec {
 	if p == nil || p.kind != "order" { // a splice isn't saved: its nonces never are (vault_btc_musig.go)
 		return nil
 	}
-	return &xPendRec{p.side, p.sats, p.cost, stateRecOf(p.st), x.legNo(v.chain, p.leg), p.after}
+	return &xPendRec{p.side, p.sats, p.cost, stateRecOf(p.st), x.legNo(v.chain, p.leg), p.after, p.fee}
 }
 
 func droppedRecs(ss []*pstate) (out []stateRec) {
@@ -412,7 +416,7 @@ func (v *xVault) loadOffers(p *xPendRec, dropped []stateRec) error {
 		if err != nil {
 			return err
 		}
-		v.pend = &xPending{kind: "order", side: p.Side, sats: p.Sats, cost: p.Cost, st: st, after: p.After}
+		v.pend = &xPending{kind: "order", side: p.Side, sats: p.Sats, cost: p.Cost, fee: p.Fee, st: st, after: p.After}
 	}
 	for _, sr := range dropped {
 		st, err := load(sr)
@@ -429,7 +433,7 @@ func (x *Exchange) ethPendRecord(chain string, v *xEthVault) *xEthPendRec {
 	if p == nil {
 		return nil
 	}
-	r := &xEthPendRec{Kind: p.kind, Side: p.side, Cost: p.cost, Leg: x.legNo(chain, p.leg), After: p.after}
+	r := &xEthPendRec{Kind: p.kind, Side: p.side, Cost: p.cost, Leg: x.legNo(chain, p.leg), After: p.after, Fee: p.fee}
 	if p.st != nil {
 		st := ethStateRecOf(p.st)
 		r.State = &st
@@ -441,7 +445,7 @@ func (r *xEthPendRec) load() *xEthPend {
 	if r == nil {
 		return nil
 	}
-	p := &xEthPend{kind: r.Kind, side: r.Side, cost: r.Cost, after: r.After}
+	p := &xEthPend{kind: r.Kind, side: r.Side, cost: r.Cost, fee: r.Fee, after: r.After}
 	if r.State != nil {
 		p.st = r.State.load()
 	}
@@ -455,6 +459,7 @@ type tradeNote struct {
 	Kind        string // "now", "fill", "swap-buy", "swap-sell"; "open", "capacity" on an EVM chain
 	Side        string `json:",omitempty"`
 	Price, Sats int64  `json:",omitempty"`
+	Fee         int64  `json:",omitempty"` // in cents
 	Order       int    `json:",omitempty"` // a fill's order
 	With        string `json:",omitempty"` // a swap's other coin
 	Late        bool   `json:",omitempty"` // the user was told it isn't finished, so tell them when it is
@@ -483,9 +488,9 @@ func (w *Wallet) tradeDone(chain string, n tradeNote) {
 	t := w.tickerOf(chain)
 	switch n.Kind {
 	case "now":
-		w.noteTrade(chain, n.Side, n.Price, n.Sats, "Trade now", "")
+		w.noteTrade(chain, n.Side, n.Price, n.Sats, n.Fee, "Trade now", "")
 		if n.Buy {
-			w.buyDone(chain, n.Price, n.Sats)
+			w.buyDone(chain, n.Price, n.Sats, n.Fee)
 		} else if n.Late && chain == usdID {
 			w.notify(chain, map[string]string{"buy": fmtCoin(n.Sats, t) + " moved into your vault.", "sell": fmtCoin(n.Sats, t) + " moved to the exchange."}[n.Side])
 		} else if n.Late {
@@ -498,19 +503,19 @@ func (w *Wallet) tradeDone(chain string, n tradeNote) {
 		if o := w.orders[n.Order]; o != nil {
 			o.Left -= n.Sats
 			if o.Side == "sell" && o.With == usdID {
-				w.intoVault += orderCost(n.Sats, n.Price) // the money goes on into the dollar vault (moveInTick)
+				w.intoVault += orderCost(n.Sats, n.Price) - n.Fee // the money goes on into the dollar vault (moveInTick)
 			}
-			w.noteTrade(chain, n.Side, n.Price, n.Sats, fmt.Sprintf("order #%d", o.ID), n.With)
+			w.noteTrade(chain, n.Side, n.Price, n.Sats, n.Fee, fmt.Sprintf("order #%d", o.ID), n.With)
 			w.noteFill(o, FillOffer{OrderID: o.ID, Side: n.Side, Price: n.Price, Sats: n.Sats}) // wallet_notices.go
 		}
 	case "swap-buy":
-		w.noteTrade(chain, "buy", n.Price, n.Sats, "swap", n.With)
+		w.noteTrade(chain, "buy", n.Price, n.Sats, n.Fee, "swap", n.With)
 		w.swapBought()
 		if n.Buy { // a one-step buy, paid from the dollar vault
-			w.buyDone(chain, n.Price, n.Sats)
+			w.buyDone(chain, n.Price, n.Sats, n.Fee)
 		}
 	case "swap-sell":
-		w.noteTrade(chain, "sell", n.Price, n.Sats, "swap", n.With)
+		w.noteTrade(chain, "sell", n.Price, n.Sats, n.Fee, "swap", n.With)
 		w.swapSold()
 	case "capacity":
 		if we := w.evm[chain]; we != nil && we.vault != nil {
@@ -1040,6 +1045,7 @@ type wSwap struct {
 	From, To           string
 	Sats, Got          int64
 	PriceFrom, PriceTo int64
+	Fee                int64        `json:",omitempty"` // in cents (swapSums, exchange_fee.go)
 	Sell               SwapOfferLeg // the exchange's offer for the selling side
 	Want               int64        // the wallet's share of From after it
 	Buy                SwapOfferLeg // the same for the buying side
@@ -1060,7 +1066,7 @@ func (w *Wallet) halfHist(s *wSwap) {
 		first, side, sats, price = s.To, "buy", s.Got, s.PriceTo
 	}
 	if first == usdID {
-		w.noteTrade(usdID, side, price, sats, "", "")
+		w.noteTrade(usdID, side, price, sats, 0, "", "")
 		return
 	}
 	hist, at := w.first().hist, ""
@@ -1089,13 +1095,17 @@ func (s *wSwap) half() bool { return s.Bought || s.Sold }
 
 // note is what's written down once a side is finished.
 func (s *wSwap) note(buy bool) tradeNote {
+	fee := s.Fee
+	if buy != (s.From == usdID) { // it's on the coin's side, and with two coins on the sale
+		fee = 0
+	}
 	switch {
 	case !buy:
-		return tradeNote{Kind: "swap-sell", Side: "sell", Price: s.PriceFrom, Sats: s.Sats, With: s.To}
+		return tradeNote{Kind: "swap-sell", Side: "sell", Price: s.PriceFrom, Sats: s.Sats, Fee: fee, With: s.To}
 	case s.Order != 0:
-		return tradeNote{Kind: "fill", Side: "buy", Price: s.PriceTo, Sats: s.Got, With: s.From, Order: s.Order}
+		return tradeNote{Kind: "fill", Side: "buy", Price: s.PriceTo, Sats: s.Got, Fee: fee, With: s.From, Order: s.Order}
 	}
-	return tradeNote{Kind: "swap-buy", Side: "buy", Price: s.PriceTo, Sats: s.Got, With: s.From, Buy: s.OneStep}
+	return tradeNote{Kind: "swap-buy", Side: "buy", Price: s.PriceTo, Sats: s.Got, Fee: fee, With: s.From, Buy: s.OneStep}
 }
 
 // halfText is what happened if the second side never does.
@@ -1329,7 +1339,7 @@ func (w *Wallet) addOrder(id int, chain string, s OrderSpec, seen string) *wOrde
 		w.orders = map[int]*wOrder{}
 	}
 	o := &wOrder{ID: id, Chain: chain, Side: s.Side, Price: s.Price, Sats: s.Sats, Left: s.Sats,
-		Trigger: s.Trigger, Above: s.Above, Trail: s.Trail, Link: s.Link, Until: s.Until, Seen: seen, With: s.With}
+		Trigger: s.Trigger, Above: s.Above, Trail: s.Trail, Link: s.Link, Until: s.Until, Seen: seen, With: s.With, Fee: s.Fee}
 	w.orders[id] = o
 	w.tidyOrders()
 	if p := w.orders[s.Link]; p != nil && s.Link != 0 {

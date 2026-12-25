@@ -442,6 +442,9 @@ type InfoResp struct {
 	Live  bool   `json:",omitempty"` // the price follows the real market (chart_prices.go)
 	Note  string `json:",omitempty"` // what the price is
 	Spare *int64 `json:",omitempty"` // how much of the coin it can still lock in vaults (nil: it doesn't say)
+	// The fee on trades at this price, and on orders in the order book, in
+	// hundredths of a percent (exchange_fee.go).
+	Fee, FeeBook int64 `json:",omitempty"`
 }
 
 type XVaultView struct {
@@ -486,6 +489,7 @@ type XStateResp struct {
 	Books    []XBookView
 	Starter  *XStarterView  `json:",omitempty"` // public test networks: starter coins (exchange_starter.go)
 	Maker    *XMakerView    `json:",omitempty"` // the exchange's own quotes and moving prices (exchange_maker.go)
+	Fees     *XFeesView     // what it takes on a trade (exchange_fee.go)
 	Reserves *XReservesView `json:",omitempty"` // proof of reserves (exchange_reserves.go)
 	Prices   *XPricesView   `json:",omitempty"` // real-world or test prices (chart_prices.go)
 	Daily    string         `json:",omitempty"` // its daily copies (app_save_daily.go)
@@ -498,13 +502,13 @@ func (x *Exchange) info(r InfoReq) (InfoResp, error) {
 	note := x.priceNote(r.Chain, time.Now())
 	if xe := x.evm[r.Chain]; xe != nil {
 		xe.wanted = true
-		return InfoResp{xe.price, xe.mode, x.feedLive(r.Chain), note, xe.spare}, nil
+		return InfoResp{xe.price, xe.mode, x.feedLive(r.Chain), note, xe.spare, x.feeOn(r.Chain, false), x.feeOn(r.Chain, true)}, nil
 	}
 	xc, ok := x.chains[r.Chain]
 	if !ok {
 		return InfoResp{}, userErr("Unknown chain.")
 	}
-	return InfoResp{xc.price, xc.mode, x.feedLive(r.Chain), note, xc.spare}, nil
+	return InfoResp{xc.price, xc.mode, x.feedLive(r.Chain), note, xc.spare, x.feeOn(r.Chain, false), x.feeOn(r.Chain, true)}, nil
 }
 
 func (x *Exchange) state(empty) (XStateResp, error) {
@@ -544,6 +548,7 @@ func (x *Exchange) state(empty) (XStateResp, error) {
 	x.bookAdminView(&out)
 	x.starterAdminView(&out)
 	out.Maker = x.makerView()
+	out.Fees = x.feesView(time.Now())
 	rv := x.reservesAdmin()
 	out.Reserves = &rv
 	out.Prices = x.pricesView(time.Now())
@@ -641,6 +646,7 @@ func runExchange(args []string) {
 			os.Exit(1)
 		}
 	}
+	x.DefaultFees()   // 0.5% on trades, 0.1% on orders (exchange_fee.go), unless the operator set them
 	x.DefaultMaker()  // the exchange's own quotes, prices moving by themselves (exchange_maker.go), unless the operator set them
 	x.DefaultPrices() // real-world prices (chart_prices.go), unless the operator chose test prices
 	x.StartPrices(realSources(*prices == "kraken")...)
@@ -1031,6 +1037,10 @@ func (e *walletEngine) Do(r ActionReq) error {
 	if r.Action == "settle" || r.Action == "exit" || r.Action == "claim" {
 		before, _, _, _, _ = w.Vault(e.id)
 	}
+	if err := w.feeShown(e.id, r); err != nil { // exchange_fee.go
+		e.add(e.height(), "bad", "Refused", err.Error(), "")
+		return err
+	}
 	switch r.Action {
 	case "speedup":
 		ok, err = w.SpeedUp(e.id)
@@ -1153,6 +1163,9 @@ func (e *walletEngine) Snapshot() Snapshot {
 	var info InfoResp
 	if err := e.w.look("/v1/info", InfoReq{e.id}, &info); err == nil {
 		s.Price, s.Mode, s.PriceLive, s.PriceNote = info.Price, info.Mode, info.Live, info.Note
+		if s.Fee, s.FeeBook = info.Fee, info.FeeBook; e.id == usdID {
+			s.Fee, s.FeeBook = 0, 0
+		}
 	} else {
 		s.ExchDown = e.w.downText(err)
 	}

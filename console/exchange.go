@@ -111,7 +111,8 @@ type xPending struct {
 	kind      string   // "order" or "splice"
 	side      string
 	sats      int64
-	cost      int64
+	cost      int64 // the cash it moves, with the fee in it
+	fee       int64
 	after     string // it comes after this sale, which pays for it (saleOf, vault_swap.go); "" once that's signed
 	at        time.Time
 	st        *pstate
@@ -156,6 +157,8 @@ type Exchange struct {
 	guard      *guard            // limits (app_limits.go)
 
 	starter starterCfg // starter coins for new wallets (exchange_starter.go); saved
+	firsts  []firstPay // first coins sold lately (exchange_first.go); saved
+	fees    feeCfg     // what it takes on a trade (exchange_fee.go); saved
 	maker   makerCfg   // the exchange's own quotes and moving prices (exchange_maker.go); saved
 
 	cashSeq       map[string]int64     // account -> how many times its cash changed (exchange_reserves.go); saved
@@ -236,7 +239,10 @@ func (x *Exchange) Handler() http.Handler {
 	m.Handle("/v1/info", authed(x, x.info))
 	m.Handle("/v1/starter/info", authed(x, x.starterInfo))
 	m.Handle("/v1/starter", x.starterHandler())
+	m.Handle("/v1/first/info", authed(x, x.firstInfo))
+	m.Handle("/v1/first", authed(x, x.first))
 	m.Handle("/v1/admin/starter", adminOnly(x.adminOK, handle(x.starterSet)))
+	m.Handle("/v1/admin/fees", adminOnly(x.adminOK, handle(x.setFees)))
 	m.Handle("/v1/admin/maker", adminOnly(x.adminOK, handle(x.makerSet)))
 	m.Handle("/v1/admin/reserves", adminOnly(x.adminOK, handle(x.reservesSet)))
 	m.Handle("/v1/admin/prices", adminOnly(x.adminOK, handle(x.pricesSet)))
@@ -439,7 +445,12 @@ func (x *Exchange) order(r OrderReq) (StateOffer, error) {
 	if r.Sats <= 0 {
 		return StateOffer{}, userErr("Enter an amount above zero.")
 	}
-	cost := orderCost(r.Sats, xc.price)
+	rate := x.feeOn(v.chain, false)
+	if err := feeAgreed(r.Fee, rate); err != nil {
+		return StateOffer{}, err
+	}
+	fee := feeOf(orderCost(r.Sats, xc.price), rate)
+	cost := withFee(r.Side == "buy", orderCost(r.Sats, xc.price), rate)
 	user, exch := l.UserSats-r.Sats, l.ExchSats+r.Sats
 	label := fmt.Sprintf("Sold %s at %s", fmtCoin(r.Sats, xc.cfg.Info.Ticker), fmtPrice(xc.price))
 	switch r.Side {
@@ -473,7 +484,7 @@ func (x *Exchange) order(r OrderReq) (StateOffer, error) {
 	}
 	st.rSecret = rs
 	st.exchSigU = v.def.statePath(g).sign(st.utx, v.key)
-	v.pend = &xPending{kind: "order", side: r.Side, sats: r.Sats, cost: cost, at: time.Now(), st: st}
+	v.pend = &xPending{kind: "order", side: r.Side, sats: r.Sats, cost: cost, fee: fee, at: time.Now(), st: st}
 	if err := x.saveNow(); err != nil { // the exchange's signature only leaves once it's on record
 		v.pend = nil
 		return StateOffer{}, err

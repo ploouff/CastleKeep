@@ -475,12 +475,12 @@ func (wc *wChain) buildDeposit(script []byte, sats int64) (*wire.MsgTx, error) {
 // state is valid, before signing anything. It then hands over its secret for
 // the old state and checks the exchange's secret in return.
 func (w *Wallet) Order(chain, side string, sats int64) error {
-	return w.orderAt(chain, side, sats, 0)
+	return w.orderAt(chain, side, sats, 0, anyFee)
 }
 
 // orderAt is Order for a one-step buy (wallet_buy.go) if most isn't 0: an
 // offer above that price is turned down.
-func (w *Wallet) orderAt(chain, side string, sats, most int64) error {
+func (w *Wallet) orderAt(chain, side string, sats, most, agreed int64) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	_, v, err := w.openVault(chain)
@@ -493,12 +493,16 @@ func (w *Wallet) orderAt(chain, side string, sats, most int64) error {
 	if err := w.finishFirst(chain); err != nil {
 		return err
 	}
+	rate, err := w.feeNow(chain, false, agreed)
+	if err != nil {
+		return err
+	}
 	uh, err := w.nextHash(chain, v)
 	if err != nil {
 		return err
 	}
 	var off StateOffer
-	if err := w.ask(&v.offered, "/v1/order", OrderReq{v.id, side, sats, uh}, &off); err != nil {
+	if err := w.ask(&v.offered, "/v1/order", OrderReq{v.id, side, sats, uh, rate}, &off); err != nil {
 		return err
 	}
 	want := v.latest().UserSats - sats
@@ -509,7 +513,7 @@ func (w *Wallet) orderAt(chain, side string, sats, most int64) error {
 		w.dropNow(chain)
 		return overPrice{off.Price, most}
 	}
-	err = w.utxoAgree(chain, v, off, want, tradeNote{Kind: "now", Side: side, Price: off.Price, Sats: sats, Buy: most > 0})
+	err = w.utxoAgree(chain, v, off, want, tradeNote{Kind: "now", Side: side, Price: off.Price, Sats: sats, Fee: feeOf(orderCost(sats, off.Price), rate), Buy: most > 0})
 	if err != nil {
 		w.dropNow(chain) // (only an offer that wasn't signed)
 	}

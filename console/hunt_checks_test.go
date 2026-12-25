@@ -352,6 +352,10 @@ func (h *hunt) check() {
 				case "cash":
 					cash += n.Cents
 				case "buy":
+					if n.Note == "first coins" { // these come to the wallet, not into a vault
+						cash -= n.Cents
+						continue
+					}
 					if coins[n.Chain] += n.Sats; n.With == usdID {
 						coins[usdID] -= n.Cents * usdCent
 						if n.Note == "swap" {

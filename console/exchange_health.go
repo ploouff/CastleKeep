@@ -33,6 +33,7 @@ type dayStats struct {
 	Trades map[string]int   `json:",omitempty"` // per coin
 	Sats   map[string]int64 `json:",omitempty"` // traded, 1e-8 coins
 	Cents  map[string]int64 `json:",omitempty"` // traded, in cash
+	Fees   map[string]int64 `json:",omitempty"` // what the trading fee brought in, in cash
 	Active []string         `json:",omitempty"` // accounts that used the exchange; only for the last statsActiveDays
 }
 
@@ -65,6 +66,9 @@ func (x *Exchange) statsFor(t time.Time) *dayStats {
 	if d.Cents == nil {
 		d.Cents = map[string]int64{}
 	}
+	if d.Fees == nil {
+		d.Fees = map[string]int64{}
+	}
 	return d
 }
 
@@ -75,7 +79,7 @@ func (x *Exchange) statsRecord() map[string]*dayStats {
 	}
 	out := make(map[string]*dayStats, len(x.stats))
 	for k, d := range x.stats {
-		out[k] = &dayStats{maps.Clone(d.Trades), maps.Clone(d.Sats), maps.Clone(d.Cents), d.Active}
+		out[k] = &dayStats{maps.Clone(d.Trades), maps.Clone(d.Sats), maps.Clone(d.Cents), maps.Clone(d.Fees), d.Active}
 	}
 	return out
 }
@@ -99,6 +103,13 @@ func (x *Exchange) statTrade(chain string, sats, price int64) {
 	d.Trades[chain]++
 	d.Sats[chain] += sats
 	d.Cents[chain] += orderCost(sats, price)
+}
+
+// statFee counts a trade's fee once the trade is finished (x.mu held).
+func (x *Exchange) statFee(chain string, cents int64) {
+	if cents > 0 {
+		x.statsFor(time.Now()).Fees[chain] += cents
+	}
 }
 
 // noteActive marks an account as having used the exchange today.

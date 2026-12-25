@@ -36,7 +36,8 @@ type hEntry struct {
 	Chain string `json:",omitempty"`
 	Sats  int64  `json:",omitempty"`
 	Price int64  `json:",omitempty"` // trades
-	Cents int64  `json:",omitempty"` // trades: what it cost or brought in; cash: how much was added
+	Cents int64  `json:",omitempty"` // trades: what it cost or brought in, with the fee; cash: how much was added
+	Fee   int64  `json:",omitempty"` // trades: the exchange's fee, in cents (exchange_fee.go)
 	Note  string `json:",omitempty"` // trades: "Trade now", "order #3", "swap"
 	With  string `json:",omitempty"` // swaps: the other coin's chain
 	At    string `json:",omitempty"` // which exchange (wallet_exchanges.go); "" = the first
@@ -100,8 +101,8 @@ func (w *Wallet) addHistUndo(e hEntry) func() {
 }
 
 // noteTrade remembers one of the wallet's trades (w.mu held): what it cost
-// or brought in is what the exchange moves in cash, orderCost.
-func (w *Wallet) noteTrade(chain, side string, price, sats int64, note, with string) {
+// or brought in is what the exchange moves in cash: orderCost and its fee.
+func (w *Wallet) noteTrade(chain, side string, price, sats, fee int64, note, with string) {
 	if price <= 0 || sats <= 0 {
 		return
 	}
@@ -111,7 +112,11 @@ func (w *Wallet) noteTrade(chain, side string, price, sats int64, note, with str
 		}
 		return
 	}
-	w.addHist(hEntry{Kind: side, Chain: chain, Sats: sats, Price: price, Cents: orderCost(sats, price), Note: note, With: with})
+	cents := orderCost(sats, price) - fee
+	if side == "buy" {
+		cents += 2 * fee
+	}
+	w.addHist(hEntry{Kind: side, Chain: chain, Sats: sats, Price: price, Cents: cents, Fee: fee, Note: note, With: with})
 }
 
 // NoteEvent remembers something other than a trade (the page's actions).

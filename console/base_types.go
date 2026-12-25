@@ -67,6 +67,7 @@ type ActionReq struct {
 	All     bool   `json:"all"`     // send: everything the wallet can send
 	With    string `json:"with"`    // buy: "usd" pays from the dollar vault (vault_dollars.go); convert: the coin to give
 	Least   int64  `json:"least"`   // convert: the least to get for it (wallet_buy.go)
+	Fee     *int64 `json:"fee"`     // trades: the fee the page showed, hundredths of a percent (exchange_fee.go)
 }
 
 type Event struct {
@@ -169,6 +170,8 @@ type Snapshot struct {
 	Price       int64        `json:"price"`               // millionths of a dollar per coin (base_price.go)
 	PriceLive   bool         `json:"priceLive,omitempty"` // the price follows the real market (separate programs, chart_prices.go)
 	PriceNote   string       `json:"priceNote,omitempty"` // what the price is
+	Fee         int64        `json:"fee,omitempty"`       // the fee on trades, hundredths of a percent (separate programs, exchange_fee.go)
+	FeeBook     int64        `json:"feeBook,omitempty"`   // and on orders in the order book
 	Mode        string       `json:"mode"`
 	Watchtower  bool         `json:"watchtower"`
 	HasUserWT   bool         `json:"hasUserWatchtower"`

@@ -331,7 +331,7 @@ func TestFinishTrades(t *testing.T) {
 	// Cash for a trade that isn't finished is set aside, also after a restart.
 	v := e.w.evm[third].vault
 	var off EthStateOffer
-	e.ok(call(e.w.base, "/v1/eth/order", EthOrderReq{v.key(), "buy", oneCoin / 2, third}, &off))
+	e.ok(call(e.w.base, "/v1/eth/order", EthOrderReq{v.key(), "buy", oneCoin / 2, third, 0}, &off))
 	cost := orderCost(oneCoin/2, e.price(third))
 	most := coinsFor(e.x.Cash(e.w.Account)-cost/2, e.price("btc")) // all the cash but half of what's set aside
 	e.refused(e.w.Order("btc", "buy", most), "set aside")
@@ -827,7 +827,7 @@ func TestFinishDropped(t *testing.T) {
 			v := e.w.chains["btc"].vault
 			us, uh := newSecret()
 			var off StateOffer
-			e.ok(call(e.w.base, "/v1/order", OrderReq{v.id, "buy", 10_000_000, uh}, &off))
+			e.ok(call(e.w.base, "/v1/order", OrderReq{v.id, "buy", 10_000_000, uh, 0}, &off))
 			st, err := v.def.buildState(v.gen(), off.Index, len(v.gens)-1, off.Label, off.UserSats, off.ExchSats, off.RHash, uh)
 			e.ok(err)
 			st.exchSigU, st.uSecret = off.ExchSigU, us

@@ -61,7 +61,7 @@ var (
 )
 
 const (
-	extensionVersion = "1.2.0"
+	extensionVersion = "1.2.1"
 	extensionZip     = "castlekeep-extension.zip"
 
 	// extensionKey is a public key that only gives the extension its name to

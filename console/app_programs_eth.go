@@ -86,6 +86,10 @@ func (e *walletEthEngine) Do(r ActionReq) error {
 			before = v.UserSats // (also before the opening balance is signed)
 		}
 	}
+	if err := w.feeShown(e.id, r); err != nil { // exchange_fee.go
+		e.add(w.evm[e.id].c.height(), "bad", "Refused", err.Error(), "")
+		return err
+	}
 	switch r.Action {
 	case "starter":
 		if got, err = w.Starter(e.id); err == nil {
@@ -235,6 +239,9 @@ func (e *walletEthEngine) Snapshot() (out Snapshot) {
 	var info InfoResp
 	if err := e.w.look("/v1/info", InfoReq{e.id}, &info); err == nil {
 		s.Price, s.Mode, s.PriceLive, s.PriceNote = info.Price, info.Mode, info.Live, info.Note
+		if s.Fee, s.FeeBook = info.Fee, info.FeeBook; e.id == usdID {
+			s.Fee, s.FeeBook = 0, 0
+		}
 	} else {
 		s.ExchDown = e.w.downText(err)
 	}

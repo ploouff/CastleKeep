@@ -160,8 +160,10 @@ This is a proof of concept, not a product.
 - **Network fees are simple.** The one-program console uses a flat fee. The separate programs
   ask the node for an estimate, else work one out from what's waiting in the node's mempool,
   else use 2 sat/vB, and charge a lock by its real size; a waiting transaction can be sped up
-  (child pays for parent). The order book between users exists only in the separate programs
-  and has no trading fee.
+  (child pays for parent). The order book between users exists only in the separate programs.
+- **The trading fee is in test dollars.** In the separate programs the exchange takes 0.5% when you buy, sell or swap at its
+  price and 0.1% on orders in the order book, unless its operator picks something else (at most 2%). Your wallet shows the fee
+  before a trade and doesn't sign one with a higher fee. The one-program console has none.
 - **Saved data is plain text unless you ask for a password.** The separate programs save keys
   and revocation secrets in `castlekeep-data`. With `-password` the exchange's and each
   wallet's file is encrypted (scrypt and AES-256-GCM). That keeps test keys out of plain sight
@@ -243,6 +245,8 @@ This is a proof of concept, not a product.
 - [x] One command for the separate programs (`go run . start`), one address for a friend's server (`-server`), and a tidier page: one-row account bar, lock box in the vault, a message after every action
 - [x] A wallet that runs in the browser, so friends of a server only need a link (`go run . web`), with a front page for new visitors
 - [x] The same wallet as a browser extension, so the server can't change its code (`go run . extension`), with a small window behind its toolbar button, and pop-up alerts for orders and prices also while it's closed
+- [x] A trading fee the operator sets, shown on its own line before every trade and checked by the wallet (test dollars)
+- [x] First coins: a wallet with only cash can buy; the exchange sends the little it needs to open a vault and takes the price out of the cash
 - [x] Starter coins: the server can give each new wallet a little test coin, so friends don't need a faucet (off until the operator turns it on)
 - [x] Quantum-resistant vaults on the EVM chains: hash-based one-time keys checked by a second contract (separate programs and browser wallet; our own build)
 - [x] Hidden-key vaults on Bitcoin and Litecoin: older SegWit scripts with new keys for every step, and a new wallet address for every use, so keys stay off the chain until coins move (separate programs and browser wallet)
