@@ -96,7 +96,7 @@ func (e *walletEthEngine) Do(r ActionReq) error {
 		}
 	case "send":
 		var q SendQuote
-		if q, err = w.Send(SendReq{Chain: e.id, Address: r.Address, Sats: r.Sats, All: r.All, Pays: r.Pays, Trust: r.Trust}, true); err == nil {
+		if q, err = w.Send(SendReq{Chain: e.id, Address: r.Address, Sats: r.Sats, All: r.All, Pays: r.Pays, Trust: r.Trust, Text: r.Text, Tell: r.Tell, Code: r.Code}, true); err == nil {
 			ok = sendText(q, e.info.Ticker, map[bool]string{true: "It confirms in a few seconds.", false: "Mine a block to confirm it."}[e.info.Public])
 		}
 	case "faucet":

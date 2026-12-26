@@ -14,6 +14,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/btcsuite/btcd/btcec/v2"
@@ -172,6 +173,9 @@ type Exchange struct {
 
 	countHook func()               // tests: runs whenever a trade is counted (x.mu held)
 	candles   map[string]candleSet // price history per coin (chart_prices.go); saved in candles.json
+	pace      pace                 // how many wallets are open (exchange_page.go)
+	saveAsked atomic.Uint64        // saveSoon: how many have asked for a save,
+	saveDone  uint64               // and how many of those are in the file
 	histFrom  map[string]int64     // per coin: the price source has no history before this (saved with the candles)
 }
 
@@ -215,11 +219,8 @@ func (x *Exchange) Handler() http.Handler {
 	m.Handle("/v1/capacity/commit", authed(x, x.capacityCommit))
 	m.Handle("/v1/capacity/finish", authed(x, x.capacityFinish))
 	m.Handle("/v1/cash", authed(x, x.addCash))
-	m.Handle("/v1/cashbalance", authed(x, func(r CashReq) (CashResp, error) {
-		x.mu.Lock()
-		defer x.mu.Unlock()
-		return CashResp{CashCents: x.cash[r.Account], Seq: x.cashSeq[r.Account], Hold: x.cashReserved(r.Account) + x.cashHeld(r.Account, "", false)}, nil
-	}))
+	m.Handle("/v1/cashbalance", authed(x, x.cashBalance))
+	m.Handle(pagePath, authed(x, x.page)) // several of the page's reads at once (exchange_page.go)
 	m.Handle("/v1/admin", adminOnly(x.adminOK, handle(x.admin)))
 	m.Handle("/v1/eth/info", authed(x, x.ethInfo))
 	m.Handle("/v1/eth/open", authed(x, x.ethOpen))
@@ -260,10 +261,29 @@ func (x *Exchange) Handler() http.Handler {
 	// Save after every request (only writes when something changed).
 	return perAddress(x.limits, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		m.ServeHTTP(w, r)
-		x.mu.Lock()
-		x.save()
-		x.mu.Unlock()
+		if noSave(r.URL.Path) {
+			return
+		}
+		x.saveSoon()
 	}))
+}
+
+// saveSoon returns once what's known now is in the file. Requests that end
+// while another one is being saved share the next save, instead of each
+// writing its own.
+func (x *Exchange) saveSoon() {
+	n := x.saveAsked.Add(1)
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if x.saveDone < n {
+		x.save()
+	}
+}
+
+func (x *Exchange) cashBalance(r CashReq) (CashResp, error) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	return CashResp{CashCents: x.cash[r.Account], Seq: x.cashSeq[r.Account], Hold: x.cashReserved(r.Account) + x.cashHeld(r.Account, "", false)}, nil
 }
 
 func (v *xVault) log(f string, a ...any) { v.events = append(v.events, fmt.Sprintf(f, a...)) }

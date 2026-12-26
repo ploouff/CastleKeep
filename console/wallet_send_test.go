@@ -211,3 +211,47 @@ func TestSendEthereum(t *testing.T) {
 
 // sendErr keeps a Send's error.
 func sendErr(_ SendQuote, err error) error { return err }
+
+// TestLockKeepsFee: a lock leaves enough in the wallet for the network fees of
+// getting out alone again, also when you type in everything you have.
+func TestLockKeepsFee(t *testing.T) {
+	for _, pq := range []bool{false, true} {
+		s := newSplitEth(t, "eth")
+		w, we := s.w, s.w.evm["eth"]
+		all := w.EthBalance("eth")
+		s.refused(w.EthOpen("eth", all, pq), "so you can always get out alone")
+		gas := int64(buyGas)
+		if pq {
+			gas = buyGasPQ
+		}
+		fee, err := w.openFee(we, gas)
+		s.ok(err)
+		most := all - fromWei(fee) - 1
+		s.refused(w.EthOpen("eth", most+1, pq), "You can lock at most "+fmtCoin(most, "ETH"))
+		if we.vault != nil {
+			t.Fatal("a refused lock left a vault behind")
+		}
+		s.ok(w.EthOpen("eth", most, pq))
+		s.mine(1)
+		s.ok(s.x.setMode("eth", "offline"))
+		s.ok(w.EthExit("eth"))
+		s.mine(1)
+		s.finish()
+		if _, _, _, closed := w.EthVault("eth"); closed == "" {
+			t.Fatalf("quantum %v: the vault didn't close", pq)
+		}
+
+		// With next to nothing, a dollar vault can't be opened either: its
+		// fees come out of the same coins.
+		q, err := w.Send(SendReq{Chain: "eth", Address: "0x1111111111111111111111111111111111111111", All: true}, true)
+		s.ok(err)
+		s.mine(1)
+		if left := w.EthBalance("eth"); left > all/1000 {
+			t.Fatalf("%d left after sending %d", left, q.Sats)
+		}
+		s.refused(w.EthOpen("eth", 1, pq), "You need a little ETH in your wallet first")
+		if u := w.evm[usdOn("eth")]; u != nil {
+			s.refused(w.EthOpen(usdOn("eth"), 100*unit, false), "for Ethereum's network fees")
+		}
+	}
+}

@@ -407,6 +407,7 @@ func runEVMScenarios(t *testing.T, chain string) {
 	t.Run("ReversalAttack", func(t *testing.T) { ethReversal(newHarness(t, chain)) })
 	t.Run("MaliciousOldStateWatchtowerOn", func(t *testing.T) { ethMalicious(newHarness(t, chain), true) })
 	t.Run("MaliciousOldStateWatchtowerOff", func(t *testing.T) { ethMalicious(newHarness(t, chain), false) })
+	t.Run("MaliciousOldStateDaySkippedAtOnce", func(t *testing.T) { ethMaliciousSkip(newHarness(t, chain)) })
 	t.Run("TheftRefused", func(t *testing.T) { ethTheft(newHarness(t, chain)) })
 	t.Run("BuyingCapacity", func(t *testing.T) { ethCapacity(newHarness(t, chain)) })
 	t.Run("WatchtowerKeepsBoughtCoins", func(t *testing.T) { ethCapacityExit(newHarness(t, chain)) })
@@ -511,6 +512,31 @@ func ethMalicious(h *harness, watchtower bool) {
 	h.mine(1)
 	h.expectStatus("closed")
 	h.ethWithin("wallet change", h.wallet()-w0, want)
+}
+
+// ethMaliciousSkip: the day is skipped while the exchange's old state is still
+// on its way. On a real network your watchtower's answer has thousands of
+// blocks to get into, so it gets one here too.
+func ethMaliciousSkip(h *harness) {
+	for blocks := 1; blocks <= 2; blocks++ { // skipped before, and right after, the old state is in
+		w0 := h.wallet()
+		h.do(ActionReq{Action: "mode", Mode: "honest"})
+		ethLock(h)
+		h.order("sell", 50_000_000)
+		h.order("buy", 30_000_000)
+		h.do(ActionReq{Action: "mode", Mode: "malicious"})
+		h.do(ActionReq{Action: "exit"})
+		h.mine(blocks)
+		h.expectEvent("Malicious exchange submitted an OLD state (#1, not #2)")
+		h.skip(86400)
+		if b := h.vault().BestState; b != 2 {
+			h.t.Fatalf("skipped %d blocks after the exit: best submitted state %d, want 2", blocks, b)
+		}
+		h.do(ActionReq{Action: "claim"})
+		h.mine(1)
+		h.expectStatus("closed")
+		h.ethWithin("wallet change", h.wallet()-w0, -20_000_000)
+	}
 }
 
 func ethTheft(h *harness) {

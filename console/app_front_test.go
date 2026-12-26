@@ -42,6 +42,28 @@ func TestFrontPage(t *testing.T) {
 			}
 		}
 	}
+	// A link to the site shows a picture, at the site's own address.
+	for _, c := range []struct{ host, proto, want string }{
+		{"castle.example", "https", "https://castle.example/front-link.png"},
+		{"127.0.0.1:9500", "", "http://127.0.0.1:9500/front-link.png"},
+		{"a\"><script>", "https", ""},
+	} {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Host = c.host
+		r.Header.Set("X-Forwarded-Proto", c.proto)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		got := ""
+		if m := regexp.MustCompile(`"og:image" content="([^"]*)"`).FindStringSubmatch(w.Body.String()); m != nil {
+			got = m[1]
+		}
+		if got != c.want {
+			t.Fatalf("at %s the picture of a link is %q, want %q", c.host, got, c.want)
+		}
+	}
+	if w := get("/front-link.png"); w.Code != http.StatusOK || w.Header().Get("Content-Type") != "image/png" || !strings.HasPrefix(w.Body.String(), "\x89PNG") {
+		t.Fatalf("the link's picture: %d %s", w.Code, w.Header().Get("Content-Type"))
+	}
 	if p, _ := extensionPage("x"); strings.Contains(p, "ckFront") {
 		t.Fatal("the extension carries the website's front page")
 	}

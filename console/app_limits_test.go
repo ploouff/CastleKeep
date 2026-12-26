@@ -327,7 +327,7 @@ func TestWalletPageReads(t *testing.T) {
 	price := int64(100)
 	look := func(chain string) int64 {
 		var r InfoResp
-		if err := c.look("/v1/info", InfoReq{chain}, &r, func() error { asked++; r = InfoResp{Price: price}; return nil }); err != nil {
+		if err := c.look("/v1/info", InfoReq{chain}, &r, func() error { asked++; r = InfoResp{Price: price}; return nil }, nil); err != nil {
 			t.Fatal(err)
 		}
 		return r.Price
@@ -350,7 +350,7 @@ func TestWalletPageReads(t *testing.T) {
 	}
 	// A trade while a read is on its way: that answer isn't kept.
 	var r InfoResp
-	c.look("/v1/info", InfoReq{"eth"}, &r, func() error { asked++; c.sent("/v1/order"); return nil })
+	c.look("/v1/info", InfoReq{"eth"}, &r, func() error { asked++; c.sent("/v1/order"); return nil }, nil)
 	if look("eth"); asked != 5 {
 		t.Fatalf("an answer from before a trade was kept (%d asks)", asked)
 	}
@@ -359,7 +359,7 @@ func TestWalletPageReads(t *testing.T) {
 	down := func(err error) (asks int) {
 		c.sent("/v1/order")
 		for i := 0; i < 3; i++ {
-			if got := c.look("/v1/info", InfoReq{"btc"}, &r, func() error { asks++; return err }); got == nil || got.Error() != err.Error() {
+			if got := c.look("/v1/info", InfoReq{"btc"}, &r, func() error { asks++; return err }, nil); got == nil || got.Error() != err.Error() {
 				t.Fatalf("it answers %v, not %v", got, err)
 			}
 		}

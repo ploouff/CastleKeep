@@ -138,6 +138,7 @@
   <h1 id="bwTitle">Castlekeep</h1>
   <p class="bw-lede tt">Trade from a vault the exchange can't empty. Test networks only: the coins have no value.</p>
   <p class="bw-lede plain">Test networks only: the coins have no value.</p>
+  <p id="bwAsk" style="margin:0 0 14px;overflow-wrap:anywhere" hidden></p>
   <div class="seg bw-tabs" role="tablist" aria-label="How to open a wallet" id="bwTabs">
     <button type="button" role="tab" data-bwtab="in" aria-selected="true" aria-pressed="true">Sign in</button>
     <button type="button" role="tab" data-bwtab="up" aria-selected="false" aria-pressed="false">New account</button>
@@ -233,6 +234,7 @@
 </div>`;
     document.body.appendChild(d);
     for (const b of document.querySelectorAll("[data-bwtab]")) b.onclick = () => tab(b.dataset.bwtab);
+    askedFor($("bwAsk"), "");
     if (EXT) {
       $("bwServer").onsubmit = e => { e.preventDefault(); pickServer(); };
       $("bwServerBack").onclick = () => location.reload();
@@ -296,6 +298,7 @@
     for (const e of rest) e.inert = true; // the Tab key stays on this page
     const shots = () => { for (const i of page.querySelectorAll("[data-shot]")) i.src = `front-${i.dataset.shot}-${document.documentElement.dataset.theme === "dark" ? "dark" : "light"}.webp`; };
     shots();
+    askedFor($("fpAsk"), " Create an account or sign in to pay it.");
     addEventListener("ck-theme", shots);
     let timer = 0;
     const close = to => {
@@ -325,6 +328,17 @@
     load();
     timer = setInterval(load, 30000);
     page.focus();
+  }
+  // askedFor says which payment the link in the address asks for
+  // (wallet_requests.go): it waits there until a wallet is open.
+  function askedFor(p, then) {
+    const l = p && window.ckPayLink && ckPayLink(location.hash);
+    if (!l) return;
+    const who = document.createElement("b"), what = document.createElement("b");
+    who.textContent = l.to.length > 24 ? l.to.slice(0, 10) + "…" + l.to.slice(-6) : l.to;
+    what.textContent = /^usd/.test(l.coin) ? "$" + l.amount : (l.amount + " " + l.coin.toUpperCase()).trim();
+    p.append(who, l.amount ? " asks for " : " asks for a payment", ...(l.amount ? [what] : []), (l.text ? " (" + l.text + ")" : "") + "." + then);
+    p.hidden = false;
   }
   // prices fills the front page's list; without an answer it stays away.
   async function prices() {

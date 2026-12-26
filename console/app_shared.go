@@ -91,7 +91,8 @@ func (w *Wallet) call(path string, req, resp any) error {
 // look is call for what the page shows (prices, cash, order books): an
 // answer is reused for a moment (readCache, app_limits.go).
 func (w *Wallet) look(path string, req, resp any) error {
-	return w.reads.look(path, req, resp, func() error { return w.call(path, req, resp) })
+	w.firstReads()
+	return w.reads.look(path, req, resp, func() error { return w.call(path, req, resp) }, w.askPage)
 }
 
 // validAccount: letters, digits, - and _ only, as wallets make them (name-1a2b3c4d).
@@ -254,6 +255,12 @@ func (x *Exchange) checkSigned(r *http.Request, body []byte) (string, error) {
 // account and vaults. Every request type the exchange takes is listed: one
 // that isn't is refused.
 func (x *Exchange) authorize(acct string, req any) error {
+	if r, ok := req.(PageReq); ok {
+		if r.Account != acct {
+			return userErr("That account isn't yours.")
+		}
+		return x.mayRead(acct, r) // each of them comes back here
+	}
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	mine := func(a string) error {
@@ -433,8 +440,19 @@ var gatewayClient = &http.Client{Timeout: 30 * time.Second}
 
 // rpcGateway passes allowed JSON-RPC calls on to a node (addr gives its
 // host:port), adding the node's password itself. g limits how many calls
-// from outside the server reach the node at once (nil: no limit).
+// from outside the server reach the node at once (nil: no limit). Several
+// questions may come in one request: see chain_btc_keep.go.
 func rpcGateway(addr func() string, g *guard) http.HandlerFunc {
+	same := &nodeSame{} // chain_btc_keep.go
+	send := func(body []byte) (*http.Response, error) {
+		up, err := http.NewRequest(http.MethodPost, "http://"+addr(), bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		up.SetBasicAuth("castlekeep", "castlekeep")
+		up.Header.Set("Content-Type", "application/json")
+		return gatewayClient.Do(up)
+	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "POST a JSON-RPC call.", http.StatusMethodNotAllowed)
@@ -444,11 +462,12 @@ func rpcGateway(addr func() string, g *guard) http.HandlerFunc {
 		var call struct {
 			Method string `json:"method"`
 		}
-		if err != nil || json.Unmarshal(body, &call) != nil {
-			http.Error(w, "Send one JSON-RPC call (not a batch).", http.StatusBadRequest)
+		several := err == nil && len(body) > 0 && body[0] == '['
+		if err != nil || !several && json.Unmarshal(body, &call) != nil {
+			http.Error(w, "Send a JSON-RPC call.", http.StatusBadRequest)
 			return
 		}
-		if !gatewayMethods[strings.ToLower(call.Method)] {
+		if !several && !gatewayMethods[strings.ToLower(call.Method)] {
 			http.Error(w, "The gateway doesn't pass on "+call.Method+".", http.StatusForbidden)
 			return
 		}
@@ -460,14 +479,17 @@ func rpcGateway(addr func() string, g *guard) http.HandlerFunc {
 			}
 			defer release()
 		}
-		up, err := http.NewRequest(http.MethodPost, "http://"+addr(), bytes.NewReader(body))
-		if err != nil {
-			http.Error(w, "The node isn't ready.", http.StatusBadGateway)
+		if several {
+			same.batch(w, body, func(n int) bool {
+				a := addrOf(r)
+				return g == nil || a == "" || g.addr.allowN(a, float64(n)/pageReadsPer)
+			}, send)
 			return
 		}
-		up.SetBasicAuth("castlekeep", "castlekeep")
-		up.Header.Set("Content-Type", "application/json")
-		resp, err := gatewayClient.Do(up)
+		if strings.EqualFold(call.Method, "sendrawtransaction") {
+			defer same.forget() // so that whoever sent it sees it waiting
+		}
+		resp, err := send(body)
 		if err != nil {
 			http.Error(w, "The node didn't answer.", http.StatusBadGateway)
 			return

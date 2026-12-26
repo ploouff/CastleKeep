@@ -1,18 +1,26 @@
 # Castlekeep
 
-**Trade crypto on an exchange without the exchange ever holding your coins.** Working on Bitcoin, Litecoin, Ethereum, Polygon, Base, BNB Chain, Avalanche and Solana test chains.
+**An exchange that can't run off with your coins.** They stay in a vault that needs your signature, and
+if the exchange disappears or turns hostile, you get them back on your own.
 
-Castlekeep is a prototype for self-custodial exchange settlement. Instead of depositing
-BTC into an exchange's wallet, you lock it into a Bitcoin vault that needs **both your key
-and the exchange's key** to move. You trade against that locked balance as normal. If the
-exchange disappears or turns hostile, you can always get your coins back on your own after
-a 144-block (about 24-hour) window.
+**[Try it in your browser](https://castlekeep.duckdns.org)**: no download, no email, and only play money.
 
-![Castlekeep: a wallet page on Ethereum, with the exit window running](console/preview-eth.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="console/web/front-trade-dark.webp">
+  <img alt="Castlekeep's Trade page: a price chart, an open Bitcoin vault, and buying and selling" src="console/web/front-trade-light.webp">
+</picture>
 
-> **Test networks only.** Everything here runs on private test chains on your computer, or on
-> public test networks (Bitcoin's signet, Sepolia and the like) whose coins have no value. Main
-> networks are refused. The code has not been audited. Never use it with real coins.
+> **Test networks only.** The coins have no value: they are on Bitcoin's signet, Sepolia and similar public
+> test networks, or on private test chains on your own computer. Main networks are refused. This is a
+> prototype, and nobody has audited it. Never use it with real coins.
+
+**What you can do with it**
+
+- Lock Bitcoin, Ethereum, Solana, Polygon, Base, BNB Chain or Avalanche test coins in a vault, trade against it, and get out again.
+- Buy, sell and swap in one step, or place limit, stop and trailing orders in an order book with other people.
+- Turn the exchange against you (on your own computer): switch it off or have it cheat, and watch what happens to your coins.
+- Send coins to a friend by username, or ask for some with a link, on a page that works on a phone or with a browser extension.
+- Read how it works, look for holes in the design, and [tell us what you find](https://github.com/ploouff/CastleKeep/issues).
 
 ## Why
 
@@ -22,7 +30,11 @@ frozen for years. Big institutions avoid this with "off-exchange settlement" thr
 third-party custodians, but nothing like that exists for ordinary users.
 
 Castlekeep explores a version where the user is their own custodian, and Bitcoin's own
-rules, not a company's promise, stop the exchange from taking the coins.
+rules, not a company's promise, stop the exchange from taking the coins. Instead of depositing
+BTC into an exchange's wallet, you lock it into a vault that needs **both your key and the
+exchange's key** to move, and trade against that locked balance as normal. If the exchange stops
+answering, you can always get your coins back alone after a wait of 144 blocks (about 24 hours).
+On Ethereum and Solana a contract and a program do the same job.
 
 ## How it works
 
@@ -202,62 +214,73 @@ This is a proof of concept, not a product.
 
 ## Roadmap
 
-- [x] Litecoin and Ethereum support
-- [x] Old-state protection on Ethereum
-- [x] Buy new coins with exchange-locked capacity (Ethereum)
-- [x] Buy new coins in one step: the wallet locks, asks for the coins and buys by itself
-- [x] Revocation penalties on Bitcoin and Litecoin (test chains)
-- [x] One test account across all chains, and coin-to-coin swaps
-- [x] Two-way revocation and exchange-funded buying on Bitcoin and Litecoin
-- [x] Separate exchange and wallet programs
-- [x] Order book between several users (separate programs)
-- [x] Encrypted backup on the server for browser wallets: locked with a password the server never sees, restored on any device with the wallet's name and password
-- [x] A market maker: the exchange keeps its own buy and sell orders on every book, so there is always someone to trade with, and prices move a little by themselves
-- [x] Proof of reserves: an hourly snapshot of what the exchange owes everyone, a public page, a digest recorded on Sepolia, and a check in every wallet that it is counted correctly
-- [x] Price charts for every coin (1-minute to 1-month candles and an all-time view, with your own trades marked) and real-world prices from Coinbase or Kraken as a reference (the coins stay test-only), with prices down to a millionth of a dollar
-- [x] Price alerts (kept in the wallet, so they follow an account) and stop orders: stop-loss, take-profit, buy-the-dip and buy-stop orders that wait outside the book until the price reaches your level
-- [x] A History panel: every trade and deposit, a trading result per coin, a chart of the account's value, and a CSV download (kept in the wallet's own file)
-- [x] Daily copies of the exchange's and watchtower's files (the newest 14 kept)
-- [x] Accounts for the browser wallet: a username and password (no email) to open the same wallet on any device, a recovery code for a forgotten password, one device at a time
-- [x] Trailing stops (the trigger follows the price at a distance you pick) and linked orders (one cancels the other, e.g. a stop-loss with a take-profit)
-- [x] Messages when an order fills, partly fills, starts or is cancelled, on the page and as a browser notification
-- [x] A phone layout: one column, trading near the top, a bar at the bottom to jump between parts, bigger buttons
-- [x] A markets list with each coin's 24-hour change, high, low and a small chart; a depth chart under the price chart
-- [x] Orders that expire (after an hour, a day, a week or at a time you pick), "fill now or cancel the rest", and editing an open order
-- [x] A light/dark button, and a "What's new" box after an update
-- [x] All your orders on every coin in one list, favourite coins and sorting in the markets list, and a "Reload" bar when the server or program has been updated
-- [x] Sending coins out of the wallet (with the fee shown first), and two-step sign-in for accounts with an authenticator app
-- [x] Separate pages instead of one long one: Home, Trade (with a small vault card), Wallet, History and Account, with a menu at the top (at the bottom on a phone)
-- [x] Trades that happen completely or not at all: if an answer gets lost or a program stops half way, the wallet and the exchange finish the trade (or drop it) by themselves
-- [x] Indicators on the price chart: moving averages, Bollinger bands and RSI, each with a line saying what it shows
-- [x] For the server's operator: one command to update (`update.sh`), server health and activity on the admin page, and the accounts on the watchtower's page (unlock, delete), both split into pages with a menu
-- [x] Several exchanges with one wallet: it compares their prices (fees included), can pick the best by itself, and carries on with the others when one stops answering; one command adds another to a server (`add-exchange.sh`)
-- [x] Dollars in a vault: a test dollar on the test networks of Ethereum, Base and Solana with its own vault contract, to buy and sell coins with, to pay for limit orders and to send to someone else, which the exchange can't move alone
-- [x] A PIN lock for the browser wallet, deleting an account, and messages from the operator to every wallet
-- [x] Paying a friend by username: signed address cards on the watchtower, and a wallet that notices when a name leads to another wallet
-- [x] Two looks: short and tidy with Test tools off, everything explained with it on
-- [x] Save the exchange, wallets and test chains between runs
-- [x] The Solana vault program, tested on a private Solana chain
-- [x] Solana in the wallet, the exchange and the watchtower
-- [x] Solana's public test network, devnet (the exchange puts the program there itself; tried on private Solana chains, new on devnet)
-- [x] Polygon, Base, BNB Chain and Avalanche (the Ethereum contract on local test chains)
-- [x] Public EVM test networks: Sepolia, Amoy, Base Sepolia, BNB Chain testnet, Fuji (separate programs; the exchange deploys the contract)
-- [x] Run on signet, Bitcoin's public test network (separate programs, Bitcoin only)
-- [x] MuSig2 key-path settlements and splices on Bitcoin and Litecoin (new vaults; cheaper and more private)
-- [x] Fee bumping (child pays for parent, anchor outputs on the exit request; separate programs)
-- [x] A separate watchtower program that protects you while your wallet is closed (no keys to your coins)
-- [x] A page a newcomer can follow: a five-step first try, plain-language word list, and test-only buttons behind a "Test tools" switch
-- [x] Shared mode for a server friends can use (signed requests, an operator token, a gateway to the Bitcoin node, limits on requests, accounts, vaults and orders) and a step-by-step guide: [SERVER.md](SERVER.md)
-- [x] One command for the separate programs (`go run . start`), one address for a friend's server (`-server`), and a tidier page: one-row account bar, lock box in the vault, a message after every action
-- [x] A wallet that runs in the browser, so friends of a server only need a link (`go run . web`), with a front page for new visitors
-- [x] The same wallet as a browser extension, so the server can't change its code (`go run . extension`), with a small window behind its toolbar button, and pop-up alerts for orders and prices also while it's closed
-- [x] A trading fee the operator sets, shown on its own line before every trade and checked by the wallet (test dollars)
-- [x] First coins: a wallet with only cash can buy; the exchange sends the little it needs to open a vault and takes the price out of the cash
-- [x] Starter coins: the server can give each new wallet a little test coin, so friends don't need a faucet (off until the operator turns it on)
-- [x] Quantum-resistant vaults on the EVM chains: hash-based one-time keys checked by a second contract (separate programs and browser wallet; our own build)
-- [x] Hidden-key vaults on Bitcoin and Litecoin: older SegWit scripts with new keys for every step, and a new wallet address for every use, so keys stay off the chain until coins move (separate programs and browser wallet)
-- [x] Fee estimation (the node's estimate, else from what's waiting in its mempool; locks pay for their real size)
-- [ ] Lightning-channel version for near-instant deposits and withdrawals
+Next:
+
+- Lightning-channel version for near-instant deposits and withdrawals
+
+<details>
+<summary><b>Built so far (58 things)</b></summary>
+
+- Litecoin and Ethereum support
+- Old-state protection on Ethereum
+- Buy new coins with exchange-locked capacity (Ethereum)
+- Buy new coins in one step: the wallet locks, asks for the coins and buys by itself
+- Revocation penalties on Bitcoin and Litecoin (test chains)
+- One test account across all chains, and coin-to-coin swaps
+- Two-way revocation and exchange-funded buying on Bitcoin and Litecoin
+- Separate exchange and wallet programs
+- Order book between several users (separate programs)
+- Encrypted backup on the server for browser wallets: locked with a password the server never sees, restored on any device with the wallet's name and password
+- A market maker: the exchange keeps its own buy and sell orders on every book, so there is always someone to trade with, and prices move a little by themselves
+- Proof of reserves: an hourly snapshot of what the exchange owes everyone, a public page, a digest recorded on Sepolia, and a check in every wallet that it is counted correctly
+- Price charts for every coin (1-minute to 1-month candles and an all-time view, with your own trades marked) and real-world prices from Coinbase or Kraken as a reference (the coins stay test-only), with prices down to a millionth of a dollar
+- Price alerts (kept in the wallet, so they follow an account) and stop orders: stop-loss, take-profit, buy-the-dip and buy-stop orders that wait outside the book until the price reaches your level
+- A History panel: every trade and deposit, a trading result per coin, a chart of the account's value, and a CSV download (kept in the wallet's own file)
+- Daily copies of the exchange's and watchtower's files (the newest 14 kept)
+- Accounts for the browser wallet: a username and password (no email) to open the same wallet on any device, a recovery code for a forgotten password, one device at a time
+- Trailing stops (the trigger follows the price at a distance you pick) and linked orders (one cancels the other, e.g. a stop-loss with a take-profit)
+- Messages when an order fills, partly fills, starts or is cancelled, on the page and as a browser notification
+- A phone layout: one column, trading near the top, a bar at the bottom to jump between parts, bigger buttons
+- A markets list with each coin's 24-hour change, high, low and a small chart; a depth chart under the price chart
+- Orders that expire (after an hour, a day, a week or at a time you pick), "fill now or cancel the rest", and editing an open order
+- A light/dark button, and a "What's new" box after an update
+- All your orders on every coin in one list, favourite coins and sorting in the markets list, and a "Reload" bar when the server or program has been updated
+- Sending coins out of the wallet (with the fee shown first), and two-step sign-in for accounts with an authenticator app
+- Separate pages instead of one long one: Home, Trade (with a small vault card), Wallet, History and Account, with a menu at the top (at the bottom on a phone)
+- Trades that happen completely or not at all: if an answer gets lost or a program stops half way, the wallet and the exchange finish the trade (or drop it) by themselves
+- Indicators on the price chart: moving averages, Bollinger bands and RSI, each with a line saying what it shows
+- For the server's operator: one command to update (`update.sh`), server health and activity on the admin page, and the accounts on the watchtower's page (unlock, delete), both split into pages with a menu
+- Several exchanges with one wallet: it compares their prices (fees included), can pick the best by itself, and carries on with the others when one stops answering; one command adds another to a server (`add-exchange.sh`)
+- Dollars in a vault: a test dollar on the test networks of Ethereum, Base and Solana with its own vault contract, to buy and sell coins with, to pay for limit orders and to send to someone else, which the exchange can't move alone
+- A PIN lock for the browser wallet, deleting an account, and messages from the operator to every wallet
+- Paying a friend by username: signed address cards on the watchtower, and a wallet that notices when a name leads to another wallet
+- Two looks: short and tidy with Test tools off, everything explained with it on
+- Save the exchange, wallets and test chains between runs
+- The Solana vault program, tested on a private Solana chain
+- Solana in the wallet, the exchange and the watchtower
+- Solana's public test network, devnet (the exchange puts the program there itself; tried on private Solana chains, new on devnet)
+- Polygon, Base, BNB Chain and Avalanche (the Ethereum contract on local test chains)
+- Public EVM test networks: Sepolia, Amoy, Base Sepolia, BNB Chain testnet, Fuji (separate programs; the exchange deploys the contract)
+- Run on signet, Bitcoin's public test network (separate programs, Bitcoin only)
+- MuSig2 key-path settlements and splices on Bitcoin and Litecoin (new vaults; cheaper and more private)
+- Fee bumping (child pays for parent, anchor outputs on the exit request; separate programs)
+- A separate watchtower program that protects you while your wallet is closed (no keys to your coins)
+- A page a newcomer can follow: a five-step first try, plain-language word list, and test-only buttons behind a "Test tools" switch
+- Shared mode for a server friends can use (signed requests, an operator token, a gateway to the Bitcoin node, limits on requests, accounts, vaults and orders) and a step-by-step guide: [SERVER.md](SERVER.md)
+- One command for the separate programs (`go run . start`), one address for a friend's server (`-server`), and a tidier page: one-row account bar, lock box in the vault, a message after every action
+- A wallet that runs in the browser, so friends of a server only need a link (`go run . web`), with a front page for new visitors
+- The same wallet as a browser extension, so the server can't change its code (`go run . extension`), with a small window behind its toolbar button, and pop-up alerts for orders and prices also while it's closed
+- Payment links and QR codes: ask a friend for an amount, and see who paid you and what for (browser wallet)
+- Room for a crowd: an open page asks for everything at once, and pages refresh less often when many are open (tried with 1,000 made-up people at once)
+- The vault contracts hammered: millions of random moves at the Ethereum and Solana contracts, checked against the rules written down a second time
+- A trading fee the operator sets, shown on its own line before every trade and checked by the wallet (test dollars)
+- First coins: a wallet with only cash can buy; the exchange sends the little it needs to open a vault and takes the price out of the cash
+- Starter coins: the server can give each new wallet a little test coin, so friends don't need a faucet (off until the operator turns it on)
+- Quantum-resistant vaults on the EVM chains: hash-based one-time keys checked by a second contract (separate programs and browser wallet; our own build)
+- Hidden-key vaults on Bitcoin and Litecoin: older SegWit scripts with new keys for every step, and a new wallet address for every use, so keys stay off the chain until coins move (separate programs and browser wallet)
+- Fee estimation (the node's estimate, else from what's waiting in its mempool; locks pay for their real size)
+
+</details>
 
 ## Feedback
 

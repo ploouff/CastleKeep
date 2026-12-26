@@ -154,6 +154,7 @@ func (w *Wallet) addExchange(at string, a AboutResp) *Wallet {
 	}
 	o := &Wallet{mu: w.mu, main: w, key: fmt.Sprintf("x%d", last+1), at: at, Name: w.Name, WT: w.WT, acctKey: ak,
 		Account: fmt.Sprintf("%x", xonly(id))[:16], chains: map[string]*wChain{}, evm: map[string]*wEth{}}
+	o.reads.more = o.forgetNodes
 	if w.Name != "" {
 		o.Account = w.Name + "-" + o.Account[:8]
 	}

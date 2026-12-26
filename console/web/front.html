@@ -19,6 +19,7 @@ html:has(#fpPage){overflow:hidden;scrollbar-gutter:auto}
 .fp h1{font:600 clamp(36px,4.7vw,56px)/1.04 var(--display);letter-spacing:-.005em;text-wrap:balance}
 .fp-lede{margin-top:20px!important;font-size:18px;color:var(--steel);text-wrap:pretty}
 .fp-do{display:flex;flex-wrap:wrap;gap:10px;margin-top:28px}
+.fp-ask{margin-bottom:26px!important;padding:14px 16px!important;border-left:3px solid var(--pine);background:var(--pine-tint);font-size:17px;overflow-wrap:anywhere}
 .fp-small{margin-top:16px!important;font-size:14px;color:var(--steel)}
 /* the picture runs off the right edge on a wide screen */
 .fp-shots{position:relative;align-self:stretch;min-height:440px}
@@ -106,6 +107,7 @@ html:has(#fpPage){overflow:hidden;scrollbar-gutter:auto}
   <main>
   <section class="fp-hero"><div class="fp-in">
     <div>
+      <p class="fp-ask" id="fpAsk" hidden></p>
       <h1>Trade from a vault the exchange can't empty</h1>
       <p class="fp-lede">Your coins sit in a vault that takes two signatures: yours and the exchange's. If the exchange ever disappears, you get out on your own.</p>
       <div class="fp-do"><button class="btn primary big" type="button" data-fp="up">Create an account</button><button class="btn big" type="button" data-fp="in">Sign in</button></div>

@@ -827,6 +827,15 @@ func (e *EthEngine) faucet() error {
 
 func (e *EthEngine) mine(n int, secs int64) error {
 	if secs > 0 {
+		// The time that's skipped has many blocks in it. What either side is
+		// sending in during an exit gets into one of them, and so does the
+		// answer to it: with one block for a whole day it would come too late.
+		for i := 0; i < 4 && e.answering(); i++ {
+			if _, err := e.call("evm_mine"); err != nil {
+				return err
+			}
+			e.watchtower()
+		}
 		if _, err := e.call("evm_increaseTime", secs); err != nil {
 			return err
 		}
@@ -1178,6 +1187,15 @@ func (e *EthEngine) submit(by string, s *ethState) string {
 	}
 	hash, _ := e.send(from, nil, e.stateCall("submitState", s, s.userSig), info, title, who+"'s state was refused")
 	return hash
+}
+
+// answering says whether a state is on its way into a vault that's being left.
+func (e *EthEngine) answering() bool {
+	v := e.vault
+	if v == nil || v.exitTx == "" || v.closeTx != "" {
+		return false
+	}
+	return v.exchPend != "" && e.receipt(v.exchPend) == 0 || v.userPend != "" && e.receipt(v.userPend) == 0
 }
 
 // watchtower: both sides react to an exit in progress.

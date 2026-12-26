@@ -173,7 +173,9 @@ func (t *Tower) acctCard(r AcctCardReq) (empty, error) {
 	if o, n := a.Card, r.Card; o != nil && n != nil && o.User == n.User && o.Key == n.Key && addrsKey(o.Addrs) == addrsKey(n.Addrs) {
 		return empty{}, nil // it has it already
 	}
-	a.Card = r.Card
+	if a.Card = r.Card; a.Card == nil {
+		a.Notes = nil // (wallet_requests.go)
+	}
 	t.save()
 	return empty{}, nil
 }
@@ -196,6 +198,9 @@ func (t *Tower) acctFind(r AcctFindReq) (AcctFindResp, error) {
 		return AcctFindResp{}, err
 	}
 	b := t.accounts[who]
+	if b != nil {
+		b.touched = true
+	}
 	if b == nil {
 		return AcctFindResp{}, userErr("Nobody on this server is called %s. Check the spelling.", strings.TrimSpace(r.Who))
 	}
@@ -230,6 +235,12 @@ type wPaid struct {
 	sent string     // the addresses on the card the server has
 	next int64      // no new try before this (Unix seconds)
 	card *PayCard   // the last one looked up: what's sent goes to exactly that
+
+	// Notes about payments to this wallet (wallet_requests.go).
+	reading bool
+	look    time.Time // no new look before this
+	got     int64     // the last note it has (saved)
+	wait    []PayNote // their payments aren't seen yet (saved)
 }
 
 // Friend is who a payment goes to.
@@ -240,6 +251,7 @@ type Friend struct {
 	Pays    string // the address and the check code: sending says it back (SendReq.Pays)
 	New     bool   `json:",omitempty"` // never paid before
 	Changed bool   `json:",omitempty"` // another key than the last time
+	Match   bool   `json:",omitempty"` // the payment link had the same check code
 	Last    int64  `json:",omitempty"` // when they were paid last
 	key     string
 }
@@ -443,6 +455,12 @@ func (w *Wallet) payee(r *SendReq, send bool) (*Friend, error) {
 	if k := f.friends[key]; k != nil {
 		p.New, p.Changed, p.Last = false, k.Key != card.Key, k.Last
 	}
+	if r.Code != "" {
+		if !sameCode(r.Code, p.Code) {
+			return nil, userErr("That link was made by another wallet than the one %s has now, so nothing is sent. Ask them for a new link, not through this server.", p.User)
+		}
+		p.Match = true
+	}
 	if send && p.Changed && !r.Trust {
 		return nil, changedErr(p)
 	}
@@ -495,11 +513,12 @@ func (w *Wallet) notePaid(p *Friend) {
 
 // FriendsView is the page's /api/friends.
 type FriendsView struct {
-	User  string // "" = no account, so none of this
-	On    bool   // can be paid by username
-	Code  string // the wallet's own check code
-	List  []FriendView
-	Error string `json:",omitempty"`
+	User   string // "" = no account, so none of this
+	On     bool   // can be paid by username
+	Code   string // the wallet's own check code
+	List   []FriendView
+	Server string `json:",omitempty"` // the server a wallet program uses (payment links go there)
+	Error  string `json:",omitempty"`
 }
 
 type FriendView struct {
@@ -513,7 +532,7 @@ func (w *Wallet) Friends() FriendsView {
 	f := w.first()
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	v := FriendsView{On: f.paid.on, List: []FriendView{}}
+	v := FriendsView{On: f.paid.on, List: []FriendView{}, Server: f.server}
 	if f.backup == nil || f.backup.user == "" {
 		v.On = false
 		return v

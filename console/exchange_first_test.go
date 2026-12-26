@@ -374,7 +374,7 @@ func TestFirstCoinsStops(t *testing.T) {
 	e.setCash(1_000_000)
 	h := e.line.h
 	e.line.mu.Lock()
-	e.line.h = without(h, "/v1/first")
+	e.line.h = without(without(h, "/v1/first"), pagePath)
 	e.line.mu.Unlock()
 	e.w.reads.sent("")
 	q, err = e.w.BuyQuote(BuyReq{Chain: "ltc", Sats: sats})
