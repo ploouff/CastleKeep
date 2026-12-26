@@ -43,20 +43,23 @@ type Limits struct {
 	CashCents                   int64   // "Add test cash" stops at this balance
 	TowerVaults                 int     // vaults one watchtower wallet may have it watch
 	TowerBytes                  int     // signed transactions it keeps for one wallet
+	TowerAll, BackupAll         int     // memory for everyone's signed transactions, and for everyone's backups: beyond it only small ones still fit
 	NodeCalls                   int     // gateway: calls to the node at once
 	Body                        int64   // the largest request the exchange reads
 }
 
-// DefaultLimits suit a group of friends. A wallet sends the exchange about 7
-// requests a second however many tabs of its page are open (Wallet.look), so
-// the rates leave room for several wallets on one connection.
+// DefaultLimits suit a small server (one processor, 2 GB of memory). An open
+// page sends the exchange, the watchtower and the Bitcoin node's gateway about
+// one request a second in all (exchange_page.go, chain_btc_keep.go), and less
+// when many are open, so the rates leave room for a room full of people on one
+// connection. TestCrowd tries it with 1,000 people at once.
 func DefaultLimits() Limits {
 	return Limits{
 		PerAddress: 60, PerAddressBurst: 600,
 		PerAccount: 30, PerAccountBurst: 300,
-		Accounts: 100, NewPerAddressPerDay: 5,
+		Accounts: 1000, NewPerAddressPerDay: 10,
 		Vaults: 10, Adds: 100, Orders: 50, CashCents: 10_000_000, // $100,000
-		TowerVaults: 200, TowerBytes: 16 << 20,
+		TowerVaults: 200, TowerBytes: 16 << 20, TowerAll: 200 << 20, BackupAll: 200 << 20,
 		NodeCalls: 16, Body: 256 << 10,
 	}
 }
@@ -193,7 +196,10 @@ func newLimiter(rate, burst float64) *limiter {
 
 // allow takes one request from key's allowance. A nil limiter or a zero rate
 // allows everything.
-func (l *limiter) allow(key string) bool {
+func (l *limiter) allow(key string) bool { return l.allowN(key, 1) }
+
+// allowN is allow for a request that counts as n.
+func (l *limiter) allowN(key string, n float64) bool {
 	if l == nil || l.rate <= 0 {
 		return true
 	}
@@ -211,10 +217,10 @@ func (l *limiter) allow(key string) bool {
 		b.tokens = math.Min(l.burst, b.tokens+now.Sub(b.at).Seconds()*l.rate)
 		b.at = now
 	}
-	if b.tokens < 1 {
+	if b.tokens < n {
 		return false
 	}
-	b.tokens--
+	b.tokens -= n
 	return true
 }
 
@@ -259,6 +265,13 @@ type readCache struct {
 	mu      sync.Mutex
 	answers map[string]readAnswer
 	gen     int // goes up with every call that may change what the page shows
+
+	// Several reads in one request (exchange_page.go).
+	turn  sync.Mutex        // held while asking (before mu)
+	want  map[string]wanted // what the page has used lately
+	stay  time.Duration     // how long the exchange says an answer may be shown
+	alone time.Time         // until then each read is asked on its own
+	more  func()            // what else forgets its answers (the Bitcoin node's)
 }
 
 type readAnswer struct {
@@ -269,7 +282,7 @@ type readAnswer struct {
 
 // sent is told about every call the wallet makes.
 func (c *readCache) sent(path string) {
-	if pageReads[path] || path == fillsPath || path == reservesPath || path == reservesProof {
+	if pageReads[path] || path == pagePath || path == fillsPath || path == reservesPath || path == reservesProof {
 		return
 	}
 	c.forget()
@@ -277,6 +290,9 @@ func (c *readCache) sent(path string) {
 
 // forget forgets every answer.
 func (c *readCache) forget() {
+	if c.more != nil {
+		c.more()
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.gen++
@@ -296,22 +312,29 @@ func (c *readCache) again(path string) {
 }
 
 // look answers one of the page's reads from a recent answer, or runs send.
-func (c *readCache) look(path string, req, resp any, send func() error) error {
+func (c *readCache) look(path string, req, resp any, send func() error, many func([]PageRead) (PageResp, error)) error {
 	rb, err := json.Marshal(req)
 	if !pageReads[path] || readCacheFor <= 0 || resp == nil || err != nil {
 		return send()
 	}
 	key := path + " " + string(rb)
+	if _, ok := pageKinds[path]; ok {
+		c.wants(key, path, rb)
+	}
 	c.mu.Lock()
-	a, ok := c.answers[key]
 	gen := c.gen
 	c.mu.Unlock()
-	if ok && time.Since(a.at) < readCacheFor {
+	if a, ok := c.recent(key); ok {
 		if a.err != nil {
 			return a.err
 		}
 		if json.Unmarshal(a.body, resp) == nil {
 			return nil
+		}
+	}
+	if _, ok := pageKinds[path]; ok && many != nil {
+		if ok, err := c.all(key, path, rb, resp, many); ok {
+			return err
 		}
 	}
 	var body []byte
@@ -477,6 +500,38 @@ func (t *Tower) towerRoom(tw *towerWallet, u TowerUpdate) error {
 	}
 	if g.TowerBytes > 0 && towerSize(tw)+bytes > g.TowerBytes {
 		return userErr("This watchtower keeps at most %s of signed transactions for one wallet. Ask its operator, or use another watchtower.", sizeText(g.TowerBytes))
+	}
+	if now := time.Now(); now.Sub(t.keptAt) > time.Minute {
+		t.kept, t.keptAt = 0, now
+		for _, tw := range t.wallets {
+			t.kept += towerSize(tw)
+		}
+	}
+	if g.TowerAll > 0 && t.kept+bytes > g.TowerAll && towerSize(tw)+bytes > towerSmall {
+		return userErr("This watchtower is nearly full, so it takes no more from wallets that keep a lot there. Ask its operator, or use another watchtower.")
+	}
+	t.kept += bytes
+	return nil
+}
+
+// What still fits for one wallet when the watchtower is nearly full.
+const towerSmall, backupSmall = 512 << 10, 64 << 10
+
+// backupRoom checks a new copy of a backup fits in what the watchtower keeps
+// for everyone. was is the backup so far (nil: none). (t.mu held.)
+func (t *Tower) backupRoom(was *backupRec, size int) error {
+	g := t.guard
+	if !t.shared || g == nil || g.BackupAll <= 0 || size <= backupSmall {
+		return nil
+	}
+	for _, b := range t.backups {
+		size += len(b.Data) + len(b.PrevData)
+	}
+	if was != nil {
+		size -= len(was.PrevData) // the oldest copy goes
+	}
+	if size > g.BackupAll {
+		return userErr("The server's room for backups is nearly full, so it takes only small ones now. Ask its operator, and keep a backup file yourself.")
 	}
 	return nil
 }

@@ -944,7 +944,7 @@ are kept in the wallet, so an account shows them on another device too.
 
 ## AO. Sending coins out (separate programs and browser wallet)
 
-Automatic tests: `go test -run "TestSendAddresses|TestSendBitcoin|TestSendEthereum" -v`
+Automatic tests: `go test -run "TestSendAddresses|TestSendBitcoin|TestSendEthereum|TestLockKeepsFee" -v`
 (which addresses are taken or refused, a payment and Max on Bitcoin, the fee, the history; on
 Ethereum, Max with a vault open keeps back enough to leave the vault alone, then exits).
 
@@ -1476,6 +1476,66 @@ go test -run "TestPointTable|TestTextChecks|TestPageSentOnce|TestNodeAskedAgain"
 1. Start the browser wallet (`go run . web`) and open it with the browser's developer tools (F12) on **Network**.
 2. The first time, `castlekeep.wasm` is a bit over 3 MB (it was 6.6).
 3. Load the page again: `castlekeep.wasm` and `wasm_exec.js` come from the browser's own store, and the page itself is answered with 304.
+
+## BM. Payment links, and who paid you (browser wallet)
+
+Automatic tests:
+```
+go test -run "TestWhoPaid|TestPayLinkRead|TestShortText|TestQRAddress" -v -timeout 10m
+```
+
+1. Start the programs (part C) and the browser wallet, and make two accounts, for example `sam1` in one browser window and `ann1` in a private
+   one. In both, turn on **Payments by username** (**Account**).
+2. As sam1, open **Wallet** and, under **Request a payment**, type an amount and what it's for. It shows a link and a QR code. (On a private chain
+   an Ethereum or Solana wallet has no address to receive on, so try it with Bitcoin or Litecoin.)
+3. Open the link in ann1's window: **Wallet** opens with the coin, sam1, the amount and the reason filled in. Nothing is sent until you press **Check**
+   and **Send**.
+4. Leave **Tell sam1 it's from ann1** ticked and send. sam1 gets a message, and sam1's **History** says who paid and what for, once the coins are there.
+5. Send again without the tick: sam1's history says only that coins came in.
+6. Change a letter of the check code in the link and open it: it says that the link was made by another wallet, and nothing is sent.
+
+## BN. A crowd (separate programs)
+
+Automatic tests: one made-up crowd of 30 people, and the parts that make it bearable.
+```
+go test -run "TestCrowd|TestPage|TestPace|TestSaveSoon|TestTowerNearlyFull|TestSameRecords|TestNodeKept|TestGateway" -v -timeout 10m
+```
+
+With 1,000 people (about a minute). The exchange, the watchtower and the chains program's gateway run in a program of their own that may use one
+processor; the test says how busy it was, how long people waited and whether anybody was refused:
+```
+set CASTLEKEEP_CROWD=1000
+set CASTLEKEEP_CROWD_SECS=15
+go test -run "TestCrowd$" -v -timeout 10m
+set CASTLEKEEP_CROWD=
+```
+
+Don't try this on a server that friends are using.
+
+## BO. Hammering the vault contracts
+
+Random moves at the contracts by anyone, with every signature that exists, at any time. The rules are written down a second time in the test, and
+after every move the contract has to agree with them about what was allowed and where every coin is. It looks for mistakes; it can't prove there are none.
+
+Automatic tests (a few seconds each):
+```
+go test -run TestHammer -v -timeout 10m
+```
+
+- `TestHammerRules`: anything goes, also addresses that refuse coins or call the vault back while it pays them. At the end every vault can still be emptied.
+- `TestHammerHonest`: one side does what the programs do, everybody else does anything. The honest side always gets its newest state's share.
+- `TestHammerCatches`: the same contracts with a mistake put in on purpose, one at a time. Each has to be found.
+- `TestHammerMachine`: these tests run the contracts' real code on a small Ethereum machine of our own, because Hardhat is far too slow for millions of moves. This
+  one makes the same moves on both and compares.
+
+For millions of moves, set how long each part runs (this uses nearly every processor):
+```
+set CASTLEKEEP_HAMMER=60s
+go test -run "TestHammerRules|TestHammerHonest" -v -timeout 60m
+set CASTLEKEEP_HAMMER=
+```
+
+Solana's two programs have the same: `programs/hammer.rs` in the `solana` folder, see its README.
 
 ## What a failure looks like
 

@@ -408,33 +408,37 @@
       html: c => `<form data-form="send"><label for="to">To</label><div class="field"><input id="to" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="${pals && pals.User ? "Username or " : ""}${/^(usd)?sol$/.test(c.id) ? "Solana address" : c.evm ? "0x…" : c.signet ? "tb1…" : c.id === "ltc" ? "rltc1…" : "bcrt1…"}" autofocus></div>
         <div class="pals" data-p="pals" role="group" aria-label="Friends you paid before"></div>
         <label for="amt">Amount (${esc(c.ticker)})</label><div class="field"><input id="amt" inputmode="decimal" autocomplete="off" placeholder="0"><button class="btn" type="button" data-do="sendmax">Max</button></div>
-        <div class="under"><span data-p="have"></span></div><dl class="facts" data-p="facts"></dl><div data-p="odd"></div><p class="why" data-p="why" role="status"></p><button class="btn primary block" data-p="go">Check</button></form>`,
+        <div class="under"><span data-p="have"></span></div><label for="what">What for (optional)</label><div class="field"><input id="what" maxlength="80" autocomplete="off"></div><dl class="facts" data-p="facts"></dl><div data-p="tell"></div><div data-p="odd"></div><p class="why" data-p="why" role="status"></p><button class="btn primary block" data-p="go">Check</button></form>`,
       draw: c => {
         const h = held(c.id), q = form.quote, f = q && q.Friend, odd = !!(f && f.Changed), list = pals && pals.User && pals.List || [];
         put(part("pals"), q ? "" : list.slice(0, 5).map(p => `<button type="button" data-pal="${esc(p.User)}">${esc(p.User)}</button>`).join(""));
         put(part("odd"), !odd ? "" : `<div class="odd"><b>This is another wallet than the ${esc(f.User)} you paid on ${esc(new Date(f.Last * 1000).toLocaleDateString([], {month: "short", day: "numeric"}))}.</b> Ask ${esc(f.User)} for their check code.<label><input type="checkbox" id="trust"> They told me <span class="mono">${esc(f.Code)}</span></label></div>`);
+        put(part("tell"), !f ? "" : `<label class="tell"><input type="checkbox" id="telling"${form.quiet ? "" : " checked"}> Tell ${esc(f.User)} it's from ${esc(pals && pals.User || "you")}</label>`);
         put(part("have"), h ? `${esc(coinOf(snap ? snap.walletSats : h.walletSats, c.ticker))} in your wallet` : "");
-        put(part("facts"), !q ? "" : facts([["To", `${f ? `<b>${esc(f.User)}</b><br>` : ""}<span class="mono">${esc(q.Address)}</span>`], f && f.New && ["Check code", `<span class="mono">${esc(f.Code)}</span>`], ["Arrives", esc(coinOf(q.Sats, c.ticker))], [c.evm ? "Fee, at most" : "Fee", esc(coinOf(q.Fee, q.FeeIn || c.ticker))],
+        put(part("facts"), !q ? "" : facts([["To", `${f ? `<b>${esc(f.User)}</b><br>` : ""}<span class="mono">${esc(q.Address)}</span>`], f && f.New && ["Check code", `<span class="mono">${esc(f.Code)}</span>${f.Match ? "<br>same as in the link" : ""}`], ["Arrives", esc(coinOf(q.Sats, c.ticker))], [c.evm ? "Fee, at most" : "Fee", esc(coinOf(q.Fee, q.FeeIn || c.ticker))],
           ["Total", esc(coinOf(q.Total, c.ticker))], ["Left in your wallet", esc(coinOf(q.Left, c.ticker))]]));
         const w = part("why");
         w.className = "why" + (form.error ? " bad" : "");
-        w.textContent = form.error || (q ? [f && f.New ? `Your first payment to ${f.User}.` : "", /^Your vault is open/.test(q.Warn || "") ? "" : q.Warn, "This can't be undone."].filter(Boolean).join(" ") : "");
+        w.textContent = form.error || (!q && form.code ? "From a payment link." : "") || (q ? [f && f.New ? `Your first payment to ${f.User}.` : "", /^Your vault is open/.test(q.Warn || "") ? "" : q.Warn, "This can't be undone."].filter(Boolean).join(" ") : "");
         part("go").textContent = form.checking ? "Checking…" : q ? `Send ${coinOf(q.Sats, c.ticker)}` : "Check";
         part("go").disabled = busy || !!form.checking || odd && !form.trust;
       },
     },
     get: {
-      html: () => `<div data-p="addr"></div><div data-p="name"></div><div data-p="free"></div>`,
+      html: c => `<div data-p="addr"></div><div data-p="name"></div><div data-p="free"></div>
+        <h2>Request a payment</h2><label for="askAmt">Amount (${esc(c.ticker)})</label><div class="field"><input id="askAmt" inputmode="decimal" autocomplete="off" placeholder="0"></div>
+        <label for="askFor">What for (optional)</label><div class="field"><input id="askFor" maxlength="80" autocomplete="off"></div>`,
       draw: c => {
-        const a = snap && snap.receiveAddr;
+        const a = snap && snap.receiveAddr, link = a ? askLink(c, a) : "", what = link || a; // with an amount, the code above is the link's
+        form.show = what;
         put(part("name"), !a || !pals || !pals.User ? "" : pals.On ? `<p class="muted" style="margin:8px 0 0">Friends can also send to <b>${esc(pals.User)}</b>.</p>`
           : `<button class="btn block" type="button" data-do="named">Let friends send to ${esc(pals.User)}</button><p class="muted" style="margin:6px 0 0;font-size:13px">Everyone on this server can then see your addresses.</p>`);
-        put(part("addr"), a ? `<div class="qr" data-p="qr"></div><div class="addr">${esc(a)}</div><button class="btn block" type="button" data-do="copy">Copy</button>` : snap && isPublic(c) ? `<p class="muted">No address yet.</p>` : "");
+        put(part("addr"), a ? `<div class="qr" data-p="qr"></div><div class="addr">${esc(what)}</div><button class="btn block" type="button" data-do="copy">${link ? "Copy link" : "Copy"}</button>` : snap && isPublic(c) ? `<p class="muted">No address yet.</p>` : "");
         const box = part("qr");
         if (box) {
-          box.hidden = form.qrOf !== a;
-          if (form.qrOf === a) put(box, form.qr);
-          else if (form.qrFor !== a) { const f = form; f.qrFor = a; call("/api/qr?text=" + encodeURIComponent(a)).then(r => { f.qr = r.SVG; f.qrOf = a; if (form === f) draw(); }).catch(() => {}); }
+          box.hidden = form.qrOf !== what;
+          if (form.qrOf === what) put(box, form.qr);
+          else if (form.qrFor !== what) { const f = form; f.qrFor = what; call("/api/qr?text=" + encodeURIComponent(what)).then(r => { if (f.qrFor !== what) return; f.qr = r.SVG; f.qrOf = what; if (form === f) draw(); }).catch(() => {}); }
         }
         const s = snap && snap.starter, some = s && !s.got && !s.note;
         put(part("free"), !snap ? "" : some ? `<button class="btn primary block" type="button" data-do="starter">Get ${esc(coinOf(s.sats, c.ticker))} of starter coins</button>`
@@ -465,7 +469,8 @@
     case "buy": return ["Bought " + t, more, "+" + s, "−" + $$];
     case "sell": return ["Sold " + t, more, "−" + s, "+" + $$];
     case "cash": return ["Test funds", at, "+" + $$, ""];
-    case "send": return ["Sent " + t, "to " + (e.Who || shortId(e.Note)), "−" + s, ""];
+    case "send": return ["Sent " + t, "to " + (e.Who || shortId(e.Note)) + (e.Text ? ": " + e.Text : ""), "−" + s, ""];
+    case "got": return ["Received " + t, "from " + e.Who + (e.Text ? ": " + e.Text : ""), "+" + s, ""];
     case "starter": return ["Starter coins", "", "+" + s, ""];
     }
     return [{lock: "Locked in a vault", settle: "Vault settled", exit: "Exit requested", claim: "Claimed alone", capacity: "Vault topped up", movein: "Moved into your vault", moveout: "Moved to the exchange"}[e.Kind] || e.Kind, at, e.Sats ? s : "", ""];
@@ -641,6 +646,30 @@
     draw(); askSoon();
   }
 
+  // Payment links (wallet_requests.go), as on the full page: one pasted in the
+  // To box fills in the rest and checks it; Send stays with the user.
+  function payLink(t) {
+    const m = String(t).match(/#\/pay\?([^#\s]+)/);
+    if (!m) return null;
+    const q = new URLSearchParams(m[1]), get = (k, most) => (q.get(k) || "").trim().slice(0, most), amount = get("amount", 24);
+    const l = {to: get("to", 100), coin: get("coin", 16), amount: /^\d+(\.\d+)?$/.test(amount) && +amount > 0 ? amount : "", text: get("for", 80), code: get("code", 20)};
+    return l.to && /^[a-z0-9]+$/.test(l.coin) ? l : null;
+  }
+  function fromLink(l) {
+    if (!chains.some(c => c.id === l.coin)) { $("to").value = ""; toast("That link asks for a coin this server doesn't have.", true); return; }
+    go({name: "send", chain: l.coin, from: view.from});
+    $("to").value = l.to; $("amt").value = l.amount; $("what").value = l.text; form.code = l.code;
+    if (l.amount) submit.send(); else { draw(); $("amt").focus(); }
+  }
+  function askLink(c, addr) {
+    const sats = Math.round(read(form.askAmt || "") * 1e8);
+    if (!(sats > 0)) return "";
+    const named = pals && pals.User && pals.On, q = new URLSearchParams({to: named ? pals.User : addr, coin: c.id, amount: plain(sats)});
+    if (form.askFor) q.set("for", form.askFor);
+    if (named) q.set("code", pals.Code);
+    return X.server + "/#/pay?" + q;
+  }
+
   const submit = {
     async deal() {
       const c = chainOf(view.chain), buy = view.name === "buy", q = form.quote, sats = typed(c), ex = form.ex;
@@ -676,11 +705,11 @@
     async send() {
       const c = chainOf(view.chain), f = form, q = f.quote;
       if (q) {
-        if (await act({chain: c.id, action: "send", address: f.req.address, sats: q.Sats, all: f.req.all, ...(q.Friend ? {pays: q.Friend.Pays, trust: !!f.trust} : {})}, "", `Sent ${coinOf(q.Sats, c.ticker)}${q.Who ? " to " + q.Who : ""}`)) go({name: "coin", chain: c.id});
+        if (await act({chain: c.id, action: "send", address: f.req.address, sats: q.Sats, all: f.req.all, code: f.req.code, text: $("what").value.trim(), ...(q.Friend ? {tell: !f.quiet, pays: q.Friend.Pays, trust: !!f.trust} : {})}, "", `Sent ${coinOf(q.Sats, c.ticker)}${q.Who ? " to " + q.Who : ""}`)) go({name: "coin", chain: c.id});
         else { f.quote = null; draw(); }
         return;
       }
-      const req = f.req = {chain: c.id, address: $("to").value.trim(), sats: Math.round(read($("amt").value) * 1e8), all: !!f.all};
+      const req = f.req = {chain: c.id, address: $("to").value.trim(), sats: Math.round(read($("amt").value) * 1e8), all: !!f.all, code: f.code || ""};
       f.trust = false;
       f.error = !req.address ? pals && pals.User ? "Type a username, or paste an address." : "Type or paste an address." : !req.all && req.sats <= 0 ? "Type how much to send." : "";
       if (f.error) { draw(); $(!req.address ? "to" : "amt").focus(); return; }
@@ -713,7 +742,12 @@
   main.addEventListener("submit", e => { e.preventDefault(); const f = submit[e.target.dataset.form]; if (f) f(); });
   main.addEventListener("input", e => {
     if (e.target.id === "trust") { form.trust = e.target.checked; draw(); }
-    else if (view.name === "send" && stage.now === "wallet") { if (e.target.id === "amt") form.all = false; form.quote = null; form.req = null; form.error = ""; form.checking = false; draw(); }
+    else if (e.target.id === "telling") form.quiet = !e.target.checked;
+    else if (e.target.id === "what") { /* sent along as it is then */ }
+    else if (/^ask/.test(e.target.id)) { form[e.target.id] = e.target.value.trim(); draw(); }
+    else if (view.name === "send" && stage.now === "wallet") {
+      if (e.target.id === "to") { form.code = ""; const l = payLink(e.target.value); if (l) { fromLink(l); return; } }
+      if (e.target.id === "amt") form.all = false; form.quote = null; form.req = null; form.error = ""; form.checking = false; draw(); }
     else if (e.target.id === "amt") { form.sats = 0; draw(); askSoon(); }
   });
   main.addEventListener("change", e => {
@@ -735,7 +769,7 @@
     else if (d.range) { coinRange = d.range; draw(); loadCandles(); }
     else if (d.pay != null) { payWith = d.pay; try { payWith ? localStorage.setItem("ck-pay", payWith) : localStorage.removeItem("ck-pay"); } catch (x) {} if (form.max) { form.max = 0; form.sats = 0; } draw(); askDeal(); }
     else if (d.ex && d.cancel == null) { form.ex = d.ex; form.hand = true; draw(); ask(false); }
-    else if (d.pal) { $("to").value = d.pal; form.quote = null; form.req = null; form.error = ""; draw(); $("amt").focus(); }
+    else if (d.pal) { $("to").value = d.pal; form.code = ""; form.quote = null; form.req = null; form.error = ""; draw(); $("amt").focus(); }
     else if (d.unalert) { try { alerts = await alertsDo({Op: "remove", ID: d.unalert}); } catch (x) { toast(x.message, true); } draw(); }
     else if (d.cancel) act({chain: d.chain, action: "cancel", id: +d.cancel}, d.ex, "Order cancelled");
     else switch (d.do) {
@@ -756,7 +790,7 @@
       b.disabled = false; draw(); break;
     case "sendmax": form.all = true; form.quote = null; submit.send(); break;
     case "lockmax": $("lk").value = plain(form.most); break;
-    case "copy": try { await navigator.clipboard.writeText(snap.receiveAddr); toast("Copied"); } catch (x) { toast("Select the address and copy it.", true); }
+    case "copy": try { await navigator.clipboard.writeText(form.show); toast("Copied"); } catch (x) { toast("Select the text above and copy it.", true); }
     }
   });
   let touched = 0;

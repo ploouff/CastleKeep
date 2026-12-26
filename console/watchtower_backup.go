@@ -194,6 +194,14 @@ type backupRec struct {
 	PrevNonce, PrevData []byte `json:",omitempty"`
 	At                  string // when the newest copy arrived (for the operator)
 	Run                 string `json:",omitempty"` // where the newest copy came from
+
+	touched bool // asked for since the last save (Tower.record)
+}
+
+// same is accountRec.same for a backup.
+func (a *backupRec) same(b *backupRec) bool {
+	return a.TokenHash == b.TokenHash && a.Seq == b.Seq && a.PrevSeq == b.PrevSeq && a.At == b.At && a.Run == b.Run &&
+		sameSlice(a.Nonce, b.Nonce) && sameSlice(a.Data, b.Data) && sameSlice(a.PrevNonce, b.PrevNonce) && sameSlice(a.PrevData, b.PrevData)
 }
 
 func backupIDOK(id, token string) bool {
@@ -214,6 +222,7 @@ func (t *Tower) backup(id, token string) (*backupRec, error) {
 	if b == nil {
 		return nil, nil
 	}
+	b.touched = true
 	if subtle.ConstantTimeCompare([]byte(b.TokenHash), []byte(tokenHash(token))) != 1 {
 		if a := t.accountFor(id); a != nil {
 			return nil, a.elsewhere() // watchtower_accounts.go
@@ -241,6 +250,9 @@ func (t *Tower) backupPut(from string, r BackupPutReq) (BackupPutResp, error) {
 	case b != nil && (r.Seq <= b.Seq || r.Run != "" && b.Run != "" && r.Run != b.Run && r.Known < b.Seq):
 		return BackupPutResp{}, userErr("The watchtower has a newer copy of this backup (from %s UTC), perhaps from this wallet on another device. Use one device at a time.", b.At)
 	}
+	if err := t.backupRoom(b, len(r.Data)); err != nil {
+		return BackupPutResp{}, err
+	}
 	if b == nil {
 		if t.backups == nil {
 			t.backups = map[string]*backupRec{}
@@ -250,7 +262,7 @@ func (t *Tower) backupPut(from string, r BackupPutReq) (BackupPutResp, error) {
 				return BackupPutResp{}, err
 			}
 		}
-		b = &backupRec{TokenHash: tokenHash(r.Token)}
+		b = &backupRec{TokenHash: tokenHash(r.Token), touched: true}
 		t.backups[r.ID] = b
 	} else {
 		b.PrevSeq, b.PrevNonce, b.PrevData = b.Seq, b.Nonce, b.Data

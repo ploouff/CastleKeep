@@ -66,6 +66,9 @@ type ActionReq struct {
 	FillNow bool   `json:"fillNow"` // place: match what it can now and cancel the rest
 	Address string `json:"address"` // send: where to (wallet_send.go)
 	All     bool   `json:"all"`     // send: everything the wallet can send
+	Text    string `json:"text"`    // send: what it's for (wallet_requests.go)
+	Tell    bool   `json:"tell"`    // send to a username: they see who it's from
+	Code    string `json:"code"`    // send: the check code of a payment link
 	Pays    string `json:"pays"`    // send to a username: what the quote had in Friend.Pays (wallet_friends.go)
 	Trust   bool   `json:"trust"`   // send to a username: also if it's another wallet than last time
 	With    string `json:"with"`    // buy: "usd" pays from the dollar vault (vault_dollars.go); convert: the coin to give

@@ -101,7 +101,8 @@ type Wallet struct {
 	notices   []wNotice
 	noticeSeq int
 	noticeRun string
-	placing   bool // PlaceStop is signing what matched straight away
+	placing   bool                 // PlaceStop is signing what matched straight away
+	fillAt    map[string]time.Time // when Tick last asked for fills, per coin
 
 	// saving (app_save.go)
 	file, saveErr string
@@ -165,6 +166,9 @@ func NewWallet(exchangeURL string, cfgs map[string]UTXOConfig, rpc map[string]st
 		if err != nil {
 			return nil, err
 		}
+		if cfg.Network == "signet" {
+			c.rpc.kept = &btcKept{} // chain_btc_keep.go
+		}
 		wk, _ := btcec.NewPrivateKey()
 		hd, err := newHDWallet(nil, 0, -1, nil)
 		if err != nil {
@@ -172,7 +176,15 @@ func NewWallet(exchangeURL string, cfgs map[string]UTXOConfig, rpc map[string]st
 		}
 		w.chains[id] = &wChain{purse: &purse{id: id, cfg: cfg, c: c, key: wk, pay: walletScript(wk), hd: hd}}
 	}
+	w.reads.more = w.forgetNodes
 	return w, nil
+}
+
+// forgetNodes: what the wallet did may have changed what's on the chains.
+func (w *Wallet) forgetNodes() {
+	for _, wc := range w.chains {
+		wc.c.rpc.forget()
+	}
 }
 
 func (v *wVault) log(f string, a ...any) { v.Events = append(v.Events, fmt.Sprintf(f, a...)) }
@@ -918,6 +930,7 @@ func (wc *wChain) checkTheirs(tx *wire.MsgTx, all []spliceIn) error {
 func (w *Wallet) Tick() {
 	go w.lookForExchanges() // wallet_exchanges.go
 	w.cardTick()            // wallet_friends.go
+	w.inboxTick()           // wallet_requests.go
 	for _, e := range w.everywhere() {
 		go e.knock(false)
 		e.evmWarm()
@@ -961,9 +974,18 @@ func (w *Wallet) tick() {
 		ids = append(ids, n.ID)
 	}
 	for _, c := range ids {
-		if _, err := w.vaultID(c); err == nil {
-			w.signFills(c) // finishes what's unfinished first
+		if _, err := w.vaultID(c); err != nil {
+			continue
 		}
+		if time.Since(w.fillAt[c]) < w.reads.slow() { // a crowd (exchange_page.go)
+			w.finishFirst(c)
+			continue
+		}
+		if w.fillAt == nil {
+			w.fillAt = map[string]time.Time{}
+		}
+		w.fillAt[c] = time.Now()
+		w.signFills(c) // finishes what's unfinished first
 	}
 	if s := w.swap; s != nil { // with neither vault open any more, nothing above looks at it
 		_, err1 := w.vaultID(s.From)

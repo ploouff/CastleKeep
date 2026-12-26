@@ -369,6 +369,7 @@ func TestFinishSwaps(t *testing.T) {
 		if poor {
 			e.x.mu.Lock()
 			e.x.cash[e.w.Account] = 0
+			e.x.save()
 			e.x.mu.Unlock()
 		}
 		sats := int64(1_000_000)

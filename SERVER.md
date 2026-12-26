@@ -170,8 +170,8 @@ exchange and watchtower wait until the chains are ready. Watch the signet downlo
 an exit in an afternoon. Leave it out for the full 24 hours. On signet the window is always
 144 blocks (about a day).
 
-The exchange takes at most 100 accounts and the watchtower at most 100 wallets (see
-"Limits" below). For a bigger group, add `-max-accounts 200` to the exchange's `ExecStart`
+The exchange takes at most 1,000 accounts and the watchtower at most 1,000 wallets (see
+"Limits" below). For another number, add `-max-accounts 200` to the exchange's `ExecStart`
 line and `-max-wallets 200` to the watchtower's.
 
 ## 5. HTTPS in front (Caddy)
@@ -495,6 +495,11 @@ says so, everything else works as before, and it tries again by itself once more
   cent cost nothing, and enough of them would have emptied the exchange a crumb at a time.
 - Somebody who had the page open during the update has to reload it before the next trade. Friends with the browser extension download it again.
 
+**The update with payment links and room for a crowd** needs nothing done by hand, and everything saved carries over. The exchange and the
+watchtower take 1,000 accounts and wallets now instead of 100, unless your service files say another number. Friends who had the page open
+reload it when it says so; those with the browser extension download it again. Older wallets keep working: they ask for each thing
+separately, as before.
+
 ## Daily copies of the exchange's and watchtower's files
 
 Once a day the exchange and the watchtower each copy their saved file into a `backups` folder
@@ -618,19 +623,22 @@ The same goes for a first setup: `journalctl -u castlekeep-web` shows why a buil
   | --- | --- |
   | Requests from one internet address (each program) | 60 a second on average, up to 600 at once |
   | Requests from one exchange account | 30 a second on average, up to 300 at once |
-  | Accounts on the exchange, wallets on the watchtower | 100 each (`-max-accounts`, `-max-wallets`) |
-  | New accounts (or watchtower wallets) from one address | 5 a day |
+  | Accounts on the exchange, wallets on the watchtower | 1,000 each (`-max-accounts`, `-max-wallets`) |
+  | New accounts (or watchtower wallets) from one address | 10 a day |
   | Bitcoin vaults per account that aren't closed | 10 (vaults that were never finished make room by themselves) |
   | Open orders per account | 50 |
   | "Add test funds" | stops at $100,000 of cash |
   | What the watchtower keeps per wallet | 200 vaults, 16 MB of signed transactions |
+  | What the watchtower keeps for everyone together | 200 MB of signed transactions and 200 MB of backups; past that, only wallets that are still small get more room |
   | Calls from outside to the Bitcoin node at once | 16 (others wait up to 10 seconds) |
   | Size of one request to the exchange | 256 KB |
 
-  A wallet sends the exchange about 7 requests a second, however many tabs of its page
-  are open (measured with all seven chains and an open order: the page's prices, cash
-  and order books are reused for 2 seconds). So the rates leave room for several wallets
-  on one internet connection. The programs
+  An open page asks the exchange for everything it shows in one request, about once in two seconds. With many pages open
+  at once the exchange tells them to ask less often (never slower than every 15 seconds; a trade, a send or a lock always
+  asks at once), so a crowd makes prices a little older instead of making everybody wait. Tried with 1,000 made-up people on
+  one processor of an ordinary PC: they arrived within 20 seconds and nobody was refused, and with all of them there it was busy
+  about a quarter of the time. A small server is slower than that PC, so expect fewer there (TESTING.md, part BN).
+  The rates leave room for several wallets on one internet connection. The programs
   read each visitor's address from what Caddy passes on, so keep them on 127.0.0.1 behind
   Caddy as above. Requests from the server itself (the exchange and watchtower reading the
   chains) aren't counted. A connection that sends its request too slowly is cut off after

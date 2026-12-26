@@ -134,7 +134,7 @@ const scanOld, scanOldNow = 2, 40
 // node has an address index (w.mu held).
 func (w *Wallet) scan(wc *wChain, now bool) int64 {
 	every := 15 * time.Second
-	if wc.cfg.Network != "signet" {
+	if wc.c.rpc.kept == nil {
 		every = 3 * time.Second // (its node is on this computer)
 	}
 	if wc.cfg.Network != "signet" && !wc.cfg.AddrIndex || !now && time.Since(wc.lastScan) < every {
@@ -165,6 +165,11 @@ func (w *Wallet) scan(wc *wChain, now bool) int64 {
 		}
 		scripts = append(scripts, wc.hd.script(wc.oldAt))
 		wc.oldAt++
+	}
+	for _, s := range scripts { // (all in one request, see chain_btc_keep.go)
+		if a, err := scriptAddr(s, &wc.cfg.Params); err == nil {
+			wc.c.rpc.expect("searchrawtransactions", a.EncodeAddress(), 0, 0, 1000)
+		}
 	}
 	var added int64
 	done := map[string]bool{}
@@ -197,6 +202,7 @@ func (w *Wallet) CheckCoins(chain string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	wc.c.rpc.forget()
 	return w.scan(wc, true), nil
 }
 

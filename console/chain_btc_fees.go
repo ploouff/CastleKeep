@@ -35,6 +35,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/btcsuite/btcd/btcjson"
 	"github.com/btcsuite/btcd/btcutil"
 	"github.com/btcsuite/btcd/chaincfg/chainhash"
 	"github.com/btcsuite/btcd/wire"
@@ -203,6 +204,13 @@ func (c *chainConn) waiting(tx *wire.MsgTx) (fee, vb int64, ok bool) {
 	if err != nil {
 		return 0, 0, false
 	}
+	return m.waiting(tx)
+}
+
+// mempool is what's waiting for a block, by transaction.
+type mempool map[string]btcjson.GetRawMempoolVerboseResult
+
+func (m mempool) waiting(tx *wire.MsgTx) (fee, vb int64, ok bool) {
 	e, ok := m[tx.TxHash().String()]
 	if !ok {
 		return 0, 0, false
@@ -233,6 +241,7 @@ func (wc *wChain) bumpable() []*wire.MsgTx {
 	}
 	seen := map[chainhash.Hash]bool{}
 	var out []*wire.MsgTx
+	var pool mempool // read once for all of them
 	for _, tx := range cands {
 		if tx == nil || seen[tx.TxHash()] {
 			continue
@@ -244,10 +253,16 @@ func (wc *wChain) bumpable() []*wire.MsgTx {
 		}
 		// Once a child spends it (ours or the exchange's anchor), the pair
 		// has been sped up.
-		if wc.c.hasChild(tx) {
+		if pool == nil {
+			var err error
+			if pool, err = wc.c.rpc.GetRawMempoolVerbose(); err != nil || len(pool) == 0 {
+				return nil
+			}
+		}
+		if pool.hasChild(tx) {
 			continue
 		}
-		if _, _, ok := wc.c.waiting(tx); ok {
+		if _, _, ok := pool.waiting(tx); ok {
 			out = append(out, tx)
 		}
 	}
@@ -255,11 +270,7 @@ func (wc *wChain) bumpable() []*wire.MsgTx {
 }
 
 // hasChild reports whether a transaction in the mempool spends an output of tx.
-func (c *chainConn) hasChild(tx *wire.MsgTx) bool {
-	m, err := c.rpc.GetRawMempoolVerbose()
-	if err != nil {
-		return false
-	}
+func (m mempool) hasChild(tx *wire.MsgTx) bool {
 	id := tx.TxHash().String()
 	for _, e := range m {
 		for _, d := range e.Depends {

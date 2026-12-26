@@ -420,10 +420,17 @@ func (c *qrCode) svg(label string) string {
 	return b.String()
 }
 
-// qrAPI is /api/qr?text=: an address as a QR code.
+// qrAPI is /api/qr?text=: an address or a payment link as a QR code.
 func qrAPI(rw http.ResponseWriter, r *http.Request) {
 	text := r.URL.Query().Get("text")
-	if text == "" || len(text) > 120 || !only(text, func(c byte) bool { return isDigit(c) || isLetter(c) }) { // (an address)
+	what := "the address"
+	if strings.HasPrefix(text, "http") && strings.Contains(text, "/#/pay?") { // (wallet_requests.go)
+		what = "the payment link"
+		if !only(text, func(c byte) bool { return c > ' ' && c < 0x7f }) {
+			http.Error(rw, "Not a payment link.", http.StatusBadRequest)
+			return
+		}
+	} else if text == "" || len(text) > 120 || !only(text, func(c byte) bool { return isDigit(c) || isLetter(c) }) {
 		http.Error(rw, "Not an address.", http.StatusBadRequest)
 		return
 	}
@@ -432,5 +439,5 @@ func qrAPI(rw http.ResponseWriter, r *http.Request) {
 		http.Error(rw, err.Error(), http.StatusBadRequest)
 		return
 	}
-	writeJSON(rw, map[string]string{"SVG": c.svg("QR code for the address")})
+	writeJSON(rw, map[string]string{"SVG": c.svg("QR code for " + what)})
 }

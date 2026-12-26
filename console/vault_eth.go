@@ -805,6 +805,9 @@ func (w *Wallet) EthOpen(chain string, sats int64, pq bool) error {
 	if we.vault != nil && we.vault.closed == "" {
 		return userErr("You already have an open vault: your wallet has just found it again at the exchange.")
 	}
+	if err := w.roomToLeave(we, sats, pq); err != nil {
+		return err
+	}
 	if pq {
 		return w.pqOpen(we, sats, info)
 	}

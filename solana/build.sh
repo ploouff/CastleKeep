@@ -11,8 +11,8 @@ export PATH CARGO_TARGET_DIR
 for p in castlevault castlevault-usd accepts-anything; do
 	cargo-build-sbf --manifest-path "programs/$p/Cargo.toml"
 done
-cargo test -p castlevault --test vault
-cargo test -p castlevault-usd --test vault
+cargo test -p castlevault --test vault --test hammer
+cargo test -p castlevault-usd --test vault --test hammer
 put() {
 	new="$CARGO_TARGET_DIR/deploy/$1.so"
 	old="../console/contract/$2.so"

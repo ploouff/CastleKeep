@@ -260,6 +260,25 @@ type accountRec struct {
 	TwoStepLast       int64  `json:",omitempty"` // the time step of the last code used
 
 	Card *PayCard `json:",omitempty"` // what friends pay it with (wallet_friends.go); nil = not by username
+
+	Notes   []PayNote `json:",omitempty"` // who paid it, until its wallet collects them (wallet_requests.go)
+	NoteSeq int64     `json:",omitempty"`
+
+	touched bool // asked for since the last save (Tower.record)
+}
+
+// same: b says what a says. Quick, for the watchtower's save, which asks it
+// about every account (TestSameRecords checks that no field is left out).
+func (a *accountRec) same(b *accountRec) bool {
+	return a.User == b.User && a.AuthHash == b.AuthHash && a.RecHash == b.RecHash && a.Backup == b.Backup &&
+		a.Session == b.Session && a.Device == b.Device && a.Since == b.Since && a.Created == b.Created &&
+		a.Fails == b.Fails && a.Wait == b.Wait && a.TwoStepLast == b.TwoStepLast && a.NoteSeq == b.NoteSeq && a.Card == b.Card &&
+		sameSlice(a.WrapP, b.WrapP) && sameSlice(a.WrapR, b.WrapR) && sameSlice(a.TwoStep, b.TwoStep) && sameSlice(a.Notes, b.Notes)
+}
+
+// sameSlice: a and b are the same piece of memory.
+func sameSlice[T any](a, b []T) bool {
+	return len(a) == len(b) && (len(a) == 0 || &a[0] == &b[0])
 }
 
 // accountOf finds an account (t.mu held).
@@ -272,6 +291,7 @@ func (t *Tower) accountOf(user string) (*accountRec, string, error) {
 	if a == nil {
 		return nil, key, userErr("There's no account called %s on this server. Check the spelling, or create one.", strings.TrimSpace(user))
 	}
+	a.touched = true
 	return a, key, nil
 }
 
@@ -367,7 +387,7 @@ func (t *Tower) signIn(a *accountRec, device string) (session, was, since string
 	}
 	session = newToken() + newToken()[:16] // 64 hex characters, like a backup token
 	a.Session, a.Device, a.Since = tokenHash(session), deviceText(device), time.Now().UTC().Format("2 Jan 15:04 UTC")
-	if b := t.backups[a.Backup]; b != nil {
+	if b := t.backupOf(a); b != nil {
 		b.TokenHash = a.Session // only this device may send copies now
 	}
 	return
@@ -411,6 +431,9 @@ func (t *Tower) acctNew(from string, r AcctNewReq) (AcctNewResp, error) {
 			return AcctNewResp{}, err
 		}
 	}
+	if err := t.backupRoom(nil, len(r.Data)); err != nil {
+		return AcctNewResp{}, err
+	}
 	if t.accounts == nil {
 		t.accounts = map[string]*accountRec{}
 	}
@@ -420,7 +443,8 @@ func (t *Tower) acctNew(from string, r AcctNewReq) (AcctNewResp, error) {
 	id := r.Backup
 	a := &accountRec{User: strings.TrimSpace(r.User), AuthHash: tokenHash(r.Auth), RecHash: tokenHash(r.Rec), WrapP: r.WrapP, WrapR: r.WrapR,
 		Backup: id, Created: time.Now().UTC().Format("2006-01-02 15:04")}
-	t.backups[id] = &backupRec{Seq: r.Seq, Nonce: r.Nonce, Data: r.Data, At: a.Created}
+	t.backups[id] = &backupRec{Seq: r.Seq, Nonce: r.Nonce, Data: r.Data, At: a.Created, touched: true}
+	a.touched = true
 	t.accounts[key] = a
 	session, _, _ := t.signIn(a, r.Device)
 	t.save()
@@ -438,7 +462,7 @@ func (t *Tower) acctSignIn(r AcctSignInReq) (AcctSignInResp, error) {
 	if err != nil {
 		return AcctSignInResp{}, err
 	}
-	b := t.backups[a.Backup]
+	b := t.backupOf(a)
 	if b == nil {
 		return AcctSignInResp{}, userErr("The server has lost this account's wallet. Ask its operator.")
 	}
@@ -509,7 +533,7 @@ func (t *Tower) acctSignOut(r AcctSignOutReq) (empty, error) {
 		return empty{}, nil // already signed out here
 	}
 	a.Session, a.Device, a.Since = "", "", ""
-	if b := t.backups[a.Backup]; b != nil {
+	if b := t.backupOf(a); b != nil {
 		b.TokenHash = tokenHash(newToken()) // nobody may send copies until the next sign-in
 	}
 	t.save()
@@ -559,7 +583,7 @@ func (t *Tower) accountsView() []TowerAccountView {
 		if a.Wait > time.Now().Unix() {
 			v.WaitUntil = a.Wait
 		}
-		if b := t.backups[a.Backup]; b != nil {
+		if b := t.backupOf(a); b != nil {
 			v.LastCopy, v.Size = b.At, len(b.Data)
 		}
 		out = append(out, v)
@@ -603,6 +627,15 @@ func (t *Tower) accountAdmin(r TowerAccountReq) (empty, error) {
 	return empty{}, nil
 }
 
+// backupOf is an account's wallet (t.mu held).
+func (t *Tower) backupOf(a *accountRec) *backupRec {
+	b := t.backups[a.Backup]
+	if b != nil {
+		b.touched = true
+	}
+	return b
+}
+
 // accountFor is the account a backup id belongs to, if any (t.mu held).
 func (t *Tower) accountFor(id string) *accountRec {
 	for _, a := range t.accounts {
@@ -628,6 +661,8 @@ func (t *Tower) accountHandlers(m *http.ServeMux) {
 	m.Handle("/v1/account/twostep", handle(t.acctTwoStep)) // watchtower_twostep.go
 	m.Handle("/v1/account/card", handle(t.acctCard))       // wallet_friends.go
 	m.Handle("/v1/account/find", handle(t.acctFind))
+	m.Handle("/v1/account/paid", handle(t.acctPaid)) // wallet_requests.go
+	m.Handle("/v1/account/inbox", handle(t.acctInbox))
 }
 
 // ------------------------------------------------------------------ the wallet's side

@@ -523,6 +523,12 @@ func (x *Exchange) save() {
 	if x.file == "" {
 		return
 	}
+	asked := x.saveAsked.Load() // whoever asked before this has made their changes
+	defer func() {
+		if x.saveErr == "" {
+			x.saveDone = asked
+		}
+	}()
 	var err error
 	if x.saveErr == "" && x.log.goes(x.file) {
 		if err = x.saveChanges(); err == nil {
@@ -1246,6 +1252,8 @@ type wSave struct {
 	Favourites    []string            `json:",omitempty"` // favourite coins in Markets (chart_markets.go)
 	PaidByName    bool                `json:",omitempty"` // friends can pay it by username (wallet_friends.go)
 	Friends       map[string]*wFriend `json:",omitempty"` // who it paid by username
+	NotesGot      int64               `json:",omitempty"` // the last note about a payment (wallet_requests.go)
+	NotesWait     []PayNote           `json:",omitempty"`
 	Buys          map[string]*wBuy    `json:",omitempty"` // one-step buys (wallet_buy.go)
 	IntoVault     int64               `json:",omitempty"` // older files: IntoVaults on Ethereum
 	IntoVaults    map[string]int64    `json:",omitempty"` // cash on its way to the dollar vaults (moveInTick)
@@ -1324,7 +1332,7 @@ func (w *Wallet) save() {
 func (w *Wallet) record() wSave {
 	s := wSave{Version: saveVersion, Account: w.Account, Name: w.Name, WT: w.WT, Chains: map[string]wChainRec{}, Orders: []wOrder{},
 		PriceUnit: perDollar, History: w.hist, HistoryOld: w.histOld, Values: w.values, Alerts: w.alerts, AlertsDone: w.alertsDone,
-		Favourites: w.favs, PaidByName: w.paid.on, Friends: w.friends, Swap: w.swap, Asked: w.asked, Buys: w.buys, IntoVaults: w.intoVault,
+		Favourites: w.favs, PaidByName: w.paid.on, Friends: w.friends, NotesGot: w.paid.got, NotesWait: w.paid.wait, Swap: w.swap, Asked: w.asked, Buys: w.buys, IntoVaults: w.intoVault,
 		Exch: w.exch.Load(), Cash: w.cashSeen, Picked: w.picked, AutoBest: w.autoBest}
 	for _, o := range w.others {
 		s.Exchanges = append(s.Exchanges, wExchRec{o.key, o.at, o.record()})
@@ -1573,6 +1581,7 @@ func (w *Wallet) loadFrom(path string, s wSave) error {
 	w.hist, w.histOld, w.values = s.History, s.HistoryOld, s.Values
 	w.alerts, w.alertsDone = s.Alerts, s.AlertsDone
 	w.paid.on, w.friends = s.PaidByName, s.Friends
+	w.paid.got, w.paid.wait = s.NotesGot, s.NotesWait
 	w.favs, w.buys, w.intoVault = s.Favourites, s.Buys, s.IntoVaults
 	if s.IntoVault > 0 && w.intoVault == nil {
 		w.intoVault = map[string]int64{usdID: s.IntoVault}

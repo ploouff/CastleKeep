@@ -9,7 +9,7 @@ exchange between honest, offline and malicious.
 Every button creates real transactions, and the chain itself (a Bitcoin node, a Litecoin
 node, or the CastleVault smart contract on an EVM test node) decides whether each one is accepted or refused.
 
-![Castlekeep: a wallet page on Ethereum, with the exit window running](preview-eth.png)
+![Castlekeep's Trade page](web/front-trade-light.webp)
 
 > **Test networks only.** The coins have no value, nothing leaves your computer, and the
 > code hasn't been audited. Never use it with real coins.

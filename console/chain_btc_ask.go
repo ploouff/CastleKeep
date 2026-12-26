@@ -38,8 +38,9 @@ var (
 )
 
 type btcRPC struct {
-	url string
-	n   atomic.Uint64
+	url  string
+	n    atomic.Uint64
+	kept *btcKept // a public network's answers, kept for a moment (chain_btc_keep.go)
 }
 
 // newBTCRPC asks the node at an address: host:port (with a path behind it for
@@ -56,12 +57,14 @@ func (c *btcRPC) RawRequest(method string, params []json.RawMessage) (json.RawMe
 	if params == nil {
 		params = []json.RawMessage{}
 	}
-	ask, err := json.Marshal(struct {
-		JSONRPC string            `json:"jsonrpc"`
-		Method  string            `json:"method"`
-		Params  []json.RawMessage `json:"params"`
-		ID      uint64            `json:"id"`
-	}{"1.0", method, params, c.n.Add(1)})
+	if c.kept != nil {
+		if _, reads := btcKeeps[method]; !reads {
+			defer c.forget() // (a transaction was sent)
+		} else if res, err, ok := c.kept.ask(c, method, params); ok {
+			return res, err
+		}
+	}
+	ask, err := json.Marshal(btcAsk{"1.0", method, params, c.n.Add(1)})
 	if err != nil {
 		return nil, err
 	}
@@ -222,7 +225,7 @@ func (c *btcRPC) GetRawMempool() ([]*chainhash.Hash, error) {
 	return out, nil
 }
 
-func (c *btcRPC) GetRawMempoolVerbose() (out map[string]btcjson.GetRawMempoolVerboseResult, err error) {
+func (c *btcRPC) GetRawMempoolVerbose() (out mempool, err error) {
 	err = c.ask(&out, "getrawmempool", true)
 	return
 }

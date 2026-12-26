@@ -216,7 +216,7 @@ details pre{background:var(--card);border:1px solid var(--rule-soft);border-radi
 .ex{font-size:12px;font-weight:600;padding:2px 9px;border-radius:999px;white-space:nowrap;background:var(--rule-soft);color:var(--ink)}
 .ex.seen{background:var(--amber-tint);color:var(--amber-ink)}
 .ex.hid{background:var(--pine-tint);color:var(--pine)}
-.sendbox label{display:block;margin-top:8px;color:var(--ink);font-weight:600;font-size:14px}
+.sendbox label,.askbox label{display:block;margin-top:8px;color:var(--ink);font-weight:600;font-size:14px}
 .sendbox .hint.bad{color:var(--red);margin:8px 0 0}
 /* which exchange: one row each, the best price marked */
 .exbox{margin-top:12px}
@@ -252,6 +252,9 @@ body.loading .side,body.loading #chartPanel,body.loading #bookPanel{opacity:.55;
 .buycard li.now{font-weight:600}
 .buycard li.now .n{border-color:var(--pine);color:var(--pine)}
 .buycard p{margin:4px 0 0;font-size:13px;color:var(--steel)}
+.askbox{margin-top:10px;padding-top:2px}
+.linkbox{flex:1;min-width:0;word-break:break-all;background:var(--card);border:1px solid var(--rule-soft);border-radius:6px;padding:6px 8px;margin:0;user-select:all}
+.tellbox{display:flex;gap:8px;align-items:center;margin:10px 0 0;font-size:14px;font-weight:400;color:var(--ink)}
 .sendq{margin-top:12px;padding:12px 14px;background:var(--card);border:1px dashed var(--pine);border-radius:8px}
 .sendq dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;margin:0;font-size:14px}
 .sendq dt{color:var(--steel)}
@@ -652,7 +655,15 @@ select{max-width:100%;font:inherit;color:inherit;border:1px solid var(--rule);bo
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><linearGradient id="solG" gradientUnits="userSpaceOnUse" x1="6.6" y1="17.9" x2="17" y2="6"><stop offset=".08" stop-color="#9945FF"/><stop offset=".3" stop-color="#8752F3"/><stop offset=".5" stop-color="#5497D5"/><stop offset=".6" stop-color="#43B4CA"/><stop offset=".72" stop-color="#28E0B9"/><stop offset=".97" stop-color="#19FB9B"/></linearGradient></svg>
 <script>
 // Which page the address asks for (#/trade), before anything shows.
-document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|history|account)\b/) || [0, "home"])[1];
+document.body.dataset.page = (location.hash.replace(/^#\/pay\?.*/, "#/wallet").match(/^#\/(trade|vault|wallet|history|account)\b/) || [0, "home"])[1];
+// A payment link (wallet_requests.go): #/pay?to=plouf&coin=eth&amount=0.01&for=Pizza&code=...
+window.ckPayLink = t => {
+  const m = String(t).match(/#\/pay\?([^#\s]+)/);
+  if (!m) return null;
+  const q = new URLSearchParams(m[1]), get = (k, most) => (q.get(k) || "").trim().slice(0, most), amount = get("amount", 24);
+  const l = {to: get("to", 100), coin: get("coin", 16), amount: /^\d+(\.\d+)?$/.test(amount) && +amount > 0 ? amount : "", text: get("for", 80), code: get("code", 20)};
+  return l.to && /^[a-z0-9]+$/.test(l.coin) ? l : null;
+};
 </script>
 <header class="topbar">
 <h1>Castlekeep</h1>
@@ -1006,6 +1017,18 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
         <button class="btn mini" type="button" id="copyAddr" title="Copy the address, to paste into a faucet">Copy</button></div>
       <p class="small" id="recvLink" style="margin:4px 0 0"></p>
       <p class="hint" id="nameLine" style="margin:8px 0 0" hidden></p>
+      <button class="btn block" type="button" id="askOpen" aria-expanded="false" aria-controls="askBox" style="margin-top:12px">Request a payment</button>
+      <div id="askBox" class="askbox" hidden>
+        <p class="sub tt">Makes a link with the amount filled in. Whoever opens it still checks it and presses Send.</p>
+        <label for="askAmt">Amount <span class="muted small" id="askUnit"></span></label>
+        <div class="field"><input id="askAmt" type="number" min="0" step="any" inputmode="decimal"></div>
+        <label for="askFor">What for <span class="muted small">(optional)</span></label>
+        <div class="field"><input id="askFor" type="text" maxlength="80" autocomplete="off"></div>
+        <div id="askOut" hidden>
+          <div class="twoqr" id="askQR" hidden></div>
+          <div class="field" style="margin-top:10px"><p class="mono small linkbox" id="askLink"></p><button class="btn mini" type="button" id="askCopy">Copy</button></div>
+        </div>
+      </div>
     </div>
     <button class="btn block primary" id="starter" hidden style="margin-top:12px">Get starter coins</button>
     <p class="hint" id="starterNote" hidden style="margin:8px 0 0"></p>
@@ -1028,10 +1051,14 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
       <div class="field"><input id="sendAmt" type="number" min="0" step="any" inputmode="decimal" aria-describedby="sendErr">
         <button class="btn mini" type="button" id="sendMax" title="All your wallet can send, less the network fee">Max</button>
         <button class="btn" type="button" id="sendCheck">Check</button></div>
+      <label for="sendFor">What for <span class="muted small">(optional)</span></label>
+      <div class="field"><input id="sendFor" type="text" maxlength="80" autocomplete="off"></div>
+      <p class="hint" id="sendLink" hidden>Filled in from a payment link. Check it before you send.</p>
       <p class="hint bad" id="sendErr" role="alert" hidden></p>
       <div class="sendq" id="sendQuote" role="status" aria-live="polite" hidden>
         <dl id="sendQList"></dl>
         <div class="newkey" id="sendNew" hidden><span id="sendNewText"></span><label><input type="checkbox" id="sendTrust"><span id="sendTrustText"></span></label></div>
+        <label class="tellbox" id="sendTellBox" hidden><input type="checkbox" id="sendTell" checked><span id="sendTellText"></span></label>
         <p class="hint" id="sendQNote" style="margin:8px 0 0"></p>
         <div class="field" style="margin-top:10px;flex-wrap:wrap"><button class="btn primary" type="button" id="sendGo">Send</button><button class="btn" type="button" id="sendCancel">Change something</button></div>
       </div>
@@ -1339,9 +1366,10 @@ const brief = t => tools ? t : String(t || "").replace(/^State #\d+(?: signed)?:
 // Trade has three parts (#/trade/chart): buying and selling, chart, order book.
 const PAGES = ["home", "trade", "wallet", "history", "account"], PARTS = ["deal", "chart", "book"];
 const isPage = p => document.body.dataset.page === p;
-const asked = () => { let [, p, part] = location.hash.match(/^#\/(\w+)(?:\/(\w+))?$/) || []; if (p === "vault") p = "trade"; /* the vault had its own page once */ return {page: PAGES.includes(p) ? p : "home", part: PARTS.includes(part) ? part : "deal"}; };
+const asked = () => { let [, p, part] = location.hash.match(/^#\/(\w+)(?:\/(\w+))?(?:\?.*)?$/) || []; if (p === "vault") p = "trade"; /* the vault had its own page once */ if (p === "pay") p = "wallet"; return {page: PAGES.includes(p) ? p : "home", part: PARTS.includes(part) ? part : "deal"}; };
 let shown = "";
 function showPage() {
+  if (openPayLink()) return; // (comes back here)
   const {page, part} = asked(), d = document.body.dataset, moved = shown !== page + "/" + part;
   d.page = page;
   renderPages();
@@ -1652,7 +1680,7 @@ async function act(body) {
   return worked;
 }
 // Enter in an amount box presses its button.
-const enterFor = {buyMost: "order", sendAddr: "sendCheck", sendAmt: "sendCheck", lockAmt: "lock", orderAmt: "order", swapAmt: "swap", lpAmt: "lpBtn", lpPrice: "lpBtn", lpTrig: "lpBtn", lpTrail: "lpBtn", capAmt: "capBtn", alertPrice: "alertAdd"};
+const enterFor = {buyMost: "order", sendAddr: "sendCheck", sendAmt: "sendCheck", sendFor: "sendCheck", lockAmt: "lock", orderAmt: "order", swapAmt: "swap", lpAmt: "lpBtn", lpPrice: "lpBtn", lpTrig: "lpBtn", lpTrail: "lpBtn", capAmt: "capBtn", alertPrice: "alertAdd"};
 document.addEventListener("keydown", e => {
   const to = e.key === "Enter" && e.target && enterFor[e.target.id];
   const b = to && $(to);
@@ -1666,6 +1694,7 @@ async function pollChains() {
       // ?chain=eth in the address picks the tab; otherwise the one used last.
       const saved = new URLSearchParams(location.search).get("chain") || (() => { try { return localStorage.getItem("ck-chain"); } catch (e) { return null; } })();
       cur = (chains.find(c => c.id === saved) || chains.find(c => c.available) || chains[0]).id;
+      openPayLink();
     }
     renderTabs();
   } catch (e) {}
@@ -1860,6 +1889,7 @@ function renderNames() {
   $("sendPals").hidden = !list.length;
   if (!has) return;
   const me_ = `<b>${esc(pals.User)}</b>`, see = tools ? "Everyone signed in on this server can then see your addresses, and what's on them." : "Everyone on this server can then see your addresses.";
+  if (!$("askBox").hidden) renderAsk();
   setHTML("nameLine", pals.On ? `Friends can also send to ${me_}.` : `<button class="btn mini" type="button" data-name-on>Let friends send to ${me_}</button> <span>${see}</span>`);
   setHTML("nameStatus", pals.On ? `On: friends can send to ${me_}. ${say(`The first time, their wallet shows a check code. Yours is <span class="code">${esc(pals.Code)}</span>: if they see another one, something is wrong.`, `Your check code: <span class="code">${esc(pals.Code)}</span>`)}`
     : `Off. ${say(`Turn it on and friends on this server can send to ${me_} instead of a long address. `)}${see}`);
@@ -2690,6 +2720,7 @@ function render() {
   renderSend(c);
   $("recvBox").hidden = !S.receiveAddr;
   $("recvAddr").textContent = S.receiveAddr || "";
+  if (!$("askBox").hidden) renderAsk();
   $("recvLink").innerHTML = c.explorer && S.receiveAddr
     ? `<a href="${esc(addrLink(c, S.receiveAddr))}" target="_blank" rel="noopener">${say("See this address and its transactions on the block explorer", "View on the block explorer")}</a>` : "";
   // Starter coins (separate programs, public test networks): the server gives each new wallet a little, once.
@@ -3684,7 +3715,7 @@ const hist = {
   range: (() => { try { const v = localStorage.getItem("ck-val-range"); return v === null ? 7 : +v; } catch (e) { return 7; } })()
 };
 const histKinds = {buy: "Bought", sell: "Sold", cash: "Test cash added", lock: "Locked in a vault", settle: "Vault settled",
-  exit: "Exit requested", claim: "Claimed alone", capacity: "Bought capacity", starter: "Starter coins", send: "Sent out", movein: "Moved into your vault", moveout: "Moved to the exchange"};
+  exit: "Exit requested", claim: "Claimed alone", capacity: "Bought capacity", starter: "Starter coins", send: "Sent out", got: "Received", movein: "Moved into your vault", moveout: "Moved to the exchange"};
 const chainOf = id => chains.find(c => c.id === id) || {id, name: id, ticker: String(id || "").toUpperCase()};
 const dollarsOf = c => "$" + (Math.abs(c) / 100).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2});
 const signedDollars = c => (c > 0 ? "+" : c < 0 ? "−" : "") + dollarsOf(c);
@@ -3693,6 +3724,11 @@ const signedDollars = c => (c > 0 ? "+" : c < 0 ? "−" : "") + dollarsOf(c);
 // (until they press Got it). The newest entry first; id goes up with each.
 // Someone opening the page for the first time sees none of it.
 const NEWS = [
+  {id: 20, when: "December 2026", items: [
+    "<b>Ask a friend for money.</b> <b>Request a payment</b> on the <b>Wallet</b> page makes a link and a QR code with your name, the coin, the amount and what it's for. Your friend opens it and everything is filled in; nothing is sent until they press <b>Send</b>.",
+    "<b>See who paid you.</b> When a friend pays you by username, you get a message with their name and what it's for, and <b>History</b> keeps it. The one who pays decides whether to say so.",
+    "<b>Room for more people.</b> The server takes 1,000 people now instead of 100, and stays quick when many come at once.",
+  ]},
   {id: 19, when: "December 2026", items: [
     "<b>Pay a friend by username.</b> On the <b>Wallet</b> page you can type a friend's username instead of a long address. They turn it on first, on their <b>Account</b> page (everyone signed in on this server can then see their addresses). The first time, your wallet shows a check code your friend can read to you, and it stops if the name ever leads to another wallet.",
     "<b>Dollars on Base and Solana.</b> A dollar vault can be on Ethereum, Base or Solana now, each with its own network fee. Buy coins with any of them, or get paid into one.",
@@ -4002,9 +4038,9 @@ async function pollHistory() {
 // What an entry did, for the table and the spreadsheet.
 function histWhat(e) {
   const with_ = e.With ? chainOf(e.With).ticker : "";
-  const note = e.Note === "swap" && isUSD(e.With) ? (e.Kind === "buy" ? "paid from your dollar vault" : "into your dollar vault") : e.Note === "swap" ? (e.Kind === "buy" ? `swap, paid with ${with_}` : `swap, for ${with_}`) : isUSD(e.With) ? `${e.Note}, paid from your dollar vault` : e.Kind === "send" ? (e.Who ? `to ${e.Who}, ${e.Note}` : "to " + e.Note) : e.Note || "";
-  const names = hist.data && hist.data.Names, at = names && e.Kind !== "send" && names[e.At || ""] ? names[e.At || ""] : "";
-  return {what: histKinds[e.Kind] || e.Kind, at, note, short: e.Kind === "send" ? "to " + (e.Who || shortId(e.Note)) : [note, at && "at " + at, e.Fee && `fee ${dollarsOf(e.Fee)}`].filter(Boolean).join(", "),
+  const note = e.Note === "swap" && isUSD(e.With) ? (e.Kind === "buy" ? "paid from your dollar vault" : "into your dollar vault") : e.Note === "swap" ? (e.Kind === "buy" ? `swap, paid with ${with_}` : `swap, for ${with_}`) : isUSD(e.With) ? `${e.Note}, paid from your dollar vault` : e.Kind === "send" ? [e.Who ? `to ${e.Who}, ${e.Note}` : "to " + e.Note, e.Text].filter(Boolean).join(", ") : e.Kind === "got" ? [`from ${e.Who}`, e.Text].filter(Boolean).join(", ") : e.Note || "";
+  const names = hist.data && hist.data.Names, at = names && e.Kind !== "send" && e.Kind !== "got" && names[e.At || ""] ? names[e.At || ""] : "";
+  return {what: histKinds[e.Kind] || e.Kind, at, note, short: e.Kind === "send" || e.Kind === "got" ? (e.Kind === "got" ? "from " + e.Who : "to " + (e.Who || shortId(e.Note))) + (e.Text ? ": " + e.Text : "") : [note, at && "at " + at, e.Fee && `fee ${dollarsOf(e.Fee)}`].filter(Boolean).join(", "),
     cash: e.Kind === "buy" ? -e.Cents : e.Kind === "sell" || e.Kind === "cash" ? e.Cents : 0};
 }
 function renderHistory() {
@@ -4285,7 +4321,7 @@ async function pollNotices() {
   try { localStorage.setItem("ck-notice", JSON.stringify({run: notes.run, seen: notes.seen})); } catch (e) {}
   if (!list.length) return;
   const name = id => (chains.find(c => c.id === id) || {}).ticker || id;
-  const text = n => isUSD(n.Chain) ? n.Text : `${name(n.Chain)}: ${n.Text}`;
+  const text = n => isUSD(n.Chain) || n.Text.includes(" " + name(n.Chain)) ? n.Text : `${name(n.Chain)}: ${n.Text}`;
   toast("🔔 " + text(list[list.length - 1]) + (list.length > 1 ? ` (and ${list.length - 1} more)` : ""), false, 12000);
   if (canNotify() && Notification.permission === "granted")
     list.slice(-3).forEach(n => { try { new Notification("Castlekeep", {body: text(n) + " Test coins only.", tag: "ck-note-" + notes.run + "-" + n.ID}); } catch (e) {} });
@@ -4366,15 +4402,84 @@ const snd = {chain: "", all: false, quote: null};
 const sendHint = (c, short) => isSol(c) ? (short ? "Solana address" : "A Solana address") : c.evm ? "0x…" : c.signet ? "tb1…" : c.id === "ltc" ? "rltc1…" : "bcrt1…";
 function renderSend(c) {
   $("sendBox").hidden = !S.canSend;
-  if (snd.chain === c.id) return;
+  if (snd.chain === c.id) return fillPayLink();
   snd.chain = c.id;
-  $("sendAddr").value = $("sendAmt").value = "";
+  $("sendAddr").value = $("sendAmt").value = $("sendFor").value = "";
   sendReset();
-  $("sendUnit").textContent = `(${c.ticker})`;
+  sendCode("");
+  $("sendUnit").textContent = $("askUnit").textContent = `(${c.ticker})`;
   $("sd-h").textContent = isUSD(c.id) ? "Send dollars" : "Send coins out";
   $("sendAmt").step = isUSD(c.id) ? "0.01" : "any";
+  $("askAmt").step = $("sendAmt").step;
+  $("askAmt").value = $("askFor").value = "";
+  askToggle(false);
   renderNames();
+  fillPayLink();
 }
+// Payment links (wallet_requests.go). One only fills in the box below and
+// presses Check: Send stays with whoever opened it.
+let payAsk = null; // a link waiting for its coin's tab
+function sendCode(code, link) { snd.code = code; $("sendLink").hidden = !link; }
+function openPayLink() {
+  const l = ckPayLink(location.hash);
+  if (!l && !/^#\/pay\b/.test(location.hash) || !chains.length) return false;
+  history.replaceState(null, "", location.pathname + location.search + "#/wallet");
+  if (l) takePayLink(l); else toast("That payment link isn't complete.", true);
+  showPage();
+  return true;
+}
+function takePayLink(l) {
+  if (!chains.some(c => c.id === l.coin)) return toast("That payment link asks for a coin this server doesn't have.", true);
+  payAsk = l;
+  if (l.coin !== cur) goChain(l.coin); else if (S && S.chain.id === cur) fillPayLink();
+}
+// fillPayLink runs once the link's coin is the one shown.
+function fillPayLink() {
+  const l = payAsk;
+  if (!l || l.coin !== cur || !S.canSend) return;
+  payAsk = null;
+  $("sendAddr").value = l.to; $("sendAmt").value = l.amount; $("sendFor").value = l.text;
+  sendReset();
+  sendCode(l.code, true);
+  $("sendBox").scrollIntoView({block: "nearest"});
+  if (l.amount) sendCheck(); else $("sendAmt").focus();
+}
+// Asking for a payment: a link made here, from the username if friends can
+// pay by it, else from the address.
+function askLink() {
+  const amount = $("askAmt").value.trim(), c = S && S.chain;
+  if (!c || !(+amount > 0) || !S.receiveAddr) return "";
+  const ext = window.castlekeepExtension, base = ext ? ext.server + "/" : (!window.castlekeepBrowser && pals && pals.Server || location.origin) + "/";
+  const named = pals && pals.User && pals.On, q = new URLSearchParams({to: named ? pals.User : S.receiveAddr, coin: c.id, amount});
+  if ($("askFor").value.trim()) q.set("for", $("askFor").value.trim());
+  if (named) q.set("code", pals.Code);
+  return base + "#/pay?" + q;
+}
+let askQR = "";
+function renderAsk() {
+  const link = askLink();
+  $("askOut").hidden = !link;
+  if (link === askQR) return;
+  askQR = link;
+  $("askLink").textContent = link;
+  setTimeout(async () => { // (not for every key pressed)
+    if (link !== askQR) return;
+    let svg = "";
+    try { const r = link && await fetch("/api/qr?text=" + encodeURIComponent(link)); svg = r && r.ok ? (await r.json()).SVG : ""; } catch (e) {}
+    if (link !== askQR) return;
+    $("askQR").innerHTML = svg; $("askQR").hidden = !svg; // (too long for a code: the link alone)
+  }, 250);
+}
+function askToggle(on) {
+  $("askBox").hidden = !on;
+  $("askOpen").setAttribute("aria-expanded", String(on));
+  renderAsk();
+  if (on) $("askAmt").focus();
+}
+$("askOpen").onclick = () => askToggle($("askBox").hidden);
+$("askAmt").addEventListener("input", renderAsk);
+$("askFor").addEventListener("input", renderAsk);
+$("askCopy").onclick = async () => { try { await navigator.clipboard.writeText($("askLink").textContent); toast("Link copied."); } catch (e) { toast("Couldn't copy: select the link and copy it.", true); } };
 function sendReset(keepAll) {
   snd.quote = null;
   if (!keepAll) snd.all = false;
@@ -4386,7 +4491,7 @@ function sendSay(msg, focus) {
   if (focus) $(focus).focus();
 }
 async function sendCheck() {
-  const req = {chain: cur, address: $("sendAddr").value.trim(), sats: Math.round((parseFloat($("sendAmt").value) || 0) * 1e8), all: snd.all};
+  const req = {chain: cur, address: $("sendAddr").value.trim(), sats: Math.round((parseFloat($("sendAmt").value) || 0) * 1e8), all: snd.all, code: snd.code || ""};
   sendReset(true);
   if (!req.address) return sendSay(snd.all ? "Type who it's for first: Max works out the network fee for it." : pals && pals.User ? "Type a friend's username, or paste an address." : "Type or paste the address to send to.", "sendAddr");
   if (!req.all && req.sats <= 0) return sendSay("Type how much to send, or press Max.", "sendAmt");
@@ -4407,12 +4512,14 @@ async function sendCheck() {
   const c = S.chain, row = (k, v, cls) => `<dt>${k}</dt><dd${cls ? ` class="${cls}"` : ""}>${v}</dd>`;
   const f = q.Friend;
   $("sendQList").innerHTML = row("To", `${f ? `<b style="font:600 15px var(--body)">${esc(f.User)}</b><br>` : ""}${esc(q.Address)}<div class="small muted" style="font-family:var(--body)">${esc(c.name)} ${esc(q.Kind)}</div>`, "addr")
-    + (f && f.New ? row(tools ? "Their check code" : "Check code", `<span class="code">${esc(f.Code)}</span>`) : "")
+    + (f && f.New ? row(tools ? "Their check code" : "Check code", `<span class="code">${esc(f.Code)}</span>${f.Match ? `<div class="small muted">Same as in the link</div>` : ""}`) : "")
     + row("Arrives there", esc(coin(q.Sats)), "big")
     + row(c.evm ? "Network fee, at most" : "Network fee", esc(q.FeeIn ? coinOf(q.Fee, q.FeeIn) : coin(q.Fee)))
     + row("Leaves your wallet", esc(coin(q.Total)))
     + row("Left in your wallet", esc(coin(q.Left)));
   const odd = !!(f && f.Changed);
+  $("sendTellBox").hidden = !f;
+  if (f) setHTML("sendTellText", `Tell ${esc(f.User)} it's from <b>${esc(pals && pals.User || "you")}</b>`);
   $("sendNew").hidden = !odd;
   $("sendTrust").checked = false;
   if (odd) {
@@ -4428,15 +4535,19 @@ async function sendCheck() {
 $("sendTrust").onchange = e => { $("sendGo").disabled = !e.target.checked; };
 $("sendCheck").onclick = sendCheck;
 $("sendMax").onclick = () => { snd.all = true; sendCheck(); };
-$("sendAddr").addEventListener("input", () => sendReset(true));
+$("sendAddr").addEventListener("input", () => {
+  sendReset(true); sendCode("");
+  const l = ckPayLink($("sendAddr").value); // a link pasted here
+  if (l) { $("sendAddr").value = ""; takePayLink(l); }
+});
 $("sendAmt").addEventListener("input", () => sendReset());
 $("sendCancel").onclick = () => { sendReset(true); $("sendAmt").focus(); };
 $("sendGo").onclick = async () => {
   const q = snd.quote;
   if (!q || q.req.chain !== cur) return sendReset();
-  if (await act({action: "send", address: q.req.address, sats: q.Sats, all: q.req.all, ...(q.Friend ? {pays: q.Friend.Pays, trust: q.Friend.Changed && $("sendTrust").checked} : {})})) {
-    $("sendAddr").value = $("sendAmt").value = "";
-    sendReset();
+  if (await act({action: "send", address: q.req.address, sats: q.Sats, all: q.req.all, code: q.req.code, text: $("sendFor").value.trim(), ...(q.Friend ? {tell: $("sendTell").checked, pays: q.Friend.Pays, trust: q.Friend.Changed && $("sendTrust").checked} : {})})) {
+    $("sendAddr").value = $("sendAmt").value = $("sendFor").value = "";
+    sendReset(); sendCode("");
     if (q.Friend) pollFriends();
   }
 };

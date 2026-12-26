@@ -819,7 +819,7 @@ func solAddress(s string) (string, error) {
 func (w *Wallet) solSendTo(we *wEth, to string, bal *big.Int, r SendReq, send bool) (SendQuote, error) {
 	const t = "SOL"
 	fee, have := solUnits(solSignFee), fromWei(bal)
-	q := SendQuote{Chain: r.Chain, Address: to, Who: r.who, Kind: "address", Fee: fee,
+	q := SendQuote{Chain: r.Chain, Address: to, Who: r.who, pay: r.pay, Kind: "address", Fee: fee,
 		Note: "Network fee: " + fmtCoin(fee, t)}
 	keep := int64(0)
 	if w.solOpen() {

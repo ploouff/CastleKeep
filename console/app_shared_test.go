@@ -190,8 +190,13 @@ func TestSharedGateway(t *testing.T) {
 				t.Fatalf("%s went through the gateway: %d %s", method, code, out)
 			}
 		}
-		if code, _ := rawPost(t, url, []byte(`[{"method":"getblockcount"}]`), nil); code != http.StatusBadRequest {
-			t.Fatalf("a batch went through: %d", code)
+		for _, body := range []string{`[{"method":"getblockcount"},{"method":"stop"}]`, `[{"method":"generate","params":[1]}]`} { // (chain_btc_keep_test.go has more)
+			if code, out := rawPost(t, url, []byte(body), nil); code != http.StatusForbidden {
+				t.Fatalf("%s went through: %d %s", body, code, out)
+			}
+		}
+		if code, out := rawPost(t, url, []byte(`[{"method":"getblockcount","id":3},{"method":"getrawmempool","params":[false],"id":4}]`), nil); code != http.StatusOK || !strings.Contains(out, `"id":4`) {
+			t.Fatalf("two questions in one request: %d %s", code, out)
 		}
 		if code, out := rawPost(t, gw.URL+"/faucet", []byte(`{}`), map[string]string{"X-Forwarded-For": "203.0.113.9"}); code != http.StatusForbidden {
 			t.Fatalf("the faucet answered a request from outside: %d %s", code, out)

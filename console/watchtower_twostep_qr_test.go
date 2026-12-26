@@ -179,14 +179,16 @@ func TestQRAddress(t *testing.T) {
 		qrAPI(rec, r)
 		return rec.Code, rec.Body.String()
 	}
-	for _, a := range []string{"tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx", "0x52908400098527886E0F7030069857D2E4169EE7", "4Nd1mYw9oY3bXrS7o4dXq9PZ6wq6g3v7wT8tq2o1aBcD"} {
+	for _, a := range []string{"tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx", "0x52908400098527886E0F7030069857D2E4169EE7", "4Nd1mYw9oY3bXrS7o4dXq9PZ6wq6g3v7wT8tq2o1aBcD",
+		"https://castlekeep.duckdns.org/#/pay?to=plouf&coin=eth&amount=0.01&for=Pizza&code=K7QM-2XRD-9TFB"} {
 		var v struct{ SVG string }
 		code, body := ask(a)
 		if err := json.Unmarshal([]byte(body), &v); code != 200 || err != nil || !strings.HasPrefix(v.SVG, "<svg") {
 			t.Fatalf("%s: %d %s", a, code, body)
 		}
 	}
-	for _, a := range []string{"", "<b>x</b>", "a b", "\"onload=x", strings.Repeat("a", 500)} {
+	for _, a := range []string{"", "<b>x</b>", "a b", "\"onload=x", strings.Repeat("a", 500),
+		"https://castlekeep.duckdns.org/#/pay?to=" + strings.Repeat("a", 300), "https://x/#/pay?to=<b> x", "https://x/#/wallet", "x/#/pay?to=a"} {
 		if code, body := ask(a); code == 200 {
 			t.Fatalf("%q got a code: %s", a, body)
 		}

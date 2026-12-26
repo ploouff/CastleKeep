@@ -213,8 +213,12 @@ func (d *differ) walkMap(a, b reflect.Value) {
 	}
 	for it := b.MapRange(); it.Next(); {
 		k, v := it.Key(), it.Value()
+		was := a.MapIndex(k)
+		if was.IsValid() && v.Kind() == reflect.Pointer && was.Pointer() == v.Pointer() {
+			continue // (most of a big map)
+		}
 		d.in(keyText(k), func() {
-			if was := a.MapIndex(k); was.IsValid() {
+			if was.IsValid() {
 				d.walk(was, v)
 			} else {
 				d.set(v, "")

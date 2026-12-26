@@ -212,6 +212,9 @@ func (tw *towerWallet) log(f string, a ...any) {
 
 // Tower is the watchtower program.
 type Tower struct {
+	kept   int       // roughly what all the wallets' signed transactions take,
+	keptAt time.Time // counted then (towerRoom)
+
 	mu        sync.Mutex
 	chains    map[string]*towerChain
 	evm       map[string]*towerEVM
@@ -1055,10 +1058,29 @@ func (t *Tower) record(all bool) *towerSave {
 		}
 	}
 	for id, b := range t.backups {
+		if !all && !b.touched && t.saved != nil {
+			if was := t.saved.Backups[id]; was != nil && b.same(was) {
+				s.Backups[id] = was
+				continue
+			}
+		}
+		if !all {
+			b.touched = false
+		}
 		b := *b
 		s.Backups[id] = &b
 	}
 	for id, a := range t.accounts {
+		// (Touched isn't enough: a sign-in saves on the way, and goes on.)
+		if !all && !a.touched && t.saved != nil {
+			if was := t.saved.Accounts[id]; was != nil && a.same(was) {
+				s.Accounts[id] = was
+				continue
+			}
+		}
+		if !all {
+			a.touched = false
+		}
 		a := *a
 		s.Accounts[id] = &a
 	}

@@ -51,6 +51,16 @@ What's different from Ethereum, and why:
 
 `SEED=123 cargo test -p castlevault random_steps` runs the random test with other steps.
 
+`build.sh` also hammers both programs for a few seconds (`programs/hammer.rs`): random steps by anyone, several in one transaction, with every
+signature there is, compared with the rules written down a second time. For longer, in seconds for each of the two tests:
+
+```
+CASTLEKEEP_HAMMER=60 cargo test -p castlevault --test hammer -- --nocapture --test-threads=1
+```
+
+`sh mistakes.sh` checks that it would notice: it builds copies of the programs with a mistake put in on purpose, one at a time, and
+every one has to be found (a few minutes).
+
 From `console`, on Windows, this starts private Solana chains in WSL, takes vaults through their lives, compares the
 stand-in with the real program, and lets the exchange put the program on a chain by itself (about four minutes, because the
 shortest exit window is a real one). It expects Ubuntu with a user called `castlekeep`; those parts are

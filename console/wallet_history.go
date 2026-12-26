@@ -32,7 +32,7 @@ const (
 // hEntry is one line of the history.
 type hEntry struct {
 	T     int64  // Unix seconds
-	Kind  string // buy, sell, cash, lock, settle, exit, claim, capacity, starter
+	Kind  string // buy, sell, cash, lock, settle, exit, claim, capacity, starter, send, got
 	Chain string `json:",omitempty"`
 	Sats  int64  `json:",omitempty"`
 	Price int64  `json:",omitempty"` // trades
@@ -41,7 +41,9 @@ type hEntry struct {
 	Note  string `json:",omitempty"` // trades: "Trade now", "order #3", "swap"
 	With  string `json:",omitempty"` // swaps: the other coin's chain
 	At    string `json:",omitempty"` // which exchange (wallet_exchanges.go); "" = the first
-	Who   string `json:",omitempty"` // sent: the friend, when paid by username (wallet_friends.go)
+	Who   string `json:",omitempty"` // sent, got: the friend, when paid by username (wallet_friends.go)
+	Text  string `json:",omitempty"` // sent, got: what it's for (wallet_requests.go)
+	Tx    string `json:",omitempty"` // sent, got: the transaction
 }
 
 // hTotal is a coin's trades in short: how much was bought and sold, for how much.

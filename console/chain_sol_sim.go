@@ -72,6 +72,7 @@ type solSim struct {
 	Height uint64
 	Skew   int64 // seconds skipped so far
 	Pool   [][]byte
+	raws   map[string][]byte // transactions since it started, for getTransaction
 	Done   map[string]simDone
 	save   func(*solSim) error
 	saw    func(map[string]*simAcct) // tests: told of every change
@@ -114,6 +115,10 @@ func (s *solSim) block(secs int64) {
 		}
 		s.Accts = got
 		s.Done[tx.id] = simDone{b.Slot, why}
+		if s.raws == nil || len(s.raws) >= 5000 {
+			s.raws = map[string][]byte{}
+		}
+		s.raws[tx.id] = raw
 		if s.saw != nil {
 			s.saw(got)
 		}
@@ -787,6 +792,12 @@ func (s *solSim) answer(q simAsk) (any, error) {
 			}
 		}
 		return with(out), nil
+	case "getTransaction":
+		raw, ok := s.raws[str(0)]
+		if !ok {
+			return nil, nil
+		}
+		return map[string]any{"slot": s.Done[str(0)].Slot, "transaction": []string{base64.StdEncoding.EncodeToString(raw), "base64"}}, nil
 	case "sendTransaction":
 		raw, err := base64.StdEncoding.DecodeString(str(0))
 		if err != nil {

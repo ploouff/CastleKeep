@@ -52,7 +52,7 @@ const (
 // The website's front page and its pictures (app_front.go; the browser build,
 // which serves no website, goes without).
 var (
-	withFront   = func(page string) string { return page }
+	withFront   = func(page string, _ *http.Request) string { return page }
 	frontRoutes = func(*http.ServeMux) {}
 )
 
@@ -270,7 +270,7 @@ func (a *webApp) page(w http.ResponseWriter, r *http.Request) {
 <link rel="preload" href="%s?v=%s" as="fetch" type="application/wasm" crossorigin>
 <link rel="preload" href="%s?v=%s" as="script">
 <script src="boot.js"></script>`, wasmFile, v, loaderFile, v)
-	servePage(w, r, withFront(withVersion(string(b), v, early))) // app_own_pages.go, app_front.go, app_version.go
+	servePage(w, r, withFront(withVersion(string(b), v, early), r)) // app_own_pages.go, app_front.go, app_version.go
 }
 
 // version is the build stamp of the wallet being served, "" until it is built.

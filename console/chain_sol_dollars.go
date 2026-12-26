@@ -320,7 +320,7 @@ func (x *Exchange) solStock(xe *xEth) {
 
 // solUSDSend quotes or sends dollars on Solana (usdSendTo; w.mu held). free
 // is what the wallet can send of them.
-func (w *Wallet) solUSDSend(we *wEth, to, friend string, sats, free, most int64, send bool) (SendQuote, error) {
+func (w *Wallet) solUSDSend(we *wEth, to string, r SendReq, sats, free, most int64, send bool) (SendQuote, error) {
 	quiet := userErr("Couldn't ask the network just now. Try again in a moment.")
 	p, err := we.c.solProgram()
 	who, err2 := parseSolAddr(to)
@@ -362,7 +362,7 @@ func (w *Wallet) solUSDSend(we *wEth, to, friend string, sats, free, most int64,
 		return SendQuote{}, userErr("Sending dollars needs up to %s of test SOL in your wallet for Solana's network fee%s, and it has %s.", fmtCoin(solUnits(need), "SOL"),
 			map[bool]string{true: " and for leaving your open vault alone", false: ""}[keep > 0], fmtCoin(fromWei(bal), "SOL"))
 	}
-	q := SendQuote{Chain: we.id, Address: to, Who: friend, Kind: "address on Solana", Sats: sats, Fee: solUnits(fee), FeeIn: "SOL", Total: sats, Left: free - sats, Most: most,
+	q := SendQuote{Chain: we.id, Address: to, Who: r.who, pay: r.pay, Kind: "address on Solana", Sats: sats, Fee: solUnits(fee), FeeIn: "SOL", Total: sats, Left: free - sats, Most: most,
 		Note: note, Warn: "They're test dollars: whoever gets them needs a Castlekeep wallet to see them."}
 	if !send {
 		return q, nil

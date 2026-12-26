@@ -309,6 +309,21 @@ func TestSendDollars(t *testing.T) {
 	if h := w.hist[len(w.hist)-1]; h.Kind != "send" || h.Chain != usdThird || h.Sats != q2.Sats {
 		t.Fatalf("history: %+v", h)
 	}
+	// What whoever gets it finds out about it (wallet_requests.go).
+	now := w.evm[usdThird]
+	me := now.addr
+	now.addr = to
+	sats, over := w.arrived(usdThird, q.Txid)
+	now.addr = me
+	if sats != q.Sats || over {
+		t.Fatalf("arrived: %d %v", sats, over)
+	}
+	if sats, over := w.arrived(usdThird, q.Txid); sats != 0 || !over {
+		t.Fatalf("arrived for the sender: %d %v", sats, over)
+	}
+	if sats, _ := w.arrived(third, q.Txid); sats != 0 {
+		t.Fatalf("dollars arrived as %d coins", sats)
+	}
 	paid := new(big.Int).Sub(eth, w.evm[third].c.balance(we.addr))
 	if most := toWei(q.Fee + q2.Fee); paid.Sign() <= 0 || paid.Cmp(most) > 0 {
 		t.Fatalf("fees took %s wei, said at most %s", paid, most)

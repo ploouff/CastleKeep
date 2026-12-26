@@ -44,6 +44,7 @@ const (
 	buyKeep     = 100_000  // a new vault's deposit is this much more than the exchange's fee
 	buyAsks     = 5        // how often it asks for the exchange's coins if its deposit keeps failing
 	buyGas      = 400_000  // EVM: gas for opening a vault and, if needed, leaving it alone
+	buyGasPQ    = 900_000  // the same for a quantum-resistant one
 )
 
 var (
@@ -546,12 +547,10 @@ func (w *Wallet) buyRoom(chain string, lock int64) (buyRoom, error) {
 			gas = lamportsWei(solOpenUSD + solKeep)
 		}
 		if we.c.sol == nil {
-			_, maxFee, err := we.c.feeCaps()
-			if err != nil {
-				return r, userErr("Couldn't ask the network for its fees. Try again in a moment.")
+			var err error
+			if gas, err = w.openFee(we, buyGas); err != nil {
+				return r, err
 			}
-			gas = new(big.Int).Mul(big.NewInt(buyGas+w.exitGas(chain)), maxFee) // (the last part: to leave the vaults it has already)
-			gas.Add(gas, new(big.Int).Mul(we.c.postingFee(), big.NewInt(4)))
 		}
 		bal, err := we.c.free(we.addr)
 		if err != nil {
@@ -582,6 +581,48 @@ func (w *Wallet) buyRoom(chain string, lock int64) (buyRoom, error) {
 	r.fee = wc.c.feeFor(vb)
 	r.next = wc.c.feeFor(vb+childInputVB) * 3 / 2
 	return r, nil
+}
+
+// openFee is the most that the network fees can be (in wei) of opening a vault,
+// leaving it alone, and leaving the vaults the wallet has on that network
+// already (w.mu held).
+func (w *Wallet) openFee(we *wEth, gas int64) (*big.Int, error) {
+	_, maxFee, err := we.c.feeCaps()
+	if err != nil {
+		return nil, userErr("Couldn't ask the network for its fees. Try again in a moment.")
+	}
+	fee := new(big.Int).Mul(big.NewInt(gas+w.exitGas(we.id)), maxFee)
+	return fee.Add(fee, new(big.Int).Mul(we.c.postingFee(), big.NewInt(4))), nil
+}
+
+// roomToLeave refuses a lock that would leave the wallet too little for the
+// network fees of getting out again alone (w.mu held). Solana's is in
+// chain_sol_engine.go.
+func (w *Wallet) roomToLeave(we *wEth, sats int64, pq bool) error {
+	if we.c.sol != nil {
+		return nil
+	}
+	gas := int64(buyGas)
+	if pq {
+		gas = buyGasPQ
+	}
+	fee, err := w.openFee(we, gas)
+	if err != nil {
+		return err
+	}
+	bal, err := we.c.free(we.addr)
+	if err != nil {
+		return userErr("Couldn't ask the network for your balance. Try again in a moment.")
+	}
+	r := buyRoom{chain: we.id, lock: sats, fee: fromWei(fee) + 1, have: fromWei(bal)}
+	if isUSD(we.id) {
+		r.lock = 0 // (the deposit is dollars; the wallet's coins pay the fees)
+	}
+	if room := r.have - r.fee; r.short() > 0 && room > 0 {
+		t := w.tickerOf(firstCoin(we.id))
+		return userErr("You can lock at most %s: up to %s stays in your wallet for network fees, so you can always get out alone.", fmtCoin(room, t), fmtCoin(r.fee, t))
+	}
+	return r.why(w)
 }
 
 // why says what's missing; nil if nothing is.
