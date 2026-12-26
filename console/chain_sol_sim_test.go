@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 import (
@@ -27,8 +29,14 @@ func solKey() (ed25519.PrivateKey, solAddr) {
 // TestSolanaSame runs the same random steps on the stand-in chain and on the
 // real vault program on Solana's own test chain, and wants the same answers,
 // the same vaults and the same balances.
-func TestSolanaSame(t *testing.T) {
-	p := solProgram{solSimProgram}
+func TestSolanaSame(t *testing.T) { solanaSame(t, solProgram{addr: solSimProgram}) }
+
+// TestSolanaSameDollars: the dollar program too, and what it needs of the
+// token programs. Some steps also name a wrong account.
+func TestSolanaSameDollars(t *testing.T) { solanaSame(t, solProgram{solSimDollars, true}) }
+
+func solanaSame(t *testing.T, p solProgram) {
+	const coin = uint64(1e9) // (10 of these to a dollar)
 	sim, a := simNode(t)
 	b := startSolana(t, p.addr)
 	keys := []ed25519.PrivateKey{}
@@ -52,6 +60,37 @@ func TestSolanaSame(t *testing.T) {
 	}
 	r := mrand.New(mrand.NewSource(20261225))
 	const vaults = 10
+	waitB := func(id string) error {
+		for {
+			if done, err := b.done(id); done || err != nil {
+				return err
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	accounts := []solAddr{}
+	if p.usd {
+		first := []solStep{p.makeDollar(who[3])}
+		for _, a := range who[:3] {
+			first = append(first, p.makeAccount(who[3], a), p.mint(p.dollarsOf(a), 1000*coin))
+		}
+		if _, err := a.send(first, keys[3]); err != nil {
+			t.Fatal(err)
+		}
+		sim.mine(1, 0)
+		id, err := b.send(first, keys[3])
+		if err == nil {
+			err = waitB(id)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		accounts = append(accounts, who...)
+		for _, a := range who {
+			accounts = append(accounts, p.dollarsOf(a))
+		}
+		accounts = append(accounts, p.dollar(), p.purse(solVaultAddr(p.addr, u, x, 0)), solVaultAddr(p.addr, u, x, 1), solToken, solSystem)
+	}
 	at := func(id uint64) solAddr { return solVaultAddr(p.addr, u, x, id) }
 	why := func(err error) (int, string) {
 		var no *solRefused
@@ -69,6 +108,9 @@ func TestSolanaSame(t *testing.T) {
 		id := uint64(r.Intn(vaults))
 		v := at(id)
 		kind := r.Intn(12)
+		if p.usd {
+			kind = r.Intn(17)
+		}
 		// Near the end of a window the two clocks could disagree.
 		if e, ok := ended[id]; ok { // (removing it waits for a window too)
 			if d := time.Since(e); d > 52*time.Second && d < 66*time.Second {
@@ -83,15 +125,28 @@ func TestSolanaSame(t *testing.T) {
 			continue // (leave early, so there's time to see the end)
 		}
 		signer := r.Intn(8)
-		nonce, share := uint64(r.Intn(9)), uint64(r.Intn(12))*1e9/2
+		nonce, share := uint64(r.Intn(9)), uint64(r.Intn(12))*coin/2
 		by := func(usual int) solAddr { // mostly who should, sometimes somebody else
 			if signer < 3 {
 				return who[signer]
 			}
 			return who[usual]
 		}
-		breakIt := r.Intn(6)
-		steps := func(n *solNode) []solStep {
+		breakIt, wrong, instead := r.Intn(6), r.Intn(7), solAddr{}
+		if p.usd {
+			instead = accounts[r.Intn(len(accounts))]
+		}
+		steps := func(n *solNode) (out []solStep) {
+			defer func() {
+				if last := len(out) - 1; p.usd && breakIt == 5 { // (another account in one place; it can still be the right one)
+					accts := append([]solAcct{}, out[last].accts...)
+					accts[wrong%len(accts)].addr = instead
+					if s := &accts[wrong%len(accts)]; s.signs {
+						s.signs = instead == who[0] || instead == who[1] || instead == who[2]
+					}
+					out[last].accts = accts
+				}
+			}()
 			signed := func(settle bool) []solStep {
 				var opened uint64
 				if k, err := n.vault(p.addr, v); err != nil {
@@ -121,7 +176,7 @@ func TestSolanaSame(t *testing.T) {
 			}
 			switch kind {
 			case 0:
-				return []solStep{p.open(u, x, id, time.Duration(59+r.Intn(1)+min(breakIt, 1))*time.Second, uint64(min(breakIt, 5))*1e9)}
+				return []solStep{p.open(u, x, id, time.Duration(59+r.Intn(1)+min(breakIt, 1))*time.Second, uint64(min(breakIt, 5))*coin)}
 			case 1, 2:
 				return []solStep{p.fund(by(1), v, share)}
 			case 3:
@@ -136,6 +191,17 @@ func TestSolanaSame(t *testing.T) {
 				return []solStep{p.pay(v, by(0))}
 			case 10:
 				return []solStep{p.pay(v, by(1))}
+			case 12:
+				from, to := by(0), who[signer%4]
+				return []solStep{solMove(from, p.dollarsOf(from), p.dollarsOf(to), share*uint64(1+500*(breakIt/4)))}
+			case 13:
+				return []solStep{p.makeAccount(who[3], by(2))}
+			case 14:
+				return []solStep{p.mint(p.dollarsOf(by(2)), share+uint64(breakIt/4)*usdStockMint)}
+			case 15:
+				return []solStep{p.makeDollar(who[3])}
+			case 16: // something sent to a vault's purse by mistake
+				return []solStep{solMove(who[2], p.dollarsOf(who[2]), p.purse(v), share)}
 			}
 			return []solStep{p.remove(v, by(0))}
 		}
@@ -144,20 +210,14 @@ func TestSolanaSame(t *testing.T) {
 			sim.mine(1, 0)
 		}
 		idB, eb := b.send(steps(b), keys[3], keys[0], keys[1], keys[2])
-		for eb == nil {
-			done, err := b.done(idB)
-			if err != nil {
-				eb = err
-			} else if done {
-				break
-			}
-			time.Sleep(50 * time.Millisecond)
+		if eb == nil {
+			eb = waitB(idB)
 		}
 		ca, wa := why(ea)
 		cb, wb := why(eb)
 		// (Which step is refused, and why, has to be the same. Broken checks
 		// by Solana's own programs have other words for it.)
-		if (ea == nil) != (eb == nil) || ca != cb || ca == 0 && wa != wb && breakIt != 2 && breakIt != 3 {
+		if (ea == nil) != (eb == nil) || ca != cb || ca == 0 && wa != wb && breakIt != 2 && breakIt != 3 && breakIt != 5 {
 			t.Fatalf("step %d (kind %d on vault %d, broken %d): the stand-in says %q, Solana says %q", n, kind, id, breakIt, wa, wb)
 		}
 		if ea == nil {
@@ -202,6 +262,21 @@ func TestSolanaSame(t *testing.T) {
 		if na != nb {
 			t.Errorf("%s has %d lamports on the stand-in and %d on Solana", name, na, nb)
 		}
+		if p.usd {
+			has := func(n *solNode) uint64 {
+				d, _, err := n.data(solToken, p.dollarsOf(who[i]))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if a := parseSolPurse(d); a != nil {
+					return a.units
+				}
+				return 0
+			}
+			if da, db := has(a), has(b); da != db {
+				t.Errorf("%s has %d dollar parts on the stand-in and %d on Solana", name, da, db)
+			}
+		}
 	}
 	t.Logf("%v", counts)
 	if counts["done"] < 60 || len(counts) < 14 {
@@ -212,7 +287,7 @@ func TestSolanaSame(t *testing.T) {
 // TestSolanaSim: what's different from a contract call: blocks, waiting
 // transactions, the ones that got too old, and skipping time.
 func TestSolanaSim(t *testing.T) {
-	p := solProgram{solSimProgram}
+	p := solProgram{addr: solSimProgram}
 	s, n := simNode(t)
 	uk, u := solKey()
 	xk, x := solKey()

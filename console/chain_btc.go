@@ -6,12 +6,12 @@ package main
 
 import (
 	"bytes"
+	http "castlekeep-console/nethttp"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"net/url"
 	"strings"
 	"sync"
@@ -21,16 +21,15 @@ import (
 	"github.com/btcsuite/btcd/btcjson"
 	"github.com/btcsuite/btcd/btcutil"
 	"github.com/btcsuite/btcd/chaincfg/chainhash"
-	"github.com/btcsuite/btcd/rpcclient"
 	"github.com/btcsuite/btcd/wire"
 )
 
 // ------------------------------------------------------------------ chain
 
 type chainConn struct {
-	rpc    *rpcclient.Client
-	tagged string // cached tag()
-	fee    feeEst // the last fee estimate (chain_btc_fees.go)
+	rpc    *btcRPC // chain_btc_ask.go
+	tagged string  // cached tag()
+	fee    feeEst  // the last fee estimate (chain_btc_fees.go)
 
 	sent     []*wire.MsgTx // sent by this program and not in a block yet; saved (chain_btc_again.go)
 	sentLook time.Time
@@ -64,12 +63,7 @@ func dialChain(addr string) (*chainConn, error) {
 		}
 		host, plain = u.Host+u.Path, u.Scheme == "http"
 	}
-	c, err := rpcclient.New(&rpcclient.ConnConfig{Host: host, User: "castlekeep", Pass: "castlekeep",
-		HTTPPostMode: true, DisableTLS: plain}, nil)
-	if err != nil {
-		return nil, err
-	}
-	return &chainConn{rpc: c}, nil
+	return &chainConn{rpc: newBTCRPC(host, plain)}, nil
 }
 
 func (c *chainConn) height() int64 { h, _ := c.rpc.GetBlockCount(); return h }
@@ -183,7 +177,7 @@ func saidNo(err error) bool {
 func (c *chainConn) send(tx *wire.MsgTx) error {
 	id := tx.TxHash()
 	for try := 0; try < 2; try++ {
-		_, err := c.rpc.SendRawTransaction(tx, true)
+		_, err := c.rpc.SendRawTransaction(tx)
 		if err == nil || saidNo(err) && (strings.Contains(err.Error(), "already have transaction") || strings.Contains(err.Error(), "transaction already exists")) {
 			c.keepSent(tx)
 			return nil

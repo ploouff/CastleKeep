@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // A deposit on a public EVM test network, when the reads around it are out of

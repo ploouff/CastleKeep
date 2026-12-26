@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // Dollars in a vault: the contract (contract/CastleVaultUSD.sol), then moving
@@ -17,7 +19,7 @@ import (
 )
 
 func TestUSDContract(t *testing.T) {
-	ee := engine(t, "eth").(*EthEngine)
+	ee := engine(t, third).(*EthEngine)
 	if ee.usdContract == "" {
 		t.Fatal("the test node has no CastleVaultUSD")
 	}
@@ -150,7 +152,34 @@ func dollarEnv(t *testing.T) *finishEnv {
 	for i := 0; i < 5; i++ {
 		e.cash()
 	}
+	makeDollars(t, usdThird, e.w, e.x, e.mineAll)
 	return e
+}
+
+// makeDollars: on Solana the token isn't there before a wallet asks for
+// dollars and the exchange makes it.
+func makeDollars(t *testing.T, usd string, w *Wallet, x *Exchange, mine func()) {
+	t.Helper()
+	if !isSol(usd) {
+		return
+	}
+	c := w.evm[usd].c
+	p, err := c.solProgram()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.BuyQuote(BuyReq{Chain: usd, Sats: unit}); err != nil {
+		t.Fatal(err)
+	}
+	if token, _, err := c.sol.node.data(solToken, p.dollar()); err != nil {
+		t.Fatal(err)
+	} else if token == nil {
+		if _, err := w.Buy(usd, unit, 0); err == nil || !strings.Contains(err.Error(), "still making") {
+			t.Fatalf("moving in without a token: %v", err)
+		}
+	}
+	x.Tick()
+	mine()
 }
 
 // until mines blocks until the coin's one-step buy ends, and wants it done.
@@ -170,41 +199,41 @@ func (e *finishEnv) until(chain string, most int) {
 
 func (e *finishEnv) moveIn(sats int64) {
 	e.t.Helper()
-	_, err := e.w.Buy(usdID, sats, 0)
+	_, err := e.w.Buy(usdThird, sats, 0)
 	e.ok(err)
-	e.until(usdID, 8)
+	e.until(usdThird, 8)
 }
 
-func (e *finishEnv) usd() int64 { return e.w.evm[usdID].c.coins(e.w.evm[usdID].addr) }
+func (e *finishEnv) usd() int64 { return e.w.evm[usdThird].c.coins(e.w.evm[usdThird].addr) }
 
 func TestDollarVault(t *testing.T) {
 	e := dollarEnv(t)
 	page := map[string]*walletEthEngine{}
-	page["eth"] = &walletEthEngine{w: e.w, id: "eth", info: evmConfig(evmChains[0], "", "", "").Info}
-	page[usdID] = &walletEthEngine{w: e.w, id: usdID, info: usdInfo(page["eth"].info)}
+	page[third] = &walletEthEngine{w: e.w, id: third, info: evmConfig(evmChains[0], "", "", "").Info}
+	page[usdThird] = &walletEthEngine{w: e.w, id: usdThird, info: usdInfo(page[third].info)}
 
 	// Nothing yet: what moving in takes.
 	cash := e.x.Cash(e.w.Account)
-	q, err := e.w.BuyQuote(BuyReq{Chain: usdID, Sats: 1500*unit + 25*usdCent})
+	q, err := e.w.BuyQuote(BuyReq{Chain: usdThird, Sats: 1500*unit + 25*usdCent})
 	e.ok(err)
 	if q.Cost != 150025 || q.CostMost != 150025 || q.Fee != 0 || q.Lock != 0 || !q.New || q.Can != min(cash*usdCent, 100_000*unit) {
 		t.Fatalf("the quote: %+v", q)
 	}
-	_, err = e.w.Buy(usdID, 1500*unit+7, 0)
+	_, err = e.w.Buy(usdThird, 1500*unit+7, 0)
 	e.refused(err, "whole cents")
-	_, err = e.w.Buy(usdID, (cash+1)*usdCent, 0)
+	_, err = e.w.Buy(usdThird, (cash+1)*usdCent, 0)
 	e.refused(err, "")
-	if s := page[usdID].Snapshot(); !s.Ready || !s.CanBuy || !s.CanSend || s.Starter != nil || s.Book != nil || s.Price != perDollar || s.Vault != nil {
+	if s := page[usdThird].Snapshot(); !s.Ready || !s.CanBuy || !s.CanSend || s.Starter != nil || s.Book != nil || s.Price != perDollar || s.Vault != nil {
 		t.Fatalf("the page: %+v", s)
 	}
 
 	// Money in: a new vault that starts empty.
-	e.ok(page[usdID].Do(ActionReq{Action: "buy", Sats: 1500*unit + 25*usdCent}))
-	if b := page[usdID].Snapshot().Buy; b == nil || len(b.Steps) != 3 || b.Steps[0].Text != "Open a vault" || b.Steps[1].Text != "The exchange puts $1,500.25 in" {
+	e.ok(page[usdThird].Do(ActionReq{Action: "buy", Sats: 1500*unit + 25*usdCent}))
+	if b := page[usdThird].Snapshot().Buy; b == nil || len(b.Steps) != 3 || b.Steps[0].Text != "Open a vault" || b.Steps[1].Text != "The exchange puts $1,500.25 in" {
 		t.Fatalf("under way: %+v", b)
 	}
-	e.until(usdID, 8)
-	if got := e.agree(usdID); got != 1500*unit+25*usdCent || e.x.Cash(e.w.Account) != cash-150025 {
+	e.until(usdThird, 8)
+	if got := e.agree(usdThird); got != 1500*unit+25*usdCent || e.x.Cash(e.w.Account) != cash-150025 {
 		t.Fatalf("in the vault: %s, cash %s", fmtCoin(got, "USD"), fmtCash(e.x.Cash(e.w.Account)))
 	}
 	if e.said("Moved $1,500.25 into your vault.") != 1 {
@@ -213,15 +242,15 @@ func TestDollarVault(t *testing.T) {
 	e.agreeCash()
 
 	// Some of it out again, at once.
-	e.ok(page[usdID].Do(ActionReq{Action: "order", Side: "sell", Sats: 500 * unit}))
-	if got := e.agree(usdID); got != 1000*unit+25*usdCent || e.x.Cash(e.w.Account) != cash-100025 {
+	e.ok(page[usdThird].Do(ActionReq{Action: "order", Side: "sell", Sats: 500 * unit}))
+	if got := e.agree(usdThird); got != 1000*unit+25*usdCent || e.x.Cash(e.w.Account) != cash-100025 {
 		t.Fatalf("after moving out: %s, cash %s", fmtCoin(got, "USD"), fmtCash(e.x.Cash(e.w.Account)))
 	}
-	e.refused(e.w.EthOrder(usdID, "sell", 5), "whole cents")
-	e.refused(e.w.EthOrder(usdID, "sell", 1001*unit), "")
+	e.refused(e.w.EthOrder(usdThird, "sell", 5), "whole cents")
+	e.refused(e.w.EthOrder(usdThird, "sell", 1001*unit), "")
 	// And back in: the exchange's side has it, so that's at once too.
 	e.w.reads.sent("")
-	say, err := e.w.Buy(usdID, 500*unit, 0)
+	say, err := e.w.Buy(usdThird, 500*unit, 0)
 	e.ok(err)
 	if say != "Moved $500 into your vault" && say != "Moved $500.00 into your vault" {
 		t.Fatalf("said %q", say)
@@ -231,20 +260,20 @@ func TestDollarVault(t *testing.T) {
 	e.w.reads.sent("")
 	cash = e.x.Cash(e.w.Account)
 	const sats = 1_000_000 // 0.01
-	bq, err := e.w.BuyQuote(BuyReq{Chain: "btc", Sats: sats, With: usdID})
+	bq, err := e.w.BuyQuote(BuyReq{Chain: "btc", Sats: sats, With: usdThird})
 	e.ok(err)
 	if bq.Lock == 0 || bq.Add != sats || bq.Can <= 0 || orderCost(bq.Can, bq.Most) > 150025 {
 		t.Fatalf("the quote with dollars: %+v", bq)
 	}
-	_, err = e.w.BuyWith(BuyReq{Chain: "btc", Sats: bq.Can + 100_000, With: usdID})
+	_, err = e.w.BuyWith(BuyReq{Chain: "btc", Sats: bq.Can + 100_000, With: usdThird})
 	e.refused(err, "your vault has $1,500.25 of dollars")
-	_, err = e.w.BuyWith(BuyReq{Chain: "btc", Sats: sats, With: usdID})
+	_, err = e.w.BuyWith(BuyReq{Chain: "btc", Sats: sats, With: usdThird})
 	e.ok(err)
 	e.until("btc", 6)
 	if got, want := e.agree("btc"), bq.Lock-bq.Fee+sats; got != want {
 		t.Fatalf("Bitcoin share %d, want %d", got, want)
 	}
-	if got, want := e.agree(usdID), 1500*unit+25*usdCent-bq.Cost*usdCent; got != want || e.x.Cash(e.w.Account) != cash {
+	if got, want := e.agree(usdThird), 1500*unit+25*usdCent-bq.Cost*usdCent; got != want || e.x.Cash(e.w.Account) != cash {
 		t.Fatalf("dollars %s, want %s; cash moved %d", fmtCoin(got, "USD"), fmtCoin(want, "USD"), e.x.Cash(e.w.Account)-cash)
 	}
 	if n, s := e.histOf("buy"); n != 1 || s != sats {
@@ -252,10 +281,10 @@ func TestDollarVault(t *testing.T) {
 	}
 
 	// Sell half of it into the dollar vault: one swap, at once.
-	left := e.agree(usdID)
-	say, err = e.w.SellToDollars("btc", sats/2)
+	left := e.agree(usdThird)
+	say, err = e.w.SellToDollars("btc", usdThird, sats/2)
 	e.ok(err)
-	if got, want := e.agree(usdID), left+orderCost(sats/2, e.price("btc"))*usdCent; got != want || !strings.Contains(say, "in your vault") || e.x.Cash(e.w.Account) != cash {
+	if got, want := e.agree(usdThird), left+orderCost(sats/2, e.price("btc"))*usdCent; got != want || !strings.Contains(say, "in your vault") || e.x.Cash(e.w.Account) != cash {
 		t.Fatalf("dollars %s, want %s; said %q", fmtCoin(got, "USD"), fmtCoin(want, "USD"), say)
 	}
 	if n, s := e.histOf("sell"); n != 1 || s != sats/2 {
@@ -266,40 +295,40 @@ func TestDollarVault(t *testing.T) {
 	}
 
 	// Settle: the dollars are in the wallet, at its own address.
-	left = e.agree(usdID)
-	e.ok(e.w.EthSettle(usdID))
+	left = e.agree(usdThird)
+	e.ok(e.w.EthSettle(usdThird))
 	e.mineAll()
-	if _, _, _, closed := e.w.EthVault(usdID); closed != "settled" || e.usd() != left {
+	if _, _, _, closed := e.w.EthVault(usdThird); closed != "settled" || e.usd() != left {
 		t.Fatalf("settled %q, the wallet has %s, want %s", closed, fmtCoin(e.usd(), "USD"), fmtCoin(left, "USD"))
 	}
-	if s := page[usdID].Snapshot(); s.WalletSats != left {
+	if s := page[usdThird].Snapshot(); s.WalletSats != left {
 		t.Fatalf("the page says %s", fmtCoin(s.WalletSats, "USD"))
 	}
 	// Selling into a vault that isn't open: sold for cash, which then moves in
 	// by itself, with the dollars the wallet had.
 	e.w.reads.sent("")
-	say, err = e.w.SellToDollars("btc", sats/4)
+	say, err = e.w.SellToDollars("btc", usdThird, sats/4)
 	e.ok(err)
 	if !strings.Contains(say, "moving into your vault") {
 		t.Fatalf("said %q", say)
 	}
-	e.until(usdID, 8)
-	if got, want := e.agree(usdID), left+orderCost(sats/4, e.price("btc"))*usdCent; got != want || e.usd() != 0 || e.x.Cash(e.w.Account) != cash {
+	e.until(usdThird, 8)
+	if got, want := e.agree(usdThird), left+orderCost(sats/4, e.price("btc"))*usdCent; got != want || e.usd() != 0 || e.x.Cash(e.w.Account) != cash {
 		t.Fatalf("dollars %s, want %s; the wallet still has %s; cash moved %d", fmtCoin(got, "USD"), fmtCoin(want, "USD"), fmtCoin(e.usd(), "USD"), e.x.Cash(e.w.Account)-cash)
 	}
 	e.agreeCash()
 
 	// What dollars don't do.
-	_, err = e.w.PlaceOrder(usdID, "buy", 100*unit, dollars(1))
+	_, err = e.w.PlaceOrder(usdThird, "buy", 100*unit, dollars(1))
 	e.refused(err, "")
-	_, err = e.w.Send(SendReq{Chain: usdID, Address: e.x.evm["eth"].addr, Sats: unit}, true)
+	_, err = e.w.Send(SendReq{Chain: usdThird, Address: e.x.evm[third].addr, Sats: unit}, true)
 	e.refused(err, "settle it first")
-	_, err = e.x.admin(AdminReq{Chain: usdID, Price: dollars(2)})
+	_, err = e.x.admin(AdminReq{Chain: usdThird, Price: dollars(2)})
 	if err == nil {
 		t.Fatal("the price of a dollar was changed")
 	}
 	for _, id := range e.x.makerChains() {
-		if id == usdID {
+		if id == usdThird {
 			t.Fatal("dollars have an order book")
 		}
 	}
@@ -319,27 +348,27 @@ func (e *finishEnv) agreeCash() {
 func TestDollarsLeaveAlone(t *testing.T) {
 	e := dollarEnv(t)
 	e.moveIn(2000 * unit)
-	e.ok(e.w.EthOrder(usdID, "sell", 1500*unit))
+	e.ok(e.w.EthOrder(usdThird, "sell", 1500*unit))
 	e.w.reads.sent("")
-	_, err := e.w.Buy(usdID, 1200*unit, 0)
+	_, err := e.w.Buy(usdThird, 1200*unit, 0)
 	e.ok(err)
-	share := e.agree(usdID)
+	share := e.agree(usdThird)
 	if share != 1700*unit {
 		t.Fatalf("share %s", fmtCoin(share, "USD"))
 	}
-	e.ok(e.w.Admin(usdID, "malicious", 0))
-	e.refused(e.w.EthSettle(usdID), "won't co-sign")
-	e.ok(e.w.EthExit(usdID))
+	e.ok(e.w.Admin(usdThird, "malicious", 0))
+	e.refused(e.w.EthSettle(usdThird), "won't co-sign")
+	e.ok(e.w.EthExit(usdThird))
 	for i := 0; i < 3; i++ { // the exit; the exchange submits an old split; the wallet the newest
 		e.mineAll()
 	}
-	e.refused(e.w.EthClaim(usdID), "still running")
+	e.refused(e.w.EthClaim(usdThird), "still running")
 	e.ok(e.ee.MineEth(0, 86400))
 	e.x.Tick()
 	e.w.Tick()
-	e.ok(e.w.EthClaim(usdID))
+	e.ok(e.w.EthClaim(usdThird))
 	e.mineAll()
-	if _, _, _, closed := e.w.EthVault(usdID); closed != "finalized" || e.usd() != share {
+	if _, _, _, closed := e.w.EthVault(usdThird); closed != "finalized" || e.usd() != share {
 		t.Fatalf("%q with %s, want %s", closed, fmtCoin(e.usd(), "USD"), fmtCoin(share, "USD"))
 	}
 }
@@ -349,22 +378,22 @@ func TestDollarsLeaveAlone(t *testing.T) {
 func TestDollarsSaved(t *testing.T) {
 	e := dollarEnv(t)
 	e.moveIn(800 * unit)
-	e.ok(e.w.EthOpen("eth", oneCoin/10, false)) // Ethereum's own vault beside it
+	e.ok(e.w.EthOpen(third, oneCoin/10, false)) // Ethereum's own vault beside it
 	e.mineAll()
 	for i := 0; i < 3; i++ {
 		who := []string{"wallet", "exchange", "both"}[i]
 		e.restart(who)
-		if xe, eth := e.x.evm[usdID], e.x.evm["eth"]; xe.addr != eth.addr || xe.price != dollars(1) {
+		if xe, eth := e.x.evm[usdThird], e.x.evm[third]; xe.addr != eth.addr || xe.price != dollars(1) {
 			t.Fatalf("%s: the exchange's dollars are at %s, its Ethereum at %s", who, xe.addr, eth.addr)
 		}
-		if we, eth := e.w.evm[usdID], e.w.evm["eth"]; we.addr != eth.addr || we.vault == nil || eth.vault == nil {
+		if we, eth := e.w.evm[usdThird], e.w.evm[third]; we.addr != eth.addr || we.vault == nil || eth.vault == nil {
 			t.Fatalf("%s: the wallet's dollars are at %s, its Ethereum at %s", who, we.addr, eth.addr)
 		}
-		if got := e.agree(usdID); got != (800-100*int64(i))*unit {
+		if got := e.agree(usdThird); got != (800-100*int64(i))*unit {
 			t.Fatalf("%s: %s", who, fmtCoin(got, "USD"))
 		}
-		e.ok(e.w.EthOrder(usdID, "sell", 100*unit))
-		e.ok(e.w.EthOrder("eth", "sell", 1_000_000))
+		e.ok(e.w.EthOrder(usdThird, "sell", 100*unit))
+		e.ok(e.w.EthOrder(third, "sell", 1_000_000))
 	}
 	sameRecord(t, "exchange", e.x.record(), func() xSave { e.restart("exchange"); return e.x.record() }())
 	sameRecord(t, "wallet", e.w.record(), func() wSave { e.restart("wallet"); return e.w.record() }())
@@ -382,13 +411,13 @@ func TestDollarsInterrupted(t *testing.T) {
 			what := path + map[bool]string{true: " request", false: " answer"}[request] + " lost, restarted: " + who
 			e.w.reads.sent("")
 			cash, had := e.x.Cash(e.w.Account), e.usd()
-			_, err := e.w.Buy(usdID, 300*unit, 0)
+			_, err := e.w.Buy(usdThird, 300*unit, 0)
 			e.ok(err)
 			lost := e.line.lost
 			e.line.lose(path, 2, request)
-			for n := 0; e.buyNow(usdID).End == ""; n++ {
+			for n := 0; e.buyNow(usdThird).End == ""; n++ {
 				if n == 14 {
-					t.Fatalf("%s: not finished: %+v (%s)", what, e.buyNow(usdID), e.note(usdID))
+					t.Fatalf("%s: not finished: %+v (%s)", what, e.buyNow(usdThird), e.note(usdThird))
 				}
 				e.mineAll()
 				if e.line.lost > lost {
@@ -396,14 +425,14 @@ func TestDollarsInterrupted(t *testing.T) {
 					who = "" // once
 				}
 			}
-			if b := e.buyNow(usdID); !b.OK || e.line.lost == lost {
+			if b := e.buyNow(usdThird); !b.OK || e.line.lost == lost {
 				t.Fatalf("%s: %+v, %d lost", what, b, e.line.lost-lost)
 			}
 			e.line.lose("", 0, false)
-			if got := e.agree(usdID); got != had+300*unit || e.x.Cash(e.w.Account) != cash-30_000 {
+			if got := e.agree(usdThird); got != had+300*unit || e.x.Cash(e.w.Account) != cash-30_000 {
 				t.Fatalf("%s: %s in the vault, cash %d less", what, fmtCoin(got, "USD"), cash-e.x.Cash(e.w.Account))
 			}
-			e.ok(e.w.EthSettle(usdID))
+			e.ok(e.w.EthSettle(usdThird))
 			e.mineAll()
 			e.mineAll()
 		}
@@ -424,11 +453,11 @@ func TestDollarsInterrupted(t *testing.T) {
 			turn++
 			what := path + map[bool]string{true: " request", false: " answer"}[request] + " lost, restarted: " + who
 			e.w.reads.sent("")
-			cash, usd, btc := e.x.Cash(e.w.Account), e.agree(usdID), e.agree("btc")
+			cash, usd, btc := e.x.Cash(e.w.Account), e.agree(usdThird), e.agree("btc")
 			lost := e.line.lost
-			q, err := e.w.BuyQuote(BuyReq{Chain: "btc", Sats: 300_000, With: usdID})
+			q, err := e.w.BuyQuote(BuyReq{Chain: "btc", Sats: 300_000, With: usdThird})
 			e.ok(err)
-			_, err = e.w.BuyWith(BuyReq{Chain: "btc", Sats: 300_000, With: usdID})
+			_, err = e.w.BuyWith(BuyReq{Chain: "btc", Sats: 300_000, With: usdThird})
 			e.ok(err)
 			e.line.lose(path, 2, request)
 			for n := 0; e.buyNow("btc").End == ""; n++ {
@@ -446,7 +475,7 @@ func TestDollarsInterrupted(t *testing.T) {
 			if b := e.buyNow("btc"); !b.OK || e.line.lost == lost {
 				t.Fatalf("%s: %+v, %d lost", what, b, e.line.lost-lost)
 			}
-			if u, b := e.agree(usdID), e.agree("btc"); u != usd-q.Cost*usdCent || b != btc+300_000-q.Fee || e.x.Cash(e.w.Account) != cash {
+			if u, b := e.agree(usdThird), e.agree("btc"); u != usd-q.Cost*usdCent || b != btc+300_000-q.Fee || e.x.Cash(e.w.Account) != cash {
 				t.Fatalf("%s: paid %s of %s, got %d, cash moved %d", what, fmtCoin(usd-u, "USD"), fmtCash(q.Cost), b-btc, e.x.Cash(e.w.Account)-cash)
 			}
 		}
@@ -459,18 +488,18 @@ func TestDollarsTower(t *testing.T) {
 	e := dollarEnv(t)
 	tw, err := NewTower(nil, nil)
 	e.ok(err)
-	e.ok(e.ee.FundAddress(tw.AttachEVM("eth", e.ee.Endpoint()), unit))
+	e.ok(e.ee.FundAddress(tw.AttachEVM(third, e.ee.Endpoint()), unit))
 	srv := httptest.NewServer(tw.Handler())
 	t.Cleanup(srv.Close)
 	e.w.UseTower(srv.URL)
 	e.moveIn(900 * unit)
-	e.ok(e.w.EthOrder(usdID, "sell", 400*unit))
+	e.ok(e.w.EthOrder(usdThird, "sell", 400*unit))
 	e.w.reads.sent("")
-	_, err = e.w.Buy(usdID, 300*unit, 0)
+	_, err = e.w.Buy(usdThird, 300*unit, 0)
 	e.ok(err)
-	share := e.agree(usdID)
-	e.ok(e.w.Admin(usdID, "malicious", 0))
-	e.ok(e.w.EthExit(usdID))
+	share := e.agree(usdThird)
+	e.ok(e.w.Admin(usdThird, "malicious", 0))
+	e.ok(e.w.EthExit(usdThird))
 	for i := 0; i < 3; i++ { // the wallet is closed
 		e.ok(e.ee.MineEth(1, 0))
 		e.x.Tick()
@@ -481,7 +510,7 @@ func TestDollarsTower(t *testing.T) {
 	}
 	e.ok(e.ee.MineEth(0, 86400))
 	e.w.Tick()
-	e.ok(e.w.EthClaim(usdID))
+	e.ok(e.w.EthClaim(usdThird))
 	e.mineAll()
 	if e.usd() != share {
 		t.Fatalf("the wallet has %s, want %s", fmtCoin(e.usd(), "USD"), fmtCoin(share, "USD"))
@@ -492,10 +521,10 @@ func TestDollarsTower(t *testing.T) {
 	tw.save()
 	t2, err := NewTower(nil, nil)
 	e.ok(err)
-	t2.AttachEVM("eth", e.ee.Endpoint())
+	t2.AttachEVM(third, e.ee.Endpoint())
 	_, err = t2.Load(f)
 	e.ok(err)
-	if t2.evm[usdID].c.sender != t2.addr || t2.addr != tw.addr {
+	if te := t2.evm[usdThird]; te.c.sender != te.addr(t2) || te.c.sender != tw.evm[usdThird].c.sender || t2.addr != tw.addr {
 		t.Fatal("the watchtower's dollars have another key after loading")
 	}
 }
@@ -505,11 +534,11 @@ func TestDollarsTower(t *testing.T) {
 func TestDollarsPublic(t *testing.T) {
 	buyAtOnce(t)
 	s := newPublicEnv(t, 3600)
-	xu, wu := s.x.evm[usdID], s.w.evm[usdID]
+	xu, wu := s.x.evm[usdThird], s.w.evm[usdThird]
 	if xu == nil || wu == nil {
 		t.Fatal("no dollars on a public network")
 	}
-	_, err := s.w.BuyQuote(BuyReq{Chain: usdID, Sats: unit})
+	_, err := s.w.BuyQuote(BuyReq{Chain: usdThird, Sats: unit})
 	s.refused(err, "")
 	s.faucet(s.xe.addr, oneCoin)
 	s.faucet(s.we.addr, oneCoin)
@@ -526,43 +555,43 @@ func TestDollarsPublic(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.w.reads.sent("")
-	_, err = s.w.Buy(usdID, 250*unit, 0)
+	_, err = s.w.Buy(usdThird, 250*unit, 0)
 	s.ok(err)
-	for i := 0; s.buyNow(usdID).End == ""; i++ {
+	for i := 0; s.buyNow(usdThird).End == ""; i++ {
 		if i > 10 {
-			t.Fatalf("not done: %+v", s.buyNow(usdID))
+			t.Fatalf("not done: %+v", s.buyNow(usdThird))
 		}
 		s.tick()
 	}
-	if !s.buyNow(usdID).OK {
-		t.Fatalf("%+v", s.buyNow(usdID))
+	if !s.buyNow(usdThird).OK {
+		t.Fatalf("%+v", s.buyNow(usdThird))
 	}
-	s.ok(s.w.EthSettle(usdID))
+	s.ok(s.w.EthSettle(usdThird))
 	s.tick()
 	if got := wu.c.coins(wu.addr); got != 250*unit {
 		t.Fatalf("the wallet has %s", fmtCoin(got, "USD"))
 	}
 	// The next vault takes them along (the permit), and an exit brings them back.
 	s.w.reads.sent("")
-	_, err = s.w.Buy(usdID, 50*unit, 0)
+	_, err = s.w.Buy(usdThird, 50*unit, 0)
 	s.ok(err)
-	for i := 0; s.buyNow(usdID).End == ""; i++ {
+	for i := 0; s.buyNow(usdThird).End == ""; i++ {
 		if i > 10 {
-			t.Fatalf("not done: %+v", s.buyNow(usdID))
+			t.Fatalf("not done: %+v", s.buyNow(usdThird))
 		}
 		s.tick()
 	}
-	if u, _, _, _ := s.w.EthVault(usdID); u != 300*unit || wu.c.coins(wu.addr) != 0 {
+	if u, _, _, _ := s.w.EthVault(usdThird); u != 300*unit || wu.c.coins(wu.addr) != 0 {
 		t.Fatalf("%s in the vault, %s beside it", fmtCoin(u, "USD"), fmtCoin(wu.c.coins(wu.addr), "USD"))
 	}
-	s.ok(s.w.Admin(usdID, "offline", 0))
-	s.ok(s.w.EthExit(usdID))
+	s.ok(s.w.Admin(usdThird, "offline", 0))
+	s.ok(s.w.EthExit(usdThird))
 	s.tick()
 	s.tick()
 	nodeCall(t, s.url, "evm_increaseTime", 3601)
 	nodeCall(t, s.url, "evm_mine")
 	s.w.Tick()
-	s.ok(s.w.EthClaim(usdID))
+	s.ok(s.w.EthClaim(usdThird))
 	s.tick()
 	if got := wu.c.coins(wu.addr); got != 300*unit {
 		t.Fatalf("after the exit the wallet has %s", fmtCoin(got, "USD"))
@@ -578,32 +607,33 @@ func TestDollarsShared(t *testing.T) {
 	mallory, err := NewWallet(e.w.base, nil, nil)
 	e.ok(err)
 	mallory.SetName("mallory")
-	mallory.AttachEVM("eth", e.ee.Endpoint())
+	mallory.AttachEVM(third, e.ee.Endpoint())
 
 	// The vault is on the chain, but the wallet hasn't registered it yet.
-	_, err = e.w.Buy(usdID, 500*unit, 0)
+	_, err = e.w.Buy(usdThird, 500*unit, 0)
 	e.ok(err)
 	e.ok(e.ee.MineEth(1, 0))
-	id := e.w.evm[usdID].vault.id.String()
-	mc := mallory.evm[usdID]
-	claim := signDigest(mc.key, claimDigest(mc.c.chainID, mc.c.contract, id, mallory.Account))
-	expectRefused(t, mallory.call("/v1/eth/open", EthOpenReq{mallory.Account, id, usdID, claim}, &EthStateOffer{}), "isn't yours")
-	e.until(usdID, 8)
-	if got := e.agree(usdID); got != 500*unit {
+	mine, mc := e.w.evm[usdThird], mallory.evm[usdThird]
+	n := mine.c.openedID(mine.vault.openTx, mine.vault.id) // (on Solana the number isn't known before)
+	id := ethVaultKey(false, n)
+	claim := mc.c.signClaim(mc.key, n, mallory.Account)
+	expectRefused(t, mallory.call("/v1/eth/open", EthOpenReq{mallory.Account, id, usdThird, claim}, &EthStateOffer{}), "isn't yours")
+	e.until(usdThird, 8)
+	if got := e.agree(usdThird); got != 500*unit {
 		t.Fatalf("moved in %s", fmtCoin(got, "USD"))
 	}
 
-	expectRefused(t, mallory.call("/v1/eth/order", EthOrderReq{VaultID: id, Side: "sell", Sats: 100 * unit, Chain: usdID}, &EthStateOffer{}), "isn't yours")
-	expectRefused(t, mallory.call("/v1/eth/settle", EthSettleReq{VaultID: id, Chain: usdID}, &EthSettleResp{}), "isn't yours")
+	expectRefused(t, mallory.call("/v1/eth/order", EthOrderReq{VaultID: id, Side: "sell", Sats: 100 * unit, Chain: usdThird}, &EthStateOffer{}), "isn't yours")
+	expectRefused(t, mallory.call("/v1/eth/settle", EthSettleReq{VaultID: id, Chain: usdThird}, &EthSettleResp{}), "isn't yours")
 
 	// The owner's vault works as anywhere: buy with it, sell into it, settle.
-	_, err = e.w.BuyWith(BuyReq{Chain: "btc", Sats: 500_000, With: usdID})
+	_, err = e.w.BuyWith(BuyReq{Chain: "btc", Sats: 500_000, With: usdThird})
 	e.ok(err)
 	e.until("btc", 6)
-	_, err = e.w.SellToDollars("btc", 200_000)
+	_, err = e.w.SellToDollars("btc", usdThird, 200_000)
 	e.ok(err)
-	share := e.agree(usdID)
-	e.ok(e.w.EthSettle(usdID))
+	share := e.agree(usdThird)
+	e.ok(e.w.EthSettle(usdThird))
 	e.mineAll()
 	if e.usd() != share {
 		t.Fatalf("the wallet has %s, want %s", fmtCoin(e.usd(), "USD"), fmtCoin(share, "USD"))
@@ -625,25 +655,25 @@ func TestDollarsOldCopy(t *testing.T) {
 	empty := read()
 	e.moveIn(1000 * unit)
 	early := read()
-	e.ok(e.w.EthOrder(usdID, "sell", 100*unit))
+	e.ok(e.w.EthOrder(usdThird, "sell", 100*unit))
 	e.w.reads.sent("")
-	_, err := e.w.BuyWith(BuyReq{Chain: "btc", Sats: 400_000, With: usdID})
+	_, err := e.w.BuyWith(BuyReq{Chain: "btc", Sats: 400_000, With: usdThird})
 	e.ok(err)
 	e.until("btc", 6)
-	want := e.agree(usdID)
+	want := e.agree(usdThird)
 	for what, data := range map[string][]byte{"early": early, "no vault": empty} {
 		e.ok(os.WriteFile(file, data, 0o600))
 		e.restartWallet()
 		e.w.Tick()
 		e.w.Tick()
-		if got := e.agree(usdID); got != want {
+		if got := e.agree(usdThird); got != want {
 			t.Fatalf("%s: %s in the vault, want %s", what, fmtCoin(got, "USD"), fmtCoin(want, "USD"))
 		}
-		e.ok(e.w.EthOrder(usdID, "sell", 10*unit)) // and it goes on
+		e.ok(e.w.EthOrder(usdThird, "sell", 10*unit)) // and it goes on
 		want -= 10 * unit
-		e.agree(usdID)
+		e.agree(usdThird)
 	}
-	e.ok(e.w.EthSettle(usdID))
+	e.ok(e.w.EthSettle(usdThird))
 	e.mineAll()
 	if e.usd() != want {
 		t.Fatalf("the wallet has %s, want %s", fmtCoin(e.usd(), "USD"), fmtCoin(want, "USD"))
@@ -655,8 +685,8 @@ func TestDollarsOldCopy(t *testing.T) {
 func TestDollarsReserves(t *testing.T) {
 	e := dollarEnv(t)
 	e.moveIn(700 * unit)
-	e.ok(e.w.EthOrder(usdID, "sell", 200*unit))
-	on, rec := true, "eth"
+	e.ok(e.w.EthOrder(usdThird, "sell", 200*unit))
+	on, rec := true, map[bool]string{true: "", false: third}[third == solID] // (Solana can't have the record)
 	_, err := e.x.reservesSet(ReservesSetReq{On: &on, Chain: &rec})
 	e.ok(err)
 	check := func() map[string]ReserveItem {
@@ -676,8 +706,8 @@ func TestDollarsReserves(t *testing.T) {
 		}
 		return out
 	}
-	got := check()
-	for what, note := range map[string]string{"Dollars vault": "$500.00", "Dollars vault's coins": "$700.00"} {
+	got, name := check(), evmName(usdThird)
+	for what, note := range map[string]string{name + " vault": "$500.00", name + " vault's coins": "$700.00"} {
 		if it := got[what]; it.Result != "ok" || !strings.Contains(it.Note, note) {
 			t.Fatalf("%s: %+v (all: %+v)", what, it, got)
 		}
@@ -691,14 +721,14 @@ func TestDollarsReserves(t *testing.T) {
 		for _, l := range ls {
 			var keep []ReserveVault
 			for _, v := range l.Vaults {
-				if v.Chain != usdID {
+				if v.Chain != usdThird {
 					keep = append(keep, v)
 				}
 			}
 			l.Vaults = keep
 		}
 	}
-	if it := check()["Dollars vault"]; it.Result != "bad" {
+	if it := check()[name+" vault"]; it.Result != "bad" {
 		t.Fatalf("a vault left out: %+v", it)
 	}
 }
@@ -719,12 +749,13 @@ func TestDollarsTwoExchanges(t *testing.T) {
 			e.ok(err)
 		}
 		w.reads.sent("")
-		_, err := w.Buy(usdID, sats, 0)
+		makeDollars(t, usdThird, w, map[bool]*Exchange{true: e.x, false: e.south}[w == e.w], e.mineAll)
+		_, err := w.Buy(usdThird, sats, 0)
 		e.ok(err)
 		now := func() wBuy {
 			w.mu.Lock()
 			defer w.mu.Unlock()
-			if b := w.buys[usdID]; b != nil {
+			if b := w.buys[usdThird]; b != nil {
 				return *b
 			}
 			return wBuy{End: "done at once", OK: true}
@@ -738,22 +769,22 @@ func TestDollarsTwoExchanges(t *testing.T) {
 	}
 	move(e.w, 400*unit)
 	move(south, 300*unit)
-	if a, b := e.sharesOf(e.w, usdID), e.sharesOf(south, usdID); a != 400*unit || b != 300*unit {
+	if a, b := e.sharesOf(e.w, usdThird), e.sharesOf(south, usdThird); a != 400*unit || b != 300*unit {
 		t.Fatalf("shares %s and %s", fmtCoin(a, "USD"), fmtCoin(b, "USD"))
 	}
-	if a, b := e.w.evm[usdID], south.evm[usdID]; a.c.contract != b.c.contract || a.vault.id.Cmp(b.vault.id) == 0 {
+	if a, b := e.w.evm[usdThird], south.evm[usdThird]; a.c.contract != b.c.contract || a.vault.id.Cmp(b.vault.id) == 0 {
 		t.Fatalf("contracts %s, %s; vaults %s, %s", a.c.contract, b.c.contract, a.vault.id, b.vault.id)
 	}
 	// Settled at one, then moved into the other: the wallet's own dollars go along.
-	e.ok(e.w.EthSettle(usdID))
+	e.ok(e.w.EthSettle(usdThird))
 	e.mineAll()
-	if got := e.w.evm[usdID].c.coins(e.w.evm[usdID].addr); got != 400*unit {
+	if got := e.w.evm[usdThird].c.coins(e.w.evm[usdThird].addr); got != 400*unit {
 		t.Fatalf("in the wallet: %s", fmtCoin(got, "USD"))
 	}
-	e.ok(south.EthSettle(usdID))
+	e.ok(south.EthSettle(usdThird))
 	e.mineAll()
 	move(south, 100*unit)
-	if got := e.sharesOf(south, usdID); got != 800*unit {
+	if got := e.sharesOf(south, usdThird); got != 800*unit {
 		t.Fatalf("at South: %s, want $800", fmtCoin(got, "USD"))
 	}
 }

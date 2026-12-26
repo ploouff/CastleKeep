@@ -163,7 +163,12 @@ This is a proof of concept, not a product.
   (child pays for parent). The order book between users exists only in the separate programs.
 - **The trading fee is in test dollars.** In the separate programs the exchange takes 0.5% when you buy, sell or swap at its
   price and 0.1% on orders in the order book, unless its operator picks something else (at most 2%). Your wallet shows the fee
-  before a trade and doesn't sign one with a higher fee. The one-program console has none.
+  before a trade and doesn't sign one with a higher fee. What a buyer pays, and the fee, are rounded up to a whole cent, and what a
+  seller gets is rounded down, so a trade can cost up to a cent more than the exact sum. The one-program console has no fee.
+- **Paying by username trusts the server the first time.** The watchtower keeps each friend's addresses on a card their wallet signed.
+  Your wallet refuses a card that isn't signed for that name, and remembers the friend's key from the first payment on. For the first
+  payment only the check code helps: ask your friend to read you theirs. Whoever turns this on shows everyone signed in on the server their
+  addresses, and what's on them. It's off until they do. The server sees whose name you look up.
 - **Saved data is plain text unless you ask for a password.** The separate programs save keys
   and revocation secrets in `castlekeep-data`. With `-password` the exchange's and each
   wallet's file is encrypted (scrypt and AES-256-GCM). That keeps test keys out of plain sight
@@ -227,8 +232,9 @@ This is a proof of concept, not a product.
 - [x] Indicators on the price chart: moving averages, Bollinger bands and RSI, each with a line saying what it shows
 - [x] For the server's operator: one command to update (`update.sh`), server health and activity on the admin page, and the accounts on the watchtower's page (unlock, delete), both split into pages with a menu
 - [x] Several exchanges with one wallet: it compares their prices (fees included), can pick the best by itself, and carries on with the others when one stops answering; one command adds another to a server (`add-exchange.sh`)
-- [x] Dollars in a vault: a test dollar on Ethereum's test network with its own vault contract, to buy and sell coins with, to pay for limit orders and to send to someone else, which the exchange can't move alone
+- [x] Dollars in a vault: a test dollar on the test networks of Ethereum, Base and Solana with its own vault contract, to buy and sell coins with, to pay for limit orders and to send to someone else, which the exchange can't move alone
 - [x] A PIN lock for the browser wallet, deleting an account, and messages from the operator to every wallet
+- [x] Paying a friend by username: signed address cards on the watchtower, and a wallet that notices when a name leads to another wallet
 - [x] Two looks: short and tidy with Test tools off, everything explained with it on
 - [x] Save the exchange, wallets and test chains between runs
 - [x] The Solana vault program, tested on a private Solana chain

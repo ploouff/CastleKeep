@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // Hostile requests: what the exchange and the watchtower do with requests that

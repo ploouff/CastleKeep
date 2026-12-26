@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // MuSig2 key-path spends of the vault (vault_btc_musig.go): settling and splices look

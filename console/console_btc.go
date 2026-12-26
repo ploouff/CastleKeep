@@ -20,7 +20,6 @@ import (
 	"github.com/btcsuite/btcd/btcutil"
 	"github.com/btcsuite/btcd/chaincfg"
 	"github.com/btcsuite/btcd/chaincfg/chainhash"
-	"github.com/btcsuite/btcd/rpcclient"
 	"github.com/btcsuite/btcd/txscript"
 	"github.com/btcsuite/btcd/wire"
 )
@@ -62,7 +61,7 @@ type UTXOEngine struct {
 	rpcAddr    string        // the node's RPC address, for the separate exchange and wallet programs
 	lastFaucet wire.OutPoint // the output the last faucet payment created
 	dir        string
-	rpc        *rpcclient.Client
+	rpc        *btcRPC // chain_btc_ask.go
 
 	miner   *btcec.PrivateKey
 	minerPk []byte
@@ -175,12 +174,7 @@ func (e *UTXOEngine) start() error {
 	if err := e.node.Start(); err != nil {
 		return fmt.Errorf("couldn't start %s: %v", e.cfg.NodeName, err)
 	}
-	e.rpc, err = rpcclient.New(&rpcclient.ConnConfig{
-		Host: rpcAddr, User: "castlekeep", Pass: "castlekeep", HTTPPostMode: true, DisableTLS: true,
-	}, nil)
-	if err != nil {
-		return err
-	}
+	e.rpc = newBTCRPC(rpcAddr, true)
 	for i := 0; ; i++ {
 		if _, err := e.rpc.GetBlockCount(); err == nil {
 			break
@@ -212,7 +206,7 @@ func (e *UTXOEngine) start() error {
 		e.mu.Lock()
 		e.progress = fmt.Sprintf("Mining test blocks to activate Taproot… %d of %d", done, total)
 		e.mu.Unlock()
-		if _, err := e.rpc.Generate(50); err != nil {
+		if err := e.rpc.Generate(50); err != nil {
 			return err
 		}
 	}
@@ -239,7 +233,7 @@ func (e *UTXOEngine) start() error {
 		return err
 	}
 	e.exchBase = exchangeStock
-	if _, err := e.rpc.Generate(1); err != nil {
+	if err := e.rpc.Generate(1); err != nil {
 		return err
 	}
 	if err := e.keepBlocks(); err != nil {
@@ -353,7 +347,7 @@ func (e *UTXOEngine) broadcast(tx *wire.MsgTx, label, path string, script []byte
 	}
 	e.txs[txid] = info
 
-	if _, err := e.rpc.SendRawTransaction(tx, true); err != nil {
+	if _, err := e.rpc.SendRawTransaction(tx); err != nil {
 		info.Status = "rejected"
 		info.Error = cleanNodeErr(err)
 		e.log("bad", badTitle, "Rejected by the node: "+info.Error, txid)
@@ -525,7 +519,7 @@ func (e *UTXOEngine) mine(n int) error {
 	if n < 1 || n > 2000 {
 		return userErr("Mine between 1 and 2,000 blocks at a time.")
 	}
-	if _, err := e.rpc.Generate(uint32(n)); err != nil {
+	if err := e.rpc.Generate(uint32(n)); err != nil {
 		return err
 	}
 	if err := e.keepBlocks(); err != nil {

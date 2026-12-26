@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // Swaps in one step (wallet_buy.go, "convert"): the coin that's given isn't

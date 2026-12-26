@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // Order book tests: two users (Alice and Bob), each with their own wallet

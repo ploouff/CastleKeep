@@ -461,6 +461,9 @@ type orderRec struct {
 	Pay                   string `json:",omitempty"` // the dollar vault that pays for it
 	Over                  int64  `json:",omitempty"` // since when it's finished (tidyBooks)
 	Fee                   int64  `json:",omitempty"` // the rate it was placed with
+	Cents                 bool   `json:",omitempty"` // the exchange keeps count of
+	Rest                  int64  `json:",omitempty"` // parts of a cent carried over between its fills (exchange_fee.go)
+	FeeRest               int64  `json:",omitempty"`
 }
 
 type legRec struct {
@@ -468,8 +471,10 @@ type legRec struct {
 	Side        string
 	Price, Sats int64
 	Done        bool
-	First       int  `json:",omitempty"` // the fill that has to be signed before it, counted from 1 (exchange_book_pairs.go)
-	Paid        bool `json:",omitempty"` // the dollars for it came out of the dollar vault
+	First       int   `json:",omitempty"` // the fill that has to be signed before it, counted from 1 (exchange_book_pairs.go)
+	Paid        bool  `json:",omitempty"` // the dollars for it came out of the dollar vault
+	Priced      bool  `json:",omitempty"` // what it moves, in cents
+	Cost, Fee   int64 `json:",omitempty"`
 }
 
 type bookRec struct {
@@ -748,7 +753,7 @@ func (x *Exchange) parts(all bool) *xParts {
 	}
 	for id, xe := range x.evm {
 		er := &xEthRec{Key: keyRec(xe.key), Contract: xe.c.contract, PQContract: xe.q.contract, OldContract: olderOf(xe.c), OldPQ: olderOf(xe.q), Ver: contractsVer, Price: xe.price, Mode: xe.mode, Sent: xe.c.out.recs()}
-		if id == usdID {
+		if isUSD(id) {
 			er.Key, er.Sent = "", nil // Ethereum's
 		}
 		er.Owners, er.OwnersAt = xe.ownersSave()
@@ -788,7 +793,7 @@ func (x *Exchange) parts(all bool) *xParts {
 			if o.house {
 				continue // the exchange's own quotes are made again from the setting
 			}
-			if r := (orderRec{o.id, o.account, o.chain, o.vault, o.side, o.price, o.sats, o.left, o.seq, o.status, o.note, o.trigger, o.above, o.trail, o.t0, o.p0, o.link, o.until, o.ref, o.now, o.pay, o.over, o.fee}); o.rec == nil || *o.rec != r {
+			if r := (orderRec{o.id, o.account, o.chain, o.vault, o.side, o.price, o.sats, o.left, o.seq, o.status, o.note, o.trigger, o.above, o.trail, o.t0, o.p0, o.link, o.until, o.ref, o.now, o.pay, o.over, o.fee, true, o.rest, o.feeRest}); o.rec == nil || *o.rec != r {
 				o.rec = &r
 			}
 			os[o.id] = o.rec
@@ -798,7 +803,7 @@ func (x *Exchange) parts(all bool) *xParts {
 			if l.waits() {
 				first = x.legNo(chain, l.first)
 			}
-			br.Legs = append(br.Legs, legRec{l.order.id, l.side, l.price, l.sats, l.done, first, l.paid})
+			br.Legs = append(br.Legs, legRec{l.order.id, l.side, l.price, l.sats, l.done, first, l.paid, l.priced, l.costs, l.fees})
 		}
 		s.Books[chain], p.Orders[chain] = br, os
 	}
@@ -998,7 +1003,7 @@ func (x *Exchange) Load(path string) (bool, error) {
 			return false, fmt.Errorf("%s is damaged: its %s part is empty", path, evmName(chain))
 		}
 		xe.mode = er.Mode
-		if chain != usdID { // (dollars use Ethereum's key: usdKeys below)
+		if !isUSD(chain) { // (dollars use Ethereum's key: usdKeys below)
 			k, err := er.Key.key()
 			if err != nil {
 				return false, err
@@ -1051,14 +1056,19 @@ func (x *Exchange) Load(path string) (bool, error) {
 		for _, o := range br.Orders {
 			bo := &bookOrder{id: o.ID, account: o.Account, chain: o.Chain, vault: o.Vault, side: o.Side,
 				price: o.Price, sats: o.Sats, left: o.Left, seq: o.Seq, status: o.Status, note: o.Note, trigger: o.Trigger, above: o.Above,
-				trail: o.Trail, t0: o.T0, p0: o.P0, link: o.Link, until: o.Until, ref: o.Ref, now: o.Now, pay: o.Pay, over: o.Over, fee: o.Fee}
+				trail: o.Trail, t0: o.T0, p0: o.P0, link: o.Link, until: o.Until, ref: o.Ref, now: o.Now, pay: o.Pay, over: o.Over, fee: o.Fee, rest: o.Rest, feeRest: o.FeeRest}
+			if !o.Cents { // from before: it set aside sums that were rounded down, so that's what it comes to
+				if bo.feeRest = 10_000 - 1; bo.side == "buy" {
+					bo.rest = centParts - 1
+				}
+			}
 			byID[o.ID] = bo
 			b.orders = append(b.orders, bo)
 		}
 		for _, l := range br.Legs {
 			var leg *fillLeg
 			if o := byID[l.Order]; o != nil {
-				leg = &fillLeg{order: o, side: l.Side, price: l.Price, sats: l.Sats, done: l.Done, paid: l.Paid}
+				leg = &fillLeg{order: o, side: l.Side, price: l.Price, sats: l.Sats, done: l.Done, paid: l.Paid, priced: l.Priced, costs: l.Cost, fees: l.Fee}
 				b.legs = append(b.legs, leg)
 			}
 			legs[chain] = append(legs[chain], leg)
@@ -1220,27 +1230,30 @@ type wSave struct {
 	EVM           map[string]*wEthRec // eth, pol, base, bnb, avax
 	Eth           *wEthRec            // files saved before the other EVM chains: Ethereum only
 	Orders        []wOrder
-	Swap          *wSwap            `json:",omitempty"` // unfinished steps (vault_finish.go)
-	Asked         []wAsked          `json:",omitempty"`
-	Tower         *wTowerRec        `json:",omitempty"` // a separate watchtower in use (watchtower.go)
-	AcctKey       keyHex            `json:",omitempty"` // signs requests to the exchange (app_shared.go)
-	Server        string            `json:",omitempty"` // a shared server it uses (-server, app_server.go)
-	Backup        *wBackupRec       `json:",omitempty"` // an encrypted backup on the watchtower (watchtower_backup.go)
-	PriceUnit     int64             `json:",omitempty"` // perDollar; 0 = saved when prices were whole dollars
-	Trades        []wTrade          `json:",omitempty"` // read only: older files kept the last trades for the chart here; now in History
-	History       []hEntry          `json:",omitempty"` // wallet_history.go
-	HistoryOld    map[string]hTotal `json:",omitempty"`
-	Values        []hValue          `json:",omitempty"`
-	Alerts        []wAlert          `json:",omitempty"` // price alerts (wallet_alerts.go)
-	AlertsDone    []wAlertDone      `json:",omitempty"`
-	Favourites    []string          `json:",omitempty"` // favourite coins in Markets (chart_markets.go)
-	Buys          map[string]*wBuy  `json:",omitempty"` // one-step buys (wallet_buy.go)
-	IntoVault     int64             `json:",omitempty"` // cash on its way to the dollar vault (moveInTick)
-	Exch          *AboutResp        `json:",omitempty"` // the exchange's own name (wallet_exchanges.go)
-	Cash          *int64            `json:",omitempty"` // the cash there, when it last answered
-	Exchanges     []wExchRec        `json:",omitempty"` // the wallet at the other exchanges
-	Picked        string            `json:",omitempty"` // the exchange the page shows
-	AutoBest      bool              `json:",omitempty"` // pick the best price
+	Swap          *wSwap              `json:",omitempty"` // unfinished steps (vault_finish.go)
+	Asked         []wAsked            `json:",omitempty"`
+	Tower         *wTowerRec          `json:",omitempty"` // a separate watchtower in use (watchtower.go)
+	AcctKey       keyHex              `json:",omitempty"` // signs requests to the exchange (app_shared.go)
+	Server        string              `json:",omitempty"` // a shared server it uses (-server, app_server.go)
+	Backup        *wBackupRec         `json:",omitempty"` // an encrypted backup on the watchtower (watchtower_backup.go)
+	PriceUnit     int64               `json:",omitempty"` // perDollar; 0 = saved when prices were whole dollars
+	Trades        []wTrade            `json:",omitempty"` // read only: older files kept the last trades for the chart here; now in History
+	History       []hEntry            `json:",omitempty"` // wallet_history.go
+	HistoryOld    map[string]hTotal   `json:",omitempty"`
+	Values        []hValue            `json:",omitempty"`
+	Alerts        []wAlert            `json:",omitempty"` // price alerts (wallet_alerts.go)
+	AlertsDone    []wAlertDone        `json:",omitempty"`
+	Favourites    []string            `json:",omitempty"` // favourite coins in Markets (chart_markets.go)
+	PaidByName    bool                `json:",omitempty"` // friends can pay it by username (wallet_friends.go)
+	Friends       map[string]*wFriend `json:",omitempty"` // who it paid by username
+	Buys          map[string]*wBuy    `json:",omitempty"` // one-step buys (wallet_buy.go)
+	IntoVault     int64               `json:",omitempty"` // older files: IntoVaults on Ethereum
+	IntoVaults    map[string]int64    `json:",omitempty"` // cash on its way to the dollar vaults (moveInTick)
+	Exch          *AboutResp          `json:",omitempty"` // the exchange's own name (wallet_exchanges.go)
+	Cash          *int64              `json:",omitempty"` // the cash there, when it last answered
+	Exchanges     []wExchRec          `json:",omitempty"` // the wallet at the other exchanges
+	Picked        string              `json:",omitempty"` // the exchange the page shows
+	AutoBest      bool                `json:",omitempty"` // pick the best price
 }
 
 // wExchRec is the wallet at another exchange than the first: what's in Wallet
@@ -1311,7 +1324,7 @@ func (w *Wallet) save() {
 func (w *Wallet) record() wSave {
 	s := wSave{Version: saveVersion, Account: w.Account, Name: w.Name, WT: w.WT, Chains: map[string]wChainRec{}, Orders: []wOrder{},
 		PriceUnit: perDollar, History: w.hist, HistoryOld: w.histOld, Values: w.values, Alerts: w.alerts, AlertsDone: w.alertsDone,
-		Favourites: w.favs, Swap: w.swap, Asked: w.asked, Buys: w.buys, IntoVault: w.intoVault,
+		Favourites: w.favs, PaidByName: w.paid.on, Friends: w.friends, Swap: w.swap, Asked: w.asked, Buys: w.buys, IntoVaults: w.intoVault,
 		Exch: w.exch.Load(), Cash: w.cashSeen, Picked: w.picked, AutoBest: w.autoBest}
 	for _, o := range w.others {
 		s.Exchanges = append(s.Exchanges, wExchRec{o.key, o.at, o.record()})
@@ -1348,7 +1361,7 @@ func (w *Wallet) record() wSave {
 				continue
 			}
 			er.Key = ""
-		} else if id == usdID {
+		} else if isUSD(id) {
 			er.Key = "" // Ethereum's
 		} else {
 			er.Sent = we.c.out.recs()
@@ -1515,7 +1528,7 @@ func (w *Wallet) loadFrom(path string, s wSave) error {
 		if er == nil {
 			return fmt.Errorf("%s is damaged: its %s part is empty", path, evmName(chain))
 		}
-		if first && chain != usdID { // (dollars use Ethereum's key: usdKeys below)
+		if first && !isUSD(chain) { // (dollars use Ethereum's key: usdKeys below)
 			k, err := er.Key.key()
 			if err != nil {
 				return err
@@ -1559,7 +1572,11 @@ func (w *Wallet) loadFrom(path string, s wSave) error {
 	}
 	w.hist, w.histOld, w.values = s.History, s.HistoryOld, s.Values
 	w.alerts, w.alertsDone = s.Alerts, s.AlertsDone
-	w.favs, w.buys, w.intoVault = s.Favourites, s.Buys, s.IntoVault
+	w.paid.on, w.friends = s.PaidByName, s.Friends
+	w.favs, w.buys, w.intoVault = s.Favourites, s.Buys, s.IntoVaults
+	if s.IntoVault > 0 && w.intoVault == nil {
+		w.intoVault = map[string]int64{usdID: s.IntoVault}
+	}
 	if len(w.hist) == 0 {
 		w.hist = oldTrades(s.Trades)
 	}

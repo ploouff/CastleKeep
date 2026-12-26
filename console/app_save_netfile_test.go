@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // The public test networks keep their files apart from the private test

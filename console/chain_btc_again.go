@@ -51,7 +51,7 @@ func (c *chainConn) sendAgain() (gone []*wire.MsgTx) {
 				gone = append(gone, tx)
 				continue
 			}
-			c.rpc.SendRawTransaction(tx, true)
+			c.rpc.SendRawTransaction(tx)
 		}
 		keep = append(keep, tx)
 	}

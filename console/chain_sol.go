@@ -16,6 +16,7 @@ package main
 
 import (
 	"bytes"
+	http "castlekeep-console/nethttp"
 	"crypto/ed25519"
 	"crypto/sha256"
 	_ "embed"
@@ -26,7 +27,6 @@ import (
 	"fmt"
 	"io"
 	"math/big"
-	"net/http"
 	"sort"
 	"strings"
 	"time"
@@ -260,8 +260,13 @@ func solSign(block [32]byte, steps []solStep, keys ...ed25519.PrivateKey) (tx []
 
 // --------------------------------------------------------------- the vault
 
-// solVault is a vault as the program keeps it. Amounts are in lamports.
+// What a vault's account starts with, in each of the two programs.
+const solTag, solTagUSD = "CKVAULT1", "CKUSDVT1"
+
+// solVault is a vault as the program keeps it. Amounts are in lamports, or in
+// the smallest part of a dollar the token has (chain_sol_dollars.go).
 type solVault struct {
+	USD                bool // it holds dollars
 	User, Exchange     solAddr
 	ID                 uint64
 	Opened             uint64 // the slot it was opened in
@@ -276,12 +281,15 @@ type solVault struct {
 	UserPaid, ExchPaid bool
 }
 
+// (Whoever asks has checked which program the account belongs to, and each
+// only writes its own mark.)
 func parseSolVault(d []byte) (*solVault, error) {
-	if len(d) != solVaultLen || !bytes.HasPrefix(d, []byte("CKVAULT1")) {
+	usd := bytes.HasPrefix(d, []byte(solTagUSD))
+	if len(d) != solVaultLen || !usd && !bytes.HasPrefix(d, []byte(solTag)) {
 		return nil, errors.New("that isn't one of our vaults")
 	}
 	n := func(i int) uint64 { return binary.LittleEndian.Uint64(d[72+8*i:]) }
-	v := &solVault{ID: n(0), Opened: n(1), Amount: n(2), UserDep: n(3), ExchDep: n(4), ExitDelay: n(5),
+	v := &solVault{USD: usd, ID: n(0), Opened: n(1), Amount: n(2), UserDep: n(3), ExchDep: n(4), ExitDelay: n(5),
 		ExitStart: n(6), Ended: n(7), Nonce: n(8), UserAmount: n(9),
 		HasState: d[152] != 0, Status: d[153], UserPaid: d[154]&1 != 0, ExchPaid: d[154]&2 != 0}
 	copy(v.User[:], d[8:])
@@ -319,8 +327,13 @@ func solBothSigned(user, exch solAddr, userSig, exchSig, msg []byte) solStep {
 	return solStep{program: solEd25519, data: append(d, msg...)}
 }
 
-// solProgram is the vault program at its address, and its steps.
-type solProgram struct{ addr solAddr }
+// solProgram is a vault program at its address, and its steps: the one for SOL,
+// or the one for dollars (chain_sol_dollars.go), which also wants to know the
+// token accounts.
+type solProgram struct {
+	addr solAddr
+	usd  bool
+}
 
 func (p solProgram) step(kind byte, data []byte, accts ...solAcct) solStep {
 	return solStep{p.addr, accts, append([]byte{kind}, data...)}
@@ -328,11 +341,19 @@ func (p solProgram) step(kind byte, data []byte, accts ...solAcct) solStep {
 
 func (p solProgram) open(user, exch solAddr, id uint64, delay time.Duration, lamports uint64) solStep {
 	v := solVaultAddr(p.addr, user, exch, id)
-	return p.step(0, append(exch[:], le64(id, uint64(delay/time.Second), lamports)...),
-		solAcct{user, true, true}, solAcct{v, false, true}, solAcct{addr: solSystem})
+	data := append(exch[:], le64(id, uint64(delay/time.Second), lamports)...)
+	if p.usd {
+		return p.step(0, data, solAcct{user, true, true}, solAcct{v, false, true}, solAcct{p.purse(v), false, true}, solAcct{p.dollarsOf(user), false, true},
+			solAcct{addr: p.dollar()}, solAcct{addr: solSystem}, solAcct{addr: solToken})
+	}
+	return p.step(0, data, solAcct{user, true, true}, solAcct{v, false, true}, solAcct{addr: solSystem})
 }
 
 func (p solProgram) fund(exch, vault solAddr, lamports uint64) solStep {
+	if p.usd {
+		return p.step(1, le64(lamports), solAcct{exch, true, false}, solAcct{vault, false, true}, solAcct{p.purse(vault), false, true},
+			solAcct{p.dollarsOf(exch), false, true}, solAcct{addr: solToken})
+	}
 	return p.step(1, le64(lamports), solAcct{exch, true, true}, solAcct{vault, false, true}, solAcct{addr: solSystem})
 }
 
@@ -355,15 +376,21 @@ func (p solProgram) finalize(vault solAddr) solStep {
 
 // pay pays one side of an ended vault: whose address it's given.
 func (p solProgram) pay(vault, to solAddr) solStep {
+	if p.usd {
+		return p.step(6, nil, solAcct{vault, false, true}, solAcct{addr: to}, solAcct{p.purse(vault), false, true}, solAcct{p.dollarsOf(to), false, true}, solAcct{addr: solToken})
+	}
 	return p.step(6, nil, solAcct{vault, false, true}, solAcct{to, false, true})
 }
 
 // remove gives an ended vault's deposit back to the user, one exit window later.
 func (p solProgram) remove(vault, user solAddr) solStep {
+	if p.usd {
+		return p.step(7, nil, solAcct{vault, false, true}, solAcct{user, false, true}, solAcct{p.purse(vault), false, true}, solAcct{p.dollarsOf(user), false, true}, solAcct{addr: solToken})
+	}
 	return p.step(7, nil, solAcct{vault, false, true}, solAcct{user, false, true})
 }
 
-// solRefusals are the program's own reasons (enum No in its lib.rs).
+// solRefusals are the programs' own reasons (enum No in their lib.rs).
 var solRefusals = map[int]string{
 	1: "nothing locked", 2: "bad exchange address", 3: "exit delay too short", 4: "exit delay too long",
 	5: "wrong address", 6: "that vault is already open", 7: "no such vault", 8: "vault is closed",
@@ -373,6 +400,9 @@ var solRefusals = map[int]string{
 	15: "a newer state was already submitted", 16: "split is larger than the vault",
 	17: "missing a valid signature from both sides", 18: "the vault is still open", 19: "already paid",
 	20: "not everybody is paid yet", 21: "too soon", 22: "missing a signature",
+	// only the dollar program's
+	23: "the dollar is there already", 24: "too many dollars at once", 25: "there aren't enough dollars",
+	26: "somebody has no account for dollars",
 }
 
 // ------------------------------------------------------------------ a node

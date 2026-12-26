@@ -23,13 +23,15 @@ package main
 // the keys.
 
 import (
+	"bytes"
+	http "castlekeep-console/nethttp"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"io"
 	"net"
-	"net/http"
 	"net/url"
-	"regexp"
 	"strings"
 	"sync"
 )
@@ -96,31 +98,38 @@ func ownPagesOrExtension(shared bool, h http.Handler) http.Handler {
 
 // ------------------------------------------------------------------ the page
 
-var inlineScript = regexp.MustCompile(`(?s)<script>(.*?)</script>`)
-
-var pagePolicies sync.Map // page text -> its policy
+// inlineScripts are the scripts written in a page.
+func inlineScripts(page string) (out []string) {
+	for {
+		_, rest, ok := strings.Cut(page, "<script>")
+		in, rest, end := strings.Cut(rest, "</script>")
+		if !ok || !end {
+			return out
+		}
+		out, page = append(out, in), rest
+	}
+}
 
 // pagePolicy is the content security policy for one of our pages: its own
 // inline scripts by their hash, and nothing from other sites. The browser
 // wallet's page (boot.js) also runs the wallet's program and asks the public
 // test networks' nodes, whose addresses the server gives it.
 func pagePolicy(page string) string {
-	if p, ok := pagePolicies.Load(page); ok {
-		return p.(string)
-	}
+	return string(pagePolicies.get(page, func() []byte { return []byte(policyFor(page)) }))
+}
+
+func policyFor(page string) string {
 	scripts, connect := "'self'", "'self'"
-	for _, m := range inlineScript.FindAllStringSubmatch(page, -1) {
-		h := sha256.Sum256([]byte(strings.ReplaceAll(m[1], "\r\n", "\n"))) // (as the browser reads it)
+	for _, s := range inlineScripts(page) {
+		h := sha256.Sum256([]byte(strings.ReplaceAll(s, "\r\n", "\n"))) // (as the browser reads it)
 		scripts += " 'sha256-" + base64.StdEncoding.EncodeToString(h[:]) + "'"
 	}
 	if strings.Contains(page, `<script src="boot.js">`) {
 		scripts += " 'wasm-unsafe-eval'"
 		connect += " https: http://127.0.0.1:* http://localhost:*"
 	}
-	p := "default-src 'self'; script-src " + scripts + "; connect-src " + connect +
+	return "default-src 'self'; script-src " + scripts + "; connect-src " + connect +
 		"; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
-	pagePolicies.Store(page, p)
-	return p
 }
 
 // pageHeaders: no other site may show our pages in a frame, guess at their
@@ -132,11 +141,63 @@ func pageHeaders(h http.Header) {
 }
 
 // servePage writes one of our pages.
-func servePage(w http.ResponseWriter, page string) {
+func servePage(w http.ResponseWriter, r *http.Request, page string) {
 	h := w.Header()
 	pageHeaders(h)
-	h.Set("Content-Type", "text/html; charset=utf-8")
-	h.Set("Cache-Control", "no-cache")
 	h.Set("Content-Security-Policy", pagePolicy(page))
-	io.WriteString(w, page)
+	serveText(w, r, "text/html; charset=utf-8", page)
+}
+
+// fewTexts keeps what was worked out for the texts this program serves, by the
+// text. There are only a few; with more (one page has the address it was asked
+// at in it) it starts afresh.
+type fewTexts struct {
+	mu sync.Mutex
+	m  map[[32]byte][]byte
+}
+
+func (f *fewTexts) get(text string, work func() []byte) []byte {
+	sum := sha256.Sum256([]byte(text))
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	b, ok := f.m[sum]
+	if !ok {
+		if len(f.m) >= 20 || f.m == nil {
+			f.m = map[[32]byte][]byte{}
+		}
+		b = work()
+		f.m[sum] = b
+	}
+	return b
+}
+
+var squeezed, pagePolicies fewTexts
+
+// serveText writes a page or a script: compressed if the browser takes that,
+// and not at all if it still has this very text from its last visit.
+func serveText(w http.ResponseWriter, r *http.Request, kind, text string) {
+	sum := sha256.Sum256([]byte(text))
+	h, tag := w.Header(), `W/"`+hex.EncodeToString(sum[:12])+`"`
+	h.Set("Content-Type", kind)
+	h.Set("Cache-Control", "no-cache") // (it asks each time)
+	h.Set("ETag", tag)
+	h.Set("Vary", "Accept-Encoding")
+	for _, t := range strings.Split(r.Header.Get("If-None-Match"), ",") {
+		if strings.TrimSpace(t) == tag {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+	}
+	if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		io.WriteString(w, text)
+		return
+	}
+	h.Set("Content-Encoding", "gzip")
+	w.Write(squeezed.get(text, func() []byte {
+		var buf bytes.Buffer
+		zw, _ := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+		io.WriteString(zw, text)
+		zw.Close()
+		return buf.Bytes()
+	}))
 }

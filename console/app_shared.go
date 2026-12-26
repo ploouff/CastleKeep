@@ -24,6 +24,7 @@ package main
 
 import (
 	"bytes"
+	http "castlekeep-console/nethttp"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -32,7 +33,6 @@ import (
 	"io"
 	"math/big"
 	"net"
-	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -338,7 +338,8 @@ func (x *Exchange) authorize(acct string, req any) error {
 		return both(mine(r.Account), leg(r.Chain, r.VaultID))
 	case PlaceReq:
 		if r.Pay != "" {
-			return both(both(mine(r.Account), leg(usdID, r.Pay)), leg(r.Chain, r.VaultID))
+			usd, vault := payVault(r.Pay)
+			return both(both(mine(r.Account), leg(usd, vault)), leg(r.Chain, r.VaultID))
 		}
 		return both(mine(r.Account), leg(r.Chain, r.VaultID))
 	case CancelReq:

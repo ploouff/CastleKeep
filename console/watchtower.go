@@ -29,6 +29,7 @@ package main
 // Test networks only. Not audited.
 
 import (
+	http "castlekeep-console/nethttp"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -36,7 +37,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"os"
 	"sort"
 	"strings"
@@ -272,9 +272,7 @@ func (t *Tower) AttachEVM(chain string, ep EthEndpoint) string {
 	}
 	te.c.sender = te.addr(t)
 	t.evm[chain] = te
-	if chain == "eth" {
-		t.attachUSD(te, ep) // chain_evm_dollars.go
-	}
+	t.attachUSD(te, ep) // chain_evm_dollars.go
 	return te.c.sender
 }
 
@@ -453,7 +451,7 @@ func checkTowerEVM(v *TowerEVMVault) error {
 	if v != nil && v.PQ {
 		n = pqSigLen
 	}
-	if v != nil && v.Chain == solID {
+	if v != nil && isSol(v.Chain) {
 		n = 64
 	}
 	if v == nil || !isEVM(v.Chain) || len(v.UserSig) != n || len(v.ExchSig) != n || v.Index < 0 || v.UserSats < 0 {
@@ -462,8 +460,8 @@ func checkTowerEVM(v *TowerEVMVault) error {
 	if _, ok := vaultNumber(v.Chain, v.VaultID); !ok {
 		return userErr("An EVM vault in the update has a bad number.")
 	}
-	good := evmAddrRe.MatchString(v.Contract)
-	if v.Chain == solID {
+	good := isEVMAddr(v.Contract)
+	if isSol(v.Chain) {
 		_, err := parseSolAddr(v.Contract)
 		good = err == nil && !v.PQ
 	}
@@ -576,7 +574,7 @@ func (t *Tower) Tick() {
 		tc.c.ahead = nil // from here on it asks the node itself
 	}
 	for _, te := range t.evm {
-		if te.id != usdID { // (dollars share Ethereum's transactions)
+		if !isUSD(te.id) { // (dollars share Ethereum's transactions)
 			te.c.sendAgain()
 		}
 		now := int64(-1)
@@ -1040,7 +1038,7 @@ func (t *Tower) record(all bool) *towerSave {
 		}
 	}
 	for id, te := range t.evm {
-		if recs := te.c.out.recs(); len(recs) > 0 && id != usdID {
+		if recs := te.c.out.recs(); len(recs) > 0 && !isUSD(id) {
 			sent[id] = recs
 		}
 	}
@@ -1129,7 +1127,7 @@ func (t *Tower) Load(path string) (bool, error) {
 	}
 	for id, te := range t.evm {
 		te.c.sender = te.addr(t)
-		if id != usdID {
+		if !isUSD(id) {
 			te.c.sentLoad(s.Sent[id])
 		}
 	}
@@ -1441,10 +1439,10 @@ func (w *Wallet) towerNote(chain string) string {
 	for _, c := range st.FeeLow {
 		if c == chain {
 			at := st.FeeAddr
-			if chain == solID {
+			if isSol(chain) {
 				at = st.SolAddr
 			}
-			s += fmt.Sprintf(" It needs a little test %s for fees at %s.", evmTicker(chain), at)
+			s += fmt.Sprintf(" It needs a little test %s for fees at %s.", evmTicker(netOf(chain)), at)
 		}
 	}
 	if n := len(st.Events); n > 0 {

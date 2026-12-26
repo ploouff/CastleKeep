@@ -267,9 +267,9 @@ address on each EVM network, to pay gas if it ever has to step in:
 `journalctl -u castlekeep-watchtower | grep fee`.
 
 **Solana** (devnet) takes a little more: the exchange's address needs about 0.19 test SOL before it can put its
-program there, plus the SOL it sells. 1 or 2 SOL is a good start. Free test SOL comes from
+program there, about 0.27 more for its dollar program, plus the SOL it sells. 1 or 2 SOL is a good start. Free test SOL comes from
 **faucet.solana.com** (pick devnet; it may ask you to sign in with GitHub). The address is on the admin
-page, under **Funds**. The watchtower's Solana address needs about 0.01. A second exchange uses the same program, so it only needs
+page, under **Funds**. The watchtower's Solana address needs about 0.01. A second exchange uses the same programs, so it only needs
 SOL to sell.
 
 **Starter coins (optional).** So friends don't have to hunt for a faucet, the exchange can
@@ -327,6 +327,9 @@ trade, settle. The page works on a phone too.
   **Sign out**, in the settings (the gear in the top corner), leaves it (it stays in that browser, under **No
   account**) so they can sign in to an account; **Make this wallet an account** on the
   **Account** page turns that same wallet into an account.
+- **Paying each other by username**: a friend with an account can turn on **Payments by username** on the **Account** page. Others with
+  an account on your server then send to that name instead of an address. The watchtower keeps the addresses (signed by the
+  friend's wallet), and everyone signed in can look them up, one name at a time.
 - The name is only a label: two friends can both be "sam". Each wallet has its own keys.
 - The keys are kept in that browser on that computer. Next time the page opens the same
   wallet by itself. Clearing the browser's data, or another browser or computer, gives a
@@ -483,6 +486,15 @@ opens your server's address for the first time now sees what Castlekeep is befor
 that browser go straight in, as before. Friends with the browser extension download it again for the **Swap** button in its
 small window and for the alerts.
 
+**The update that added dollars on Base and Solana** (with paying friends by username and a page that opens faster) needs nothing done by
+hand, and everything saved carries over. On its first start the exchange puts its dollar contract on Base Sepolia, which takes a little
+Base Sepolia ETH, and its dollar program on devnet, which takes about 0.27 test SOL. Where there isn't enough, **Funds** on the admin page
+says so, everything else works as before, and it tries again by itself once more arrives. Two things are different afterwards:
+
+- What a buyer pays, and the fee, are rounded up to a whole cent, and what a seller gets is rounded down. Before, a trade worth less than a
+  cent cost nothing, and enough of them would have emptied the exchange a crumb at a time.
+- Somebody who had the page open during the update has to reload it before the next trade. Friends with the browser extension download it again.
+
 ## Daily copies of the exchange's and watchtower's files
 
 Once a day the exchange and the watchtower each copy their saved file into a `backups` folder
@@ -623,6 +635,10 @@ The same goes for a first setup: `journalctl -u castlekeep-web` shows why a buil
   Caddy as above. Requests from the server itself (the exchange and watchtower reading the
   chains) aren't counted. A connection that sends its request too slowly is cut off after
   a minute.
+
+  Three more keep somebody from using up the exchange's test coins: at most 10 vaults per account that aren't closed on each of the other
+  networks, 100 deposits a day by the exchange into an account's vaults on one network, and about $1,000 at a time of
+  [first coins](#7-give-the-exchange-and-watchtower-test-coins). Usernames can be looked up about 6 a minute per account.
 
 It does **not**:
 

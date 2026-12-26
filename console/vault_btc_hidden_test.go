@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // Tests for hidden-key vaults (vault_btc_hidden.go) and the wallet's one-use

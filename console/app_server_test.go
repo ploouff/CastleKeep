@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // The wallet's -server option (app_server.go) and go run . start

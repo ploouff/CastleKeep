@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // Two-step sign-in (watchtower_twostep.go): the codes, setting it up and turning

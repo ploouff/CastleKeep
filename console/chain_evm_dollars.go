@@ -3,13 +3,15 @@ package main
 // Dollars in a vault (separate programs + browser wallet): the contract side.
 // contract/CastleVaultUSD.sol has CastleVault's rules, states and messages,
 // but holds a test dollar token instead of ETH. The vault contract makes the
-// token itself, so one address says where both are.
+// token itself, so one address says where both are. (Solana has a program
+// that does the same: chain_sol_dollars.go.)
 //
-// To the rest of the programs dollars are one more coin, "usd", worth $1:
-// both keep it in their EVM coins next to "eth", with the same key, address,
-// node and waiting transactions, but its own contract. It isn't one of
-// evmChains, since it has no chain of its own: it lives on Ethereum's (the
-// Sepolia test network on a server). vault_dollars.go has the rest.
+// To the rest of the programs dollars are one more coin on each network that
+// has them, worth $1: "usd" on Ethereum, "usdbase" on Base (usdNets). Both
+// programs keep it in their EVM coins next to the network's own, with the same
+// key, address, node and waiting transactions, but its own contract. It isn't
+// one of evmChains, since it has no chain of its own (the Sepolia test
+// networks on a server). vault_dollars.go has the rest.
 //
 // The token is made up and anyone can make more: it's worth nothing.
 //
@@ -32,26 +34,75 @@ import (
 var castleVaultUSDBin string
 
 const (
-	usdID   = "usd"
+	usdID   = "usd"      // dollars on Ethereum
 	usdCent = unit / 100 // a cent, in the 1e-8 units every amount is in
 
 	usdStockLow  = 2_000_000 * unit  // the exchange makes itself more test dollars below this
 	usdStockMint = 10_000_000 * unit // this many at a time
 )
 
-// usdChain is what dollars look like in a list of coins: Ethereum's network,
-// with their own name.
-func usdChain() evmChain {
-	c := evmChains[0]
-	c.ID, c.Name, c.Ticker, c.Price, c.Color, c.Badge = usdID, "Dollars", "USD", 1, "#2E7D4F", "$"
+// usdNets are the networks that have dollars, and what the dollars there are
+// called. Each network's are apart: they're in another contract.
+var usdNets = []struct{ Net, ID string }{{"eth", usdID}, {"base", "usdbase"}, {solID, "usdsol"}}
+
+// usdOn is the dollars on a network, "" if there are none.
+func usdOn(net string) string {
+	for _, n := range usdNets {
+		if n.Net == net {
+			return n.ID
+		}
+	}
+	return ""
+}
+
+// isUSD: this coin is dollars, on any network.
+func isUSD(id string) bool { return netOf(id) != id }
+
+// netOf is the network a coin is on: for dollars the one their contract is
+// on, for any other coin its own.
+func netOf(id string) string {
+	for _, n := range usdNets {
+		if n.ID == id {
+			return n.Net
+		}
+	}
+	return id
+}
+
+// usdChain is what dollars look like in a list of coins: their network, with
+// their own name.
+func usdChain(id string) evmChain {
+	c, _ := evmByID(netOf(id))
+	name := "Dollars"
+	if id != usdID {
+		name += " on " + c.Name
+	}
+	c.ID, c.Name, c.Ticker, c.Price, c.Color, c.Badge = id, name, "USD", 1, "#2E7D4F", "$"
 	return c
+}
+
+// payKey names a dollar vault that pays for an order: its number, with the
+// network's dollars in front (not for Ethereum's, which came first).
+func payKey(usd, vault string) string {
+	if usd == usdID || vault == "" {
+		return vault
+	}
+	return usd + ":" + vault
+}
+
+// payVault is payKey the other way.
+func payVault(key string) (usd, vault string) {
+	if usd, vault, ok := strings.Cut(key, ":"); ok {
+		return usd, vault
+	}
+	return usdID, key
 }
 
 // evmContracts are the contracts on one EVM network ("" = none yet).
 type evmContracts struct {
 	Main string // CastleVault2
 	PQ   string // CastleVaultPQ2 (vault_eth_quantum.go)
-	USD  string // CastleVaultUSD, on Ethereum only
+	USD  string // CastleVaultUSD, on the networks with dollars (usdNets)
 
 	Old, OldPQ string // the versions before them (chain_evm_versions.go)
 }
@@ -63,8 +114,13 @@ func usdLight(c *EthEngine, contract string) *EthEngine {
 	if c.chainID != nil {
 		id = c.chainID.String()
 	}
-	q := newEthLight(EthEndpoint{URL: c.url, Contract: contract, Client: c.client, ChainID: id,
-		ExitDelay: c.cfg.ExitDelay, SignLocally: c.signLocal, Public: c.public})
+	ep := EthEndpoint{URL: c.url, Contract: contract, Client: c.client, ChainID: id,
+		ExitDelay: c.cfg.ExitDelay, SignLocally: c.signLocal, Public: c.public}
+	q := newEthLight(ep)
+	if c.sol != nil {
+		q = solLight(ep)
+		q.sol.sim = c.sol.sim
+	}
 	q.signer, q.out, q.sender, q.shared, q.dollars = c.signer, c.out, c.sender, c.reads(), true
 	return q
 }
@@ -95,6 +151,9 @@ func (e *EthEngine) coinsOf(addr string) (*big.Int, error) {
 	if e.contract == "" {
 		return big.NewInt(0), nil
 	}
+	if e.sol != nil {
+		return e.solCoins(addr)
+	}
 	return e.askToken(calldata("balanceOf(address)", wordAddr(addr)))
 }
 
@@ -109,6 +168,9 @@ func (e *EthEngine) coins(addr string) int64 {
 // freeDollars is free for dollars: what an address has, less what its own
 // transactions that aren't in a block yet take (a payment, or a new vault).
 func (e *EthEngine) freeDollars(addr string) (*big.Int, error) {
+	if e.sol != nil {
+		return e.solFreeCoins(addr)
+	}
 	waiting, err := e.waitingFrom(addr)
 	if err != nil {
 		return nil, err
@@ -176,7 +238,7 @@ func permitDigest(chain *big.Int, token, owner, spender string, value, nonce, de
 	return keccak([]byte{0x19, 0x01}, domain, what)
 }
 
-// deployUSD puts CastleVaultUSD on a local Ethereum test node from its faucet
+// deployUSD puts CastleVaultUSD on a local test node from its faucet
 // account, unless a kept one is still there. (Called from Start.)
 func (e *EthEngine) deployUSD() error {
 	if a := e.cfg.USDContract; a != "" && e.codeIs(a, castleVaultUSDBin) {
@@ -209,28 +271,31 @@ func (e *EthEngine) deployUSD() error {
 
 // ------------------------------------------------------------------ the exchange
 
-// attachUSD gives the exchange dollars on Ethereum's network, if it has the
-// contract or can put it there (x.mu held).
+// attachUSD gives the exchange dollars on a network, if it has the contract
+// or can put it there (x.mu held).
 func (x *Exchange) attachUSD(eth *xEth, ep EthEndpoint) {
-	if !ep.Public && ep.USDContract == "" {
+	id := usdOn(eth.id)
+	if id == "" || !ep.Public && ep.USDContract == "" {
 		return
 	}
-	xe := &xEth{id: usdID, ticker: usdChain().Ticker, c: usdLight(eth.c, ep.USDContract), delay: ep.ExitDelay, price: dollars(1), mode: "honest",
+	xe := &xEth{id: id, ticker: usdChain(id).Ticker, c: usdLight(eth.c, ep.USDContract), delay: ep.ExitDelay, price: dollars(1), mode: "honest",
 		vaults: map[string]*xEthVault{}}
 	xe.q = pqLight(xe.c)
-	x.evm[usdID] = xe
+	x.evm[id] = xe
 	x.usdKeys()
 }
 
-// usdKeys: dollars use Ethereum's key and address (also after loading a file).
+// usdKeys: dollars use their network's key and address (also after loading a file).
 func (x *Exchange) usdKeys() {
-	xe, eth := x.evm[usdID], x.evm["eth"]
-	if xe == nil || eth == nil {
-		return
+	for _, n := range usdNets {
+		xe, net := x.evm[n.ID], x.evm[n.Net]
+		if xe == nil || net == nil {
+			continue
+		}
+		xe.key, xe.addr, xe.price = net.key, net.addr, dollars(1)
+		xe.c.sendsAs(net.addr)
+		xe.q.sendsAs(net.addr)
 	}
-	xe.key, xe.addr, xe.price = eth.key, eth.addr, dollars(1)
-	xe.c.sendsAs(eth.addr)
-	xe.q.sendsAs(eth.addr)
 }
 
 // usdStock keeps the exchange supplied: the vault contract may take its
@@ -243,10 +308,15 @@ func (x *Exchange) usdStock(xe *xEth) {
 	xe.lastTry = time.Now()
 	if xe.deployTx != "" { // the last thing it sent
 		if xe.c.receipt(xe.deployTx) == 0 {
-			xe.c.lost(xe.deployTx)
-			return
+			if !xe.c.lost(xe.deployTx) {
+				return
+			}
 		}
 		xe.deployTx = ""
+	}
+	if xe.c.sol != nil {
+		x.solStock(xe)
+		return
 	}
 	may, err := xe.c.askToken(calldata("allowance(address,address)", wordAddr(xe.addr), wordAddr(xe.c.contract)))
 	if err != nil {
@@ -276,26 +346,39 @@ func (x *Exchange) usdStock(xe *xEth) {
 
 // ------------------------------------------------------------------ the wallet
 
-// attachUSD gives the wallet dollars on Ethereum's network, with its Ethereum
-// key and address there (w.mu held).
+// attachUSD gives the wallet dollars on a network, with its key and address
+// there (w.mu held).
 func (w *Wallet) attachUSD(eth *wEth, ep EthEndpoint) {
-	if !ep.Public && ep.USDContract == "" {
+	id := usdOn(eth.id)
+	if id == "" || !ep.Public && ep.USDContract == "" {
 		return
 	}
-	we := &wEth{evmPurse: &evmPurse{id: usdID, ticker: usdChain().Ticker, c: usdLight(eth.c, ep.USDContract), delay: ep.ExitDelay}}
+	we := &wEth{evmPurse: &evmPurse{id: id, ticker: usdChain(id).Ticker, c: usdLight(eth.c, ep.USDContract), delay: ep.ExitDelay}}
 	we.q = pqLight(we.c)
-	w.evm[usdID] = we
+	w.evm[id] = we
 	w.usdKeys()
 }
 
 func (w *Wallet) usdKeys() {
-	we, eth := w.evm[usdID], w.evm["eth"]
-	if we == nil || eth == nil {
-		return
+	for _, n := range usdNets {
+		we, net := w.evm[n.ID], w.evm[n.Net]
+		if we == nil || net == nil {
+			continue
+		}
+		we.key, we.addr = net.key, net.addr
+		we.c.sendsAs(net.addr)
+		we.q.sendsAs(net.addr)
 	}
-	we.key, we.addr = eth.key, eth.addr
-	we.c.sendsAs(eth.addr)
-	we.q.sendsAs(eth.addr)
+}
+
+// hasUSD: this wallet and its exchange have dollars on some network (w.mu held).
+func (w *Wallet) hasUSD() bool {
+	for _, n := range usdNets {
+		if w.evm[n.ID] != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // usdSetup finds and checks the dollar contract on a public network (w.mu held).
@@ -304,17 +387,25 @@ func (w *Wallet) usdSetup(we *wEth) {
 		return
 	}
 	we.lastLook = time.Now()
+	if we.c.sol != nil {
+		if err := we.c.solNet(); err != nil {
+			if !nodeQuiet(err) {
+				we.setupNote = "Your wallet doesn't use Solana here: " + err.Error() + "."
+			}
+			return
+		}
+	}
 	addr := we.c.contract
-	if eth := w.evm["eth"]; addr == "" && eth != nil && eth.lookup != nil {
-		addr = eth.lookup().USD
+	if net := w.evm[netOf(we.id)]; addr == "" && net != nil && net.lookup != nil {
+		addr = net.lookup().USD
 	}
 	if addr == "" {
-		we.setupNote = "The exchange hasn't put the dollar contract on the network yet. It does that by itself."
+		we.setupNote = "The exchange hasn't put the dollar " + contractWord(we.id) + " on the network yet. It does that by itself."
 		return
 	}
 	if !we.c.codeOK(addr) {
 		we.c.contract = ""
-		we.setupNote = "The contract at " + addr + " isn't this version's CastleVaultUSD code, so your wallet won't use it."
+		we.setupNote = "The " + contractWord(we.id) + " at " + addr + " isn't this version's CastleVaultUSD code, so your wallet won't use it."
 		return
 	}
 	we.c.contract, we.checked, we.setupNote = addr, true, ""
@@ -325,8 +416,9 @@ func (w *Wallet) usdSetup(we *wEth) {
 // attachUSD lets the watchtower submit the states of dollar vaults too, with
 // the same fee key (t.mu held).
 func (t *Tower) attachUSD(eth *towerEVM, ep EthEndpoint) {
-	if !ep.Public && ep.USDContract == "" {
+	id := usdOn(eth.id)
+	if id == "" || !ep.Public && ep.USDContract == "" {
 		return
 	}
-	t.evm[usdID] = &towerEVM{id: usdID, ticker: eth.ticker, c: usdLight(eth.c, ep.USDContract), public: ep.Public}
+	t.evm[id] = &towerEVM{id: id, ticker: eth.ticker, c: usdLight(eth.c, ep.USDContract), public: ep.Public}
 }

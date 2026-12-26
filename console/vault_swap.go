@@ -38,7 +38,7 @@ type SwapReq struct {
 	Account  string
 	From, To SwapLeg
 	Sats     int64
-	Proto    int `json:",omitempty"` // swapProto (vault_finish.go)
+	Proto    int `json:",omitempty"` // centProto (vault_finish.go)
 	// The prices the wallet expects (from /v1/info, millionths of a dollar).
 	// If either has moved since, the exchange refuses before preparing
 	// anything (swapMoved) and the wallet asks again. 0 = a wallet made when
@@ -290,8 +290,8 @@ func (x *Exchange) swap(r SwapReq) (SwapResp, error) {
 	if r.PriceFrom != pf || r.PriceTo != pt {
 		return SwapResp{}, userErr(swapMoved)
 	}
-	if r.Proto < safeProto && isEVM(r.To.Chain) {
-		return SwapResp{}, userErr(oldWallet) // it expects the exchange to sign the buying side before it does
+	if r.Proto < centProto {
+		return SwapResp{}, userErr(oldWallet) // it works the amounts out another way
 	}
 	if err := wholeCents(r.From.Chain, r.Sats); err != nil {
 		return SwapResp{}, err
@@ -301,11 +301,11 @@ func (x *Exchange) swap(r SwapReq) (SwapResp, error) {
 		return SwapResp{}, err
 	}
 	brings, got, cost, fee := swapSums(r.From.Chain, r.Sats, r.Got, pf, pt, rate)
-	if r.Got != 0 && (r.From.Chain != usdID || r.Got < 0 || cost != brings) {
+	if r.Got != 0 && (!isUSD(r.From.Chain) || r.Got < 0 || cost != brings) {
 		return SwapResp{}, userErr("%s isn't what %s costs.", fmtCoin(r.Sats, tf), fmtCoin(r.Got, tt))
 	}
 	feeSell, feeBuy := fee, int64(0)
-	if r.From.Chain == usdID {
+	if isUSD(r.From.Chain) {
 		feeSell, feeBuy = 0, fee
 	}
 	if got <= 0 {
@@ -313,20 +313,20 @@ func (x *Exchange) swap(r SwapReq) (SwapResp, error) {
 	}
 	sellLabel := fmt.Sprintf("Swapped %s for %s (sold at %s)", fmtCoin(r.Sats, tf), fmtCoin(got, tt), fmtPrice(pf))
 	buyLabel := fmt.Sprintf("Swapped %s for %s (bought at %s)", fmtCoin(r.Sats, tf), fmtCoin(got, tt), fmtPrice(pt))
-	switch usdID {
-	case r.From.Chain:
+	switch {
+	case isUSD(r.From.Chain) && isUSD(r.To.Chain):
+		sellLabel = fmt.Sprintf("Moved %s to %s", fmtCoin(r.Sats, tf), dollarsAt(r.To.Chain))
+		buyLabel = fmt.Sprintf("Moved %s here from %s", fmtCoin(got, tt), dollarsAt(r.From.Chain))
+	case isUSD(r.From.Chain):
 		sellLabel = fmt.Sprintf("Paid %s for %s", fmtCoin(r.Sats, tf), fmtCoin(got, tt))
 		buyLabel = fmt.Sprintf("Bought %s at %s with dollars from the vault", fmtCoin(got, tt), fmtPrice(pt))
-	case r.To.Chain:
+	case isUSD(r.To.Chain):
 		sellLabel = fmt.Sprintf("Sold %s at %s for dollars in the vault", fmtCoin(r.Sats, tf), fmtPrice(pf))
 		buyLabel = fmt.Sprintf("Received %s for %s", fmtCoin(got, tt), fmtCoin(r.Sats, tf))
 	}
 	// Without the cash for it, the sale pays, so that comes first.
 	after := ""
 	if x.canPay(r.Account, vaultKey(r.To.Chain, r.To.VaultID), cost, false) != nil {
-		if r.Proto < swapProto {
-			return SwapResp{}, userErr(oldWallet)
-		}
 		if after, err = x.saleAt(r.From.Chain, r.From.VaultID); err != nil {
 			return SwapResp{}, err
 		}
@@ -443,13 +443,13 @@ func (w *Wallet) swapFor(from, to string, sats, got, most, least, agreed int64) 
 			if prices[1] > most {
 				return overPrice{prices[1], most}
 			}
-			sats = withFee(true, orderCost(got, prices[1]), rate) * usdCent
+			sats = withFee(true, tradeCost(true, got, prices[1]), rate) * usdCent
 		}
 		if _, want, _, fee = swapSums(from, sats, got, prices[0], prices[1], rate); least > 0 && want < least {
 			return underLeast{want, least, w.tickerOf(to)}
 		}
 		*sf.offered = true
-		err := w.ask(st.offered, "/v1/swap", SwapReq{Account: w.Account, From: sf.leg, To: st.leg, Sats: sats, Proto: swapProto, PriceFrom: prices[0], PriceTo: prices[1], Got: got, Fee: rate}, &r)
+		err := w.ask(st.offered, "/v1/swap", SwapReq{Account: w.Account, From: sf.leg, To: st.leg, Sats: sats, Proto: centProto, PriceFrom: prices[0], PriceTo: prices[1], Got: got, Fee: rate}, &r)
 		*sf.offered = *st.offered
 		if err == nil {
 			break

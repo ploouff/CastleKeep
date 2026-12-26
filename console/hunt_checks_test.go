@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // What the bug hunt (hunt_test.go) checks once everything has come to rest:
@@ -57,26 +59,26 @@ func newLedger(h *hunt) *huntLedger {
 }
 
 // huntKinds are the contracts: "" and "q" for the third chain's vaults, and
-// usdID for dollars.
+// usdThird for dollars.
 func huntKinds() []string {
-	if third != "eth" {
+	if usdOn(third) == "" {
 		return []string{"", "q"}
 	}
-	return []string{"", "q", usdID}
+	return []string{"", "q", usdThird}
 }
 
 // huntKind is where a coin's vault is.
 func huntKind(c string, pq bool) string {
-	if c == usdID {
-		return usdID
+	if c == usdThird {
+		return usdThird
 	}
 	return map[bool]string{true: "q"}[pq]
 }
 
 // huntCoin is the coin of a kind of contract.
 func huntCoin(kind string) string {
-	if kind == usdID {
-		return usdID
+	if kind == usdThird {
+		return usdThird
 	}
 	return third
 }
@@ -86,7 +88,7 @@ func (h *hunt) contract(kind string) string {
 	switch kind {
 	case "q":
 		return ep.PQContract
-	case usdID:
+	case usdThird:
 		return ep.USDContract
 	}
 	return ep.Contract
@@ -97,7 +99,7 @@ func (h *hunt) light(kind string) *EthEngine {
 	ep := h.ee.Endpoint()
 	ep.Contract = h.contract(kind)
 	e := lightFor(third, ep)
-	if kind == usdID {
+	if kind == usdThird {
 		return usdLight(e, ep.Contract)
 	}
 	return e
@@ -169,11 +171,13 @@ func (h *hunt) rest(why string) {
 		p.crashIn, p.full = 0, 0
 	}
 	left := ""
-	for i := 0; i < 10; i++ {
+	for i := 0; i < 16; i++ {
 		for _, w := range h.ws {
 			for _, e := range w.w.everywhere() {
 				e.mu.Lock()
-				e.intoNext = time.Time{}
+				if e.intoNext = (time.Time{}); i > 9 { // (a move that starts now needs a few rounds too)
+					e.intoNext = time.Now().Add(time.Hour)
+				}
 				for k := range e.asked {
 					e.asked[k].At -= askedFor + 1
 				}
@@ -254,8 +258,8 @@ func (h *hunt) leftOver() string {
 			if e.swap != nil {
 				add("%s: a swap (%+v)", who, *e.swap)
 			}
-			if e.intoVault != 0 {
-				add("%s: %d cents on their way to the dollar vault", who, e.intoVault)
+			if len(e.intoVault) != 0 {
+				add("%s: %v cents on their way to the dollar vault", who, e.intoVault)
 			}
 			if len(e.asked) > 0 {
 				add("%s: %d orders asked for", who, len(e.asked))
@@ -332,6 +336,35 @@ func moved(label []string, user []int64) (n int64) {
 	return
 }
 
+// kept checks that every buy and one-step swap that says it's done kept what
+// the button promised: at most that price and fee, or at least so many coins.
+func (h *hunt) kept(who string, e *Wallet, at string, hist []hEntry) {
+	for chain, b := range e.buys {
+		if !b.OK || chain == usdThird {
+			continue
+		}
+		done := false
+		for _, n := range hist {
+			if n.At != at || n.Kind != "buy" || n.Chain != chain || n.Note == "first coins" {
+				continue
+			}
+			if b.Give > 0 {
+				done = done || n.Note == "swap" && n.With == b.With && n.Sats >= b.Least
+			} else {
+				done = done || n.Sats == b.Sats && n.Price <= b.Most && n.Fee <= feeOf(tradeCost(true, b.Sats, b.Most), b.Rate)
+			}
+		}
+		if !done && len(hist) < histKeep {
+			h.wrong("%s: says it bought %s (%+v), and no trade in its history is like that", who, chain, *b)
+		}
+	}
+	for _, n := range hist {
+		if n.At == at && (n.Fee < 0 || n.Fee > feeOf(n.Cents+n.Fee, feeMost)+1) {
+			h.wrong("%s: a fee of %d cents on a trade of %d", who, n.Fee, n.Cents)
+		}
+	}
+}
+
 func (h *hunt) check() {
 	for _, c := range []string{"btc", "ltc"} {
 		h.ledger.read(c)
@@ -356,8 +389,8 @@ func (h *hunt) check() {
 						cash -= n.Cents
 						continue
 					}
-					if coins[n.Chain] += n.Sats; n.With == usdID {
-						coins[usdID] -= n.Cents * usdCent
+					if coins[n.Chain] += n.Sats; n.With == usdThird {
+						coins[usdThird] -= n.Cents * usdCent
 						if n.Note == "swap" {
 							swaps++
 						}
@@ -365,24 +398,25 @@ func (h *hunt) check() {
 						cash -= n.Cents
 					}
 				case "sell":
-					if coins[n.Chain] -= n.Sats; n.With == usdID {
-						coins[usdID] += n.Cents * usdCent
+					if coins[n.Chain] -= n.Sats; n.With == usdThird {
+						coins[usdThird] += n.Cents * usdCent
 					} else {
 						cash += n.Cents
 					}
 				case "movein":
 					cash -= n.Cents
-					coins[usdID] += n.Sats
+					coins[usdThird] += n.Sats
 				case "moveout":
 					cash += n.Cents
-					coins[usdID] -= n.Sats
+					coins[usdThird] -= n.Sats
 				}
 			}
+			h.kept(who, e, key, hist)
 			// A swap of dollars for as many coins as they buy can leave a cent,
 			// which is cash then. The history only has what the coins cost.
 			if over := x.cash[e.Account] - cash; over > 0 && over <= swaps {
 				cash += over
-				coins[usdID] -= over * usdCent
+				coins[usdThird] -= over * usdCent
 			}
 			if got := x.cash[e.Account]; got != cash && !w.old {
 				h.wrong("%s: the exchange says %d cents, the wallet's history adds up to %d", who, got, cash)
@@ -560,7 +594,7 @@ func (h *hunt) orders(who string, e *Wallet, x *Exchange, old bool) {
 			if o.live() && !open(o) {
 				h.wrong("%s: order #%d on %s is %s, but its vault is closed", who, o.id, c, o.status)
 			}
-			if id, err := e.vaultID(usdID); o.pay != "" && (o.live() || waits[o] > 0) && (err != nil || id != o.pay) {
+			if id, err := e.vaultID(usdThird); o.pay != "" && (o.live() || waits[o] > 0) && (err != nil || payKey(usdThird, id) != o.pay) {
 				h.wrong("%s: order #%d on %s is %s, but the dollar vault that pays for it is closed", who, o.id, c, o.status)
 			}
 			if waits[o] > 0 && open(o) {
@@ -703,8 +737,8 @@ func (h *hunt) evmPaid(kind string) map[string]huntPaid {
 	out := map[string]huntPaid{}
 	if third == solID {
 		for key, p := range h.solPaid {
-			if kind == "" {
-				out[key] = p
+			if k, id, _ := strings.Cut(key, " "); k == kind {
+				out[id] = p
 			}
 		}
 		return out
@@ -845,7 +879,7 @@ func (h *hunt) contracts(last bool) {
 
 func (h *hunt) reserves() {
 	on := true
-	eth := "eth"
+	eth := third
 	if third == solID {
 		eth = ""
 	}

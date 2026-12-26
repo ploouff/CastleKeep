@@ -123,7 +123,7 @@ func (x *Exchange) setMaker(r MakerSetReq) error {
 	}
 	off := map[string]bool{}
 	for id, o := range r.Off {
-		if o && x.knownChain(id) && id != usdID {
+		if o && x.knownChain(id) && !isUSD(id) {
 			off[id] = true
 		}
 	}
@@ -151,7 +151,7 @@ func (x *Exchange) makerChains() []string {
 		ids = append(ids, id)
 	}
 	for id := range x.evm {
-		if id != usdID {
+		if !isUSD(id) {
 			ids = append(ids, id)
 		}
 	}
@@ -245,7 +245,7 @@ func (x *Exchange) requoteAll() {
 // that changes a price other than a trade calls it, so stop orders meet the
 // new quotes, not the old ones.
 func (x *Exchange) requote(chain string) {
-	if chain == usdID {
+	if isUSD(chain) {
 		return
 	}
 	x.quote(chain)

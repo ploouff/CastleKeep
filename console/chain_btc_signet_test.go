@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // The signet programs find coins sent to them with the node's address index.
@@ -14,18 +16,7 @@ import (
 func TestCoinsToFindsPayments(t *testing.T) {
 	cfg := btcConfig(goBin("btcd"))
 	cfg.AddrIndex = true
-	e := NewUTXOEngine(cfg)
-	if !e.available {
-		t.Skip("btcd isn't installed")
-	}
-	e.Start()
-	t.Cleanup(e.Stop)
-	for i := 0; !e.Snapshot().Ready; i++ {
-		if s := e.Snapshot(); s.InitErr != "" || i > 600 {
-			t.Fatalf("the chain didn't start: %s", s.InitErr)
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
+	e := startOwn(t, cfg)
 	c, err := dialChain(e.RPCAddr())
 	if err != nil {
 		t.Fatal(err)
@@ -86,4 +77,22 @@ func TestCoinsToFindsPayments(t *testing.T) {
 	if got, err := s.w.CheckCoins("btc"); err != nil || got != had {
 		t.Fatalf("Check for coins found %d of %d: %v", got, had, err)
 	}
+}
+
+// startOwn starts a chain of the test's own, with settings of its own.
+func startOwn(t *testing.T, cfg UTXOConfig) *UTXOEngine {
+	t.Helper()
+	e := NewUTXOEngine(cfg)
+	if !e.available {
+		t.Skip("btcd isn't installed")
+	}
+	e.Start()
+	t.Cleanup(e.Stop)
+	for i := 0; !e.Snapshot().Ready; i++ {
+		if s := e.Snapshot(); s.InitErr != "" || i > 600 {
+			t.Fatalf("the chain didn't start: %s", s.InitErr)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	return e
 }

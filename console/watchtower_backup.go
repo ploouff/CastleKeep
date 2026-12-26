@@ -32,6 +32,7 @@ package main
 
 import (
 	"bytes"
+	http "castlekeep-console/nethttp"
 	"compress/gzip"
 	"crypto/aes"
 	"crypto/cipher"
@@ -43,7 +44,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"

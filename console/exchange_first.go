@@ -26,27 +26,19 @@ import (
 
 const (
 	firstLeast  = 1000       // the least sent at once (0.00001)
-	firstMost   = 10_000_000 // and the most (0.1)
+	firstMost   = 10_000_000 // and the most (0.1), if they aren't worth more than firstWorth
+	firstWorth  = 1_000_00   // cents. They're sold without a trading fee, for opening a vault, not for trading
 	firstPerDay = 5          // how often a wallet can have them on one network in a day
 	firstKeep   = 7 * 24 * time.Hour
 )
 
-// firstCoin is the coin that opening a vault of chain takes: dollars are on
-// Ethereum's network, so theirs is Ethereum's.
-func firstCoin(chain string) string {
-	if chain == usdID {
-		return "eth"
-	}
-	return chain
-}
+// firstCoin is the coin that opening a vault of chain takes: for dollars it's
+// their network's own.
+func firstCoin(chain string) string { return netOf(chain) }
 
-// firstCost is the price of that many coins in cents, rounded up.
-func firstCost(sats, price int64) int64 {
-	c := orderCost(sats, price)
-	if price > 0 && coinsFor(c, price) < sats {
-		c++
-	}
-	return c
+// firstTop is the most sent at once at this price.
+func firstTop(price int64) int64 {
+	return max(firstLeast, min(firstMost, coinsFor(firstWorth, price)))
 }
 
 // firstPay is one payment (saved).
@@ -110,7 +102,7 @@ func (x *Exchange) firstInfo(r FirstInfoReq) (FirstInfoResp, error) {
 	if err != nil {
 		return FirstInfoResp{}, nil
 	}
-	return FirstInfoResp{On: true, Price: price, Fee: fee, Most: firstMost}, nil
+	return FirstInfoResp{On: true, Price: price, Fee: fee, Most: firstTop(price)}, nil
 }
 
 // firstVault: the account has a vault of chain that isn't closed (x.mu held).
@@ -161,8 +153,8 @@ func (x *Exchange) first(r FirstReq) (FirstResp, error) {
 		return FirstResp{}, userErr("The exchange is offline and isn't accepting orders.")
 	case price <= 0:
 		return FirstResp{}, userErr("There's no price for this coin yet.")
-	case r.Sats < firstLeast || r.Sats > firstMost:
-		return FirstResp{}, userErr("The exchange sends between %s and %s as first coins.", fmtCoin(firstLeast, ticker), fmtCoin(firstMost, ticker))
+	case r.Sats < firstLeast || r.Sats > firstTop(price):
+		return FirstResp{}, userErr("The exchange sends between %s and %s as first coins.", fmtCoin(firstLeast, ticker), fmtCoin(firstTop(price), ticker))
 	case x.firstVault(r.Account, r.Chain):
 		return FirstResp{}, userErr("First coins are for opening a vault, and you have one.")
 	case n >= firstPerDay:
@@ -172,7 +164,7 @@ func (x *Exchange) first(r FirstReq) (FirstResp, error) {
 	if err != nil {
 		return FirstResp{}, userErr("Couldn't ask the network for its fees. Try again in a moment.")
 	}
-	cents := firstCost(r.Sats+fee, price)
+	cents := tradeCost(true, r.Sats+fee, price)
 	if cents > r.MaxCents {
 		return FirstResp{}, userErr("Your first %s costs %s now, more than the %s it was. Try again.", ticker, fmtCash(cents), fmtCash(r.MaxCents))
 	}
@@ -220,7 +212,7 @@ func (w *Wallet) firstPlan(chain string, r buyRoom) (sats, cents int64) {
 	if sats = max(sats, firstLeast); sats > i.Most {
 		return 0, 0
 	}
-	return sats, firstCost(sats+i.Fee, i.Price)
+	return sats, tradeCost(true, sats+i.Fee, i.Price)
 }
 
 // firstGet asks for the first coins, again if the answer didn't arrive.

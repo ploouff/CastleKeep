@@ -31,11 +31,11 @@ package main
 
 import (
 	"bytes"
+	http "castlekeep-console/nethttp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -255,7 +255,7 @@ func (x *Exchange) candleTrade(chain string, sats int64) {
 	if x.countHook != nil {
 		x.countHook()
 	}
-	if chain == usdID {
+	if isUSD(chain) {
 		return // moving money isn't trading
 	}
 	if sats < 0 {
@@ -978,7 +978,7 @@ func (x *Exchange) hasHouseQuotes(chain string) bool {
 
 // priceNote says what a coin's price is, for the pages (x.mu held).
 func (x *Exchange) priceNote(chain string, now time.Time) string {
-	if chain == usdID {
+	if isUSD(chain) {
 		return "" // always a dollar
 	}
 	if !x.feed.On {
@@ -1048,7 +1048,7 @@ func (x *Exchange) priceSettable(chain string, price int64) error {
 	if !x.knownChain(chain) {
 		return userErr("Unknown chain.")
 	}
-	if chain == usdID {
+	if isUSD(chain) {
 		return userErr("A dollar is always worth a dollar.")
 	}
 	if x.feedLive(chain) {

@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // The browser extension: the browser wallet (app_web.go), kept on the user's
@@ -61,7 +63,7 @@ var (
 )
 
 const (
-	extensionVersion = "1.2.1"
+	extensionVersion = "1.3.0"
 	extensionZip     = "castlekeep-extension.zip"
 
 	// extensionKey is a public key that only gives the extension its name to
@@ -123,11 +125,11 @@ func extensionManifest(source string) ([]byte, error) {
 func extensionPage(source string) (page string, scripts map[string]string) {
 	b, _ := webFS.ReadFile("web/index.html")
 	page, scripts = strings.ReplaceAll(string(b), "\r\n", "\n"), map[string]string{}
-	page = inlineScript.ReplaceAllStringFunc(page, func(s string) string {
+	for _, s := range inlineScripts(page) {
 		name := fmt.Sprintf("page-%d.js", len(scripts)+1)
-		scripts[name] = inlineScript.FindStringSubmatch(s)[1]
-		return `<script src="` + name + `"></script>`
-	})
+		scripts[name] = s
+		page = strings.Replace(page, "<script>"+s+"</script>", `<script src="`+name+`"></script>`, 1)
+	}
 	return withVersion(page, source, "\n<script src=\"extension.js\"></script>\n<script src=\"boot.js\"></script>"), scripts
 }
 
@@ -398,7 +400,7 @@ func (a *webApp) extensionHelp(w http.ResponseWriter, r *http.Request) {
 	if serverName.MatchString(r.Host) { // (it's only shown, to whoever asked)
 		at += " (<code>" + html.EscapeString(r.Host) + "</code>)"
 	}
-	servePage(w, strings.NewReplacer("{{GET}}", get, "{{AT}}", at).Replace(extensionHelpPage))
+	servePage(w, r, strings.NewReplacer("{{GET}}", get, "{{AT}}", at).Replace(extensionHelpPage))
 }
 
 var serverName = regexp.MustCompile(`^[a-zA-Z0-9.-]{1,100}(:[0-9]{1,5})?$`)

@@ -8,6 +8,10 @@ package main
 // it. A program that stops in between, or whose node doesn't answer, still
 // has the transaction and sends the same one again until it's in a block
 // (that can't do anything twice).
+//
+// One the network won't take, because the address can't pay for it, is given
+// up after a while: what needed it starts over, and the number goes to the next
+// one, so it can't happen later either.
 
 import (
 	"encoding/hex"
@@ -27,7 +31,8 @@ type evmSent struct {
 	to        string   // who it calls, and with what (empty on Solana)
 	data      []byte
 	missing   int       // looks in a row at which the node didn't know it, though its number was used
-	gone      time.Time // another transaction took its number, so it can't happen any more
+	short     int       // and at which the node refused it because the address can't pay for it
+	gone      time.Time // given up: another transaction took its number, or the next one will
 }
 
 // outbox is what one address has sent and isn't in a block yet. The engines
@@ -78,6 +83,16 @@ func (o *outbox) get(hash string) *evmSent {
 	return nil
 }
 
+// waiting is from without the ones that were given up.
+func (o *outbox) waiting(nonce uint64) (out []*evmSent) {
+	for _, s := range o.from(nonce) {
+		if s.gone.IsZero() {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 // from lists what was sent with this number or a later one, in order.
 func (o *outbox) from(nonce uint64) (out []*evmSent) {
 	if o == nil {
@@ -94,10 +109,17 @@ func (o *outbox) from(nonce uint64) (out []*evmSent) {
 	return out
 }
 
+// goneMark is in front of one that was given up, in a saved file.
+const goneMark = "gone:"
+
 // recs and load: the same list in a saved file.
 func (o *outbox) recs() (out []string) {
 	for _, s := range o.from(0) {
-		out = append(out, s.raw)
+		raw := s.raw
+		if !s.gone.IsZero() {
+			raw = goneMark + raw
+		}
+		out = append(out, raw)
 	}
 	return out
 }
@@ -110,7 +132,10 @@ func (e *EthEngine) sentLoad(raws []string) {
 	e.out.sent = nil
 	e.out.mu.Unlock()
 	for _, raw := range raws {
-		if t := readSent(raw); t != nil {
+		if t := readSent(strings.TrimPrefix(raw, goneMark)); t != nil {
+			if strings.HasPrefix(raw, goneMark) {
+				t.gone = time.Now()
+			}
 			e.out.keep(t)
 			e.look(t.hash, time.Unix(1, 0)) // the program may have stopped before sending it: looked for straight away
 		}
@@ -203,7 +228,7 @@ func (e *EthEngine) nextNonce(from string) (uint64, error) {
 		return 0, err
 	}
 	n := hexBig(s).Uint64()
-	for _, t := range e.out.from(n) {
+	for _, t := range e.out.waiting(n) {
 		if t.nonce != n {
 			continue
 		}
@@ -268,14 +293,14 @@ func (e *EthEngine) free(addr string) (*big.Int, error) {
 
 // waitingFrom is what an address has sent that isn't in the newest block.
 func (e *EthEngine) waitingFrom(addr string) ([]*evmSent, error) {
-	if len(e.out.from(0)) == 0 {
+	if len(e.out.waiting(0)) == 0 {
 		return nil, nil
 	}
 	s, err := e.callStr("eth_getTransactionCount", addr, "latest")
 	if err != nil {
 		return nil, err
 	}
-	return e.out.from(hexBig(s).Uint64()), nil
+	return e.out.waiting(hexBig(s).Uint64()), nil
 }
 
 // look writes down when a transaction was last looked for.
@@ -288,8 +313,9 @@ func (e *EthEngine) look(hash string, at time.Time) {
 
 // lost looks for a transaction that isn't in a block yet, every
 // sendAgainEvery. If the node doesn't know it, the same one is sent again.
-// It's lost if another transaction took its number, or (public nodes drop
-// some) if there's no copy of it: whoever needed it has to start over.
+// It's lost if another transaction took its number, if the address can't pay
+// for it, or (public nodes drop some) if there's no copy of it: whoever needed
+// it has to start over.
 func (e *EthEngine) lost(hash string) bool {
 	if hash == "" {
 		return false
@@ -325,10 +351,25 @@ func (e *EthEngine) lost(hash string) bool {
 	if err != nil {
 		return false
 	}
-	if hexBig(s).Uint64() <= t.nonce {
+	if n := hexBig(s).Uint64(); n <= t.nonce {
 		t.missing = 0
-		e.callStr("eth_sendRawTransaction", t.raw)
-		return false
+		_, err := e.callStr("eth_sendRawTransaction", t.raw)
+		if n < t.nonce || nodeQuiet(err) || knownAlready(err) {
+			t.short = 0
+			return false
+		}
+		// Refused, and it's this one's turn. If the address can't pay for it,
+		// that can go on for ever.
+		if bal, err := e.balanceOf(e.sender); err != nil || bal.Cmp(t.cost) >= 0 {
+			t.short = 0
+			return false
+		}
+		t.short++
+		if e.public && t.short < 5 {
+			return false
+		}
+		t.gone = time.Now()
+		return true
 	}
 	// Its number was used, by it or by another one. A public node can be
 	// behind the one that knew the count, so ask a few times before giving up.

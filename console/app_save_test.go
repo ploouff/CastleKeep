@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // Saving and restarting: the exchange and two wallets save to files, stop in

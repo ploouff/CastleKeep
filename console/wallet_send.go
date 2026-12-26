@@ -15,12 +15,12 @@ package main
 // Test networks only: addresses for a main network are refused.
 
 import (
+	http "castlekeep-console/nethttp"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
-	"net/http"
 	"strings"
 
 	"github.com/btcsuite/btcd/btcutil"
@@ -46,23 +46,31 @@ type SendReq struct {
 	Address string `json:"address"`
 	Sats    int64  `json:"sats"`
 	All     bool   `json:"all"` // everything the wallet can send (Sats is then ignored)
+
+	// Address can be a friend's username (wallet_friends.go). Sending then says
+	// what the quote had in Friend.Pays, and that another wallet than last time is fine.
+	Pays  string `json:"pays"`
+	Trust bool   `json:"trust"`
+	who   string // the username
 }
 
 // SendQuote is what a send does, or did.
 type SendQuote struct {
 	Chain   string
-	Address string // as it will be paid
-	Kind    string // "SegWit address", "Taproot address", "address" (EVM)...
-	Sats    int64  // what arrives
-	Fee     int64  // the network fee (EVM: the most it can be)
-	FeeIn   string `json:",omitempty"` // the coin the fee is in, if not this one (then Total is without it)
-	Total   int64  // what leaves the wallet
-	Left    int64  // what stays in the wallet
-	Most    int64  // the most that can be sent (what Max fills in)
-	Note    string // how the fee was worked out
-	Warn    string `json:",omitempty"`
-	Txid    string `json:",omitempty"` // once sent
-	Error   string `json:",omitempty"`
+	Address string  // as it will be paid
+	Who     string  `json:",omitempty"` // the friend it belongs to, when paid by username
+	Friend  *Friend `json:",omitempty"`
+	Kind    string  // "SegWit address", "Taproot address", "address" (EVM)...
+	Sats    int64   // what arrives
+	Fee     int64   // the network fee (EVM: the most it can be)
+	FeeIn   string  `json:",omitempty"` // the coin the fee is in, if not this one (then Total is without it)
+	Total   int64   // what leaves the wallet
+	Left    int64   // what stays in the wallet
+	Most    int64   // the most that can be sent (what Max fills in)
+	Note    string  // how the fee was worked out
+	Warn    string  `json:",omitempty"`
+	Txid    string  `json:",omitempty"` // once sent
+	Error   string  `json:",omitempty"`
 }
 
 // ------------------------------------------------------------------ addresses
@@ -74,7 +82,7 @@ func sendScript(text string, params *chaincfg.Params, coin string) ([]byte, stri
 	if s == "" {
 		return nil, "", userErr("Type or paste the address to send to.")
 	}
-	if evmAddrRe.MatchString(s) {
+	if isEVMAddr(s) {
 		return nil, "", userErr("That's an address on an EVM chain (Ethereum, Polygon, Base...), not a %s one.", coin)
 	}
 	low := strings.ToLower(s)
@@ -142,7 +150,7 @@ func evmAddress(text, coin string) (string, error) {
 	if s == "" {
 		return "", userErr("Type or paste the address to send to.")
 	}
-	if !evmAddrRe.MatchString(s) {
+	if !isEVMAddr(s) {
 		if len(s) > 2 && !strings.HasPrefix(strings.ToLower(s), "0x") {
 			return "", userErr("That isn't an address on %s: those start with 0x and have 40 more letters and digits.", coin)
 		}
@@ -171,11 +179,30 @@ func checksumAddr(addr string) string {
 
 // ------------------------------------------------------------------ Bitcoin and Litecoin
 
-// Send quotes (send false) or sends coins from the wallet to an address.
+// Send quotes (send false) or sends coins from the wallet to an address, or
+// to a friend by username.
 func (w *Wallet) Send(r SendReq, send bool) (SendQuote, error) {
-	if isEVM(r.Chain) {
-		return w.ethSend(r, send)
+	friend, err := w.payee(&r, send) // wallet_friends.go
+	if err != nil {
+		return SendQuote{}, err
 	}
+	var q SendQuote
+	if isEVM(r.Chain) {
+		q, err = w.ethSend(r, send)
+	} else {
+		q, err = w.utxoSend(r, send)
+	}
+	if err != nil {
+		return q, err
+	}
+	if q.Friend = friend; friend != nil && send {
+		w.notePaid(friend)
+	}
+	return q, nil
+}
+
+// utxoSend is Send on Bitcoin and Litecoin.
+func (w *Wallet) utxoSend(r SendReq, send bool) (SendQuote, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	wc, err := w.chain(r.Chain)
@@ -248,7 +275,7 @@ func (w *Wallet) Send(r SendReq, send bool) (SendQuote, error) {
 		}
 		break
 	}
-	q := SendQuote{Chain: r.Chain, Address: strings.TrimSpace(r.Address), Kind: kind, Sats: sats, Fee: fee, Total: sats + fee,
+	q := SendQuote{Chain: r.Chain, Address: strings.TrimSpace(r.Address), Who: r.who, Kind: kind, Sats: sats, Fee: fee, Total: sats + fee,
 		Left: have - sats - fee, Note: wc.c.feeNote()}
 	// The most: every coin, less the fee for spending them all to one output.
 	vb := int64(childOverheadB + 43)
@@ -271,16 +298,24 @@ func (w *Wallet) Send(r SendReq, send bool) (SendQuote, error) {
 		return q, nil
 	}
 	err = w.post(wc, tx, func() func() {
-		return w.addHistUndo(hEntry{Kind: "send", Chain: r.Chain, Sats: sats, Note: q.Address})
+		return w.addHistUndo(hEntry{Kind: "send", Chain: r.Chain, Sats: sats, Note: q.Address, Who: q.Who})
 	})
 	if err != nil {
 		return SendQuote{}, userErr("The network refused the payment: %v", err)
 	}
 	q.Txid = tx.TxHash().String()
 	if v := wc.vault; v != nil {
-		v.log("Sent %s from your wallet to %s (fee %s)", fmtCoin(sats, t), shortAddr(q.Address), fmtCoin(fee, t))
+		v.log("Sent %s from your wallet to %s (fee %s)", fmtCoin(sats, t), q.to(), fmtCoin(fee, t))
 	}
 	return q, nil
+}
+
+// to is who or what a payment goes to, for messages.
+func (q SendQuote) to() string {
+	if q.Who != "" {
+		return q.Who
+	}
+	return shortAddr(q.Address)
 }
 
 // shortAddr is an address with its middle left out, for messages.
@@ -316,12 +351,12 @@ func (w *Wallet) ethSend(r SendReq, send bool) (SendQuote, error) {
 	case strings.EqualFold(to, we.addr):
 		return SendQuote{}, userErr("That's your own wallet's address.")
 	case w.ownContract(we.id, to):
-		return SendQuote{}, userErr("That's one of the vault contracts' addresses. To put coins in a vault, use Lock on the Trade page.")
+		return SendQuote{}, userErr("That's one of the vault %ss' addresses. To put coins in a vault, use Lock on the Trade page.", contractWord(r.Chain))
 	}
 	if !r.All && r.Sats <= 0 {
 		return SendQuote{}, userErr("Type how much to send.")
 	}
-	if we.id == usdID {
+	if isUSD(we.id) {
 		return w.usdSendTo(we, to, r, send)
 	}
 	bal, err := we.c.free(we.addr) // what a waiting transaction needs can't be sent
@@ -366,7 +401,7 @@ func (w *Wallet) ethSend(r SendReq, send bool) (SendQuote, error) {
 	room.Sub(room, keep)
 	most := max(0, fromWei(room)) // whole units: what's under one stays
 	fee := (feeWei.Int64() + weiPerUnit - 1) / weiPerUnit
-	q := SendQuote{Chain: r.Chain, Address: to, Kind: "address", Fee: fee, Most: most,
+	q := SendQuote{Chain: r.Chain, Address: to, Who: r.who, Kind: "address", Fee: fee, Most: most,
 		Note: fmt.Sprintf("Network fee: at most %s (%s gas at up to %s gwei); usually less, and what isn't used stays in your wallet", fmtCoin(fee, t), groupInt(gas.Int64()), gweiText(maxFee))}
 	if keep.Sign() > 0 {
 		q.Warn = fmt.Sprintf("Your vault is open, so about %s stays in your wallet for the gas of leaving it alone if you ever need to.", fmtCoin(keep.Int64()/weiPerUnit, t))
@@ -398,19 +433,18 @@ func (w *Wallet) ethSend(r SendReq, send bool) (SendQuote, error) {
 }
 
 // exitGas is the gas to keep back for leaving this network's open vaults
-// alone: a dollar vault's comes out of the same coin as Ethereum's (w.mu held).
+// alone: a dollar vault's comes out of its network's coin too (w.mu held).
 func (w *Wallet) exitGas(chain string) (gas int64) {
-	if chain == usdID {
-		chain = "eth"
-	}
-	switch {
-	case w.anyOpen(chain, true):
-		gas = sendKeepGasPQ
-	case w.anyOpen(chain, false):
-		gas = sendKeepGas
-	}
-	if chain == "eth" && w.anyOpen(usdID, false) {
-		gas += sendKeepGas
+	for _, e := range w.allHeld() {
+		for _, id := range []string{netOf(chain), usdOn(netOf(chain))} {
+			switch we := e.evm[id]; {
+			case we == nil || we.vault == nil || we.vault.closed != "":
+			case we.vault.pq != nil:
+				gas += sendKeepGasPQ
+			default:
+				gas += sendKeepGas
+			}
+		}
 	}
 	return gas
 }
@@ -419,12 +453,12 @@ func (w *Wallet) exitGas(chain string) (gas int64) {
 // at any exchange. What's sent there is lost (w.mu held).
 func (w *Wallet) ownContract(chain, to string) bool {
 	for _, e := range w.allHeld() {
-		for _, id := range []string{chain, "eth", usdID} {
+		for _, id := range []string{netOf(chain), usdOn(netOf(chain))} {
 			we := e.evm[id]
-			if we == nil || id != chain && (chain != "eth" && chain != usdID) {
+			if we == nil {
 				continue
 			}
-			if we.isContract(to) || id == usdID && we.c.contract != "" && strings.EqualFold(to, tokenOf(we.c.contract)) {
+			if we.isContract(to) || isUSD(id) && we.c.sol == nil && we.c.contract != "" && strings.EqualFold(to, tokenOf(we.c.contract)) {
 				return true
 			}
 		}
@@ -439,10 +473,11 @@ func (w *Wallet) usdSendTo(we *wEth, to string, r SendReq, send bool) (SendQuote
 		return SendQuote{}, userErr("Dollars aren't ready yet. Try again in a moment.")
 	}
 	if !r.All {
-		if err := wholeCents(usdID, r.Sats); err != nil {
+		if err := wholeCents(we.id, r.Sats); err != nil {
 			return SendQuote{}, err
 		}
 	}
+	net, _ := evmByID(netOf(we.id))
 	free, err := we.c.freeDollars(we.addr)
 	if err != nil {
 		return SendQuote{}, userErr("Couldn't ask the network for your dollars. Try again in a moment.")
@@ -452,7 +487,7 @@ func (w *Wallet) usdSendTo(we *wEth, to string, r SendReq, send bool) (SendQuote
 		switch {
 		case has > most && (r.All || r.Sats <= has):
 			return SendQuote{}, userErr("An earlier transaction of yours is still waiting for a block and needs those dollars. Try again once it's confirmed.")
-		case w.anyOpen(usdID, false):
+		case w.anyOpen(we.id, false):
 			return SendQuote{}, userErr("Your wallet has %s outside your vault. To send the dollars in the vault, settle it first: then they're in your wallet.", fmtCoin(most, "USD"))
 		case most == 0:
 			return SendQuote{}, userErr("Your wallet has no dollars to send. Move some into a dollar vault and settle it: then they're in your wallet.")
@@ -462,6 +497,9 @@ func (w *Wallet) usdSendTo(we *wEth, to string, r SendReq, send bool) (SendQuote
 	sats := r.Sats
 	if r.All {
 		sats = most
+	}
+	if we.c.sol != nil {
+		return w.solUSDSend(we, to, r.who, sats, fromWei(free), most, send)
 	}
 	tip, maxFee, err := we.c.feeCaps()
 	if err != nil {
@@ -475,18 +513,18 @@ func (w *Wallet) usdSendTo(we *wEth, to string, r SendReq, send bool) (SendQuote
 	gas := mulDiv(hexBig(g), 13, 10)
 	feeWei := new(big.Int).Mul(gas, maxFee)
 	feeWei.Add(feeWei, we.c.postingFee())
-	keep := new(big.Int).Mul(big.NewInt(w.exitGas(usdID)), maxFee)
+	keep := new(big.Int).Mul(big.NewInt(w.exitGas(we.id)), maxFee)
 	bal, err := we.c.free(we.addr)
 	if err != nil {
 		return SendQuote{}, userErr("Couldn't ask the network for your balance. Try again in a moment.")
 	}
 	fee := fromWei(feeWei) + 1
 	if need := new(big.Int).Add(feeWei, keep); bal.Cmp(need) < 0 {
-		return SendQuote{}, userErr("Sending dollars needs up to %s of test ETH in your wallet for Ethereum's network fee%s, and it has %s.", fmtCoin(fromWei(need)+1, "ETH"),
-			map[bool]string{true: " and for leaving your open vault alone", false: ""}[keep.Sign() > 0], fmtCoin(fromWei(bal), "ETH"))
+		return SendQuote{}, userErr("Sending dollars needs up to %s of test %s in your wallet for %s's network fee%s, and it has %s.", fmtCoin(fromWei(need)+1, net.Ticker), net.Ticker, net.Name,
+			map[bool]string{true: " and for leaving your open vault alone", false: ""}[keep.Sign() > 0], fmtCoin(fromWei(bal), net.Ticker))
 	}
-	q := SendQuote{Chain: usdID, Address: to, Kind: "address on Ethereum", Sats: sats, Fee: fee, FeeIn: "ETH", Total: sats, Left: fromWei(free) - sats, Most: most,
-		Note: "The network fee comes out of your ETH, not your dollars; what isn't used stays there",
+	q := SendQuote{Chain: we.id, Address: to, Who: r.who, Kind: "address on " + net.Name, Sats: sats, Fee: fee, FeeIn: net.Ticker, Total: sats, Left: fromWei(free) - sats, Most: most,
+		Note: "The network fee comes out of your " + net.Ticker + ", not your dollars; what isn't used stays there",
 		Warn: "They're test dollars: whoever gets them needs a Castlekeep wallet to see them."}
 	if !send {
 		return q, nil
@@ -500,7 +538,7 @@ func (w *Wallet) evmPay(we *wEth, q SendQuote, tx map[string]string) (SendQuote,
 	t, to := we.ticker, q.Address
 	undo := func() {}
 	before := func(string) error {
-		undo = w.addHistUndo(hEntry{Kind: "send", Chain: q.Chain, Sats: q.Sats, Note: to})
+		undo = w.addHistUndo(hEntry{Kind: "send", Chain: q.Chain, Sats: q.Sats, Note: to, Who: q.Who})
 		return w.saveNow()
 	}
 	hash, err := we.c.sendAs(tx, nil, &TxInfo{Label: "Sent from your wallet", before: before}, "Sent from your wallet", "Payment refused")
@@ -511,7 +549,7 @@ func (w *Wallet) evmPay(we *wEth, q SendQuote, tx map[string]string) (SendQuote,
 	}
 	q.Txid = hash
 	if v := we.vault; v != nil {
-		v.Events = append(v.Events, fmt.Sprintf("Sent %s from your wallet to %s", fmtCoin(q.Sats, t), shortAddr(to)))
+		v.Events = append(v.Events, fmt.Sprintf("Sent %s from your wallet to %s", fmtCoin(q.Sats, t), q.to()))
 	}
 	return q, nil
 }
@@ -570,5 +608,5 @@ func sendText(q SendQuote, ticker, then string) string {
 	if q.FeeIn != "" {
 		in = q.FeeIn
 	}
-	return fmt.Sprintf("Sent %s to %s (%s %s). %s", fmtCoin(q.Sats, ticker), shortAddr(q.Address), fee, fmtCoin(q.Fee, in), then)
+	return fmt.Sprintf("Sent %s to %s (%s %s). %s", fmtCoin(q.Sats, ticker), q.to(), fee, fmtCoin(q.Fee, in), then)
 }

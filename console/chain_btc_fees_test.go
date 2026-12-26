@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // Fee tests (chain_btc_fees.go).

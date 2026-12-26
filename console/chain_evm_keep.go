@@ -14,11 +14,11 @@ package main
 import (
 	"bufio"
 	"bytes"
+	http "castlekeep-console/nethttp"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"strconv"

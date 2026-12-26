@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // The programs' rounds with a node that stops answering, and with many

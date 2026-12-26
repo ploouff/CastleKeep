@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // The whole life of a vault on a public EVM test network, run the way the

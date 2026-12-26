@@ -7,7 +7,7 @@ package main
 // (/v1/announce, unsigned) and saved with the exchange. Test networks only.
 
 import (
-	"net/http"
+	http "castlekeep-console/nethttp"
 	"strings"
 	"time"
 )

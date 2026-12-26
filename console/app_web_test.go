@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // The browser wallet (app_browser_js.go, app_web.go), run in Node the way a

@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // Solana's public set-up (chain_sol_public.go), tried on a private Solana
@@ -78,7 +80,7 @@ func TestSolanaWrongNetwork(t *testing.T) {
 	}
 	mu.Lock()
 	for m, n := range asked {
-		if m != "getGenesisHash" || n > 2 { // (the exchange, and the wallet)
+		if m != "getGenesisHash" || n > 4 { // (the exchange and the wallet, each for SOL and for the dollars there)
 			t.Errorf("%s was asked %d times", m, n)
 		}
 	}
@@ -184,14 +186,18 @@ func TestSolanaPublic(t *testing.T) {
 	x, xe = exchange(filepath.Join(dir, "exchange.json"))
 	h = x.Handler()
 	at := time.Now()
-	until("the program", 90*time.Second, func() bool { tick(); return we.checked })
-	t.Logf("the program is at %s after %s", xe.c.contract, time.Since(at).Round(time.Second))
+	xu, wu := x.evm[usdOn(solID)], w.evm[usdOn(solID)]
+	until("the programs", 120*time.Second, func() bool { tick(); return we.checked && wu.checked })
+	t.Logf("the programs are at %s and %s after %s", xe.c.contract, xu.c.contract, time.Since(at).Round(time.Second))
 	if p.status().Eth.Contract != xe.c.contract || we.c.contract != xe.c.contract || keptContract(file) != xe.c.contract {
 		t.Fatalf("addresses: %s %s %s", p.status().Eth.Contract, xe.c.contract, we.c.contract)
 	}
 	spent := 5*unit - xe.c.coins(xe.addr)
-	if spent < unit/10 || spent > unit/4 {
-		t.Fatalf("putting it there cost %s", fmtCoin(spent, "SOL"))
+	if t.Logf("both cost %s", fmtCoin(spent, "SOL")); spent < unit/5 || spent > unit*3/5 {
+		t.Fatal("not what it should be")
+	}
+	if p.status().Eth.USDContract != xu.c.contract || wu.c.contract != xu.c.contract || keptUSDContract(file) != xu.c.contract || xu.c.contract == xe.c.contract {
+		t.Fatalf("the dollar program's addresses: %s %s %s", p.status().Eth.USDContract, xu.c.contract, wu.c.contract)
 	}
 	// Nobody can change it, and an address with something else is refused.
 	if err := p.register(evmContracts{Main: we.addr}); err == nil {
@@ -200,11 +206,17 @@ func TestSolanaPublic(t *testing.T) {
 	if err := p.register(evmContracts{Main: (solAddr{7, 7, 7}).String()}); err == nil {
 		t.Fatal("a program somebody can still change was taken")
 	}
+	for _, bad := range []string{xe.c.contract, solSimDollars.String()} {
+		if err := p.register(evmContracts{Main: xe.c.contract, USD: bad}); err == nil {
+			t.Fatalf("%s was taken for the dollar program", bad)
+		}
+	}
 	// A second exchange uses the same one.
 	x2, xe2 := exchange(filepath.Join(dir, "exchange2.json"))
 	x2.Tick()
-	if xe2.c.contract != xe.c.contract {
-		t.Fatalf("a second exchange: %q %q", xe2.c.contract, xe2.setupNote)
+	x2.Tick()
+	if got := x2.evm[xu.id].c.contract; xe2.c.contract != xe.c.contract || got != xu.c.contract {
+		t.Fatalf("a second exchange: %q, %q %q", xe2.c.contract, got, xe2.setupNote)
 	}
 
 	// Lock, trade, buying capacity, settle.
@@ -228,15 +240,54 @@ func TestSolanaPublic(t *testing.T) {
 		return got <= have && got > have-solUnits(solVaultRent)-solUnits(40*solSignFee)
 	})
 
+	// Dollars: into a new vault, out into the wallet, and into the next one.
+	buyAtOnce(t)
+	move := func(cents int64) {
+		t.Helper()
+		w.reads.sent("")
+		_, err := w.Buy(xu.id, cents*usdCent, 0)
+		ok(err)
+		until("the dollars", 40*time.Second, func() bool { tick(); return w.buys[xu.id].End != "" })
+		if !w.buys[xu.id].OK {
+			t.Fatalf("%+v", w.buys[xu.id])
+		}
+	}
+	until("the exchange's dollars", 30*time.Second, func() bool { tick(); return xu.stocked })
+	_, err = w.AddCash()
+	ok(err)
+	move(250_25)
+	ok(w.EthOrder(xu.id, "sell", 50*unit))
+	ok(w.EthSettle(xu.id))
+	until("the dollars in the wallet", 30*time.Second, func() bool { tick(); return wu.c.coins(wu.addr) == 200*unit+25*usdCent })
+	_, to := solKey()
+	q, err := w.Send(SendReq{Chain: xu.id, Address: to.String(), Sats: 25 * usdCent, All: false}, true)
+	ok(err)
+	if q.Fee < solUnits(solTokenRent) {
+		t.Fatalf("%+v", q)
+	}
+	until("the payment", 30*time.Second, func() bool { tick(); return wu.c.coins(to.String()) == 25*usdCent })
+	move(100_00)
+	if u, _, _, _ := w.EthVault(xu.id); u != 300*unit || wu.c.coins(wu.addr) != 0 {
+		t.Fatalf("%s in the vault, %s beside it", fmtCoin(u, "USD"), fmtCoin(wu.c.coins(wu.addr), "USD"))
+	}
+
 	// An exit without the exchange, after a real minute.
 	ok(w.EthOpen(solID, unit/2, false))
 	until("state #0 of the second vault", 30*time.Second, states(1))
 	ok(w.Admin(solID, "offline", 0))
+	ok(w.EthExit(xu.id))
 	ok(w.EthExit(solID))
-	until("the exit", 30*time.Second, func() bool { tick(); cv, err := we.c.readVaultID(we.vault.id); return err == nil && cv.exitStart != 0 })
+	until("the exits", 30*time.Second, func() bool {
+		tick()
+		cv, err := we.c.readVaultID(we.vault.id)
+		cu, err2 := wu.c.readVaultID(wu.vault.id)
+		return err == nil && cv.exitStart != 0 && err2 == nil && cu.exitStart != 0
+	})
 	if err := w.EthClaim(solID); err == nil || !strings.Contains(err.Error(), "window is still running") {
 		t.Fatalf("too early: %v", err)
 	}
 	until("the exit window", 100*time.Second, func() bool { tick(); return w.EthClaim(solID) == nil })
 	until("the payout", 30*time.Second, func() bool { tick(); _, _, _, closed := w.EthVault(solID); return closed == "finalized" })
+	until("the exit window of the dollars", 30*time.Second, func() bool { tick(); return w.EthClaim(xu.id) == nil })
+	until("the dollars after the exit", 30*time.Second, func() bool { tick(); return wu.c.coins(wu.addr) == 300*unit })
 }

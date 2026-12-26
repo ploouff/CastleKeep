@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // Swap and shared-account tests. They need all three chains (Bitcoin,

@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 import (
@@ -88,22 +90,26 @@ func solPorts(t *testing.T) int {
 	return 0
 }
 
-// startSolana runs a private Solana chain with the vault program on it.
+// startSolana runs a private Solana chain with the vault program on it, and
+// the one for dollars where the stand-in has it.
 func startSolana(t *testing.T, program solAddr, more ...string) *solNode {
 	if solTools("solana-test-validator", "--version").Run() != nil {
 		t.Skip("Solana's tools aren't installed (solana/README.md)")
 	}
 	port := solPorts(t)
-	so, err := filepath.Abs("contract/CastleVaultSOL.so")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if runtime.GOOS == "windows" {
-		so = "/mnt/" + strings.ToLower(so[:1]) + filepath.ToSlash(so[2:])
+	built := func(name string) string {
+		so, err := filepath.Abs("contract/" + name + ".so")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if runtime.GOOS == "windows" {
+			so = "/mnt/" + strings.ToLower(so[:1]) + filepath.ToSlash(so[2:])
+		}
+		return so
 	}
 	dir := fmt.Sprintf("/tmp/castlekeep-solana-%d", port)
 	cmd := solTools(append([]string{"solana-test-validator", "--reset", "--quiet", "--ledger", dir, "--rpc-port", fmt.Sprint(port),
-		"--faucet-port", fmt.Sprint(port + 2), "--gossip-port", fmt.Sprint(port + 3), "--bpf-program", program.String(), so}, more...)...)
+		"--faucet-port", fmt.Sprint(port + 2), "--gossip-port", fmt.Sprint(port + 3), "--bpf-program", program.String(), built("CastleVaultSOL"), "--bpf-program", solSimDollars.String(), built("CastleVaultUSDSOL")}, more...)...)
 	if net := os.Getenv("CASTLEKEEP_SOLANA_LIKE"); net != "" { // e.g. devnet: with the rules that network has now
 		cmd.Args = append(cmd.Args, "--url", net, "--clone-feature-set")
 	}
@@ -138,7 +144,7 @@ func startSolana(t *testing.T, program solAddr, more ...string) *solNode {
 // TestSolanaVault takes vaults through their lives on a private Solana chain,
 // with this package's own addresses, transactions and signatures.
 func TestSolanaVault(t *testing.T) {
-	p := solProgram{solAddr{7, 7, 7}}
+	p := solProgram{addr: solAddr{7, 7, 7}}
 	n := startSolana(t, p.addr)
 	key := func() (ed25519.PrivateKey, solAddr) {
 		_, k, _ := ed25519.GenerateKey(rand.Reader)

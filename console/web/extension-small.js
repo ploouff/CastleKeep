@@ -60,11 +60,13 @@
   // ------------------------------------------------------------- what's known
   let host = null;       // where the wallet runs: {who, state, text, name, pinOn}
   let alerts = null;     // the wallet's price alerts
+  let pals = null;       // friends paid by username (wallet_friends.go)
   let chains = [], acct = null, mkt = {}, hist = null, orders = null, exs = null, old = false;
   let snap = null;       // the coin that's shown: /api/state
   let view = {name: "home"}, busy = false;
   const chainOf = id => chains.find(c => c.id === id) || {id, name: id, ticker: String(id || "").toUpperCase()};
   const held = id => (acct && acct.holdings || []).find(h => h.chain === id);
+  const isUSD = id => /^usd/.test(id || ""); // dollars, on any network
   const inAll = h => h.walletSats + h.vaultSats + (h.elseSats || 0);
   const priceOf = id => { const h = held(id); return h && h.price || (mkt[id] || {}).Price || 0; };
   const nameOf = id => { const c = chainOf(id); return id !== "eth" && chains.filter(x => x.ticker === c.ticker).length > 1 ? `${c.ticker} on ${c.name}` : c.name; };
@@ -75,7 +77,7 @@
 
   // ------------------------------------------------------------- asking the wallet
   const losing = new Set();
-  const clear = () => { acct = snap = hist = orders = alerts = null; };
+  const clear = () => { acct = snap = hist = orders = alerts = pals = null; };
   function lost() { if (host && host.pinOn) clear(); host = null; old = !!acct; for (const f of [...losing]) f(new Error("Your wallet moved. One moment…")); }
   async function call(url, body) {
     if (!host || host.state !== "open") throw new Error("Your wallet is still opening.");
@@ -316,7 +318,7 @@
   // the last ones known count then (-1: there's none).
   const all = () => acct.holdings.reduce((n, h) => h.price > 0 || !inAll(h) || n < 0 ? n : priceOf(h.chain) ? n + worth(inAll(h), priceOf(h.chain)) : -1, acct.totalCents);
   // away: the exchange shown isn't answering.
-  const away = () => !old && acct.holdings.some(h => h.chain !== "usd" && h.ready) && !acct.holdings.some(h => h.chain !== "usd" && h.price > 0);
+  const away = () => !old && acct.holdings.some(h => !isUSD(h.chain) && h.ready) && !acct.holdings.some(h => !isUSD(h.chain) && h.price > 0);
 
   const pages = {
     home: {
@@ -324,7 +326,7 @@
         <div data-p="ranges"></div>${acts("")}<div data-p="going"></div><ul class="card" data-p="coins"></ul><div data-p="newer"></div>`,
       draw: () => {
         if (!acct) return;
-        const hs = acct.holdings.filter(h => h.chain !== "usd" || inAll(h) > 0);
+        const hs = acct.holdings.filter(h => !isUSD(h.chain) || inAll(h) > 0);
         const total = all();
         const quiet = old && host && /isn't answering/.test(host.text || "");
         put(part("note"), quiet ? `<p class="note">${esc(host.text)}</p>` : away() ? `<p class="note">${esc(exName(exKey()) || "The exchange")} isn't answering. Your coins are still yours.</p>` : "");
@@ -341,8 +343,8 @@
         put(part("going"), snapGoing());
         const rows = hs.slice().sort((a, b) => (b.valueCents || 0) - (a.valueCents || 0)).map(h => {
           const c = chainOf(h.chain), price = priceOf(h.chain), m = mkt[h.chain] || {};
-          return `<li><button class="row" type="button" data-coin="${esc(h.chain)}"><span class="ic">${icon(c)}</span><span><b>${esc(h.chain === "usd" ? "Dollar vault" : plainName(h.chain))}</b>
-            <small>${h.chain === "usd" ? "" : price ? short(price) + " " + chg(price, m.Open24) : "–"}</small></span>${h.chain === "usd" ? "<span></span>" : spark(h.chain)}
+          return `<li><button class="row" type="button" data-coin="${esc(h.chain)}"><span class="ic">${icon(c)}</span><span><b>${esc(isUSD(h.chain) ? vaultOf(h.chain) : plainName(h.chain))}</b>
+            <small>${isUSD(h.chain) ? "" : price ? short(price) + " " + chg(price, m.Open24) : "–"}</small></span>${isUSD(h.chain) ? "<span></span>" : spark(h.chain)}
             <span class="r"><b>${price ? dollars(worth(inAll(h), price)) : "–"}</b><small>${esc(coinOf(inAll(h), c.ticker, 6))}</small></span></button></li>`;
         });
         const where = [[exName(exKey()), acct.cashCents]].concat((acct.elsewhere || []).map(e => [e.name, e.cashCents || 0])).filter(e => e[1] > 0 && e[0]);
@@ -382,7 +384,7 @@
       draw: () => {
         if (!acct) return;
         const n = view.next, sats = h => n === "sell" || n === "swap" ? h.vaultSats + (h.elseSats || 0) + h.walletSats : h.walletSats;
-        const hs = acct.holdings.filter(h => h.chain !== "usd" && (n === "buy" || n === "get" || sats(h) > 0)).sort((a, b) => (b.valueCents || 0) - (a.valueCents || 0));
+        const hs = acct.holdings.filter(h => !isUSD(h.chain) && (n === "buy" || n === "get" || sats(h) > 0)).sort((a, b) => (b.valueCents || 0) - (a.valueCents || 0));
         put(part("coins"), hs.map(h => { const c = chainOf(h.chain); return `<li><button class="row" type="button" data-act="${n}" data-chain="${esc(h.chain)}"><span class="ic">${icon(c)}</span><span><b>${esc(plainName(h.chain))}</b><small>${esc(c.ticker)}</small></span><span></span><span class="r"><b>${esc(coinOf(sats(h), c.ticker, 6))}</b><small>${h.price ? dollars(worth(sats(h), h.price)) : ""}</small></span></button></li>`; }).join("")
           || `<li class="empty">No coins yet.</li>`);
       },
@@ -403,25 +405,30 @@
       },
     },
     send: {
-      html: c => `<form data-form="send"><label for="to">To</label><div class="field"><input id="to" autocomplete="off" spellcheck="false" placeholder="${c.id === "sol" ? "A Solana address" : c.evm ? "0x…" : c.signet ? "tb1…" : c.id === "ltc" ? "rltc1…" : "bcrt1…"}" autofocus></div>
+      html: c => `<form data-form="send"><label for="to">To</label><div class="field"><input id="to" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="${pals && pals.User ? "Username or " : ""}${/^(usd)?sol$/.test(c.id) ? "Solana address" : c.evm ? "0x…" : c.signet ? "tb1…" : c.id === "ltc" ? "rltc1…" : "bcrt1…"}" autofocus></div>
+        <div class="pals" data-p="pals" role="group" aria-label="Friends you paid before"></div>
         <label for="amt">Amount (${esc(c.ticker)})</label><div class="field"><input id="amt" inputmode="decimal" autocomplete="off" placeholder="0"><button class="btn" type="button" data-do="sendmax">Max</button></div>
-        <div class="under"><span data-p="have"></span></div><dl class="facts" data-p="facts"></dl><p class="why" data-p="why" role="status"></p><button class="btn primary block" data-p="go">Check</button></form>`,
+        <div class="under"><span data-p="have"></span></div><dl class="facts" data-p="facts"></dl><div data-p="odd"></div><p class="why" data-p="why" role="status"></p><button class="btn primary block" data-p="go">Check</button></form>`,
       draw: c => {
-        const h = held(c.id), q = form.quote;
+        const h = held(c.id), q = form.quote, f = q && q.Friend, odd = !!(f && f.Changed), list = pals && pals.User && pals.List || [];
+        put(part("pals"), q ? "" : list.slice(0, 5).map(p => `<button type="button" data-pal="${esc(p.User)}">${esc(p.User)}</button>`).join(""));
+        put(part("odd"), !odd ? "" : `<div class="odd"><b>This is another wallet than the ${esc(f.User)} you paid on ${esc(new Date(f.Last * 1000).toLocaleDateString([], {month: "short", day: "numeric"}))}.</b> Ask ${esc(f.User)} for their check code.<label><input type="checkbox" id="trust"> They told me <span class="mono">${esc(f.Code)}</span></label></div>`);
         put(part("have"), h ? `${esc(coinOf(snap ? snap.walletSats : h.walletSats, c.ticker))} in your wallet` : "");
-        put(part("facts"), !q ? "" : facts([["To", `<span class="mono">${esc(q.Address)}</span>`], ["Arrives", esc(coinOf(q.Sats, c.ticker))], [c.evm ? "Fee, at most" : "Fee", esc(coinOf(q.Fee, q.FeeIn || c.ticker))],
+        put(part("facts"), !q ? "" : facts([["To", `${f ? `<b>${esc(f.User)}</b><br>` : ""}<span class="mono">${esc(q.Address)}</span>`], f && f.New && ["Check code", `<span class="mono">${esc(f.Code)}</span>`], ["Arrives", esc(coinOf(q.Sats, c.ticker))], [c.evm ? "Fee, at most" : "Fee", esc(coinOf(q.Fee, q.FeeIn || c.ticker))],
           ["Total", esc(coinOf(q.Total, c.ticker))], ["Left in your wallet", esc(coinOf(q.Left, c.ticker))]]));
         const w = part("why");
         w.className = "why" + (form.error ? " bad" : "");
-        w.textContent = form.error || (q ? [/^Your vault is open/.test(q.Warn || "") ? "" : q.Warn, "This can't be undone."].filter(Boolean).join(" ") : "");
+        w.textContent = form.error || (q ? [f && f.New ? `Your first payment to ${f.User}.` : "", /^Your vault is open/.test(q.Warn || "") ? "" : q.Warn, "This can't be undone."].filter(Boolean).join(" ") : "");
         part("go").textContent = form.checking ? "Checking…" : q ? `Send ${coinOf(q.Sats, c.ticker)}` : "Check";
-        part("go").disabled = busy || !!form.checking;
+        part("go").disabled = busy || !!form.checking || odd && !form.trust;
       },
     },
     get: {
-      html: () => `<div data-p="addr"></div><div data-p="free"></div>`,
+      html: () => `<div data-p="addr"></div><div data-p="name"></div><div data-p="free"></div>`,
       draw: c => {
         const a = snap && snap.receiveAddr;
+        put(part("name"), !a || !pals || !pals.User ? "" : pals.On ? `<p class="muted" style="margin:8px 0 0">Friends can also send to <b>${esc(pals.User)}</b>.</p>`
+          : `<button class="btn block" type="button" data-do="named">Let friends send to ${esc(pals.User)}</button><p class="muted" style="margin:6px 0 0;font-size:13px">Everyone on this server can then see your addresses.</p>`);
         put(part("addr"), a ? `<div class="qr" data-p="qr"></div><div class="addr">${esc(a)}</div><button class="btn block" type="button" data-do="copy">Copy</button>` : snap && isPublic(c) ? `<p class="muted">No address yet.</p>` : "");
         const box = part("qr");
         if (box) {
@@ -458,7 +465,7 @@
     case "buy": return ["Bought " + t, more, "+" + s, "−" + $$];
     case "sell": return ["Sold " + t, more, "−" + s, "+" + $$];
     case "cash": return ["Test funds", at, "+" + $$, ""];
-    case "send": return ["Sent " + t, "to " + shortId(e.Note), "−" + s, ""];
+    case "send": return ["Sent " + t, "to " + (e.Who || shortId(e.Note)), "−" + s, ""];
     case "starter": return ["Starter coins", "", "+" + s, ""];
     }
     return [{lock: "Locked in a vault", settle: "Vault settled", exit: "Exit requested", claim: "Claimed alone", capacity: "Vault topped up", movein: "Moved into your vault", moveout: "Moved to the exchange"}[e.Kind] || e.Kind, at, e.Sats ? s : "", ""];
@@ -480,16 +487,22 @@
   // --------------------------------------------- buying and selling
   let unit = "usd", payWith = "";
   try { payWith = localStorage.getItem("ck-pay") || ""; } catch (e) {}
-  const dollarVault = () => { const h = held("usd"); return h && h.vaultSats > 0 ? h.vaultSats : 0; };
+  if (!isUSD(payWith)) payWith = "";
+  const dollarVaults = () => (acct && acct.holdings || []).filter(h => isUSD(h.chain) && h.vaultSats > 0);
+  // With dollars on more than one network, which one.
+  const vaultOf = id => chains.filter(c => isUSD(c.id) && c.ready).length > 1 && chainOf(id).net ? "Dollars on " + chainOf(id).net : "Dollar vault";
   const deal = (c, side) => `<div data-p="note"></div><div data-p="going"></div><form data-form="deal" data-p="form"><div class="amt"><span data-p="sign"></span><input id="amt" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="Amount" autofocus><span data-p="tick"></span></div>
     <div class="under"><span data-p="about"></span><span><button class="link" type="button" data-do="unit" data-p="unit"></button> &nbsp;<button class="link" type="button" data-do="max">Max</button></span></div>
     <div data-p="pay"></div><div data-p="ex"></div><dl class="facts" data-p="facts"></dl><p class="why" data-p="why" role="status"></p><button class="btn primary block" data-p="go"></button></form><div data-p="lockbox"></div>`;
+  // Dollars into coins. A buyer pays the next whole cent and a seller gets the last one, so a buy for $100 is rounded down
+  // ($100.00, not $100.01) and a sale for $100 up.
+  const buyFor = sats => view.name === "sell" ? Math.ceil(sats) : Math.floor(sats);
   // The amount in the coin, from what's typed in dollars or in the coin.
   function typed(c) {
     const n = read(($("amt") || {}).value), price = (form.offer && form.offer.Price) || snap && snap.price || priceOf(c.id);
     if (form.max && form.maxText === $("amt").value) return form.max;
     // (worked out once, when it's typed: it doesn't move with the price)
-    return form.sats = form.sats || (unit === "usd" ? price ? Math.ceil(n * 1e14 / price) : 0 : Math.round(n * 1e8));
+    return form.sats = form.sats || (unit === "usd" ? price ? buyFor(n * 1e14 / price) : 0 : Math.round(n * 1e8));
   }
   // Everything a buy costs, with the fee and the coins the exchange sends first to open the vault.
   const totalOf = q => { const now = q.Cost + (q.TradeFee || 0) + (q.First ? q.FirstCents : 0), most = q.CostMost + (q.TradeFeeMost || 0) + (q.First ? q.FirstMost : 0);
@@ -506,8 +519,8 @@
     put(part("sign"), unit === "usd" ? "$" : ""); put(part("tick"), unit === "usd" ? "" : esc(c.ticker));
     put(part("about"), !price ? "" : unit === "usd" ? "≈ " + esc(coinOf(sats, c.ticker, 6)) : "≈ " + dollars(worth(sats, price)));
     put(part("unit"), unit === "usd" ? "In " + esc(c.ticker) : "In dollars");
-    const dv = dollarVault();
-    put(part("pay"), !dv ? "" : `<span class="fl">${buy ? "Pay with" : "Get paid in"}</span>` + seg("pay", [["", "Cash", buy ? dollars(cashAt(form.ex)) : ""], ["usd", "Dollar vault", buy ? coinOf(dv, "USD") : ""]], payWith === "usd" ? "usd" : ""));
+    const dv = dollarVaults();
+    put(part("pay"), !dv.length ? "" : `<span class="fl">${buy ? "Pay with" : "Get paid in"}</span>` + seg("pay", [["", "Cash", buy ? dollars(cashAt(form.ex)) : ""], ...dv.map(h => [h.chain, vaultOf(h.chain), buy ? coinOf(h.vaultSats, "USD") : ""])], paying()));
     const list = form.offers || [];
     put(part("ex"), list.length < 2 ? "" : `<span class="fl">Exchange</span>` + (list.length > 3 ? `<div class="field"><select id="exsel" aria-label="Exchange">${list.map(e => `<option value="${esc(e.Key)}"${e.Key === form.ex ? " selected" : ""}>${esc(e.Name)}${e.Down ? "" : " · " + (sats && e.Total ? dollars(e.Total) : money(e.Price))}</option>`).join("")}</select></div>`
       : seg("ex", list.map(e => [e.Key, esc(e.Name), e.Down ? "not answering" : (sats && e.Total ? dollars(e.Total) : e.Price ? money(e.Price) : "–") + (e.Best && sats && !list.some(o => o.Worse < 0) ? " ✓" : "")]), form.ex)));
@@ -526,7 +539,7 @@
   // other coin's vault ready by itself (wallet_buy.go, "convert").
   let into = "";
   try { into = localStorage.getItem("ck-into") || ""; } catch (e) {}
-  const intoList = c => (acct && acct.holdings || []).filter(h => h.chain !== "usd" && h.chain !== c.id && h.ready).map(h => h.chain);
+  const intoList = c => (acct && acct.holdings || []).filter(h => !isUSD(h.chain) && h.chain !== c.id && h.ready).map(h => h.chain);
   const intoOf = c => { const l = intoList(c); return l.includes(into) ? into : l[0] || ""; };
   const swapFor = c => [c.id, "swap", typed(c), intoOf(c)].join("|");
   function swapForm() {
@@ -589,13 +602,13 @@
         <button class="btn primary block">Lock</button></form>`);
   }
   const cashAt = key => !acct ? 0 : key === exKey() || !key ? acct.cashCents : ((acct.elsewhere || []).find(e => e.key === key) || {}).cashCents || 0;
-  const paying = () => payWith === "usd" && dollarVault() ? "usd" : "";
+  const paying = () => dollarVaults().some(h => h.chain === payWith) ? payWith : "";
   const askFor = (c, side) => [c.id, side, typed(c), form.ex, paying()].join("|");
   // ask what the amount comes to at every exchange, and what buying it takes.
   async function askDeal(auto) {
     const c = chainOf(view.chain), side = view.name, f = form, sats = typed(c), n = f.n = (f.n || 0) + 1, w = paying();
     try {
-      const v = await call(`/api/exchanges?chain=${encodeURIComponent(c.id)}&side=${side}&sats=${sats}${w ? "&with=usd" : ""}`);
+      const v = await call(`/api/exchanges?chain=${encodeURIComponent(c.id)}&side=${side}&sats=${sats}${w ? "&with=" + w : ""}`);
       if (f !== form || n !== f.n) return;
       const list = v.List || [], best = list.find(e => e.Best && e.Can), here = list.find(e => e.Key === f.ex);
       f.offers = list;
@@ -632,7 +645,7 @@
     async deal() {
       const c = chainOf(view.chain), buy = view.name === "buy", q = form.quote, sats = typed(c), ex = form.ex;
       if (form.offerFor !== askFor(c, view.name) || part("go").disabled) return;
-      const ok = await act(buy ? {chain: c.id, action: "buy", sats, price: q.Most, fee: q.Rate || 0, ...(paying() ? {with: "usd"} : {})} : {chain: c.id, action: "order", side: "sell", sats, fee: form.offer.Rate || 0, ...(paying() ? {to: "usd"} : {})}, ex, buy ? "" : `Sold ${coinOf(sats, c.ticker)} for ${dollars(form.offer.Total)}`);
+      const ok = await act(buy ? {chain: c.id, action: "buy", sats, price: q.Most, fee: q.Rate || 0, ...(paying() ? {with: paying()} : {})} : {chain: c.id, action: "order", side: "sell", sats, fee: form.offer.Rate || 0, ...(paying() ? {to: paying()} : {})}, ex, buy ? "" : `Sold ${coinOf(sats, c.ticker)} for ${dollars(form.offer.Total)}`);
       if (!ok) return;
       if (buy) setBought(c.id);
       if (ex !== exKey()) await pick(ex);
@@ -663,12 +676,13 @@
     async send() {
       const c = chainOf(view.chain), f = form, q = f.quote;
       if (q) {
-        if (await act({chain: c.id, action: "send", address: f.req.address, sats: q.Sats, all: f.req.all}, "", `Sent ${coinOf(q.Sats, c.ticker)}`)) go({name: "coin", chain: c.id});
+        if (await act({chain: c.id, action: "send", address: f.req.address, sats: q.Sats, all: f.req.all, ...(q.Friend ? {pays: q.Friend.Pays, trust: !!f.trust} : {})}, "", `Sent ${coinOf(q.Sats, c.ticker)}${q.Who ? " to " + q.Who : ""}`)) go({name: "coin", chain: c.id});
         else { f.quote = null; draw(); }
         return;
       }
       const req = f.req = {chain: c.id, address: $("to").value.trim(), sats: Math.round(read($("amt").value) * 1e8), all: !!f.all};
-      f.error = !req.address ? "Type or paste an address." : !req.all && req.sats <= 0 ? "Type how much to send." : "";
+      f.trust = false;
+      f.error = !req.address ? pals && pals.User ? "Type a username, or paste an address." : "Type or paste an address." : !req.all && req.sats <= 0 ? "Type how much to send." : "";
       if (f.error) { draw(); $(!req.address ? "to" : "amt").focus(); return; }
       f.checking = true; draw();
       let r;
@@ -698,7 +712,8 @@
   // ------------------------------------------------------------- clicks
   main.addEventListener("submit", e => { e.preventDefault(); const f = submit[e.target.dataset.form]; if (f) f(); });
   main.addEventListener("input", e => {
-    if (view.name === "send" && stage.now === "wallet") { if (e.target.id === "amt") form.all = false; form.quote = null; form.req = null; form.error = ""; form.checking = false; draw(); }
+    if (e.target.id === "trust") { form.trust = e.target.checked; draw(); }
+    else if (view.name === "send" && stage.now === "wallet") { if (e.target.id === "amt") form.all = false; form.quote = null; form.req = null; form.error = ""; form.checking = false; draw(); }
     else if (e.target.id === "amt") { form.sats = 0; draw(); askSoon(); }
   });
   main.addEventListener("change", e => {
@@ -713,13 +728,14 @@
     else if (b.id === "back") back();
     else if (b.id === "full") full(view.chain, {coin: "trade", buy: "trade", sell: "trade", swap: "trade", alert: "trade", send: "wallet", get: "wallet", activity: "history"}[view.name] || "");
     else if (b.id === "lock") { b.disabled = true; await X.ask({op: "lock", key: W.key}, 5000); b.disabled = false; X.forget(); clear(); view = {name: "home"}; lost(); beat(); }
-    else if (d.coin === "usd") full("usd", "trade");
+    else if (isUSD(d.coin)) full(d.coin, "trade");
     else if (d.coin) go({name: "coin", chain: d.coin});
     else if (d.act) go(d.chain ? {name: d.act, chain: d.chain, from: view.name === "coin" ? {name: "coin", chain: d.chain} : view} : {name: "pick", next: d.act});
     else if (d.val) { valRange = d.val; draw(); }
     else if (d.range) { coinRange = d.range; draw(); loadCandles(); }
     else if (d.pay != null) { payWith = d.pay; try { payWith ? localStorage.setItem("ck-pay", payWith) : localStorage.removeItem("ck-pay"); } catch (x) {} if (form.max) { form.max = 0; form.sats = 0; } draw(); askDeal(); }
     else if (d.ex && d.cancel == null) { form.ex = d.ex; form.hand = true; draw(); ask(false); }
+    else if (d.pal) { $("to").value = d.pal; form.quote = null; form.req = null; form.error = ""; draw(); $("amt").focus(); }
     else if (d.unalert) { try { alerts = await alertsDo({Op: "remove", ID: d.unalert}); } catch (x) { toast(x.message, true); } draw(); }
     else if (d.cancel) act({chain: d.chain, action: "cancel", id: +d.cancel}, d.ex, "Order cancelled");
     else switch (d.do) {
@@ -734,6 +750,10 @@
       if (most) { form.max = s; form.maxText = $("amt").value; } // (all of it, not a crumb less)
       draw(); askSoon(); $("amt").focus(); break; }
     case "max": most(); break;
+    case "named":
+      b.disabled = true;
+      try { const v = await call("/api/friends", {Op: "on"}); if (v.Error) throw new Error(v.Error); pals = v; toast(`Friends can now send to ${v.User}`); } catch (x) { toast(x.message, true); }
+      b.disabled = false; draw(); break;
     case "sendmax": form.all = true; form.quote = null; submit.send(); break;
     case "lockmax": $("lk").value = plain(form.most); break;
     case "copy": try { await navigator.clipboard.writeText(snap.receiveAddr); toast("Copied"); } catch (x) { toast("Select the address and copy it.", true); }
@@ -767,6 +787,7 @@
       snap = s;
       if (id === bought && !s.buy && !busy) setBought("");
     }],
+    pals: [60000, () => view.name === "send" || view.name === "get", async () => { const was = !!(pals && pals.User); pals = await call("/api/friends"); if (!was && pals.User && view.name === "send" && $("to")) $("to").placeholder = "Username or " + $("to").placeholder; }],
     alerts: [10000, () => view.name === "coin" || view.name === "alert", async () => { alerts = await alertsDo(); }],
     candles: [30000, () => view.name === "coin", loadCandles],
     deal: [5000, () => /^(buy|sell|swap)$/.test(view.name), () => ask()],
@@ -774,7 +795,7 @@
   };
   async function refresh(now) {
     clearTimeout(timer);
-    if (now) for (const k of ["acct", "snap", "orders", "candles", "deal"]) due[k] = 0;
+    if (now) for (const k of ["acct", "snap", "orders", "candles", "deal", "pals"]) due[k] = 0;
     if (now === true && view.name !== "coin") due.hist = 0;
     if (host && host.state === "open" && running < 2) {
       running++;

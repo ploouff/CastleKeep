@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // Public EVM test networks (chain_evm_public.go), tried on a Hardhat node that acts
@@ -149,7 +151,7 @@ func newPublicEnv(t *testing.T, exitSecs int64) *publicEnv {
 	cacheFor, setupEvery, lookEvery = 0, 0, 0
 	t.Cleanup(func() { cacheFor, setupEvery, lookEvery = oldCache, oldSetup, oldLook })
 
-	c := evmChains[0] // Ethereum: Sepolia's chain ID
+	c, _ := evmByID(map[bool]string{true: "base", false: "eth"}[third == "base"]) // with its public test network's chain ID
 	url := publicNode(t, c.ChainID)
 	p := startPublicEVM(c, url, exitSecs, filepath.Join(t.TempDir(), "evm-public-eth.json"))
 	for i := 0; !p.status().Ready; i++ {

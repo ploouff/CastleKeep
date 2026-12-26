@@ -8,11 +8,11 @@ package main
 // wallets used the exchange.
 
 import (
+	http "castlekeep-console/nethttp"
 	"encoding/json"
 	"fmt"
 	"io"
 	"maps"
-	"net/http"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
@@ -382,7 +382,7 @@ func (x *Exchange) chainHeights() []XChainHealth {
 	}
 	for id, xe := range x.evm {
 		e := xe.c
-		if e == nil || id == usdID { // (dollars are on Ethereum's network)
+		if e == nil || isUSD(id) { // (dollars are on Ethereum's network)
 			continue
 		}
 		asks = append(asks, ask{id, e.public, func() (int64, error) {

@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // Prices with decimals, the price history, and real-world prices from a

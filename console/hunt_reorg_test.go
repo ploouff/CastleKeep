@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // Blocks that are replaced: now and then a real network's newest block (or the
@@ -10,6 +12,10 @@ package main
 //	go test -run TestReorg -timeout 60m -v
 
 import (
+	"bytes"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand"
 	"os"
@@ -19,7 +25,6 @@ import (
 	"time"
 
 	"github.com/btcsuite/btcd/blockchain"
-	"github.com/btcsuite/btcd/btcutil"
 	"github.com/btcsuite/btcd/chaincfg/chainhash"
 	"github.com/btcsuite/btcd/txscript"
 	"github.com/btcsuite/btcd/wire"
@@ -58,7 +63,12 @@ func reorg(t *testing.T, e *UTXOEngine, n int) {
 				break
 			}
 		}
-		ok(e.rpc.SubmitBlock(btcutil.NewBlock(b), nil))
+		var raw bytes.Buffer
+		ok(b.Serialize(&raw))
+		why, err := e.rpc.RawRequest("submitblock", []json.RawMessage{jsonStr(hex.EncodeToString(raw.Bytes()))})
+		if ok(err); string(why) != "null" {
+			ok(errors.New(string(why)))
+		}
 		id := b.BlockHash()
 		hash = &id
 	}

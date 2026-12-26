@@ -9,10 +9,10 @@ package main
 
 import (
 	"bytes"
+	http "castlekeep-console/nethttp"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
-	"net/http"
 	"sync"
 	"time"
 
@@ -449,8 +449,10 @@ func (x *Exchange) order(r OrderReq) (StateOffer, error) {
 	if err := feeAgreed(r.Fee, rate); err != nil {
 		return StateOffer{}, err
 	}
-	fee := feeOf(orderCost(r.Sats, xc.price), rate)
-	cost := withFee(r.Side == "buy", orderCost(r.Sats, xc.price), rate)
+	buy := r.Side == "buy"
+	cost := tradeCost(buy, r.Sats, xc.price)
+	fee := feeOf(cost, rate)
+	cost = withFee(buy, cost, rate)
 	user, exch := l.UserSats-r.Sats, l.ExchSats+r.Sats
 	label := fmt.Sprintf("Sold %s at %s", fmtCoin(r.Sats, xc.cfg.Info.Ticker), fmtPrice(xc.price))
 	switch r.Side {
@@ -669,11 +671,11 @@ func (x *Exchange) spareLook(now time.Time) {
 		xe.spareAt = now
 		if bal, err := xe.c.coinsOf(xe.addr); err == nil {
 			have := fromWei(bal)
-			if xe.id != usdID { // (their gas is Ethereum's)
+			if !isUSD(xe.id) { // (their gas is Ethereum's)
 				have = max(0, have-starterGasRoom)
 			}
 			xe.spare = &have
-			if xe.id == usdID && !xe.stocked {
+			if isUSD(xe.id) && !xe.stocked {
 				xe.spare = nil // it's making some (usdStock)
 			}
 		}
@@ -709,6 +711,9 @@ func (x *Exchange) capacity(r CapacityReq) (CapacityOffer, error) {
 	}
 	if x.freeToTrade(v.chain, v.id, "sell", fee, l.UserSats, "") != nil {
 		return CapacityOffer{}, userErr(feeHeld)
+	}
+	if err := x.addRoom(v.account, v.chain); err != nil {
+		return CapacityOffer{}, err
 	}
 	var ins []spliceIn
 	var in int64

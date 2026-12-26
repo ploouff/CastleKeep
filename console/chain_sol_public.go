@@ -110,7 +110,7 @@ func solLoad(kind uint32, data []byte, accts ...solAcct) solStep {
 // solDeploy does the next thing for putting the vault program on the network.
 // It gives the program's address once it's there for good, else a note.
 func (e *EthEngine) solDeploy(key *btcec.PrivateKey) (addr, note string, err error) {
-	n, code := e.sol.node, castleVaultSOL
+	n, code := e.sol.node, e.solBin()
 	for id, at := range e.sol.sent {
 		done, err := n.done(id)
 		if nodeQuiet(err) {
@@ -213,11 +213,19 @@ func (e *EthEngine) solDeploy(key *btcec.PrivateKey) (addr, note string, err err
 
 var solRentAt = mustSolAddr("SysvarRent111111111111111111111111111111111")
 
-// solSetup is evmSetup for Solana (x.mu held).
+// solSetup is evmSetup for Solana (x.mu held): the vault program first, then
+// the one for dollars.
 func (x *Exchange) solSetup(xe *xEth) {
 	c := xe.c
 	have := evmContracts{Main: c.contract}
+	usd := x.evm[usdOn(xe.id)]
+	if usd != nil {
+		have.USD = usd.c.contract
+	}
 	if have.Main != "" {
+		if usd != nil && have.USD == "" && x.solSetupUSD(xe, usd) {
+			have.USD = usd.c.contract
+		}
 		if xe.announced != have && xe.announce != nil && time.Since(xe.lastTry) >= 2*setupEvery {
 			xe.lastTry = time.Now()
 			if xe.announce(have) == nil {

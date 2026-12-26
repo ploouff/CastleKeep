@@ -5,11 +5,10 @@ package main
 
 import (
 	"bytes"
+	http "castlekeep-console/nethttp"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"sort"
-	"strings"
 	"time"
 )
 
@@ -97,11 +96,11 @@ func (e *walletEthEngine) Do(r ActionReq) error {
 		}
 	case "send":
 		var q SendQuote
-		if q, err = w.Send(SendReq{e.id, r.Address, r.Sats, r.All}, true); err == nil {
+		if q, err = w.Send(SendReq{Chain: e.id, Address: r.Address, Sats: r.Sats, All: r.All, Pays: r.Pays, Trust: r.Trust}, true); err == nil {
 			ok = sendText(q, e.info.Ticker, map[bool]string{true: "It confirms in a few seconds.", false: "Mine a block to confirm it."}[e.info.Public])
 		}
 	case "faucet":
-		if e.id == usdID {
+		if isUSD(e.id) {
 			err = userErr("Dollars come from your money on the exchange: move some in.")
 			break
 		}
@@ -121,7 +120,7 @@ func (e *walletEthEngine) Do(r ActionReq) error {
 			err = userErr("Blocks come by themselves on this network; there's nothing to mine.")
 			break
 		}
-		if err = call(e.chains, "/mine", MineReq{Chain: strings.Replace(e.id, usdID, "eth", 1), N: r.N, Secs: r.Secs}, nil); err == nil {
+		if err = call(e.chains, "/mine", MineReq{Chain: netOf(e.id), N: r.N, Secs: r.Secs}, nil); err == nil {
 			w.tickExchanges()
 			w.Tick()
 			ok = "Moved the " + e.info.Name + " test chain forward"
@@ -135,9 +134,9 @@ func (e *walletEthEngine) Do(r ActionReq) error {
 			ok = "Locked " + fmtCoin(r.Sats, e.info.Ticker) + kind + ". " + e.nextBlock() + "; your wallet then agrees state #0 with the exchange"
 		}
 	case "order":
-		if r.Side == "sell" && r.To == usdID {
-			ok, err = w.SellToDollars(e.id, r.Sats)
-		} else if e.id == usdID {
+		if r.Side == "sell" && isUSD(r.To) {
+			ok, err = w.SellToDollars(e.id, r.To, r.Sats)
+		} else if isUSD(e.id) {
 			if err = w.EthOrder(e.id, r.Side, r.Sats); err == nil {
 				ok = map[string]string{"buy": "Moved " + fmtCoin(r.Sats, "USD") + " into your vault", "sell": "Moved " + fmtCoin(r.Sats, "USD") + " to the exchange"}[r.Side]
 			}
@@ -239,7 +238,7 @@ func (e *walletEthEngine) Snapshot() (out Snapshot) {
 	var info InfoResp
 	if err := e.w.look("/v1/info", InfoReq{e.id}, &info); err == nil {
 		s.Price, s.Mode, s.PriceLive, s.PriceNote = info.Price, info.Mode, info.Live, info.Note
-		if s.Fee, s.FeeBook = info.Fee, info.FeeBook; e.id == usdID {
+		if s.Fee, s.FeeBook = info.Fee, info.FeeBook; isUSD(e.id) {
 			s.Fee, s.FeeBook = 0, 0
 		}
 	} else {
@@ -250,7 +249,7 @@ func (e *walletEthEngine) Snapshot() (out Snapshot) {
 		s.CashCents = cr.CashCents
 	}
 	s.Who, s.Book = e.w.Name, e.w.bookSnapshot(e.id)
-	if e.id != usdID {
+	if !isUSD(e.id) {
 		s.Starter = e.w.starterView(e.id, e.info.Public)
 	}
 	s.CanSend = true
@@ -277,7 +276,7 @@ func (e *walletEthEngine) Snapshot() (out Snapshot) {
 	s.KeyShown = &shown
 	s.PQReady = we.pqReady()
 	s.Mempool = we.ownWaiting("")
-	if e.info.Public || e.id == usdID {
+	if e.info.Public || isUSD(e.id) {
 		s.ReceiveAddr = we.addr
 	}
 	if e.info.Public {

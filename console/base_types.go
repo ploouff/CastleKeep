@@ -40,6 +40,7 @@ type ChainInfo struct {
 	Badge        string       `json:"badge,omitempty"`    // coin icon text
 	Public       bool         `json:"public,omitempty"`   // a public EVM test network (Sepolia, Amoy, ...): no mine buttons, no faucet
 	Explorer     string       `json:"explorer,omitempty"` // that network's block explorer
+	Net          string       `json:"net,omitempty"`      // dollars: the network they're on, "Base"
 }
 
 type ActionReq struct {
@@ -65,6 +66,8 @@ type ActionReq struct {
 	FillNow bool   `json:"fillNow"` // place: match what it can now and cancel the rest
 	Address string `json:"address"` // send: where to (wallet_send.go)
 	All     bool   `json:"all"`     // send: everything the wallet can send
+	Pays    string `json:"pays"`    // send to a username: what the quote had in Friend.Pays (wallet_friends.go)
+	Trust   bool   `json:"trust"`   // send to a username: also if it's another wallet than last time
 	With    string `json:"with"`    // buy: "usd" pays from the dollar vault (vault_dollars.go); convert: the coin to give
 	Least   int64  `json:"least"`   // convert: the least to get for it (wallet_buy.go)
 	Fee     *int64 `json:"fee"`     // trades: the fee the page showed, hundredths of a percent (exchange_fee.go)
@@ -182,7 +185,7 @@ type Snapshot struct {
 	Vault       *VaultView   `json:"vault"`
 	Events      []Event      `json:"events"`
 	Txs         []*TxInfo    `json:"txs"`
-	ReceiveAddr string       `json:"receiveAddr,omitempty"`  // signet: where to send coins to this wallet
+	ReceiveAddr string       `json:"receiveAddr,omitempty"`  // where to send coins to this wallet
 	Who         string       `json:"who,omitempty"`          // separate programs: the wallet's name
 	Bumpable    int          `json:"bumpable,omitempty"`     // separate programs: your transactions waiting for a block that can be sped up
 	FeeNote     string       `json:"feeNote,omitempty"`      // separate programs: the fee rate and where it came from (chain_btc_fees.go)

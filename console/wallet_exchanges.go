@@ -24,12 +24,12 @@ package main
 // Test networks only. Not audited.
 
 import (
+	http "castlekeep-console/nethttp"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"strconv"
 	"strings"
 	"sync"
@@ -527,7 +527,7 @@ func (w *Wallet) offer(chain, side string, sats int64, with string) ExchOffer {
 		if q.Price > 0 {
 			o.Price = q.Price
 			o.Rate, o.Charge = q.Rate, q.TradeFee
-			o.Total = orderCost(sats, q.Price) + orderCost(q.Fee, q.Price) + q.TradeFee
+			o.Total = q.Cost + orderCost(q.Fee, q.Price) + q.TradeFee
 		}
 		if o.Can = err == nil; !o.Can {
 			o.Why = err.Error()
@@ -535,7 +535,7 @@ func (w *Wallet) offer(chain, side string, sats int64, with string) ExchOffer {
 		return o
 	}
 	rate, err := info.rate(false)
-	if chain == usdID {
+	if isUSD(chain) {
 		rate, err = 0, nil
 	}
 	o.Rate, o.Charge, o.Total = rate, feeOf(orderCost(sats, info.Price), rate), withFee(false, orderCost(sats, info.Price), rate)
@@ -650,7 +650,7 @@ func exchangesAPI(w *Wallet) http.HandlerFunc {
 			v.Side = "sell"
 		}
 		with := q.Get("with")
-		if with != usdID || v.Chain == usdID || !f.runs(usdID) {
+		if !isUSD(with) || isUSD(v.Chain) || !f.runs(with) {
 			with = ""
 		}
 		if v.Chain != "" {

@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // Finished orders and fills are cleared out in the end (tidyBooks and

@@ -21,11 +21,11 @@ package main
 // Test networks only. Not audited.
 
 import (
+	http "castlekeep-console/nethttp"
 	"encoding/json"
 	"fmt"
 	"math"
 	"net"
-	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -37,7 +37,8 @@ type Limits struct {
 	PerAccount, PerAccountBurst float64 // the same for one exchange account
 	Accounts                    int     // exchange accounts, or watchtower wallets, in all
 	NewPerAddressPerDay         int     // new accounts (or watchtower wallets) from one address in a day
-	Vaults                      int     // Bitcoin/Litecoin vaults per account that aren't closed
+	Vaults                      int     // vaults per account that aren't closed: Bitcoin and Litecoin together, the others per kind
+	Adds                        int     // times a day the exchange adds coins or dollars to an account's vaults on one chain (it pays the network fee)
 	Orders                      int     // open orders per account
 	CashCents                   int64   // "Add test cash" stops at this balance
 	TowerVaults                 int     // vaults one watchtower wallet may have it watch
@@ -54,7 +55,7 @@ func DefaultLimits() Limits {
 		PerAddress: 60, PerAddressBurst: 600,
 		PerAccount: 30, PerAccountBurst: 300,
 		Accounts: 100, NewPerAddressPerDay: 5,
-		Vaults: 10, Orders: 50, CashCents: 10_000_000, // $100,000
+		Vaults: 10, Adds: 100, Orders: 50, CashCents: 10_000_000, // $100,000
 		TowerVaults: 200, TowerBytes: 16 << 20,
 		NodeCalls: 16, Body: 256 << 10,
 	}
@@ -65,6 +66,8 @@ type guard struct {
 	Limits
 	addr, acct, fresh *limiter
 	books             *limiter      // books of one-time keys, per account (ethBook)
+	adds              *limiter      // the exchange's deposits, per account and chain
+	finds             *limiter      // friends looked up at the watchtower, per account (wallet_friends.go)
 	slots             chan struct{} // gateway calls in flight
 }
 
@@ -74,6 +77,8 @@ func newGuard(l Limits) *guard {
 		acct:  newLimiter(l.PerAccount, l.PerAccountBurst),
 		fresh: newLimiter(float64(l.NewPerAddressPerDay)/86400, float64(l.NewPerAddressPerDay)),
 		books: newLimiter(1.0/60, 10), // (each takes a fifth of a second of the server's time)
+		adds:  newLimiter(float64(l.Adds)/86400, float64(l.Adds)),
+		finds: newLimiter(0.1, 30),
 	}
 	if l.NodeCalls > 0 {
 		g.slots = make(chan struct{}, l.NodeCalls)
@@ -344,6 +349,34 @@ func (x *Exchange) limits() *guard {
 		return nil
 	}
 	return x.guard
+}
+
+// evmRoom checks an account may have another vault on an EVM chain or Solana.
+// Its deposit is on the chain already, and can always be taken back out alone.
+func (x *Exchange) evmRoom(xe *xEth, acct string) error {
+	g := x.guard
+	if !x.shared || g == nil || g.Vaults <= 0 {
+		return nil
+	}
+	n := 0
+	for _, v := range xe.vaults {
+		if v.account == acct && !v.closed {
+			n++
+		}
+	}
+	if n < g.Vaults {
+		return nil
+	}
+	return userErr("An account can have at most %d %s vaults with this exchange on a shared server, and you have that many. Settle one first.", g.Vaults, xe.ticker)
+}
+
+// addRoom counts a deposit of the exchange's in one of an account's vaults:
+// the exchange pays the network for each.
+func (x *Exchange) addRoom(acct, chain string) error {
+	if g := x.guard; x.shared && g != nil && !g.adds.allow(acct+" "+chain) {
+		return limitErr(fmt.Sprintf("The exchange has added to this vault %d times today, the most it does in a day. Try again in an hour or so.", g.Adds))
+	}
+	return nil
 }
 
 // vaultRoom checks an account may open another Bitcoin/Litecoin vault.

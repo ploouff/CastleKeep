@@ -41,8 +41,8 @@ var evmChains = []evmChain{
 }
 
 // evmAll lists every coin that works like an EVM chain in the separate
-// programs: those, and Solana (chain_sol_engine.go). Dollars are attached with
-// Ethereum.
+// programs: those, and Solana (chain_sol_engine.go). Dollars are attached with the
+// network they are on.
 func evmAll() []evmChain { return append(append([]evmChain{}, evmChains...), solChain()) }
 
 func evmByID(id string) (evmChain, bool) {
@@ -51,8 +51,8 @@ func evmByID(id string) (evmChain, bool) {
 			return c, true
 		}
 	}
-	if id == usdID {
-		return usdChain(), true
+	if isUSD(id) {
+		return usdChain(id), true
 	}
 	if id == solID {
 		return solChain(), true
@@ -165,8 +165,10 @@ func chainOrder(id string) int {
 	if id == solID {
 		return 2 + len(evmChains)
 	}
-	if id == usdID {
-		return 3 + len(evmChains) // dollars come last
+	for i, n := range usdNets {
+		if n.ID == id {
+			return 3 + len(evmChains) + i // dollars come last
+		}
 	}
 	return 100
 }
@@ -174,7 +176,7 @@ func chainOrder(id string) int {
 // netName is the chain and its public test network in a few words, e.g.
 // "Ethereum Sepolia", "Base Sepolia" or "BNB Chain testnet".
 func (c evmChain) netName() string {
-	if c.ID == usdID {
+	if isUSD(c.ID) {
 		return c.Name
 	}
 	if strings.HasPrefix(c.Network, c.Name) || strings.HasPrefix(c.Network, strings.Fields(c.Name)[0]) {

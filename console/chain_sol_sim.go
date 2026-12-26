@@ -8,13 +8,16 @@ package main
 // way, and has the vault program's rules written out in Go. Nothing gets into
 // a block until somebody mines one, as on the other local chains.
 //
-// It isn't Solana: only transfers, Ed25519 checks and the vault program work.
-// TestSolanaSame runs the same random steps here and on the real program
-// (solana/programs/castlevault) and wants the same answers. On a public
+// It isn't Solana: only transfers, Ed25519 checks, the two vault programs and
+// the little they need of Solana's token programs work (that part, and the
+// dollar program's own steps, are in chain_sol_sim_dollars.go). TestSolanaSame
+// and TestSolanaSameDollars run the same random steps here and on the real
+// programs (solana/programs) and want the same answers. On a public
 // network the real program is used. Test networks only. Not audited.
 
 import (
 	"bytes"
+	http "castlekeep-console/nethttp"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
@@ -23,7 +26,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"sort"
 	"sync"
 	"time"
@@ -350,7 +352,13 @@ func (r *simRun) step(n int, st solTxStep) any {
 	case solEd25519:
 		return r.ed25519(st.data)
 	case solSimProgram:
-		return r.vault(n, st)
+		return r.vault(n, st, false)
+	case solSimDollars:
+		return r.vault(n, st, true)
+	case solToken:
+		return r.token(st)
+	case solAssociated:
+		return r.account(st)
 	}
 	return "UnsupportedProgramId"
 }
@@ -403,21 +411,28 @@ func (r *simRun) ed25519(d []byte) any {
 	return nil
 }
 
-// ------------------------------------------ the vault program's rules, in Go
+// ------------------------------------------ the vault programs' rules, in Go
 
-// vault does one step of the vault program. The order of the checks is the
-// real program's, so a refusal has the same reason.
-func (r *simRun) vault(n int, st solTxStep) any {
+// vault does one step of a vault program: the one for SOL, or the one for
+// dollars. The order of the checks is the real program's, so a refusal has the
+// same reason.
+func (r *simRun) vault(n int, st solTxStep, usd bool) any {
 	d := st.data
 	if len(d) == 0 {
 		return "InvalidInstructionData"
 	}
 	kind := d[0]
 	d = d[1:]
-	if kind > 7 {
+	steps := []struct{ accts, data int }{{3, 56}, {3, 8}, {2, 16}, {2, 0}, {2, 16}, {1, 0}, {2, 0}, {2, 0}}
+	program := solProgram{solSimProgram, usd}
+	if usd {
+		program.addr = solSimDollars
+		steps = []struct{ accts, data int }{{7, 56}, {5, 8}, {2, 16}, {2, 0}, {2, 16}, {1, 0}, {5, 0}, {5, 0}, {4, 0}, {3, 8}}
+	}
+	if int(kind) >= len(steps) {
 		return "InvalidInstructionData"
 	}
-	wants := []struct{ accts, data int }{{3, 56}, {3, 8}, {2, 16}, {2, 0}, {2, 16}, {1, 0}, {2, 0}, {2, 0}}[kind]
+	wants := steps[kind]
 	if len(st.accts) < wants.accts {
 		return "NotEnoughAccountKeys"
 	}
@@ -430,6 +445,9 @@ func (r *simRun) vault(n int, st solTxStep) any {
 	no := func(why int) any { return custom{why} }
 	now := uint64(r.block.Time)
 
+	if kind >= 8 {
+		return r.dollar(program, st, kind, d)
+	}
 	if kind == 0 {
 		var exch solAddr
 		copy(exch[:], d)
@@ -438,7 +456,7 @@ func (r *simRun) vault(n int, st solTxStep) any {
 		switch {
 		case !signs(0):
 			return no(22)
-		case amount == 0:
+		case amount == 0 && !usd:
 			return no(1)
 		case exch == solAddr{} || exch == user:
 			return no(2)
@@ -446,10 +464,13 @@ func (r *simRun) vault(n int, st solTxStep) any {
 			return no(3)
 		case delay > 30*86400:
 			return no(4)
-		case key(1) != solVaultAddr(solSimProgram, user, exch, id):
+		case key(1) != solVaultAddr(program.addr, user, exch, id):
 			return no(5)
 		case a.Owner != solSystem || len(a.Data) != 0:
 			return no(6)
+		}
+		if usd {
+			return r.openDollars(program, st, &solVault{USD: true, User: user, Exchange: exch, ID: id, Opened: r.block.Slot, Amount: amount, UserDep: amount, ExitDelay: delay})
 		}
 		need := solRent(solVaultLen) - min(a.Lamports, solRent(solVaultLen))
 		if need+amount < amount {
@@ -458,7 +479,7 @@ func (r *simRun) vault(n int, st solTxStep) any {
 		if e := r.move(st.accts[0], st.accts[1], need+amount); e != nil {
 			return e
 		}
-		a.Owner = solSimProgram
+		a.Owner = program.addr
 		a.Data = (&solVault{User: user, Exchange: exch, ID: id, Opened: r.block.Slot, Amount: amount, UserDep: amount, ExitDelay: delay}).bytes()
 		return nil
 	}
@@ -468,7 +489,7 @@ func (r *simRun) vault(n int, st solTxStep) any {
 		at = 1
 	}
 	a, vaultAt := r.at[st.accts[at]], key(at)
-	if a.Owner != solSimProgram {
+	if a.Owner != program.addr {
 		return no(7)
 	}
 	v, err := parseSolVault(a.Data)
@@ -492,7 +513,11 @@ func (r *simRun) vault(n int, st solTxStep) any {
 		case v.Amount+amount < amount:
 			return "ArithmeticOverflow"
 		}
-		if e := r.move(st.accts[0], st.accts[1], amount); e != nil {
+		if usd {
+			if e := r.takeDollars(program, st, amount); e != nil {
+				return e
+			}
+		} else if e := r.move(st.accts[0], st.accts[1], amount); e != nil {
 			return e
 		}
 		v.ExchDep += amount
@@ -570,7 +595,11 @@ func (r *simRun) vault(n int, st solTxStep) any {
 			return no(19)
 		}
 		*paid = true
-		if e := r.payOut(st, amount); e != nil {
+		if usd {
+			if e := r.payDollars(program, st, amount); e != nil {
+				return e
+			}
+		} else if e := r.payOut(st, amount); e != nil {
 			return e
 		}
 	case 7: // the account goes
@@ -583,6 +612,11 @@ func (r *simRun) vault(n int, st solTxStep) any {
 			return no(20)
 		case now < v.Ended+v.ExitDelay:
 			return no(21)
+		}
+		if usd {
+			if e := r.closePurse(program, st); e != nil {
+				return e
+			}
 		}
 		if e := r.payOut(st, a.Lamports); e != nil {
 			return e
@@ -638,7 +672,11 @@ func (v *solVault) bytes() []byte {
 		}
 		return 0
 	}
-	d := append(append([]byte("CKVAULT1"), v.User[:]...), v.Exchange[:]...)
+	tag := solTag
+	if v.USD {
+		tag = solTagUSD
+	}
+	d := append(append([]byte(tag), v.User[:]...), v.Exchange[:]...)
 	d = append(d, le64(v.ID, v.Opened, v.Amount, v.UserDep, v.ExchDep, v.ExitDelay, v.ExitStart, v.Ended, v.Nonce, v.UserAmount)...)
 	return append(d, flag(v.HasState, 1), v.Status, flag(v.UserPaid, 1)|flag(v.ExchPaid, 2), 0)
 }
@@ -728,7 +766,7 @@ func (s *solSim) answer(q simAsk) (any, error) {
 			}
 			return with(a.Lamports), nil
 		}
-		if at == solSimProgram {
+		if at == solSimProgram || at == solSimDollars {
 			return with(map[string]any{"lamports": 1, "owner": "BPFLoaderUpgradeab1e11111111111111111111111", "executable": true, "data": []string{"", "base64"}}), nil
 		}
 		if a == nil {
@@ -754,14 +792,19 @@ func (s *solSim) answer(q simAsk) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return s.take(raw)
+		var how struct{ SkipPreflight bool }
+		if len(q.Params) > 1 {
+			json.Unmarshal(q.Params[1], &how)
+		}
+		return s.take(raw, how.SkipPreflight)
 	}
 	return nil, fmt.Errorf("Method not found: %s", q.Method)
 }
 
 // take checks a transaction the way a node does before passing it on: on top
-// of what's already waiting.
-func (s *solSim) take(raw []byte) (string, error) {
+// of what's already waiting. Unchecked, one that can't work still gets into a
+// block, as a failed one that pays its fee.
+func (s *solSim) take(raw []byte, unchecked bool) (string, error) {
 	t, err := readSolTx(raw)
 	if err != nil {
 		return "", err
@@ -786,7 +829,7 @@ func (s *solSim) take(raw []byte) (string, error) {
 			}
 		}
 	}
-	if _, why := s.run(on, t, next); why != nil {
+	if got, why := s.run(on, t, next); why != nil && (got == nil || !unchecked) {
 		return "", &simRefused{why}
 	}
 	s.Pool = append(s.Pool, raw)

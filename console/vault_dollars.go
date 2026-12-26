@@ -14,6 +14,8 @@ package main
 //   - Buying a coin with them is a swap (vault_swap.go) from the dollar vault
 //     to the coin's vault, for an exact amount of the coin. Selling a coin
 //     into the vault is a swap the other way.
+//   - Dollars on one network move to another's vault the same way: a swap at $1
+//     for $1, without a fee.
 //   - Settling or leaving the vault pays the dollars to the user's own address.
 //
 // Dollars have no order book, price chart or market maker, and moving them
@@ -35,7 +37,7 @@ import (
 
 // wholeCents: dollars only move in whole cents, so no fraction gets lost.
 func wholeCents(chain string, sats int64) error {
-	if chain == usdID && sats%usdCent != 0 {
+	if isUSD(chain) && sats%usdCent != 0 {
 		return userErr("Dollars move in whole cents.")
 	}
 	return nil
@@ -43,7 +45,7 @@ func wholeCents(chain string, sats int64) error {
 
 // addRange is the least and the most the exchange locks in a vault per request.
 func addRange(chain string) (least, most int64) {
-	if chain == usdID {
+	if isUSD(chain) {
 		return usdCent, 100_000 * unit
 	}
 	return buyAddLeast, buyAddMost
@@ -51,7 +53,7 @@ func addRange(chain string) (least, most int64) {
 
 // addFee is the exchange's fee for that. Moving dollars costs none.
 func addFee(chain string, sats int64) int64 {
-	if chain == usdID {
+	if isUSD(chain) {
 		return 0
 	}
 	return capacityFee(sats)
@@ -91,6 +93,11 @@ func (o *buyVault) payFrom(t string) (why string, busy bool) {
 	return "", false
 }
 
+// dollarsAt is where dollars are, for people to read.
+func dollarsAt(chain string) string {
+	return "the vault on " + evmName(netOf(chain))
+}
+
 // usdGas checks that the wallet can pay the network for opening a dollar vault
 // and, if needed, leaving it alone (w.mu held).
 func (w *Wallet) usdGas(we *wEth) error {
@@ -105,16 +112,17 @@ func (w *Wallet) usdGas(we *wEth) error {
 		return userErr("Couldn't ask the network for your balance. Try again in a moment.")
 	}
 	if bal.Cmp(gas) < 0 {
-		return userErr("You need a little test ETH in your wallet first, for Ethereum's network fees: up to %s. It holds %s.", fmtCoin(fromWei(gas)+1, "ETH"), fmtCoin(fromWei(bal), "ETH"))
+		net, _ := evmByID(netOf(we.id))
+		return userErr("You need a little test %s in your wallet first, for %s's network fees: up to %s. It holds %s.", net.Ticker, net.Name, fmtCoin(fromWei(gas)+1, net.Ticker), fmtCoin(fromWei(bal), net.Ticker))
 	}
 	return nil
 }
 
-// SellToDollars sells a coin and has the money in the dollar vault. With room
+// SellToDollars sells a coin and has the money in a dollar vault (usd). With room
 // there it's one swap. Otherwise the coin is sold for cash now, at the price
 // now, and the cash then moves into the vault by itself.
-func (w *Wallet) SellToDollars(chain string, sats int64) (string, error) {
-	if chain == usdID {
+func (w *Wallet) SellToDollars(chain, usd string, sats int64) (string, error) {
+	if isUSD(chain) {
 		return "", userErr("Pick a coin to sell.")
 	}
 	var info InfoResp
@@ -122,15 +130,15 @@ func (w *Wallet) SellToDollars(chain string, sats int64) (string, error) {
 		return "", err
 	}
 	w.mu.Lock()
-	if w.evm[usdID] == nil {
+	if !isUSD(usd) || w.evm[usd] == nil {
 		w.mu.Unlock()
 		return "", userErr("There are no dollar vaults here.")
 	}
 	t := w.tickerOf(chain)
-	o := w.buyLookVault(usdID)
+	o := w.buyLookVault(usd)
 	w.mu.Unlock()
 	if o.ready() && sats > 0 && o.exch/usdCent > orderCost(sats, info.Price+info.Price/50) { // (the price can move on the way)
-		if err := w.Swap(chain, usdID, sats); err != nil {
+		if err := w.Swap(chain, usd, sats); err != nil {
 			return "", err
 		}
 		return "Sold " + fmtCoin(sats, t) + ". The dollars are in your vault", nil
@@ -154,28 +162,34 @@ func (w *Wallet) SellToDollars(chain string, sats int64) (string, error) {
 	}
 	w.mu.Unlock()
 	sold := fmt.Sprintf("Sold %s for %s", fmtCoin(sats, t), fmtCash(cents))
-	if _, err := w.Buy(usdID, cents*usdCent, 0); err != nil {
+	if _, err := w.Buy(usd, cents*usdCent, 0); err != nil {
 		return sold + ". The money is on the exchange, not in your vault yet: " + err.Error(), nil
 	}
 	return sold + ". The money is moving into your vault", nil
 }
 
-// moveInTick moves the money from sales that should end up in the dollar vault
+// moveInTick moves the money from sales that should end up in a dollar vault
 // there. It runs after each of the wallet's ticks, without the wallet's lock.
 func (w *Wallet) moveInTick() {
+	for _, n := range usdNets {
+		w.moveIn(n.ID)
+	}
+}
+
+func (w *Wallet) moveIn(usd string) {
 	w.mu.Lock()
-	cents, b := w.intoVault, w.buys[usdID]
+	cents, b := w.intoVault[usd], w.buys[usd]
 	if cents <= 0 || b != nil && b.End == "" || time.Now().Before(w.intoNext) {
 		w.mu.Unlock()
 		return
 	}
 	w.intoNext = time.Now().Add(buyRetry)
-	o := w.buyLookVault(usdID)
+	o := w.buyLookVault(usd)
 	why, busy := o.payFrom("USD")
 	if why != "" {
 		if !busy { // it was settled or left since: the money stays where it is
-			w.intoVault = 0
-			w.notify(usdID, fmt.Sprintf("The %s from your limit orders stays on the exchange: your dollar vault isn't open.", fmtCash(cents)))
+			delete(w.intoVault, usd)
+			w.notify(usd, fmt.Sprintf("The %s from your limit orders stays on the exchange: your dollar vault isn't open.", fmtCash(cents)))
 			w.save()
 		}
 		w.mu.Unlock()
@@ -190,7 +204,7 @@ func (w *Wallet) moveInTick() {
 	var how string
 	var err error
 	if move > 0 {
-		how, err = w.BuyWith(BuyReq{Chain: usdID, Sats: move * usdCent})
+		how, err = w.BuyWith(BuyReq{Chain: usd, Sats: move * usdCent})
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -198,9 +212,11 @@ func (w *Wallet) moveInTick() {
 		w.intoNext = time.Now().Add(time.Minute)
 		return
 	}
-	w.intoVault -= cents
+	if w.intoVault[usd] -= cents; w.intoVault[usd] <= 0 {
+		delete(w.intoVault, usd)
+	}
 	if strings.HasPrefix(how, "Moved") { // done at once (otherwise buyDone says it)
-		w.notify(usdID, how+".")
+		w.notify(usd, how+".")
 	}
 	w.save()
 }
@@ -217,14 +233,19 @@ func (w *Wallet) markDollars(mine []BookOrderView) {
 
 // usdInfo is what the page knows about dollars.
 func usdInfo(eth ChainInfo) ChainInfo {
-	c := usdChain()
+	c, net := usdChain(usdOn(eth.ID)), evmName(eth.ID)
+	on, _ := evmByID(eth.ID)
 	i := eth
 	i.ID, i.Name, i.Ticker, i.Color, i.Badge = c.ID, c.Name, c.Ticker, c.Color, c.Badge
-	i.DefaultLock, i.DefaultOrder = "100", "100"
-	where := "a local Ethereum test chain"
+	i.DefaultLock, i.DefaultOrder, i.Net = "100", "100", net
+	where := "a local " + net + " test chain"
 	if eth.Public {
-		where = "Ethereum's Sepolia test network"
+		where = "the " + on.netName() + " test network"
 	}
-	i.Model = "Test dollars in a smart contract on " + where + " (CastleVaultUSD). The rules are the same as for every other vault: both sides sign every split, a newer one always beats an older one, and you can get your share out without the exchange. The dollars are a made-up test token, worth nothing."
+	what := "smart contract"
+	if isSol(eth.ID) {
+		what = "program"
+	}
+	i.Model = "Test dollars in a " + what + " on " + where + " (CastleVaultUSD). The rules are the same as for every other vault: both sides sign every split, a newer one always beats an older one, and you can get your share out without the exchange. The dollars are a made-up test token, worth nothing."
 	return i
 }

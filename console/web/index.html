@@ -51,6 +51,7 @@ button,input{font:inherit;color:inherit}
 .mono{font-family:var(--mono);font-size:12.5px;word-break:normal;overflow-wrap:anywhere}
 .muted{color:var(--steel)}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap} /* read aloud, not shown */
+.nowrap{white-space:nowrap}
 .small{font-size:13px}
 
 /* header: the bar at the top (name, menu, the corner) stays; the row under it scrolls away */
@@ -257,6 +258,12 @@ body.loading .side,body.loading #chartPanel,body.loading #bookPanel{opacity:.55;
 .sendq dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
 .sendq dd.addr{text-align:left;word-break:break-all;font-family:var(--mono);font-size:12.5px}
 .sendq dd.big{font-weight:600}
+.pals{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 2px}
+.pals button{border:1px solid var(--rule);background:var(--card);border-radius:999px;padding:3px 11px;font:600 13px var(--body);color:var(--ink);cursor:pointer}
+.pals button:hover{border-color:var(--pine)}
+.code{font-family:var(--mono);letter-spacing:.04em;white-space:nowrap;user-select:all}
+.newkey{margin:10px 0 0;padding:10px 12px;border:1px solid var(--red);border-radius:6px;font-size:13.5px}
+.newkey label{display:flex;gap:8px;align-items:flex-start;margin-top:8px;font-weight:600}
 .twobox{margin-top:14px;padding-top:12px;border-top:1px solid var(--rule-soft)}
 .twobox h3{font:600 15px var(--display);margin:0 0 4px}
 .twobox label{display:block;margin-top:6px}
@@ -494,6 +501,10 @@ body:not(.tools) .lower{grid-template-columns:minmax(0,1fr)}
 .hint:empty,.sub:empty,.small:empty{display:none}
 /* dollars (vault_dollars.go) have no price, swaps or most of a coin's buttons; .usdonly is theirs */
 body.usd .nousd,body:not(.usd) .usdonly{display:none!important}
+
+.usdnets{display:flex;align-items:center;gap:10px;padding:10px 28px 0;flex-wrap:wrap}
+.usdnets[hidden]{display:none}
+.usdnets .seg{flex:0 1 auto}.usdnets .seg button{padding:7px 14px;white-space:nowrap}.usdnets .seg small{display:block;font-weight:400;opacity:.75}
 body.usd [data-side=buy]{order:-1;border-left:0}
 body.usd [data-side=sell]{border-left:1px solid var(--rule)}
 .payrow{display:flex;align-items:center;gap:10px;margin-top:10px}
@@ -549,6 +560,7 @@ body.usd [data-side=sell]{border-left:1px solid var(--rule)}
 .best{font-size:13px;margin:8px 0 0}
 @media (max-width:680px){
   .tabs{padding:12px 16px 2px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+  .usdnets{padding:8px 16px 0}
   .tab{flex:none}
   .brand p{font-size:13px}
 }
@@ -688,6 +700,7 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
 <div class="banner upd" id="updBanner" role="status" hidden><span><b>Castlekeep was updated</b>Reload the page to get the new version.<span class="tt"> Your wallet opens again by itself; nothing in it changes.</span></span><button class="btn primary" type="button" id="updReload">Reload now</button></div>
 <div id="annBars"></div>
 <nav data-on="trade wallet" class="tabs" role="tablist" aria-label="Choose a blockchain" id="tabs"></nav>
+<div data-on="trade wallet" class="usdnets usdonly" id="usdNets" hidden><span class="muted">Network</span><div class="seg" role="group" aria-label="Network" id="usdNetBtns"></div></div>
 <section data-on="home" class="acct" id="acct" aria-label="Your test account across every coin"></section>
 <div data-on="home" class="elsewhere" id="elsewhere" hidden></div>
 <section data-on="home" class="news" id="news" aria-labelledby="news-h" hidden></section>
@@ -815,7 +828,7 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
     </div>
     <div class="payrow nousd" id="payRow" hidden>
       <label id="payLabel">Pay with</label>
-      <div class="seg" role="group" aria-labelledby="payLabel"><button type="button" data-pay="" aria-pressed="true">Cash<small id="payCash"></small></button><button type="button" data-pay="usd" aria-pressed="false">Dollar vault<small id="payVault"></small></button></div>
+      <div class="seg" role="group" aria-labelledby="payLabel" id="payBtns"></div>
     </div>
     <div class="hint" id="orderEst"></div>
     <div class="exbox" id="exBox" hidden>
@@ -937,7 +950,7 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
     </div>
     <div class="payrow" id="lpPayRow" hidden>
       <label id="lpPayLabel">Pay with</label>
-      <div class="seg" role="group" aria-labelledby="lpPayLabel"><button type="button" data-pay="" aria-pressed="true">Cash<small id="lpPayCash"></small></button><button type="button" data-pay="usd" aria-pressed="false">Dollar vault<small id="lpPayVault"></small></button></div>
+      <div class="seg" role="group" aria-labelledby="lpPayLabel" id="lpPayBtns"></div>
     </div>
     <div class="hint" id="lpEst"></div>
     <button class="btn primary block" id="lpBtn" style="margin-top:8px">Place order</button>
@@ -992,6 +1005,7 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
       <div class="field"><p class="mono small" id="recvAddr" style="flex:1;min-width:0;word-break:break-all;background:var(--card);border:1px solid var(--rule-soft);border-radius:6px;padding:6px 8px;margin:0;user-select:all"></p>
         <button class="btn mini" type="button" id="copyAddr" title="Copy the address, to paste into a faucet">Copy</button></div>
       <p class="small" id="recvLink" style="margin:4px 0 0"></p>
+      <p class="hint" id="nameLine" style="margin:8px 0 0" hidden></p>
     </div>
     <button class="btn block primary" id="starter" hidden style="margin-top:12px">Get starter coins</button>
     <p class="hint" id="starterNote" hidden style="margin:8px 0 0"></p>
@@ -1007,8 +1021,9 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
   <section class="panel sendbox" id="sendBox" aria-labelledby="sd-h" hidden>
       <h2 id="sd-h">Send coins out</h2>
       <p class="sub tt">To a friend, <span class="nousd">back to a faucet, </span>or to another wallet of yours. Only <span class="nousd">the coins</span><span class="usdonly">the dollars</span> in your wallet move; your vault stays as it is. A payment can't be taken back, so check the address.</p>
-      <label for="sendAddr">To address</label>
+      <label for="sendAddr" id="sendAddrL">To address</label>
       <div class="field"><input id="sendAddr" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="sendErr"></div>
+      <div class="pals" id="sendPals" role="group" aria-label="Friends you paid before" hidden></div>
       <label for="sendAmt">Amount <span class="muted small" id="sendUnit"></span></label>
       <div class="field"><input id="sendAmt" type="number" min="0" step="any" inputmode="decimal" aria-describedby="sendErr">
         <button class="btn mini" type="button" id="sendMax" title="All your wallet can send, less the network fee">Max</button>
@@ -1016,6 +1031,7 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
       <p class="hint bad" id="sendErr" role="alert" hidden></p>
       <div class="sendq" id="sendQuote" role="status" aria-live="polite" hidden>
         <dl id="sendQList"></dl>
+        <div class="newkey" id="sendNew" hidden><span id="sendNewText"></span><label><input type="checkbox" id="sendTrust"><span id="sendTrustText"></span></label></div>
         <p class="hint" id="sendQNote" style="margin:8px 0 0"></p>
         <div class="field" style="margin-top:10px;flex-wrap:wrap"><button class="btn primary" type="button" id="sendGo">Send</button><button class="btn" type="button" id="sendCancel">Change something</button></div>
       </div>
@@ -1097,6 +1113,12 @@ document.body.dataset.page = (location.hash.match(/^#\/(trade|vault|wallet|histo
           <div class="field"><button class="btn mini" type="button" id="acctCodeCopy">Copy</button><button class="btn mini" type="button" id="acctCodeDone">Done</button></div>
         </div>
         <div class="field" id="acctBtns" style="margin-top:8px;flex-wrap:wrap"><button class="btn mini" type="button" id="acctPw">Change password</button><button class="btn mini" type="button" id="acctRec">New recovery code</button><button class="btn mini" type="button" id="acctOut">Sign out</button></div>
+        <div class="twobox" id="nameBox" hidden>
+          <h3>Payments by username</h3>
+          <p class="hint" id="nameStatus" role="status" aria-live="polite"></p>
+          <div class="field" style="margin-top:6px"><button class="btn mini" type="button" id="nameOn">Turn on</button><button class="btn mini" type="button" id="nameOff">Turn off</button></div>
+          <div id="palBox" hidden><p class="hint" style="margin:12px 0 0">Friends you paid</p><ul class="resList" id="palList"></ul></div>
+        </div>
         <div class="twobox" id="twoBox">
           <h3>Two-step sign-in</h3>
           <p class="hint" id="twoStatus" role="status" aria-live="polite"></p>
@@ -1188,7 +1210,7 @@ function coinIcon(id, size) {
 function coinName(id, ticker) {
   const twice = chains.filter(c => c.ticker === ticker).length > 1;
   const c = chains.find(x => x.id === id);
-  return twice && c && c.id !== "eth" ? `${ticker} on ${c.name}` : ticker;
+  return twice && c && c.id !== "eth" && !isUSD(id) ? `${ticker} on ${c.name}` : ticker;
 }
 const T = () => (S && S.chain.ticker) || "";
 const coin = (u, dp = 8) => coinOf(u, T(), dp);
@@ -1232,7 +1254,17 @@ const modeText = {
 const oddPrice = t => /haven't answered|asking the price source again/.test(t || "");
 // Public networks (Bitcoin signet, the EVM test networks): blocks come by themselves.
 const isPublic = c => !!(c.signet || c.public);
-const isSol = c => c.id === "sol";
+const isSol = c => c.id === "sol" || c.id === "usdsol";
+// Dollars (vault_dollars.go) are a coin of their own on each network that has
+// them: "usd" on Ethereum, "usdbase" on Base... One tab shows them, with the network picked in it.
+const isUSD = id => /^usd/.test(id || "");
+const usdReady = () => chains.filter(c => isUSD(c.id) && c.ready);
+let usdPick = ""; try { usdPick = localStorage.getItem("ck-usd-net") || ""; } catch (e) {}
+// The network shown first: the one picked last, or one with dollars on it.
+function usdFirst() {
+  const has = usdReady(), of = id => (A && A.holdings || []).find(h => h.chain === id) || {}, all = h => (h.vaultSats || 0) + (h.walletSats || 0) + (h.elseSats || 0);
+  return (has.find(c => c.id === usdPick) || has.find(c => all(of(c.id)) > 0) || has[0] || {}).id || "";
+}
 // addrLink is an address's page on the network's block explorer.
 const addrLink = (c, a) => `${c.explorer}/address/${encodeURIComponent(a)}${isSol(c) ? "?cluster=devnet" : ""}`;
 const blockWait = c => c.signet ? "wait for the next block (about 10 minutes)" : "wait for the next block (a few seconds)";
@@ -1240,7 +1272,7 @@ const blockWait = c => c.signet ? "wait for the next block (about 10 minutes)" :
 const durWords = s => s % 3600 === 0 ? (s === 3600 ? "1 hour" : `${s / 3600} hours`) : s % 60 === 0 ? (s === 60 ? "1 minute" : `${s / 60} minutes`) : `${s} seconds`;
 
 function recipes(c) {
-  if (c.id === "usd") {
+  if (isUSD(c.id)) {
     const next = isPublic(c) ? "wait for the next block" : "mine a block";
     return [
       ["In and out", `Move in $100 and ${next}. Move some of it out again: that's one new state you both sign, so it needs no block. Settle, and the rest goes to your own wallet.`],
@@ -1324,6 +1356,7 @@ function showPage() {
   if (page === "trade") { drawChart(); drawDepth(true); pollChart(); }
   if (page === "history") { drawValues(); pollHistory(); }
   if (page === "account" && res) pollReserves();
+  if (page === "account" || page === "wallet") pollFriends();
 }
 function goPage(page, part) {
   const h = "#/" + page + (part ? "/" + part : "");
@@ -1436,7 +1469,7 @@ function exitStep(v, c, pub, mine1) {
 }
 
 function renderStart() {
-  const usdOpen = S.chain.id === "usd"; // the guide is about a coin
+  const usdOpen = isUSD(S.chain.id); // the guide is about a coin
   // (without explanations: just how to get the first coins, while there are none)
   const off = startHidden || usdOpen || !tools && !(A && !S.vault && !(S.walletSats + S.walletPending > 0) && !A.holdings.some(h => h.walletSats + h.vaultSats > 0));
   $("start").hidden = off;
@@ -1490,7 +1523,7 @@ const exOf = key => exs.list.find(e => e.Key === key);
 const exNow = () => exOf(exs.key);
 const atEx = () => manyEx() && exNow() ? " at " + exNow().Name : "";
 const api = (path, ex) => ex || exs.key ? path + (path.includes("?") ? "&" : "?") + "ex=" + encodeURIComponent(ex || exs.key) : path;
-const exSats = () => manyEx() && cur !== "usd" && !(side === "buy" && S && buyGoing()) ? orderSats() : 0; // (dollars cost the same everywhere)
+const exSats = () => manyEx() && !isUSD(cur) && !(side === "buy" && S && buyGoing()) ? orderSats() : 0; // (dollars cost the same everywhere)
 const exFor = () => [cur, side, exSats(), payUSD()].join("|");
 async function askEx(post) {
   if (exs.none) return;
@@ -1498,7 +1531,7 @@ async function askEx(post) {
   clearTimeout(exs.timer); clearTimeout(exs.soon);
   const n = ++exs.n, sats = exSats(), fits = exs.asked = exFor();
   try {
-    const r = await fetch(`/api/exchanges?chain=${encodeURIComponent(cur || "")}&side=${side}&sats=${sats}${payUSD() ? "&with=usd" : ""}`,
+    const r = await fetch(`/api/exchanges?chain=${encodeURIComponent(cur || "")}&side=${side}&sats=${sats}${payUSD() ? "&with=" + payUSD() : ""}`,
       post ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(post)} : undefined);
     if (!r.ok) { exs.none = true; return; } // the one-program console has one exchange
     const v = await r.json();
@@ -1533,7 +1566,7 @@ async function pickEx(key, byPrice) {
 // autoEx picks the best price for the amount typed, if that's switched on; not
 // while something is going on here, or while another box is being filled in.
 function autoEx() {
-  if (!exs.auto || !manyEx() || busy || !S || S.chain.id === "usd" || buyGoing() || orderEdit || !isPage("trade")) return;
+  if (!exs.auto || !manyEx() || busy || !S || isUSD(S.chain.id) || buyGoing() || orderEdit || !isPage("trade")) return;
   const on = document.activeElement;
   if (on && /^(INPUT|SELECT)$/.test(on.tagName) && !["orderAmt", "exAuto", "buyMost"].includes(on.id) && on.name !== "exPick") return;
   const best = exs.fits === exFor() && exs.list.find(e => e.Best && e.Can), here = exNow();
@@ -1549,15 +1582,15 @@ function renderEx() {
   if (!many || !S || !S.ready) return;
   const c = S.chain, sats = exSats(), fits = sats > 0 && exs.fits === exFor(), buy = side === "buy";
   if (exs.asked !== exFor()) soonEx();
-  $("exTitle").textContent = c.id === "usd" ? "Exchange" : sats > 0 ? `${buy ? "What" : "What you'd get for"} ${coin(sats)}${buy ? " costs" : ""}` : `1 ${c.ticker}`;
+  $("exTitle").textContent = isUSD(c.id) ? "Exchange" : sats > 0 ? `${buy ? "What" : "What you'd get for"} ${coin(sats)}${buy ? " costs" : ""}` : `1 ${c.ticker}`;
   keepTyping($("exList"), exs.list.map(e => {
     const on = e.Key === exs.key;
     const vault = e.Vault === "busy" && !e.User ? "Vault opening or closing" : e.Vault ? say(`${coinOf(e.User, c.ticker, 6)} of yours in the vault`, `${coinOf(e.User, c.ticker, 6)} in your vault`) : say("No vault there yet", "No vault yet");
     const wait = tools && buy && fits && e.Can && e.Blocks ? `, takes ${e.Blocks} block${e.Blocks === 1 ? "" : "s"}` : "";
-    const than = c.id === "usd" ? (e.Cash == null ? "" : "<small>cash</small>") : !fits || e.Down ? "" : e.Best && e.Can ? `<small class="best1">✓ ${exs.list.some(o => o.Worse < 0) ? "Best you can do now" : "Best price"}</small>` : e.Best ? `<small>Best price</small>` : e.Worse > 0 ? `<small>${dollarsOf(e.Worse)} ${buy ? "more" : "less"}</small>` : e.Worse < 0 ? `<small>${dollarsOf(-e.Worse)} ${buy ? "less" : "more"}</small>` : `<small>the same</small>`;
+    const than = isUSD(c.id) ? (e.Cash == null ? "" : "<small>cash</small>") : !fits || e.Down ? "" : e.Best && e.Can ? `<small class="best1">✓ ${exs.list.some(o => o.Worse < 0) ? "Best you can do now" : "Best price"}</small>` : e.Best ? `<small>Best price</small>` : e.Worse > 0 ? `<small>${dollarsOf(e.Worse)} ${buy ? "more" : "less"}</small>` : e.Worse < 0 ? `<small>${dollarsOf(-e.Worse)} ${buy ? "less" : "more"}</small>` : `<small>the same</small>`;
     const why = e.Down ? say("Not answering just now.", "Not answering") : fits && !e.Can && (tools || !on && e.Vault) ? brief(e.Why) : ""; // (the picked one's reason is under the button)
     return `<label class="exrow${on ? " on" : ""}"><input type="radio" name="exPick" id="ex-${esc(e.Key)}" value="${esc(e.Key)}"${on ? " checked" : ""}>
-      <b>${esc(e.Name)}</b><b class="r num">${e.Down ? "–" : c.id === "usd" ? (e.Cash == null ? "–" : dollarsOf(e.Cash)) : sats > 0 ? (fits && e.Total ? dollarsOf(e.Total) : "…") : e.Price ? money(e.Price) : "no price yet"}</b>
+      <b>${esc(e.Name)}</b><b class="r num">${e.Down ? "–" : isUSD(c.id) ? (e.Cash == null ? "–" : dollarsOf(e.Cash)) : sats > 0 ? (fits && e.Total ? dollarsOf(e.Total) : "…") : e.Price ? money(e.Price) : "no price yet"}</b>
       <small>${esc(vault + wait)}</small><span class="r">${than}</span>${why ? `<small class="why">${esc(why)}</small>` : ""}</label>`;
   }).join(""));
   if (here) $("ex-" + here.Key).checked = true;
@@ -1791,6 +1824,7 @@ function renderUser() {
   $("bwSwitch").hidden = on;
   $("acctMakeBox").hidden = on || typeof window.castlekeepMakeAccount !== "function"; // boot.js, browser wallet only
   renderBackup();
+  if ((pals && pals.User || "") !== me.User) pollFriends();
   if (!on) return;
   $("bwKeptTitle").textContent = `Your account: ${me.User}`;
   $("bwKeptHint").textContent = !tools ? "" : "The server keeps this wallet locked with your password and gets a new copy after every change, so you can sign in on any device. One device at a time: signing in somewhere else stops this page. The password and the wallet's keys never reach the server unlocked.";
@@ -1805,7 +1839,49 @@ function renderUser() {
     : acctMode === "recovery" ? "Type your password to make a new recovery code. The old code stops working."
     : `Signed in. Last copy on the server: ${me.Last || "being sent"}${me.Waiting ? " (a newer one is on its way)" : ""}.`;
   renderTwo();
+  renderNames();
 }
+// Paying by username (wallet_friends.go): friends pay "plouf" instead of an
+// address once plouf has turned it on; the wallet checks who it pays.
+let pals = null; // /api/friends
+async function friendsCall(body) {
+  const v = await (await fetch("/api/friends", body ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : undefined)).json();
+  pals = v; renderNames();
+  if (v.Error) throw new Error(v.Error.replace(/^The watchtower said: /, ""));
+  return v;
+}
+const pollFriends = () => friendsCall().catch(() => {});
+function renderNames() {
+  const has = !!(pals && pals.User), list = has ? pals.List || [] : [];
+  $("nameBox").hidden = $("nameLine").hidden = !has;
+  $("sendAddrL").textContent = has ? "To" : "To address";
+  if (S && S.chain) $("sendAddr").placeholder = (has ? "Username or " : "") + sendHint(S.chain, has);
+  setHTML("sendPals", list.slice(0, 6).map(f => `<button type="button" data-pal="${esc(f.User)}">${esc(f.User)}</button>`).join(""));
+  $("sendPals").hidden = !list.length;
+  if (!has) return;
+  const me_ = `<b>${esc(pals.User)}</b>`, see = tools ? "Everyone signed in on this server can then see your addresses, and what's on them." : "Everyone on this server can then see your addresses.";
+  setHTML("nameLine", pals.On ? `Friends can also send to ${me_}.` : `<button class="btn mini" type="button" data-name-on>Let friends send to ${me_}</button> <span>${see}</span>`);
+  setHTML("nameStatus", pals.On ? `On: friends can send to ${me_}. ${say(`The first time, their wallet shows a check code. Yours is <span class="code">${esc(pals.Code)}</span>: if they see another one, something is wrong.`, `Your check code: <span class="code">${esc(pals.Code)}</span>`)}`
+    : `Off. ${say(`Turn it on and friends on this server can send to ${me_} instead of a long address. `)}${see}`);
+  $("nameOn").hidden = pals.On; $("nameOff").hidden = !pals.On;
+  $("palBox").hidden = !list.length;
+  setHTML("palList", list.map(f => `<li><b>${esc(f.User)}</b> <span class="muted small">${f.Paid > 1 ? f.Paid + " payments, last" : "paid"} ${esc(new Date(f.Last * 1000).toLocaleDateString([], {month: "short", day: "numeric", year: "numeric"}))}${tools ? ` · code <span class="code">${esc(f.Code)}</span>` : ""}</span> <button class="btn mini" type="button" data-forget="${esc(f.User)}" aria-label="Forget ${esc(f.User)}">Forget</button></li>`).join(""));
+}
+async function nameSwitch(on, b) {
+  b.disabled = true; b.classList.add("working");
+  try { await friendsCall({Op: on ? "on" : "off"}); toast(on ? `Friends can now send to ${pals.User}.` : "Payments by username are off."); }
+  catch (e) { toast(e.message, true); }
+  b.disabled = false; b.classList.remove("working");
+}
+$("nameOn").onclick = e => nameSwitch(true, e.currentTarget);
+$("nameOff").onclick = e => nameSwitch(false, e.currentTarget);
+$("nameLine").addEventListener("click", e => { const b = e.target.closest("[data-name-on]"); if (b) nameSwitch(true, b); });
+$("palList").addEventListener("click", e => { const b = e.target.closest("[data-forget]"); if (b) friendsCall({Op: "forget", User: b.dataset.forget}).catch(e => toast(e.message, true)); });
+$("sendPals").addEventListener("click", e => {
+  const b = e.target.closest("[data-pal]");
+  if (!b) return;
+  $("sendAddr").value = b.dataset.pal; sendReset(true); $("sendAmt").focus();
+});
 // Two-step sign-in (watchtower_twostep.go): set up with a QR code, turned on once
 // a code from the app checks out; turned off with the password.
 let twoMode = ""; // "", "setup" or "off"
@@ -1979,13 +2055,19 @@ let acctOpen = false;
 function renderAccount() {
   if (!A) return;
   $("topCash").textContent = $("walCash").textContent = usd(A.cashCents / 100); // the wallet button in the corner
-  const cells = A.holdings.filter(h => h.chain !== "usd" || h.ready).map(h => {
-    const here = h.chain === cur ? ` aria-current="true"` : "";
-    if (h.chain === "usd") {
-      const inV = h.vaultSats + (h.elseSats || 0), where = [inV > 0 ? `${coinOf(inV, "USD")} in ${h.elseSats && h.vaultSats ? "vaults" : "a vault"}` : "", h.walletSats > 0 ? `${coinOf(h.walletSats, "USD")} in your wallet` : ""].filter(Boolean);
+  const dollars = A.holdings.filter(h => isUSD(h.chain) && h.ready);
+  const cells = A.holdings.filter(h => !isUSD(h.chain) || h === dollars[0]).map(h => {
+    const here = h.chain === cur || isUSD(h.chain) && isUSD(cur) ? ` aria-current="true"` : "";
+    if (isUSD(h.chain)) { // one for all of them, whatever network they're on
+      let inV = 0, inW = 0, vaults = 0;
+      const where = dollars.map(d => {
+        const v = d.vaultSats + (d.elseSats || 0), on = dollars.length > 1 ? " on " + (chainOf(d.chain).net || d.name) : "";
+        inV += v; inW += d.walletSats; vaults += (d.vaultSats > 0) + (d.elseSats > 0);
+        return [v > 0 ? `${coinOf(v, "USD")} in ${d.elseSats && d.vaultSats ? "vaults" : "a vault"}${on}` : "", d.walletSats > 0 ? `${coinOf(d.walletSats, "USD")} in your wallet${on}` : ""];
+      }).flat().filter(Boolean);
       return `<button class="cell" data-goto="usd"${here} title="Dollars you control${where.length ? ": " + esc(where.join(", ")) : ""}. Go to Dollars.">
-      <div class="k">${coinIcon("usd", 14)} Dollars</div><div class="v">${esc(coinOf(inV + h.walletSats, "USD"))}</div>
-      <div class="d">${inV > 0 && h.walletSats > 0 ? "vault and wallet" : inV > 0 ? "in your vault" : h.walletSats > 0 ? "in your wallet" : "none yet"}</div></button>`;
+      <div class="k">${coinIcon(h.chain, 14)} Dollars</div><div class="v">${esc(coinOf(inV + inW, "USD"))}</div>
+      <div class="d">${inV > 0 && inW > 0 ? "vault and wallet" : inV > 0 ? `in your vault${vaults > 1 ? "s" : ""}` : inW > 0 ? "in your wallet" : "none yet"}</div></button>`;
     }
     if (!h.ready) return `<button class="cell" data-goto="${esc(h.chain)}"${here} title="Go to ${esc(h.name)}"><div class="k">${coinIcon(h.chain, 14)} ${esc(h.name)}</div><div class="v muted">–</div><div class="d">starting or not installed</div></button>`;
     const away = h.elseSats || 0, total = h.walletSats + h.vaultSats + away;
@@ -2018,7 +2100,7 @@ function renderAccount() {
 }
 $("acct").addEventListener("click", e => {
   const b = e.target.closest("[data-goto]");
-  if (b) { goChain(b.dataset.goto); goPage(b.dataset.goto === "usd" ? "trade" : "wallet"); }
+  if (b) { goChain(b.dataset.goto === "usd" ? isUSD(cur) ? cur : usdFirst() : b.dataset.goto); goPage(isUSD(b.dataset.goto) ? "trade" : "wallet"); }
 });
 
 // capInput stops an amount box at the most you can use. While you're typing
@@ -2075,7 +2157,7 @@ function keepTyping(el, html) {
 function tradeWhy() {
   const v = S.vault, c = S.chain;
   if (S.exchangeDown) return say("The exchange isn't answering, so trading waits until it's back.", "The exchange isn't answering.");
-  if (!v || v.closeTxid) return c.id === "usd" ? say("You have no dollars in a vault yet.", "No dollars in your vault yet.") : say(`Lock some ${c.ticker} in your vault first: you trade from it.`, `Lock some ${c.ticker} first.`);
+  if (!v || v.closeTxid) return isUSD(c.id) ? say("You have no dollars in a vault yet.", "No dollars in your vault yet.") : say(`Lock some ${c.ticker} in your vault first: you trade from it.`, `Lock some ${c.ticker} first.`);
   if (v.status === "agreeing") return v.waiting;
   if (v.status === "funding") return !tools ? "Waiting for a block." : `${moreComing(v) ? "The exchange's deposit" : "Your deposit"} needs a block first: ${isPublic(c) ? blockWait(c) : "mine one with the buttons at the top"}.`;
   if (v.status !== "open") return say("Trading has stopped on this vault while it's being exited.", "This vault is closing.");
@@ -2086,9 +2168,10 @@ function tradeWhy() {
 const onHold = () => (S.book && S.book.Hold) || {Sell: 0, Buy: 0, Cash: 0};
 const buyable = (exchSats, cashCents) => Math.min(exchSats, S.price > 0 ? Math.max(0, cashCents) / (1 + (S.fee || 0) / 1e4) / 100 / (S.price / PD) * 1e8 : 0);
 // The exchange's fee on trades (exchange_fee.go; S.fee, and S.feeBook for the
-// order book, in hundredths of a percent). The same sums as the wallet's, in whole cents.
-const costOf = (sats, price) => sats > 0 && price > 0 ? Number(BigInt(Math.round(sats)) * BigInt(Math.round(price)) / 1000000000000n) : 0;
-const feeOf = (cents, rate) => Math.floor(cents * (rate || 0) / 10000);
+// order book, in hundredths of a percent). The same sums as the wallet's, in whole cents:
+// a buyer pays the next whole cent, a seller gets the last one, and a fee is rounded up.
+const costOf = (buy, sats, price) => sats > 0 && price > 0 ? Number((BigInt(Math.round(sats)) * BigInt(Math.round(price)) + (buy ? 999999999999n : 0n)) / 1000000000000n) : 0;
+const feeOf = (cents, rate) => Math.ceil(cents * (rate || 0) / 10000);
 const rateText = rate => `${+((rate || 0) / 100).toFixed(2)}%`;
 const feeName = rate => `Fee (${rateText(rate)})`;
 const feeRow = q => q.Rate > 0 && [feeName(q.Rate), dollarsOf(q.TradeFee || 0)];
@@ -2096,7 +2179,7 @@ const sumList = rows => `<dl class="sumlist">${rows.filter(Boolean).map(([k, v])
 
 function renderSwap() {
   const c = S.chain;
-  const others = (A ? A.holdings : []).filter(h => h.chain !== c.id && h.chain !== "usd" && h.ready);
+  const others = (A ? A.holdings : []).filter(h => h.chain !== c.id && !isUSD(h.chain) && h.ready);
   const sel = $("swapTo"), keep = sel.value;
   const opts = others.map(h => `<option value="${esc(h.chain)}">into ${esc(coinName(h.chain, h.ticker))}</option>`).join("");
   if (sel.dataset.opts !== opts) { sel.innerHTML = opts; sel.dataset.opts = opts; if (others.some(h => h.chain === keep)) sel.value = keep; }
@@ -2144,7 +2227,7 @@ const swapKey = () => [exs.key, S.chain.id, $("swapTo").value, swapSats()].join(
 const blocksIn = (id, n) => { const c = chains.find(c => c.id === id) || {}; return !isPublic(c) ? `${n} block${n === 1 ? "" : "s"}` : c.signet ? `about ${n * 10} minutes` : "under a minute"; };
 // loadSwap asks what a swap takes, like loadPlan for buying.
 async function loadSwap() {
-  if (!S || !S.ready || busy || document.hidden || !S.canBuy || S.chain.id === "usd" || document.body.dataset.page !== "trade" || !$("swapTo").value || tradeWhy()) return;
+  if (!S || !S.ready || busy || document.hidden || !S.canBuy || isUSD(S.chain.id) || document.body.dataset.page !== "trade" || !$("swapTo").value || tradeWhy()) return;
   const key = swapKey(), now = Date.now(), from = S.chain.id;
   if (key === swp.key && now - swp.at < 5000 || now - swp.asked < 1500 && key === swp.asking) return;
   swp.asked = now; swp.asking = key;
@@ -2168,12 +2251,17 @@ async function doSwap() {
 }
 
 // Dollars show once the exchange has them ready (an older one has none).
-const tabsNow = () => chains.filter(c => c.id !== "usd" || c.ready || c.id === cur);
+const tabsNow = () => { const at = isUSD(cur) ? cur : usdFirst(); return chains.filter(c => !isUSD(c.id) || c.id === at); };
 function renderTabs() {
+  { // the networks dollars are on
+    const has = chains.filter(c => isUSD(c.id) && (c.ready || c.id === cur)), held = id => { const h = (A && A.holdings || []).find(h => h.chain === id); return h ? h.vaultSats + h.walletSats + (h.elseSats || 0) : 0; };
+    $("usdNets").hidden = has.length < 2;
+    setHTML("usdNetBtns", has.map(c => `<button type="button" data-usdnet="${esc(c.id)}" aria-pressed="${c.id === cur}">${esc(c.net || c.name)}${has.some(c => held(c.id) > 0) ? `<small>${esc(coinOf(held(c.id), "USD"))}</small>` : ""}</button>`).join(""));
+  }
   const html = tabsNow().map(c => {
     const st = !c.available ? "missing" : c.ready ? "ready" : "starting";
     const note = !c.available ? "not installed" : c.ready ? "" : "starting";
-    return `<button class="tab" role="tab" aria-selected="${c.id === cur}" tabindex="${c.id === cur ? 0 : -1}" data-chain="${esc(c.id)}"><span class="dot ${st}"></span>${coinIcon(c.id, 18)}${esc(c.name)}${note ? ` <small>${note}</small>` : ""}</button>`;
+    return `<button class="tab" role="tab" aria-selected="${c.id === cur}" tabindex="${c.id === cur ? 0 : -1}" data-chain="${esc(c.id)}"><span class="dot ${st}"></span>${coinIcon(c.id, 18)}${isUSD(c.id) ? "Dollars" : esc(c.name)}${note ? ` <small>${note}</small>` : ""}</button>`;
   }).join("");
   const el = $("tabs");
   if (el.dataset.h === html) return;
@@ -2231,7 +2319,7 @@ document.addEventListener("change", e => {
   if (e.target.id === "lockHidden") lockHidden = e.target.checked;
 });
 function lockForm(c, title) {
-  if (c.id === "usd" && !(S.walletSats > 0)) return ""; // the form beside it moves money in, and opens the vault
+  if (isUSD(c.id) && !(S.walletSats > 0)) return ""; // the form beside it moves money in, and opens the vault
   const confirm = isPublic(c) ? blockWait(c) : "mine a block";
   const hint = S.walletSats > 0
     ? say(`Then ${confirm} to confirm the deposit.`)
@@ -2246,7 +2334,7 @@ function lockForm(c, title) {
       <label for="lockAmt">${title}</label>
       <div class="field"><input id="lockAmt" type="number" min="0.001" step="0.1" value="${esc(c.defaultLock)}" inputmode="decimal" aria-describedby="lockHint">
         <button class="btn mini" type="button" data-max="lockAmt" title="All your wallet holds, less the network fee">Max</button>
-        <button class="btn primary" id="lock" ${S.walletSats > 0 && !S.exchangeDown ? "" : "disabled"}>Lock ${c.id === "usd" ? "dollars" : esc(c.ticker)}</button></div>
+        <button class="btn primary" id="lock" ${S.walletSats > 0 && !S.exchangeDown ? "" : "disabled"}>Lock ${isUSD(c.id) ? "dollars" : esc(c.ticker)}</button></div>
       ${hint ? `<p class="hint" id="lockHint">${hint}</p>` : ""}
       ${pq ? `<details class="lockopt" id="lockOpt" ${lockOptOpen || (c.evm ? lockPQ : lockHidden) ? "open" : ""}><summary>More options</summary>${pq}</details>` : ""}
     </div>`;
@@ -2270,7 +2358,7 @@ function confirmFirst(fn) {
 }
 // The most one lock can take: the wallet's own figure after the network fee
 // (S.maxLock, separate programs), else the balance less room for the fee.
-const lockable = () => S.maxLock > 0 ? S.maxLock : S.chain.id === "usd" ? S.walletSats : Math.max(0, S.walletSats - (S.chain.evm ? 1e6 : 3000));
+const lockable = () => S.maxLock > 0 ? S.maxLock : isUSD(S.chain.id) ? S.walletSats : Math.max(0, S.walletSats - (S.chain.evm ? 1e6 : 3000));
 function bindLock() {
   if ($("lock")) $("lock").onclick = () => act({action: "lock", sats: Math.round((parseFloat($("lockAmt").value) || 0) * 1e8), pq: !!($("lockPQ") && $("lockPQ").checked), hidden: !!($("lockHidden") && $("lockHidden").checked)});
   capInput("lockAmt", lockable());
@@ -2278,13 +2366,13 @@ function bindLock() {
 
 function renderVault() {
   const el = $("vaultPanel"), v = S.vault, c = S.chain;
-  const title = `<h2 id="v-h">${coinIcon(c.id, 19)} ${c.id === "usd" ? "Dollar" : esc(c.name)} vault${esc(atEx())}</h2>`;
+  const title = `<h2 id="v-h">${coinIcon(c.id, 19)} ${isUSD(c.id) ? "Dollar" : esc(c.name)} vault${esc(atEx())}</h2>`;
   if (!v) {
     keepTyping(el, `${title}
-      ${!tools ? (c.id === "usd" ? `<p class="hint">No dollars in your vault yet.</p>` : "") : `<p class="hint">${c.id === "usd" ? "No dollars in a vault yet. Move some in: then nobody can take them without your signature, and you can always get them back on your own."
+      ${!tools ? (isUSD(c.id) ? `<p class="hint">No dollars in your vault yet.</p>` : "") : `<p class="hint">${isUSD(c.id) ? "No dollars in a vault yet. Move some in: then nobody can take them without your signature, and you can always get them back on your own."
         : `Lock some ${esc(c.ticker)} to trade. Moving it then needs your key and the exchange's, and you can always get it back on your own.`}</p>`}
       ${S.earlier ? `<p class="hint">${esc(S.earlier)}</p>` : ""}
-      ${lockForm(c, c.id === "usd" ? "Put the dollars in your wallet into a vault" : say(`Lock ${esc(c.ticker)} into a new vault`, "Open a vault"))}`);
+      ${lockForm(c, isUSD(c.id) ? "Put the dollars in your wallet into a vault" : say(`Lock ${esc(c.ticker)} into a new vault`, "Open a vault"))}`);
     keepTyping($("vaultInfo"), `<p class="hint" style="margin:0">No vault yet.</p>${tools ? exposure(c, null) : ""}`);
     bindLock();
     return;
@@ -2342,7 +2430,7 @@ function renderVault() {
     <div class="vault-head">${title}<span class="status ${cls}">${label}</span></div>
     ${closed && closeNotes[v.closeKind] ? `<p class="small" style="margin:8px 0 0;color:var(--slate)">${closeNotes[v.closeKind]}${sweepNote ? " " + esc(sweepNote) : ""}</p>` : ""}
     ${S.earlier ? `<p class="hint">${esc(S.earlier)}</p>` : ""}
-    ${v.status === "closing" && c.evm && S.who ? tools ? `<p class="hint">This vault is closing. Once its payout is in a block you can ${c.id === "usd" ? "open a new one" : `lock ${esc(c.ticker)} again`}.</p>` : "" : v.closeTxid ? lockForm(c, say(`This vault is ${v.status === "closed" ? "closed" : "closing"}. Lock ${c.id === "usd" ? "the dollars in your wallet" : esc(c.ticker)} to open a new one`, "Open a new vault")) : `
+    ${v.status === "closing" && c.evm && S.who ? tools ? `<p class="hint">This vault is closing. Once its payout is in a block you can ${isUSD(c.id) ? "open a new one" : `lock ${esc(c.ticker)} again`}.</p>` : "" : v.closeTxid ? lockForm(c, say(`This vault is ${v.status === "closed" ? "closed" : "closing"}. Lock ${isUSD(c.id) ? "the dollars in your wallet" : esc(c.ticker)} to open a new one`, "Open a new vault")) : `
     <div class="bar" role="img" aria-label="Yours ${esc(coin(v.userSats))}, ${exchLabel.toLowerCase()} ${esc(coin(v.exchSats))}" title="Who owns what now: the latest split you both signed">
       <i class="you" style="width:${youPct}%"></i><i class="buy" style="width:${buyPct}%"></i>
     </div>
@@ -2357,7 +2445,7 @@ function renderVault() {
       <p class="hint" style="margin-top:6px">${sub}</p>${best}
     </div>` : ""}
     <div class="actions" id="vaultActions" ${v.closeTxid ? "hidden" : ""}>
-      ${v.exitSent ? `<button class="btn ${v.clockReady ? "primary" : ""}" id="claim" ${canClaim ? "" : "disabled"}>${esc(say(c.claimLabel, v.clockReady ? `Take out my ${c.id === "usd" ? "dollars" : c.ticker}` : c.claimLabel))}</button>
+      ${v.exitSent ? `<button class="btn ${v.clockReady ? "primary" : ""}" id="claim" ${canClaim ? "" : "disabled"}>${esc(say(c.claimLabel, v.clockReady ? `Take out my ${isUSD(c.id) ? "dollars" : c.ticker}` : c.claimLabel))}</button>
       ${rev ? `<button class="btn danger tt" id="cheat" data-confirm="Click again: you may lose your share" ${canClaim ? "" : "disabled"} title="Test tool: publish your copy of an older state that paid you more">Publish an older state yourself</button>` : ""}`
       : `<button class="btn primary" id="settle" ${v.status === "open" ? "" : "disabled"} title="You both sign, and your share goes back to your wallet">Settle</button>
       <button class="btn amber" id="exit" data-confirm="Click again to exit" ${v.status === "open" || S.who && (v.status === "agreeing" || moreComing(v)) ? "" : "disabled"} title="Get out without the exchange, after a waiting period">Request exit</button>`}
@@ -2365,7 +2453,7 @@ function renderVault() {
     <p class="hint">${v.status === "agreeing" ? esc(v.waiting) + (v.exitSent ? "" : say(" If it stays like this, request an exit: your whole deposit comes back after the exit window.", " If it stays like this, request an exit.")) :
       v.status === "funding" && !tools ? `Confirms ${!isPublic(c) ? "in the next block" : c.signet ? "in about 10 minutes" : "in a few seconds"}.` :
       v.status === "funding" ? `${isPublic(c) ? "Waiting for the next block to confirm" : "Mine a block to confirm"} ${moreComing(v) ? "the exchange's deposit" : "your deposit"} before trading.` :
-      v.status === "open" && tools ? `Settle brings ${c.id === "usd" ? "these dollars to your own" : "your share back to your"} wallet. If the exchange doesn't answer, request an exit instead.` : ""} <button class="link" type="button" data-more>Vault details</button></p>
+      v.status === "open" && tools ? `Settle brings ${isUSD(c.id) ? "these dollars to your own" : "your share back to your"} wallet. If the exchange doesn't answer, request an exit instead.` : ""} <button class="link" type="button" data-more>Vault details</button></p>
     ${capacityBlock(v, c)}`);
   // The rest, folded at the bottom of the page.
   keepTyping($("vaultInfo"), `
@@ -2391,7 +2479,7 @@ function renderVault() {
 }
 
 function capacityBlock(v, c) {
-  if (!c.dualFund || c.id === "usd") return "";
+  if (!c.dualFund || isUSD(c.id)) return "";
   const eth = c.evm;
   const info = tools && v.exchDeposit > 0 && !S.canBuy // (where Buy does this by itself, the card stays small)
     ? `<p class="hint" style="margin-top:10px">You put in <b>${esc(coin(v.userDeposit))}</b> and the exchange has locked <b>${esc(coin(v.exchDeposit))}</b> of buying capacity so far. You can buy up to <b>${esc(coin(v.exchSats))}</b> more.</p>` : "";
@@ -2532,8 +2620,9 @@ function renderStatic() {
   $("mineBtns").querySelectorAll("button").forEach(b => b.onclick = () => { const m = c.mineButtons[+b.dataset.mi]; act({action: "mine", n: m.n || 0, secs: m.secs || 0}); });
   $("recipes").innerHTML = recipes(c).map(([h, p]) => `<div><h4>${esc(h)}</h4><p>${esc(p)}</p></div>`).join("");
   $("faucet").textContent = isPublic(c) ? say("Check for coins sent to your address", "Check for new coins") : `Get 1 test ${c.ticker}`;
-  $("recvText").textContent = c.id === "usd" ? `Your address${say(", the same as for Ethereum.", " (the same as for Ethereum)")}${say(" Someone else with a Castlekeep wallet on this network can send you dollars here.")}` : !tools ? "Your address" : c.public
+  $("recvText").textContent = isUSD(c.id) ? `Your address${say(`, the same as for ${c.net || "Ethereum"}.`, ` (the same as for ${c.net || "Ethereum"})`)}${say(" Someone else with a Castlekeep wallet on this network can send you dollars here.")}` : !tools ? "Your address" : c.public
     ? `Your ${c.name} address. Get free test ${c.ticker} from a faucet for this network and send them here. They have no value.`
+    : !c.signet && !c.evm ? "Your address. Somebody else with a wallet on these test chains can send you coins here. Once some arrive the wallet shows a new address (older ones still work), so each address is used once."
     : "Your next signet address. Get free signet coins from a public signet faucet (search \"signet faucet\") and send them here. They have no value. Once coins arrive the wallet shows a new address (older ones still work), so each address is used once.";
   // A new chain: the vault panel starts again from that chain's amounts.
   for (const id of ["vaultPanel", "vaultInfo"]) { $(id).innerHTML = ""; $(id).dataset.h = ""; }
@@ -2545,7 +2634,7 @@ function renderStatic() {
   const d = S.price / PD, step = d >= 10000 ? 1000 : d >= 1000 ? 100 : d >= 10 ? 10 : d >= 1 ? 0.1 : 0.001;
   $("priceSteps").innerHTML = `<button class="btn" style="flex:1" data-ps="-${step}">−$${step.toLocaleString("en-US")}</button><button class="btn" style="flex:1" data-ps="${step}">+$${step.toLocaleString("en-US")}</button>`;
   $("priceSteps").querySelectorAll("button").forEach(b => b.onclick = () => act({action: "price", price: S.price + Math.round(+b.dataset.ps * PD)}));
-  const usdTab = c.id === "usd";
+  const usdTab = isUSD(c.id);
   document.querySelector('[data-side="buy"]').textContent = usdTab ? "Move in" : c.dualFund ? "Buy" : "Buy back";
   document.querySelector('[data-side="sell"]').textContent = usdTab ? "Move out" : "Sell";
   $("x-t").textContent = usdTab ? "Move dollars" : "Buy and sell";
@@ -2562,7 +2651,7 @@ function render() {
   const c = S.chain;
   const showApp = S.available && S.ready && !S.initErr;
   document.body.classList.toggle("nocoin", !showApp);
-  document.body.classList.toggle("usd", c.id === "usd");
+  document.body.classList.toggle("usd", isUSD(c.id));
   document.body.classList.toggle("mines", showApp && c.mineButtons.length > 0);
   $("overlay").hidden = showApp;
   renderPages();
@@ -2577,7 +2666,7 @@ function render() {
   if (!showApp) {
     $("model").innerHTML = `<b>${esc(c.name)}:</b> ${esc(c.model)}`;
     $("mineBtns").innerHTML = ""; lastChain = null;
-    $("overlayBox").innerHTML = `<h2>${c.id === "usd" ? "Dollars aren't ready yet" : `Starting your private ${esc(c.name)} test chain`}</h2>
+    $("overlayBox").innerHTML = `<h2>${isUSD(c.id) ? "Dollars aren't ready yet" : `Starting your private ${esc(c.name)} test chain`}</h2>
       <p class="muted">${esc(S.initErr ? "Couldn't start: " + S.initErr : S.progress)}</p>
       ${S.initErr ? "" : `<div class="loading"><i></i></div>`}
       <p class="small muted" style="margin-top:18px">Everything runs on this computer. The coins are test coins with no value.</p>`;
@@ -2588,7 +2677,7 @@ function render() {
   $("mempool").textContent = (S.chainTime ? S.chainTime + ". " : "") + (S.nodeDown ? S.nodeDown : S.who && c.evm ? (S.mempool ? `${S.mempool} of yours waiting for a block` : "Nothing of yours is waiting for a block") : S.mempool ? `${S.mempool} waiting for a block` : "Nothing waiting for a block") + (c.signet ? ". Blocks come by themselves, about every 10 minutes" : c.public ? `. Blocks come by themselves, about every ${Math.round(c.blockMinutes * 60)} seconds` : "");
   $("wallet").textContent = coin(S.walletSats);
   $("walletPending").textContent = S.walletPending ? `Plus ${coin(S.walletPending)} waiting for a block` : "";
-  $("walletGas").textContent = isSol(c) ? "Network fees come out of this, as on the real network. While a vault is open, about 0.002 SOL more is set aside for its place on the chain; it comes back once the vault is closed and the exit window has passed." : c.evm && c.id !== "usd" ? "Gas fees come out of this, as on the real network." : "";
+  $("walletGas").textContent = isUSD(c.id) ? "" : isSol(c) ? "Network fees come out of this, as on the real network. While a vault is open, about 0.002 SOL more is set aside for its place on the chain; it comes back once the vault is closed and the exit window has passed." : c.evm ? "Gas fees come out of this, as on the real network." : "";
   // On a private chain you just mine a block, so speeding up is a test tool there.
   $("bumpBox").hidden = !S.bumpable || (!isPublic(c) && !tools);
   if (S.bumpable) {
@@ -2612,7 +2701,7 @@ function render() {
   $("price").textContent = S.exchangeDown ? "–" : money(S.price);
   // Real-world or test prices (separate programs, chart_prices.go).
   $("tradeCash").textContent = usd(S.cashCents / 100);
-  $("cashLine").hidden = side !== "buy" && c.id !== "usd";
+  $("cashLine").hidden = side !== "buy" && !isUSD(c.id);
   renderPay();
   $("priceNote").hidden = !S.priceNote || !!S.exchangeDown || !tools && !oddPrice(S.priceNote);
   $("priceNote").textContent = S.priceNote || "";
@@ -2645,16 +2734,16 @@ function render() {
   capInput("orderAmt", side === "buy" && S.canBuy ? (plan.q && plan.q.Chain === c.id && plan.q.Can > 0 ? plan.q.Can : null) : side === "sell" && manyEx() ? Math.max(v ? v.userSats - onHold().Sell : 0, ...exs.list.filter(e => e.Key !== exs.key).map(e => e.User - (e.Hold || 0))) || null : !v ? null : side === "sell" ? v.userSats - onHold().Sell : buyable(v.exchSats - onHold().Buy, S.cashCents - onHold().Cash));
   const amt = parseFloat($("orderAmt").value) || 0;
   { // what it comes to, with the exchange's fee
-    const cents = costOf(orderSats(), S.price), fee = feeOf(cents, S.fee), all = dollarsOf(side === "sell" ? cents - fee : cents + fee);
-    setHTML("orderEst", c.id === "usd" || !(amt > 0) || !(S.price > 0) || !tools && steps ? "" // (then it's in the list below)
+    const cents = costOf(side === "buy", orderSats(), S.price), fee = feeOf(cents, S.fee), all = dollarsOf(side === "sell" ? cents - fee : cents + fee);
+    setHTML("orderEst", isUSD(c.id) || !(amt > 0) || !(S.price > 0) || !tools && steps ? "" // (then it's in the list below)
       : !tools ? (S.fee ? sumList([["Price", money(S.price)], [feeName(S.fee), dollarsOf(fee)], [side === "sell" ? "You get" : "Total", all]]) : `≈ ${usd(amt * S.price / PD)}`)
       : (side === "sell" ? `You'd receive about ${all}${payUSD() ? ", in your dollar vault" : ""}` : `That would cost about ${all}`) + (S.fee ? `, ${side === "sell" ? "after" : "with"} the exchange's ${rateText(S.fee)} fee (${dollarsOf(fee)}).` : "."));
   }
-  $("order").textContent = (c.id === "usd" ? `Move ${amt > 0 ? coin(orderSats()) + " " : ""}${side === "sell" ? "to the exchange" : "into your vault"}` : !tools ? `${side === "sell" ? "Sell" : "Buy"}${amt > 0 ? " " + coin(orderSats()) : ""}` : side === "sell" ? "Sign and sell" : (c.dualFund ? "Sign and buy" : "Sign and buy back")) + (c.id === "usd" ? "" : atEx());
+  $("order").textContent = (isUSD(c.id) ? `Move ${amt > 0 ? coin(orderSats()) + " " : ""}${side === "sell" ? "to the exchange" : "into your vault"}` : !tools ? `${side === "sell" ? "Sell" : "Buy"}${amt > 0 ? " " + coin(orderSats()) : ""}` : side === "sell" ? "Sign and sell" : (c.dualFund ? "Sign and buy" : "Sign and buy back")) + (isUSD(c.id) ? "" : atEx());
   // Why trading is off, when it is; or why not for this amount at this exchange.
   const offer = !steps && manyEx() && amt > 0 && exs.fits === exFor() ? exNow() : null;
   const why = tradeWhy() || (offer && !offer.Can ? offer.Why : "");
-  $("orderHint").textContent = why || (!tools ? "" : c.id === "usd"
+  $("orderHint").textContent = why || (!tools ? "" : isUSD(c.id)
     ? "One new state that you both sign: it counts at once, without a block or a fee."
     : c.evm
     ? "You sign the new vault state with the order and the exchange signs it on the fill. A newer state always beats an older one."
@@ -2684,23 +2773,32 @@ function setSide(s) {
   side = s;
   document.querySelectorAll("[data-side]").forEach(x => x.setAttribute("aria-pressed", String(x.dataset.side === s)));
 }
-const orderSats = () => Math.round((parseFloat($("orderAmt").value) || 0) * (S && S.chain.id === "usd" ? 100 : 1e8)) * (S && S.chain.id === "usd" ? 1e6 : 1); // (dollars: whole cents)
+const orderSats = () => Math.round((parseFloat($("orderAmt").value) || 0) * (S && isUSD(S.chain.id) ? 100 : 1e8)) * (S && isUSD(S.chain.id) ? 1e6 : 1); // (dollars: whole cents)
 // Dollars in a vault (vault_dollars.go) can pay for coins and take what a sale
 // brings in: "Pay with" and "Get paid in", remembered in this browser (ck-pay).
-let payWith = (() => { try { return localStorage.getItem("ck-pay") === "usd" ? "usd" : ""; } catch (e) { return ""; } })();
-const usdHeld = () => A && A.holdings.find(h => h.chain === "usd" && h.ready);
-const payUSD = () => payWith === "usd" && !!S && !!S.canBuy && S.chain.id !== "usd" && !!usdHeld();
+// payWith is "" for cash, or the dollars: "usd", "usdbase"...
+let payWith = (() => { try { const p = localStorage.getItem("ck-pay"); return isUSD(p) ? p : ""; } catch (e) { return ""; } })();
+const usdHolds = () => (A && A.holdings || []).filter(h => isUSD(h.chain) && h.ready);
+const usdHeld = () => usdHolds().find(h => h.chain === payWith);
+const payUSD = () => S && S.canBuy && !isUSD(S.chain.id) && usdHeld() ? payWith : "";
+// The vaults to pick from: those with dollars and the one that's picked, or else just one.
+function payFrom() {
+  const all = usdHolds(), some = all.filter(h => h.vaultSats > 0 || h.chain === payWith);
+  return some.length ? some : all.slice(0, 1);
+}
+const payBtns = (list, on) => [["", "Cash", usd(S.cashCents / 100)], ...list.map(h => [h.chain, list.length > 1 ? "Vault on " + (chainOf(h.chain).net || h.name) : "Dollar vault", coinOf(h.vaultSats, "USD")])]
+  .map(([id, name, has]) => `<button type="button" data-pay="${esc(id)}" aria-pressed="${id === on}">${esc(name)}<small>${esc(has)}</small></button>`).join("");
 function renderPay() {
   // (without explanations: only once there are dollars in a vault, or it's been picked)
-  const h = usdHeld(), show = !!S.canBuy && !!h && (tools || h.vaultSats > 0 || payWith === "usd") && S.chain.id !== "usd" && !(buyGoing() && side === "buy");
+  const list = payFrom(), show = !!S.canBuy && !!list.length && (tools || list.some(h => h.vaultSats > 0) || !!payUSD()) && !isUSD(S.chain.id) && !(buyGoing() && side === "buy");
   $("payRow").hidden = !show;
   if (!show) return;
   $("payLabel").textContent = side === "buy" ? "Pay with" : "Get paid in";
-  $("payCash").textContent = usd(S.cashCents / 100);
-  $("payVault").textContent = coinOf(h.vaultSats, "USD");
-  document.querySelectorAll("#payRow [data-pay]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.pay === (payUSD() ? "usd" : ""))));
+  setHTML("payBtns", payBtns(list, payUSD()));
 }
-document.querySelectorAll("[data-pay]").forEach(b => b.onclick = () => {
+for (const id of ["payBtns", "lpPayBtns"]) $(id).addEventListener("click", e => {
+  const b = e.target.closest("[data-pay]");
+  if (!b) return;
   payWith = b.dataset.pay;
   try { payWith ? localStorage.setItem("ck-pay", payWith) : localStorage.removeItem("ck-pay"); } catch (e) {}
   if (S && S.ready) render();
@@ -2722,7 +2820,7 @@ async function loadPlan() {
   let q;
   try {
     q = await (await fetch(api("/api/buy"), {method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({Chain: S.chain.id, Sats: orderSats(), Most: S.chain.id === "usd" ? 0 : priceFrom("buyMost") || 0, With: payUSD() ? "usd" : ""})})).json();
+      body: JSON.stringify({Chain: S.chain.id, Sats: orderSats(), Most: isUSD(S.chain.id) ? 0 : priceFrom("buyMost") || 0, With: payUSD()})})).json();
   } catch (e) {
     q = {Error: "Lost contact with the wallet. Is it still running?"};
   }
@@ -2734,7 +2832,7 @@ let planSoon = 0;
 // Everything a buy costs: the coins, the fee, and the coins the exchange sends first to open the vault.
 const costMost = q => q.CostMost + (q.TradeFeeMost || 0) + (q.First ? q.FirstMost : 0);
 const totalOf = (q, usd) => { const now = q.Cost + (q.TradeFee || 0) + (q.First ? q.FirstCents : 0), most = costMost(q);
-  return `${usd(now)}${most > now ? ` <span class="muted">(at most ${usd(most)})</span>` : ""}`; };
+  return `${usd(now)}${most > now ? ` <span class="muted nowrap">(at most ${usd(most)})</span>` : ""}`; };
 function planChanged() { clearTimeout(planSoon); planSoon = setTimeout(loadPlan, 350); }
 setInterval(loadPlan, 1000);
 const blocksWait = (c, n) => !isPublic(c) ? `Needs ${n} block${n === 1 ? "" : "s"}: mine ${n === 1 ? "it" : "them"} with the buttons at the top.`
@@ -2743,7 +2841,7 @@ const blocksWait = (c, n) => !isPublic(c) ? `Needs ${n} block${n === 1 ? "" : "s
 function renderBuy(steps) {
   const c = S.chain, t = esc(c.ticker), b = S.buy, going = buyGoing();
   $("buyCard").hidden = !b;
-  if (b) setHTML("buyCard", `<div class="top"><b>${c.id === "usd" ? (going ? `Moving ${coin(b.sats)} into your vault` : b.ok ? esc(b.end) : "Not moved") : going ? (b.give ? `Swapping ${esc(coinOf(b.give, tickerOf(b.with)))} into ${t}` : "Buying " + coin(b.sats)) : b.ok ? esc(b.end) : b.give ? "Not swapped" : "Not bought"}</b>
+  if (b) setHTML("buyCard", `<div class="top"><b>${isUSD(c.id) ? (going ? `Moving ${coin(b.sats)} into your vault` : b.ok ? esc(b.end) : "Not moved") : going ? (b.give ? `Swapping ${esc(coinOf(b.give, tickerOf(b.with)))} into ${t}` : "Buying " + coin(b.sats)) : b.ok ? esc(b.end) : b.give ? "Not swapped" : "Not bought"}</b>
       <button class="btn mini" type="button" data-buy="stop">${going ? "Stop" : "OK"}</button></div>`
     + (going ? `<ol>${b.steps.map((s, i) => `<li class="${s.state}"${s.state === "now" ? ' aria-current="step"' : ""}><span class="n">${s.state === "done" ? "✓" : i + 1}</span><span>${esc(s.text)}</span></li>`).join("")}</ol>
       <p>${esc(b.why || (b.block ? (isPublic(c) ? "Waiting for the next block" + (c.signet ? " (about 10 minutes)" : "") + "." : "Waiting for a block.") : "Working on it."))}${b.block && !isPublic(c) && c.mineButtons.length ? ` <button class="btn mini" type="button" data-buy="mine">${esc(c.mineButtons[0].label)}</button>` : ""}</p>`
@@ -2763,7 +2861,7 @@ function renderBuy(steps) {
   const hint = $("orderHint");
   hint.classList.toggle("why", !!(q && q.Error));
   const firstLine = q && q.First ? `The exchange sends you ${esc(coinOf(q.First, q.FirstTicker))} for ${dollarsOf(q.FirstCents)} of your cash<small>For the vault's deposit and the network's fees. What isn't used stays yours.</small>` : "";
-  const list = !q || q.Error || q.Sats !== amt ? [] : c.id === "usd" ? (q.Add && tools ? [
+  const list = !q || q.Error || q.Sats !== amt ? [] : isUSD(c.id) ? (q.Add && tools ? [
     firstLine,
     q.New ? `Opens a vault${q.Lock ? ` with the ${esc(coin(q.Lock))} in your wallet` : ""}` : "",
     `The exchange puts ${esc(coin(q.Add))} of its own in`,
@@ -2774,9 +2872,9 @@ function renderBuy(steps) {
     `Buys ${esc(coin(q.Sats))} for about ${dollarsOf(q.Cost)} ${payUSD() ? "from your dollar vault" : "of your cash"}${q.Rate ? `<small>And the exchange's ${rateText(q.Rate)} fee: ${dollarsOf(q.TradeFee || 0)}.</small>` : ""}`].filter(Boolean);
   // Without explanations: the same facts as a short list.
   const facts = tools || !q || q.Error || q.Sats !== amt ? [] : [
-    c.id !== "usd" && ["Price", money(q.Price)], feeRow(q),
+    !isUSD(c.id) && ["Price", money(q.Price)], feeRow(q),
     q.First > 0 && ["To open your vault", `${dollarsOf(q.FirstCents)} <span class="muted">(${esc(coinOf(q.First, q.FirstTicker))})</span>`],
-    (c.id !== "usd" || q.First > 0) && ["Total", totalOf(q, dollarsOf)],
+    (!isUSD(c.id) || q.First > 0) && ["Total", totalOf(q, dollarsOf)],
     q.Lock > 0 && ["Locked in your vault", esc(coin(q.Lock))],
     q.Fee > 0 && ["Vault fee", esc(coin(q.Fee))],
     q.Blocks > 0 && ["Time", !isPublic(c) ? `${q.Blocks} block${q.Blocks === 1 ? "" : "s"}` : c.signet ? `about ${q.Blocks * 10} minutes` : "under a minute"]].filter(Boolean);
@@ -2784,9 +2882,9 @@ function renderBuy(steps) {
   $("buyMost").closest(".field").hidden = !tools && !facts.length;
   if (facts.length) setHTML("buySteps", sumList(facts));
   else if (list.length) setHTML("buySteps", `${say("Your wallet does this for you:")}<ol>${list.map((s, i) => `<li><span class="n">${i + 1}</span><span>${s}</span></li>`).join("")}</ol>`);
-  $("buyMostNote").hidden = !tools || !list.length || c.id === "usd";
+  $("buyMostNote").hidden = !tools || !list.length || isUSD(c.id);
   $("buyMostNote").textContent = !list.length ? "" : `If the price goes above that meanwhile, it waits until it's back. So it all costs ${dollarsOf(costMost(q))} at most.`;
-  $("order").textContent = c.id === "usd" ? (amt > 0 ? `Move ${coin(amt)} into your vault` : "Move into your vault") : (amt > 0 ? `Buy ${coin(amt)}` : "Buy") + atEx();
+  $("order").textContent = isUSD(c.id) ? (amt > 0 ? `Move ${coin(amt)} into your vault` : "Move into your vault") : (amt > 0 ? `Buy ${coin(amt)}` : "Buy") + atEx();
   hint.textContent = !q ? say("Working out what it takes…", "…") : q.Error || (q.Blocks ? say(blocksWait(c, q.Blocks)) : "");
   hint.dataset.h = "";
   if (q && q.NeedCoins) setHTML("orderHint", `${esc(brief(q.Error))}${say("", ".")} <a href="#/wallet">${say("Get some on the Wallet page", "Get some")}</a>`);
@@ -2807,8 +2905,8 @@ const orderKind = o => o.Trail ? "trails" : o.Above ? "rises" : "falls";
 const trailPct = t => `${+(t / 100).toFixed(2)}%`;
 // A trailing stop's starting trigger: trail% under the price for a sell, over it for a buy.
 const trailStart = (now, pct, side) => roundPrice(now * (side === "sell" ? 1 - pct / 100 : 1 + pct / 100));
-const lpUSD = () => payWith === "usd" && !!S && !!S.book && !!S.book.Dollars && !!usdHeld(); // limit orders
-const withTag = o => o.With !== "usd" ? "" : `<span class="house" title="${o.Side === "buy" ? "Paid from your dollar vault" : "The money goes into your dollar vault"}">dollar vault</span>`;
+const lpUSD = () => S && S.book && S.book.Dollars && usdHeld() ? payWith : ""; // limit orders
+const withTag = o => !isUSD(o.With) ? "" : `<span class="house" title="${o.Side === "buy" ? "Paid from your dollar vault" : "The money goes into your dollar vault"}">dollar vault${usdHolds().length > 1 && chainOf(o.With).net ? " on " + esc(chainOf(o.With).net) : ""}</span>`;
 const lpHintText = $("lpHint").textContent;
 // Only replace a table when it changed, so a button under the mouse stays put.
 const setHTML = (id, h) => { const el = $(id); if (el.dataset.h !== h) { el.innerHTML = h; el.dataset.h = h; } };
@@ -2871,20 +2969,16 @@ function renderBook() {
       return o.ID !== link && (!p || cost(o) > cost(p) || (cost(o) === cost(p) && o.ID < p.ID));
     });
     const held = s => open.filter(o => o.Side === s).reduce((t, o) => t + o.Left, 0);
-    const heldCash = open.filter(o => o.Side === "buy" && (o.With === "usd") === lpUSD()).reduce((t, o) => t + o.Left / 1e8 * o.Price / PD * 100, 0) * (1 + (S.feeBook || 0) / 1e4);
+    const heldCash = open.filter(o => o.Side === "buy" && (o.With || "") === lpUSD()).reduce((t, o) => t + o.Left / 1e8 * o.Price / PD * 100, 0) * (1 + (S.feeBook || 0) / 1e4);
     const lp = parseFloat($("lpPrice").value) || 0;
     capInput("lpAmt", !v ? null : bside === "sell" ? v.userSats - held("sell")
       : Math.min(v.exchSats - held("buy"), lp > 0 ? Math.max(0, (lpUSD() ? usdHeld().vaultSats / 1e6 : S.cashCents) - heldCash) / (1 + (S.feeBook || 0) / 1e4) / 100 / lp * 1e8 : 0));
   }
   { // with cash, or with the dollars in a vault
-    const h = usdHeld();
-    $("lpPayRow").hidden = !b.Dollars || !h;
-    if (h) {
-      $("lpPayLabel").textContent = bside === "buy" ? "Pay with" : "Get paid in";
-      $("lpPayCash").textContent = usd(S.cashCents / 100);
-      $("lpPayVault").textContent = coinOf(h.vaultSats, "USD");
-      document.querySelectorAll("#lpPayRow [data-pay]").forEach(x => x.setAttribute("aria-pressed", String(x.dataset.pay === (lpUSD() ? "usd" : ""))));
-    }
+    const list = payFrom();
+    $("lpPayRow").hidden = !b.Dollars || !list.length;
+    $("lpPayLabel").textContent = bside === "buy" ? "Pay with" : "Get paid in";
+    if (list.length) setHTML("lpPayBtns", payBtns(list, lpUSD()));
   }
   const p = parseFloat($("lpPrice").value) || 0, a = parseFloat($("lpAmt").value) || 0;
   // Stop orders, if this exchange takes them.
@@ -2899,7 +2993,7 @@ function renderBook() {
   $("lpTrailBox").hidden = !trails;
   $("lpPriceLabel").textContent = trails ? say("Then a limit order, starting at (USD per coin)", "Limit price (USD)") : stop ? say("Then a limit order at (USD per coin)", "Limit price (USD)") : say("Price per coin (USD)", "Price (USD)");
   { // link with one of your waiting or open orders on the same side
-    const can = b.Trailing ? (b.Mine || []).filter(o => live(o) && !o.Link && o.Side === bside && (bside === "sell" || (o.With === "usd") === lpUSD())) : [];
+    const can = b.Trailing ? (b.Mine || []).filter(o => live(o) && !o.Link && o.Side === bside && (bside === "sell" || (o.With || "") === lpUSD())) : [];
     const was = $("lpLink").value;
     setHTML("lpLink", `<option value="">Not linked</option>` + can.map(o => `<option value="${o.ID}">#${o.ID}: ${esc(o.Trigger ? stopName(o.Side, orderKind(o)) : o.Side + " order")} at ${money(o.Price)}${o.Trigger ? `, trigger ${money(o.Trigger)}` : ""}</option>`).join(""));
     $("lpLink").value = can.some(o => String(o.ID) === was) ? was : "";
@@ -2940,7 +3034,7 @@ function renderBook() {
       passed = `The price (${money(now)}) is already ${lpWhen === "falls" ? "at or under" : "at or over"} that trigger${say(": pick another, or place an ordinary order (Now)")}.`;
   }
   { // at the limit price, with the order book's fee: it may well do better
-    const cents = costOf(Math.round(a * 1e8), priceFrom("lpPrice")), fee = feeOf(cents, S.feeBook), all = dollarsOf(bside === "sell" ? cents - fee : cents + fee);
+    const cents = costOf(bside === "buy", Math.round(a * 1e8), priceFrom("lpPrice")), fee = feeOf(cents, S.feeBook), all = dollarsOf(bside === "sell" ? cents - fee : cents + fee);
     setHTML("lpEst", passed ? esc(passed) : !(p > 0 && a > 0) ? ""
       : !tools ? (S.feeBook ? sumList([[feeName(S.feeBook), dollarsOf(fee)], bside === "sell" ? ["You get", "≈ " + all] : ["Total", `${all} <span class="muted">(at most)</span>`]]) : `≈ ${usd(p * a)}`)
       : (bside === "sell" ? `You'd receive about ${all}${lpUSD() ? " in your dollar vault" : ""} if it all fills` : `It would cost up to ${all}${lpUSD() ? " from your dollar vault" : " of cash"}`) + (S.feeBook ? `, ${bside === "sell" ? "after" : "with"} the exchange's ${rateText(S.feeBook)} fee (${dollarsOf(fee)}).` : "."));
@@ -3017,7 +3111,7 @@ $("lpBtn").onclick = () => {
   const link = +$("lpLink").value || 0, sats = Math.round((parseFloat($("lpAmt").value) || 0) * 1e8);
   const keep = $("lpKeepBox").hidden ? {} : keepOf();
   if (!keep) return;
-  if (lpUSD()) keep.with = "usd";
+  if (lpUSD()) keep.with = lpUSD();
   if (lpWhen === "trails") {
     const now = S.book.Price || S.price, tp = parseFloat($("lpTrail").value) || 0;
     if (!(tp >= 0.1 && tp <= 50)) { toast("Pick a trailing distance between 0.1% and 50%.", true); $("lpTrail").focus(); return; }
@@ -3599,6 +3693,12 @@ const signedDollars = c => (c > 0 ? "+" : c < 0 ? "−" : "") + dollarsOf(c);
 // (until they press Got it). The newest entry first; id goes up with each.
 // Someone opening the page for the first time sees none of it.
 const NEWS = [
+  {id: 19, when: "December 2026", items: [
+    "<b>Pay a friend by username.</b> On the <b>Wallet</b> page you can type a friend's username instead of a long address. They turn it on first, on their <b>Account</b> page (everyone signed in on this server can then see their addresses). The first time, your wallet shows a check code your friend can read to you, and it stops if the name ever leads to another wallet.",
+    "<b>Dollars on Base and Solana.</b> A dollar vault can be on Ethereum, Base or Solana now, each with its own network fee. Buy coins with any of them, or get paid into one.",
+    "<b>The page opens faster.</b> The first visit downloads about half as much as before, and later visits nothing that hasn't changed.",
+    "<b>Bug fixes,</b> among them: prices and fees are rounded up to a whole cent now, so a very small trade no longer costs nothing.",
+  ]},
   {id: 18, when: "December 2026", items: [
     "<b>Buy a coin with only dollars.</b> Opening a vault takes a little of the coin itself, so a new wallet had to find some first. Now the exchange sends that bit when you buy, and its price comes out of your dollars. You see what it costs before you press the button, and what isn't used stays in your wallet.",
     "<b>A fee on trades.</b> Exchanges here can take a small fee now, usually 0.5% when you buy, sell or swap and 0.1% on limit orders. It has its own line next to the total before you press the button, and your wallet never pays more than it showed. It's in test dollars, like everything else.",
@@ -3902,9 +4002,9 @@ async function pollHistory() {
 // What an entry did, for the table and the spreadsheet.
 function histWhat(e) {
   const with_ = e.With ? chainOf(e.With).ticker : "";
-  const note = e.Note === "swap" && e.With === "usd" ? (e.Kind === "buy" ? "paid from your dollar vault" : "into your dollar vault") : e.Note === "swap" ? (e.Kind === "buy" ? `swap, paid with ${with_}` : `swap, for ${with_}`) : e.With === "usd" ? `${e.Note}, paid from your dollar vault` : e.Kind === "send" ? "to " + e.Note : e.Note || "";
+  const note = e.Note === "swap" && isUSD(e.With) ? (e.Kind === "buy" ? "paid from your dollar vault" : "into your dollar vault") : e.Note === "swap" ? (e.Kind === "buy" ? `swap, paid with ${with_}` : `swap, for ${with_}`) : isUSD(e.With) ? `${e.Note}, paid from your dollar vault` : e.Kind === "send" ? (e.Who ? `to ${e.Who}, ${e.Note}` : "to " + e.Note) : e.Note || "";
   const names = hist.data && hist.data.Names, at = names && e.Kind !== "send" && names[e.At || ""] ? names[e.At || ""] : "";
-  return {what: histKinds[e.Kind] || e.Kind, at, note, short: e.Kind === "send" ? "to " + shortId(e.Note) : [note, at && "at " + at, e.Fee && `fee ${dollarsOf(e.Fee)}`].filter(Boolean).join(", "),
+  return {what: histKinds[e.Kind] || e.Kind, at, note, short: e.Kind === "send" ? "to " + (e.Who || shortId(e.Note)) : [note, at && "at " + at, e.Fee && `fee ${dollarsOf(e.Fee)}`].filter(Boolean).join(", "),
     cash: e.Kind === "buy" ? -e.Cents : e.Kind === "sell" || e.Kind === "cash" ? e.Cents : 0};
 }
 function renderHistory() {
@@ -4185,7 +4285,7 @@ async function pollNotices() {
   try { localStorage.setItem("ck-notice", JSON.stringify({run: notes.run, seen: notes.seen})); } catch (e) {}
   if (!list.length) return;
   const name = id => (chains.find(c => c.id === id) || {}).ticker || id;
-  const text = n => n.Chain === "usd" ? n.Text : `${name(n.Chain)}: ${n.Text}`;
+  const text = n => isUSD(n.Chain) ? n.Text : `${name(n.Chain)}: ${n.Text}`;
   toast("🔔 " + text(list[list.length - 1]) + (list.length > 1 ? ` (and ${list.length - 1} more)` : ""), false, 12000);
   if (canNotify() && Notification.permission === "granted")
     list.slice(-3).forEach(n => { try { new Notification("Castlekeep", {body: text(n) + " Test coins only.", tag: "ck-note-" + notes.run + "-" + n.ID}); } catch (e) {} });
@@ -4195,7 +4295,9 @@ setInterval(pollNotices, 3000);
 // goChain switches to another chain's tab.
 function goChain(id) {
   if (!id || id === cur || !chains.some(c => c.id === id)) return;
-  cur = id; S = null; lastChain = null; renderTabs(); renderAccount(); renderMarkets(); renderOrders();
+  cur = id; S = null; lastChain = null;
+  if (isUSD(id)) { usdPick = id; try { localStorage.setItem("ck-usd-net", id); } catch (e) {} }
+  renderTabs(); renderAccount(); renderMarkets(); renderOrders();
   document.body.classList.add("loading");
   poll();
   pollChart();
@@ -4203,6 +4305,10 @@ function goChain(id) {
 $("tabs").addEventListener("click", e => {
   const b = e.target.closest("[data-chain]");
   if (b) goChain(b.dataset.chain);
+});
+$("usdNets").addEventListener("click", e => {
+  const b = e.target.closest("[data-usdnet]");
+  if (b) goChain(b.dataset.usdnet);
 });
 // Left and right arrows move between the chain tabs.
 $("tabs").addEventListener("keydown", e => {
@@ -4257,6 +4363,7 @@ $("faucet").onclick = () => act({action: "faucet"});
 // what it would cost, then Send sends it. Max asks for everything the wallet
 // can send; the exact amount is then worked out when it goes.
 const snd = {chain: "", all: false, quote: null};
+const sendHint = (c, short) => isSol(c) ? (short ? "Solana address" : "A Solana address") : c.evm ? "0x…" : c.signet ? "tb1…" : c.id === "ltc" ? "rltc1…" : "bcrt1…";
 function renderSend(c) {
   $("sendBox").hidden = !S.canSend;
   if (snd.chain === c.id) return;
@@ -4264,9 +4371,9 @@ function renderSend(c) {
   $("sendAddr").value = $("sendAmt").value = "";
   sendReset();
   $("sendUnit").textContent = `(${c.ticker})`;
-  $("sd-h").textContent = c.id === "usd" ? "Send dollars" : "Send coins out";
-  $("sendAmt").step = c.id === "usd" ? "0.01" : "any";
-  $("sendAddr").placeholder = isSol(c) ? "A Solana address" : c.evm ? "0x…" : c.signet ? "tb1…" : c.id === "ltc" ? "rltc1…" : "bcrt1…";
+  $("sd-h").textContent = isUSD(c.id) ? "Send dollars" : "Send coins out";
+  $("sendAmt").step = isUSD(c.id) ? "0.01" : "any";
+  renderNames();
 }
 function sendReset(keepAll) {
   snd.quote = null;
@@ -4281,7 +4388,7 @@ function sendSay(msg, focus) {
 async function sendCheck() {
   const req = {chain: cur, address: $("sendAddr").value.trim(), sats: Math.round((parseFloat($("sendAmt").value) || 0) * 1e8), all: snd.all};
   sendReset(true);
-  if (!req.address) return sendSay(snd.all ? "Type or paste the address first: Max works out the network fee for it." : "Type or paste the address to send to.", "sendAddr");
+  if (!req.address) return sendSay(snd.all ? "Type who it's for first: Max works out the network fee for it." : pals && pals.User ? "Type a friend's username, or paste an address." : "Type or paste the address to send to.", "sendAddr");
   if (!req.all && req.sats <= 0) return sendSay("Type how much to send, or press Max.", "sendAmt");
   const b = $("sendCheck");
   b.classList.add("working"); b.disabled = true;
@@ -4298,16 +4405,27 @@ async function sendCheck() {
   snd.quote = {...q, req};
   if (req.all) $("sendAmt").value = (q.Sats / 1e8).toFixed(8).replace(/0+$/, "").replace(/\.$/, "");
   const c = S.chain, row = (k, v, cls) => `<dt>${k}</dt><dd${cls ? ` class="${cls}"` : ""}>${v}</dd>`;
-  $("sendQList").innerHTML = row("To", `${esc(q.Address)}<div class="small muted" style="font-family:var(--body)">${esc(c.name)} ${esc(q.Kind)}</div>`, "addr")
+  const f = q.Friend;
+  $("sendQList").innerHTML = row("To", `${f ? `<b style="font:600 15px var(--body)">${esc(f.User)}</b><br>` : ""}${esc(q.Address)}<div class="small muted" style="font-family:var(--body)">${esc(c.name)} ${esc(q.Kind)}</div>`, "addr")
+    + (f && f.New ? row(tools ? "Their check code" : "Check code", `<span class="code">${esc(f.Code)}</span>`) : "")
     + row("Arrives there", esc(coin(q.Sats)), "big")
     + row(c.evm ? "Network fee, at most" : "Network fee", esc(q.FeeIn ? coinOf(q.Fee, q.FeeIn) : coin(q.Fee)))
     + row("Leaves your wallet", esc(coin(q.Total)))
     + row("Left in your wallet", esc(coin(q.Left)));
-  $("sendQNote").textContent = [q.Note ? q.Note + "." : "", q.Warn || "", req.all ? say("With Max the exact amount is worked out as it's sent, in case the fee has moved.") : "", say("", "This can't be undone.")].filter(Boolean).join(" ");
+  const odd = !!(f && f.Changed);
+  $("sendNew").hidden = !odd;
+  $("sendTrust").checked = false;
+  if (odd) {
+    setHTML("sendNewText", `<b>This isn't the ${esc(f.User)} you paid on ${esc(new Date(f.Last * 1000).toLocaleDateString([], {month: "long", day: "numeric"}))}</b>, but another wallet with that name. Ask ${esc(f.User)} for their check code, not through this server.`);
+    setHTML("sendTrustText", `They told me <span class="code">${esc(f.Code)}</span>`);
+  }
+  $("sendGo").disabled = odd;
+  $("sendQNote").textContent = [f && f.New ? `Your first payment to ${f.User}${say(`: they can read you the same check code on their Account page. If it's another one, don't pay`)}.` : "", q.Note ? q.Note + "." : "", q.Warn || "", req.all ? say("With Max the exact amount is worked out as it's sent, in case the fee has moved.") : "", say("", "This can't be undone.")].filter(Boolean).join(" ");
   $("sendGo").textContent = `Send ${coin(q.Sats)}`;
   $("sendQuote").hidden = false;
-  $("sendGo").focus();
+  if (!odd) $("sendGo").focus();
 }
+$("sendTrust").onchange = e => { $("sendGo").disabled = !e.target.checked; };
 $("sendCheck").onclick = sendCheck;
 $("sendMax").onclick = () => { snd.all = true; sendCheck(); };
 $("sendAddr").addEventListener("input", () => sendReset(true));
@@ -4316,17 +4434,18 @@ $("sendCancel").onclick = () => { sendReset(true); $("sendAmt").focus(); };
 $("sendGo").onclick = async () => {
   const q = snd.quote;
   if (!q || q.req.chain !== cur) return sendReset();
-  if (await act({action: "send", address: q.req.address, sats: q.Sats, all: q.req.all})) {
+  if (await act({action: "send", address: q.req.address, sats: q.Sats, all: q.req.all, ...(q.Friend ? {pays: q.Friend.Pays, trust: q.Friend.Changed && $("sendTrust").checked} : {})})) {
     $("sendAddr").value = $("sendAmt").value = "";
     sendReset();
+    if (q.Friend) pollFriends();
   }
 };
 $("starter").onclick = () => act({action: "starter"});
 $("speedup").onclick = () => act({action: "speedup"});
 $("order").onclick = async () => {
-  if (!buyInSteps()) return act({action: "order", side, sats: orderSats(), fee: S.fee || 0, ...(side === "sell" && payUSD() ? {to: "usd"} : {})});
+  if (!buyInSteps()) return act({action: "order", side, sats: orderSats(), fee: S.fee || 0, ...(side === "sell" && payUSD() ? {to: payUSD()} : {})});
   if (!buyReady()) return;
-  if (await act({action: "buy", sats: plan.q.Sats, price: S.chain.id === "usd" ? 0 : plan.q.Most, fee: plan.q.Rate || 0, ...(payUSD() ? {with: "usd"} : {})})) { $("buyMost").value = ""; plan.key = ""; plan.q = null; render(); }
+  if (await act({action: "buy", sats: plan.q.Sats, price: isUSD(S.chain.id) ? 0 : plan.q.Most, fee: plan.q.Rate || 0, ...(payUSD() ? {with: payUSD()} : {})})) { $("buyMost").value = ""; plan.key = ""; plan.q = null; render(); }
 };
 $("orderAmt").oninput = () => { delete $("orderAmt").dataset.fresh; render(); };
 $("swap").onclick = doSwap;

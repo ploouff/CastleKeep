@@ -76,7 +76,7 @@ func (x *Exchange) undoWaiting(chain string, b *book, now time.Time) {
 			if !x.signing(chain, f) { // (else it can still go ahead, on its own)
 				f.gone = true
 				o := f.order
-				o.left += f.sats
+				o.undo(f)
 				if o.live() {
 					b.dropLinked(o, "was cancelled")
 				}
@@ -87,7 +87,7 @@ func (x *Exchange) undoWaiting(chain string, b *book, now time.Time) {
 		}
 		l.gone = true
 		o := l.order
-		o.left += l.sats
+		o.undo(l)
 		o.note = fmt.Sprintf("%s of it had matched, but the other side's wallet didn't sign, so that didn't happen.", fmtCoin(l.sats, ticker))
 		if o.status == "filled" {
 			o.status = "open"
@@ -111,7 +111,8 @@ func (x *Exchange) undoWaiting(chain string, b *book, now time.Time) {
 			continue
 		}
 		if o.pay != "" {
-			if v := x.evm[usdID]; v != nil && v.vaults[o.pay] != nil && len(v.vaults[o.pay].states) > 0 && v.vaults[o.pay].latest().UserSats < x.dollarsHeld(o.pay)*usdCent {
+			usd, vault := payVault(o.pay)
+			if v := x.evm[usd]; v != nil && v.vaults[vault] != nil && len(v.vaults[vault].states) > 0 && v.vaults[vault].latest().UserSats < x.dollarsHeld(o.pay)*usdCent {
 				o.status = "cancelled"
 				o.note += " There aren't enough dollars free in your vault to put it back in the book."
 				continue

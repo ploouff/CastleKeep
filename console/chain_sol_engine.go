@@ -93,6 +93,7 @@ type solBack struct {
 // solLight is newEthLight for Solana.
 func solLight(ep EthEndpoint) *EthEngine {
 	e := newEthLight(ep)
+	e.usdContract = ep.USDContract
 	e.sol = &solBack{node: &solNode{url: ep.URL, final: ep.Public}, first: map[string]time.Time{}}
 	e.sol.node.via = func(method string, params []any) (json.RawMessage, error) {
 		if err := e.solNet(); err != nil {
@@ -105,7 +106,7 @@ func solLight(ep EthEndpoint) *EthEngine {
 
 // lightFor is a light engine for a coin on one of these networks.
 func lightFor(chain string, ep EthEndpoint) *EthEngine {
-	if chain == solID {
+	if isSol(chain) {
 		return solLight(ep)
 	}
 	return newEthLight(ep)
@@ -113,7 +114,16 @@ func lightFor(chain string, ep EthEndpoint) *EthEngine {
 
 func (e *EthEngine) solProgram() (solProgram, error) {
 	a, err := parseSolAddr(e.contract)
-	return solProgram{a}, err
+	return solProgram{a, e.dollars}, err
+}
+
+// solPer is how many of the smallest parts of its coin make one of our units:
+// lamports, or for dollars parts of the token.
+func (e *EthEngine) solPer() uint64 {
+	if e.dollars {
+		return 1
+	}
+	return lamportsPerUnit
 }
 
 // ------------------------------------------------------------------ keys, numbers
@@ -149,7 +159,7 @@ func vaultName(id *big.Int) string {
 
 // vaultLabel is vaultName for a vault's name in a message or a file.
 func vaultLabel(chain, key string) string {
-	if chain != solID {
+	if !isSol(chain) {
 		return key
 	}
 	if id, ok := vaultNumber(chain, key); ok {
@@ -181,19 +191,19 @@ func (e *EthEngine) addrOK(a string) bool {
 		_, err := parseSolAddr(a)
 		return err == nil
 	}
-	return evmAddrRe.MatchString(a)
+	return isEVMAddr(a)
 }
 
 // solSaid is what both sides sign for a state, or to settle (tag says which).
-func solSaid(tag string, id *big.Int, nonce, user int64) []byte {
+func (e *EthEngine) solSaid(tag string, id *big.Int, nonce, user int64) []byte {
 	at, opened := solVaultOf(id)
 	if opened == 0 || nonce < 0 || user < 0 {
 		return nil
 	}
 	if tag == "castlekeep-settle" {
-		return solSettleMsg(at, opened, uint64(nonce), uint64(user)*lamportsPerUnit)
+		return solSettleMsg(at, opened, uint64(nonce), uint64(user)*e.solPer())
 	}
-	return solStateMsg(at, opened, uint64(nonce), uint64(user)*lamportsPerUnit)
+	return solStateMsg(at, opened, uint64(nonce), uint64(user)*e.solPer())
 }
 
 // signFor signs a state or settle message with an ordinary key.
@@ -201,7 +211,7 @@ func (e *EthEngine) signFor(k *btcec.PrivateKey, tag string, id *big.Int, nonce,
 	if e.sol == nil {
 		return signDigest(k, e.digest(tag, id, nonce, user)), nil
 	}
-	m := solSaid(tag, id, nonce, user)
+	m := e.solSaid(tag, id, nonce, user)
 	if m == nil {
 		return nil, userErr("The vault's deposit isn't in a block yet, so nothing can be signed for it.")
 	}
@@ -213,7 +223,7 @@ func (e *EthEngine) signedBy(addr, tag string, id *big.Int, nonce, user int64, s
 	if e.sol == nil {
 		return strings.EqualFold(recoverAddr(e.digest(tag, id, nonce, user), sig), addr)
 	}
-	return solSigned(addr, solSaid(tag, id, nonce, user), sig)
+	return solSigned(addr, e.solSaid(tag, id, nonce, user), sig)
 }
 
 func solSigned(addr string, msg, sig []byte) bool {
@@ -279,9 +289,13 @@ func (e *EthEngine) solReadVault(id *big.Int) (ethChainVault, error) {
 	if v == nil {
 		return ethChainVault{closed: gone, gone: gone}, nil
 	}
-	return ethChainVault{user: v.User.String(), exchange: v.Exchange.String(), amount: solUnits(v.Amount), userDep: solUnits(v.UserDep),
-		exchDep: solUnits(v.ExchDep), exitDelay: int64(v.ExitDelay), exitStart: int64(v.ExitStart), bestNonce: int64(v.Nonce),
-		bestUser: solUnits(v.UserAmount), hasBest: v.HasState, closed: v.Status != 0}, nil
+	if v.Amount > 1<<62 { // (nobody has that much; it wouldn't fit in the numbers here)
+		return ethChainVault{}, errors.New("that vault holds more than can be true")
+	}
+	units := func(n uint64) int64 { return int64(n / e.solPer()) }
+	return ethChainVault{user: v.User.String(), exchange: v.Exchange.String(), amount: units(v.Amount), userDep: units(v.UserDep),
+		exchDep: units(v.ExchDep), exitDelay: int64(v.ExitDelay), exitStart: int64(v.ExitStart), bestNonce: int64(v.Nonce),
+		bestUser: units(v.UserAmount), hasBest: v.HasState, closed: v.Status != 0}, nil
 }
 
 // solNow is the chain's own clock, the one the vault program goes by.
@@ -302,9 +316,20 @@ func (e *EthEngine) solBalance(addr string) (*big.Int, error) {
 	return lamportsWei(l), err
 }
 
+// solDone takes what's in a block by now off the list of waiting ones: the
+// balance, read after this, has it already.
+func (e *EthEngine) solDone() {
+	for _, t := range e.out.from(0) {
+		if t.gone.IsZero() {
+			e.receipt(t.hash)
+		}
+	}
+}
+
 // solFree is the balance less what this program's own transactions that
 // aren't in a block yet will take.
 func (e *EthEngine) solFree(addr string) (*big.Int, error) {
+	e.solDone()
 	bal, err := e.solBalance(addr)
 	if err != nil {
 		return nil, err
@@ -371,7 +396,8 @@ func (e *EthEngine) solCode(addr string) (bool, error) {
 	if err != nil {
 		return false, nil
 	}
-	if !e.public && at == solSimProgram {
+	code := e.solBin()
+	if !e.public && at == e.solStandIn() {
 		return true, nil // the stand-in chain (chain_sol_sim.go)
 	}
 	n := e.sol.node
@@ -381,14 +407,14 @@ func (e *EthEngine) solCode(addr string) (bool, error) {
 	}
 	copy(at[:], d[4:])
 	d, _, err = n.data(solLoader, at)
-	if err != nil || len(d) < 45+len(castleVaultSOL) || binary.LittleEndian.Uint32(d) != 3 {
+	if err != nil || len(d) < 45+len(code) || binary.LittleEndian.Uint32(d) != 3 {
 		return false, quietOnly(err)
 	}
 	if d[12] != 0 { // somebody can still replace the code
 		return false, nil
 	}
-	code := d[45:]
-	return bytes.Equal(code[:len(castleVaultSOL)], castleVaultSOL) && len(bytes.Trim(code[len(castleVaultSOL):], "\x00")) == 0, nil
+	d = d[45:]
+	return bytes.Equal(d[:len(code)], code) && len(bytes.Trim(d[len(code):], "\x00")) == 0, nil
 }
 
 func quietOnly(err error) error {
@@ -490,6 +516,10 @@ func (e *EthEngine) openVault(k *btcec.PrivateKey, exch string, delay, sats int6
 		return nil, nil, "", err
 	}
 	num, me := binary.LittleEndian.Uint64(n[:]), solAddrOf(solKeyOf(k))
+	if e.dollars {
+		data, err = e.solOpenDollars(p, me, x, num, delay, sats)
+		return solVaultID(solVaultAddr(p.addr, me, x, num), 0), nil, data, err
+	}
 	left, err := e.solFree(me.String())
 	if err != nil {
 		return nil, nil, "", err
@@ -511,8 +541,11 @@ func (e *EthEngine) fundCall(from string, id *big.Int, sats int64) (value *big.I
 		if err != nil {
 			return nil, solData()
 		}
-		at, _ := solVaultOf(id)
-		return toWei(sats), solData([]solStep{p.fund(me, at, uint64(sats)*lamportsPerUnit)})
+		if at, _ := solVaultOf(id); e.dollars {
+			return nil, solData([]solStep{p.fund(me, at, uint64(sats))})
+		} else {
+			return toWei(sats), solData([]solStep{p.fund(me, at, uint64(sats)*lamportsPerUnit)})
+		}
 	case e.dollars:
 		return nil, calldata("fund(uint256,uint256)", wordInt(id), wordInt(toWei(sats)))
 	}
@@ -540,12 +573,13 @@ func (e *EthEngine) finalizeCall(id *big.Int) string {
 	}
 	at, _ := solVaultOf(id)
 	p, _ := e.solProgram()
-	return e.solAndPay(id, func(v *solVault) []solStep { return []solStep{p.finalize(at)} })
+	return e.solAndPay(id, -1, func(v *solVault) []solStep { return []solStep{p.finalize(at)} })
 }
 
 // solAndPay is a closing step followed by both payouts, or by fewer if
-// somebody's account can't take its part yet (solTidy tries that again).
-func (e *EthEngine) solAndPay(id *big.Int, first func(v *solVault) []solStep) string {
+// somebody's account can't take its part yet (solTidy tries that again). user
+// is the user's part, -1: what the vault says.
+func (e *EthEngine) solAndPay(id *big.Int, user int64, first func(v *solVault) []solStep) string {
 	v, _, err := e.solVaultNow(id)
 	p, err2 := e.solProgram()
 	if err != nil || err2 != nil || v == nil {
@@ -553,7 +587,19 @@ func (e *EthEngine) solAndPay(id *big.Int, first func(v *solVault) []solStep) st
 	}
 	at, _ := solVaultOf(id)
 	u, x := p.pay(at, v.User), p.pay(at, v.Exchange)
-	with := func(more ...solStep) []solStep { return append(first(v), more...) }
+	part := v.UserDep
+	if user >= 0 {
+		part = uint64(user) * e.solPer()
+	} else if v.HasState {
+		part = v.UserAmount
+	}
+	own := e.solOwn(p, v, part)
+	with := func(more ...solStep) []solStep {
+		if len(more) > 0 { // (the signature check has to stay right before its step)
+			more = append(append([]solStep{}, own...), more...)
+		}
+		return append(first(v), more...)
+	}
 	return solData(with(u, x), with(u), with(x), with())
 }
 
@@ -561,12 +607,12 @@ func (e *EthEngine) solAndPay(id *big.Int, first func(v *solVault) []solStep) st
 func (e *EthEngine) solSettleData(id *big.Int, nonce, user int64, us, xs []byte) string {
 	at, _ := solVaultOf(id)
 	p, _ := e.solProgram()
-	m := solSaid("castlekeep-settle", id, nonce, user)
+	m := e.solSaid("castlekeep-settle", id, nonce, user)
 	if m == nil || len(us) != 64 || len(xs) != 64 {
 		return solData()
 	}
-	return e.solAndPay(id, func(v *solVault) []solStep {
-		return []solStep{solBothSigned(v.User, v.Exchange, us, xs, m), p.settle(at, uint64(nonce), uint64(user)*lamportsPerUnit)}
+	return e.solAndPay(id, user, func(v *solVault) []solStep {
+		return []solStep{solBothSigned(v.User, v.Exchange, us, xs, m), p.settle(at, uint64(nonce), uint64(user)*e.solPer())}
 	})
 }
 
@@ -577,13 +623,13 @@ func (e *EthEngine) submitFor(pq bool, id *big.Int, st *ethState) string {
 	}
 	v, _, err := e.solVaultNow(id)
 	p, err2 := e.solProgram()
-	m := solSaid("castlekeep-state", id, int64(st.Index), st.UserSats)
+	m := e.solSaid("castlekeep-state", id, int64(st.Index), st.UserSats)
 	if err != nil || err2 != nil || v == nil || m == nil || len(st.userSig) != 64 || len(st.exchSig) != 64 {
 		return solData()
 	}
 	at, _ := solVaultOf(id)
 	return solData([]solStep{solBothSigned(v.User, v.Exchange, st.userSig, st.exchSig, m),
-		p.submit(at, uint64(st.Index), uint64(st.UserSats)*lamportsPerUnit)})
+		p.submit(at, uint64(st.Index), uint64(st.UserSats)*e.solPer())})
 }
 
 // ------------------------------------------------------------------ sending
@@ -626,7 +672,7 @@ func (e *EthEngine) solSend(tx map[string]string, key *btcec.PrivateKey, before 
 	err := error(userErr("Couldn't read the vault from the network just now. Try again in a moment."))
 	for _, steps := range ways {
 		var hash string
-		if hash, err = e.solSendOne(steps, k, value, before); err == nil || !strings.Contains(err.Error(), "0.00089088") {
+		if hash, err = e.solSendOne(steps, k, value, before); err == nil || !solPayout(err) {
 			return hash, err
 		}
 	}
@@ -635,7 +681,7 @@ func (e *EthEngine) solSend(tx map[string]string, key *btcec.PrivateKey, before 
 
 func (e *EthEngine) solSendOne(steps []solStep, k ed25519.PrivateKey, value uint64, before func(hash string) error) (string, error) {
 	from := solAddrOf(k).String()
-	cost := lamportsWei(value + solFeeOf(steps))
+	cost := lamportsWei(value + solFeeOf(steps) + e.solHolds(steps))
 	if left, err := e.solFree(from); err != nil {
 		return "", err
 	} else if left.Cmp(cost) < 0 {
@@ -773,10 +819,10 @@ func solAddress(s string) (string, error) {
 func (w *Wallet) solSendTo(we *wEth, to string, bal *big.Int, r SendReq, send bool) (SendQuote, error) {
 	const t = "SOL"
 	fee, have := solUnits(solSignFee), fromWei(bal)
-	q := SendQuote{Chain: r.Chain, Address: to, Kind: "address", Fee: fee,
+	q := SendQuote{Chain: r.Chain, Address: to, Who: r.who, Kind: "address", Fee: fee,
 		Note: "Network fee: " + fmtCoin(fee, t)}
 	keep := int64(0)
-	if w.anyOpen(we.id, false) {
+	if w.solOpen() {
 		keep = solUnits(solKeep)
 		q.Warn = fmt.Sprintf("Your vault is open, so %s stays in your wallet for the fees of leaving it alone if you ever need to.", fmtCoin(keep, t))
 	}
@@ -837,9 +883,10 @@ func (e *EthEngine) solTidy(me string) {
 		case v.Status == 0:
 			continue
 		case !v.UserPaid && !v.ExchPaid:
-			ways = [][]solStep{{p.pay(at, v.User), p.pay(at, v.Exchange)}, {p.pay(at, v.User)}, {p.pay(at, v.Exchange)}}
+			own := e.solOwn(p, v, v.UserAmount)
+			ways = [][]solStep{append(own, p.pay(at, v.User), p.pay(at, v.Exchange)), append(own, p.pay(at, v.User)), {p.pay(at, v.Exchange)}}
 		case !v.UserPaid:
-			ways = [][]solStep{{p.pay(at, v.User)}}
+			ways = [][]solStep{append(e.solOwn(p, v, v.UserAmount), p.pay(at, v.User))}
 		case !v.ExchPaid:
 			ways = [][]solStep{{p.pay(at, v.Exchange)}}
 		case uint64(now) >= v.Ended+v.ExitDelay:

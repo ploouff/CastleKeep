@@ -75,7 +75,7 @@ type savedOn struct{ main, pq, oldMain, oldPQ string }
 const contractsVer = 2
 
 func savedContracts(chain string, ver int, main, pq, oldMain, oldPQ string) savedOn {
-	if ver < contractsVer && chain != usdID && chain != solID {
+	if ver < contractsVer && !isUSD(chain) && !isSol(chain) {
 		return savedOn{oldMain: main, oldPQ: pq}
 	}
 	return savedOn{main, pq, oldMain, oldPQ}
