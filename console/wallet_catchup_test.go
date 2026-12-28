@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -1421,4 +1422,142 @@ func TestManyVaultsLooked(t *testing.T) {
 	}
 	e.mineAll()
 	e.agree(third)
+}
+
+// TestUnaskedCapacity: the exchange puts its own coins into a vault and wants
+// the fee for them. The wallet pays it only for what it asked for, at that
+// moment, also when it's opened again or from an older copy.
+func TestUnaskedCapacity(t *testing.T)        { runUnasked(t, "eth", false) }
+func TestUnaskedCapacityQuantum(t *testing.T) { runUnasked(t, "eth", true) }
+func TestUnaskedCapacitySolana(t *testing.T)  { runUnasked(t, solID, false) }
+
+func runUnasked(t *testing.T, chain string, pq bool) {
+	askAtOnce(t)
+	const small = unit / 10
+	start := func(t *testing.T) (s *splitEth, back func([]byte), adds func(sats int64, ask []byte)) {
+		s = newSplitEth(t, chain)
+		s.pq = pq
+		s.open()
+		back = func(data []byte) { s.from2(data, func(w *Wallet) { w.AttachEVM(chain, s.ee.Endpoint()) }) }
+		adds = func(sats int64, ask []byte) {
+			t.Helper()
+			_, err := s.x.ethCapacity(EthCapacityReq{VaultID: s.w.evm[chain].vault.key(), Sats: sats, Chain: chain, Ask: ask})
+			s.ok(err)
+		}
+		return s, back, adds
+	}
+	settle := func(s *splitEth) {
+		for i := 0; i < 4; i++ {
+			s.mine(1)
+		}
+	}
+	// noFee: the wallet still has all of want, says why it doesn't trade, and
+	// gets its share out alone.
+	noFee := func(t *testing.T, s *splitEth, want int64) {
+		t.Helper()
+		settle(s)
+		v := s.w.evm[chain].vault
+		if got := v.latest().UserSats; got != want {
+			t.Fatalf("your share went from %d to %d", want, got)
+		}
+		s.toldOf("you never asked for")
+		if n := s.w.unfinishedNote(chain); !strings.Contains(n, "never asked for") || !strings.Contains(n, "Request an exit") {
+			t.Fatalf("the page says %q", n)
+		}
+		s.refused(s.w.EthOrder(chain, "sell", 1000), "never asked for")
+		s.ok(s.w.Admin(chain, "offline", 0))
+		was := s.w.EthBalance(chain)
+		s.ok(s.w.EthExit(chain))
+		s.mine(1)
+		s.mine(1)
+		s.finish()
+		if n := s.w.unfinishedNote(chain); n != "" {
+			t.Fatalf("after leaving, the page says %q", n)
+		}
+		if got := s.w.EthBalance(chain) - was; got < want-ethGas || v.closed == "" {
+			t.Fatalf("%q: leaving gave %d of %d", v.closed, got, want)
+		}
+	}
+
+	t.Run("NeverAsked", func(t *testing.T) {
+		s, back, adds := start(t)
+		adds(5*unit, nil)
+		s.mine(1)
+		if got := s.w.evm[chain].vault.latest().UserSats; got != oneCoin {
+			t.Fatalf("your share is %d", got)
+		}
+		back(s.copyFile())
+		noFee(t, s, oneCoin)
+	})
+
+	t.Run("AnotherAmount", func(t *testing.T) {
+		s, back, adds := start(t)
+		old := s.copyFile()
+		we := s.w.evm[chain]
+		ask := s.w.capAsk(we, we.vault, 1, small)
+		adds(5*unit, ask)
+		back(old)
+		noFee(t, s, oneCoin)
+	})
+
+	t.Run("Twice", func(t *testing.T) {
+		for _, older := range []bool{false, true} {
+			s, back, adds := start(t)
+			we := s.w.evm[chain]
+			ask := s.w.capAsk(we, we.vault, 1, small)
+			s.ok(s.w.EthCapacity(chain, small))
+			asking := s.copyFile()
+			settle(s)
+			want := oneCoin - capacityFee(small)
+			if l := we.vault.latest(); l.Index != 1 || l.UserSats != want {
+				t.Fatalf("the buying capacity isn't there: %+v", l)
+			}
+			adds(small, ask) // the same request once more
+			if !older {
+				asking = s.copyFile()
+			}
+			back(asking)
+			noFee(t, s, want)
+		}
+	})
+
+	t.Run("AskedBeforeTheUpdate", func(t *testing.T) {
+		// The wallet's file and the exchange are from before requests were signed.
+		s, back, _ := start(t)
+		s.ok(s.w.EthCapacity(chain, small))
+		file := s.copyFile()
+		old := regexp.MustCompile(`,?\s*"CapFor":\s*1`).ReplaceAll(file, nil)
+		if bytes.Equal(old, file) {
+			t.Fatal("the file doesn't say what it was asked for with")
+		}
+		s.x.evm[chain].vaults[s.w.evm[chain].vault.key()].fundAsk = nil
+		back(old)
+		settle(s)
+		if l := s.w.evm[chain].vault.latest(); l.Index != 1 || l.UserSats != oneCoin-capacityFee(small) {
+			t.Fatalf("the buying capacity isn't in the newest state: %+v", l)
+		}
+	})
+
+	t.Run("AskedAndToldNo", func(t *testing.T) {
+		s, back, _ := start(t)
+		h, real := s.x.Handler(), s.w.base
+		srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/v1/eth/capacity" {
+				h.ServeHTTP(rw, r)
+				return
+			}
+			h.ServeHTTP(httptest.NewRecorder(), r)
+			http.Error(rw, `{"Error":"No."}`, http.StatusBadRequest)
+		}))
+		defer srv.Close()
+		s.w.base = srv.URL
+		s.refused(s.w.EthCapacity(chain, small), "No.")
+		s.w.base = real
+		back(s.copyFile())
+		settle(s)
+		if l := s.w.evm[chain].vault.latest(); l.Index != 1 || l.UserSats != oneCoin-capacityFee(small) || l.ExchSats != small+capacityFee(small) {
+			t.Fatalf("the buying capacity isn't in the newest state: %+v", l)
+		}
+		s.ok(s.w.EthOrder(chain, "sell", small/2))
+	})
 }

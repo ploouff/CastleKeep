@@ -439,6 +439,7 @@ type xEthVaultRec struct {
 	Closed            bool
 	Events            []string
 	Pend              *xEthPendRec `json:",omitempty"` // a state waiting for the wallet's signature (vault_finish.go)
+	FundAsk           []byte       `json:",omitempty"` // the wallet's signature on the last buying capacity it asked for
 }
 
 type orderRec struct {
@@ -888,7 +889,7 @@ func (x *Exchange) ethVaultRecord(chain string, v *xEthVault, all bool) *xEthVau
 		return v.rec
 	}
 	r := &xEthVaultRec{ethVaultKey(v.pq != nil, v.id), v.account, v.user, pqSideRecOf(v.pq), ethStateRecs(v.states), v.fundTx, v.fundAmt,
-		v.settling, v.exchLast, v.exchPend, v.closed, v.events, x.ethPendRecord(chain, v)}
+		v.settling, v.exchLast, v.exchPend, v.closed, v.events, x.ethPendRecord(chain, v), v.fundAsk}
 	if !all {
 		v.rec, v.mark, v.touched = r, m, false
 	}
@@ -1033,7 +1034,7 @@ func (x *Exchange) Load(path string) (bool, error) {
 				continue
 			}
 			v := &xEthVault{id: id, pq: vr.PQ.load(), account: vr.Account, user: vr.User, states: ethStatesLoad(vr.States),
-				fundTx: vr.FundTx, fundAmt: vr.FundAmt, settling: vr.Settling, exchLast: vr.ExchLast, exchPend: vr.ExchPend,
+				fundTx: vr.FundTx, fundAmt: vr.FundAmt, fundAsk: vr.FundAsk, settling: vr.Settling, exchLast: vr.ExchLast, exchPend: vr.ExchPend,
 				closed: vr.Closed, events: vr.Events, pend: vr.Pend.load()}
 			if vr.Pend != nil && vr.Pend.Leg > 0 {
 				chain, leg := chain, vr.Pend.Leg
@@ -1214,6 +1215,7 @@ type wEthVaultRec struct {
 	OpenRaw         string   `json:",omitempty"` // read from older files: the deposit as it was signed (now in Sent)
 	Settling        bool     `json:",omitempty"`
 	Unproven        bool     `json:",omitempty"` // some older states came from the exchange, unchecked
+	CapFor          int      `json:",omitempty"` // the state that CapSats was asked for with (0: a file from before this was kept)
 }
 
 type wEthRec struct {
@@ -1376,7 +1378,7 @@ func (w *Wallet) record() wSave {
 		}
 		if v := we.vault; v != nil {
 			er.Vault = &wEthVaultRec{v.key(), pqSideRecOf(v.pq), wEthStateRecs(v.states), v.openTx, v.exitTx, v.closeTx, v.closed,
-				v.capPending, v.capSats, v.userLast, v.userPend, v.exchFault, v.Events, v.wait, v.capUnsure, "", v.settling, v.unproven}
+				v.capPending, v.capSats, v.userLast, v.userPend, v.exchFault, v.Events, v.wait, v.capUnsure, "", v.settling, v.unproven, v.capFor}
 		}
 		if s.EVM == nil {
 			s.EVM = map[string]*wEthRec{}
@@ -1558,7 +1560,10 @@ func (w *Wallet) loadFrom(path string, s wSave) error {
 				we.vault = &wEthVault{id: id, pq: vr.PQ.load(), states: ethStatesLoad(vr.States), openTx: vr.OpenTx, exitTx: vr.ExitTx,
 					closeTx: vr.CloseTx, closed: vr.Closed, capPending: vr.CapPending, capSats: vr.CapSats,
 					userLast: vr.UserLast, userPend: vr.UserPend, exchFault: vr.ExchFault, Events: vr.Events,
-					offered: true, wait: vr.Wait, capUnsure: vr.CapUnsure, settling: vr.Settling, unproven: vr.Unproven}
+					offered: true, wait: vr.Wait, capUnsure: vr.CapUnsure, settling: vr.Settling, unproven: vr.Unproven, capFor: vr.CapFor}
+				if v := we.vault; v.capPending && v.capFor == 0 {
+					v.capFor = len(v.states) // (saved before CapFor)
+				}
 				we.c.out.keep(readSent(vr.OpenRaw)) // (files saved before Sent)
 				if vr.Wait != nil {
 					vr.Wait.Note.late()

@@ -125,7 +125,7 @@ func (x *Exchange) swapLeg(l SwapLeg, account, side string, sats, cost, fee int6
 			}
 		}
 		st := &ethState{Index: len(v.states), Label: label, UserSats: user, ExchSats: exch}
-		off := SwapOfferLeg{Eth: &EthStateOffer{l.VaultID, st.Index, label, user, exch, 0}}
+		off := SwapOfferLeg{Eth: &EthStateOffer{l.VaultID, st.Index, label, user, exch, 0, ""}}
 		return off, func(on bool) {
 			if v.pend = nil; on {
 				v.pend = &xEthPend{kind: "order", side: pendSide, cost: cost, fee: fee, st: st, leg: fill, after: after}

@@ -933,6 +933,14 @@ func TestLies(t *testing.T) {
 		}
 		return ""
 	}
+	// The buying capacity the wallet asked for on Ethereum: the fee, by vault and
+	// the state it was asked for with. (Not what the vault says is on its way:
+	// that can be what the exchange claims.)
+	type ask struct {
+		vault string
+		index int
+	}
+	asks := map[ask]int64{}
 	for !t.Failed() && time.Now().Before(end) {
 		was := fault()
 		c, to := chains[h.rnd.Intn(3)], chains[h.rnd.Intn(3)]
@@ -954,8 +962,12 @@ func TestLies(t *testing.T) {
 			asked[s.From] += s.Sats
 		}
 		asked["eth"] += late["eth"]
-		if v := e.w.evm["eth"].vault; v != nil && (v.capPending || v.capUnsure) {
-			asked["eth"] += capacityFee(v.capSats) // agreed once the coins have arrived
+		if v := e.w.evm["eth"].vault; v != nil {
+			for a, fee := range asks {
+				if a.vault == v.key() && a.index >= len(v.states) {
+					asked["eth"] += fee // agreed once the coins have arrived, also if the exchange said no
+				}
+			}
 		}
 		for _, id := range []string{"btc", "ltc"} {
 			if v := e.w.chains[id].vault; v != nil {
@@ -967,7 +979,7 @@ func TestLies(t *testing.T) {
 		sats := 1000 + int64(h.rnd.Intn(unit/20))
 		side := []string{"buy", "sell"}[h.rnd.Intn(2)]
 		what, err := "", error(nil)
-		pick := h.rnd.Intn(24)
+		pick := h.rnd.Intn(25)
 		if before[c].key == "" && pick < 18 {
 			pick = 18
 		}
@@ -993,6 +1005,10 @@ func TestLies(t *testing.T) {
 			what, asked[c] = "capacity", asked[c]+capacityFee(sats)
 			if evm {
 				err = e.w.EthCapacity(c, sats)
+				if v := e.w.evm[c].vault; v != nil && v.capFor >= 0 && v.capSats == sats {
+					a := ask{v.key(), v.capFor}
+					asks[a] = max(asks[a], capacityFee(sats))
+				}
 			} else {
 				err = e.w.Capacity(c, sats)
 			}
@@ -1020,6 +1036,11 @@ func TestLies(t *testing.T) {
 				err = e.w.OpenHidden(c, unit/2)
 			}
 			mine()
+		case pick == 24:
+			what = "unasked" // the exchange adds coins of its own
+			if v := e.w.evm["eth"].vault; v != nil {
+				_, err = e.x.ethCapacity(EthCapacityReq{VaultID: v.key(), Sats: sats, Chain: "eth"})
+			}
 		case pick < 21:
 			what = "look"
 			e.w.MyOrders()

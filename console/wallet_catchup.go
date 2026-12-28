@@ -1284,18 +1284,19 @@ func (w *Wallet) ethVaultFrom(we *wEth, pq bool, id *big.Int, r LookResp) (*wEth
 
 // expect: the exchange has sent buying capacity which this copy never asked
 // for (or it asked for another amount, which came to nothing). The next state
-// adds it once it's on the chain (ethCapacityAgree).
+// adds it once it's on the chain, if the exchange can show that the wallet did
+// ask (ethCapacityAgree).
 func (v *wEthVault) expect(fund int64) {
-	if fund > 0 && (!v.capPending || v.capSats != fund) {
-		v.capPending, v.capUnsure, v.capSats = true, false, fund
+	if fund > 0 && (!v.capPending || v.capSats != fund) && v.exchFault == "" {
+		v.capPending, v.capUnsure, v.capSats, v.capFor = true, false, fund, -1
 	}
 }
 
 // moreCoins: after catching up, the vault on the chain can hold buying
 // capacity that isn't in a state yet, which this copy never asked for.
 func (v *wEthVault) moreCoins(onChain int64) {
-	if v.behind && !v.capPending && v.wait == nil && len(v.states) > 0 && onChain > v.lockedNow() {
-		v.capPending, v.capUnsure, v.capSats = true, false, onChain-v.lockedNow()
+	if v.behind && !v.capPending && v.exchFault == "" && v.wait == nil && len(v.states) > 0 && onChain > v.lockedNow() {
+		v.capPending, v.capUnsure, v.capSats, v.capFor = true, false, onChain-v.lockedNow(), -1
 	}
 }
 
