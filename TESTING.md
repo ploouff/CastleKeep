@@ -1537,6 +1537,19 @@ set CASTLEKEEP_HAMMER=
 
 Solana's two programs have the same: `programs/hammer.rs` in the `solana` folder, see its README.
 
+## BP. A fee nobody asked for (separate programs)
+
+An exchange can put its own coins into any Ethereum-type or Solana vault. Your wallet pays the 0.2% fee for them only if you asked: it remembers what it
+asked for, and signs every request, so that also an older copy of it can tell. If nobody asked, it pays nothing, says so, and stops trading on that vault.
+You still get your whole share out alone with an exit.
+
+Automatic tests (a few seconds each):
+```
+go test -run TestUnaskedCapacity -v -timeout 10m
+```
+
+They try coins nobody asked for, another amount than the one asked for, the same request used twice, and a request the exchange said no to and then added after all.
+
 ## What a failure looks like
 
 - Automatic tests: a `--- FAIL` line with the expected and actual values.

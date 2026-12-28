@@ -677,7 +677,8 @@ func TestAttackExchangeGas(t *testing.T) {
 		if chain == third {
 			_, err := x.ethCapacity(EthCapacityReq{VaultID: id, Sats: buyAddLeast, Chain: third})
 			if err == nil {
-				w.evm[third].vault.capPending, w.evm[third].vault.capSats = true, buyAddLeast
+				v := w.evm[third].vault
+				v.capPending, v.capSats, v.capFor = true, buyAddLeast, len(v.states)
 			}
 			return err
 		}

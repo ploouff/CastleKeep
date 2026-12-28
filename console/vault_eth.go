@@ -18,6 +18,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math/big"
@@ -25,6 +27,7 @@ import (
 	"time"
 
 	"github.com/btcsuite/btcd/btcec/v2"
+	"github.com/btcsuite/btcd/btcec/v2/schnorr"
 )
 
 // ------------------------------------------------------------------ messages
@@ -46,7 +49,8 @@ type EthStateOffer struct {
 	Nonce              int
 	Label              string
 	UserSats, ExchSats int64
-	Price              int64 `json:",omitempty"` // "Trade now": the price used (only for the wallet's chart)
+	Price              int64  `json:",omitempty"` // "Trade now": the price used (only for the wallet's chart)
+	Ask                string `json:",omitempty"` // buying capacity: the wallet's own signature (hex) from when it asked for it
 }
 type EthCommitReq struct {
 	VaultID string
@@ -68,6 +72,7 @@ type EthCapacityReq struct {
 	VaultID string
 	Sats    int64
 	Chain   string
+	Ask     []byte `json:",omitempty"` // the wallet's signature on what it asks for (capAsk)
 }
 type EthSettleReq struct {
 	VaultID string
@@ -122,6 +127,7 @@ type xEthVault struct {
 	pend     *xEthPend
 	fundTx   string
 	fundAmt  int64
+	fundAsk  []byte // the wallet's signature on that request, to show it to a copy that doesn't remember
 	settling bool
 	exchLast int
 	exchPend string
@@ -405,7 +411,7 @@ func (x *Exchange) ethOrder(r EthOrderReq) (EthStateOffer, error) {
 	}
 	st := &ethState{Index: len(v.states), Label: label, UserSats: user, ExchSats: exch}
 	v.pend = &xEthPend{kind: "order", side: r.Side, cost: cost, fee: fee, st: st}
-	return EthStateOffer{r.VaultID, st.Index, label, user, exch, xe.price}, nil
+	return EthStateOffer{r.VaultID, st.Index, label, user, exch, xe.price, ""}, nil
 }
 
 // ethCommit: the wallet's signature on the proposed state arrives; the
@@ -489,13 +495,17 @@ func (x *Exchange) ethCapacity(r EthCapacityReq) (empty, error) {
 	}
 	value, data := xe.cv(v).fundCall(xe.addr, v.id, r.Sats)
 	info := &TxInfo{Label: "Exchange locks buying capacity"}
-	tx, amt, pend := v.fundTx, v.fundAmt, v.pend
+	ask := r.Ask
+	if len(ask) != schnorr.SignatureSize {
+		ask = nil // (an older wallet)
+	}
+	tx, amt, asked, pend := v.fundTx, v.fundAmt, v.fundAsk, v.pend
 	info.before = func(hash string) error {
-		v.fundTx, v.fundAmt, v.pend = hash, r.Sats, &xEthPend{kind: "fund"}
+		v.fundTx, v.fundAmt, v.fundAsk, v.pend = hash, r.Sats, ask, &xEthPend{kind: "fund"}
 		return x.saveNow()
 	}
 	if _, err := xe.cv(v).send(xe.addr, value, data, info, "fund sent", "fund refused"); err != nil {
-		v.fundTx, v.fundAmt, v.pend = tx, amt, pend
+		v.fundTx, v.fundAmt, v.fundAsk, v.pend = tx, amt, asked, pend
 		x.save()
 		return empty{}, userErr("The %s refused the exchange's deposit: %s", contractWord(xe.id), revertReason(err))
 	}
@@ -520,7 +530,9 @@ func (x *Exchange) ethCapacityOffer(r EthOpenReq) (EthStateOffer, error) {
 		return EthStateOffer{}, userErr(capacityFailed)
 	}
 	if v.pend.kind == "capacity" {
-		return v.pend.offer(r.VaultID), nil // the wallet didn't get the answer
+		off := v.pend.offer(r.VaultID) // the wallet didn't get the answer
+		off.Ask = hex.EncodeToString(v.fundAsk)
+		return off, nil
 	}
 	if c.receipt(v.fundTx) != 1 { // (it can have failed since the question above)
 		return EthStateOffer{}, userErr(capacityWaits)
@@ -533,7 +545,7 @@ func (x *Exchange) ethCapacityOffer(r EthOpenReq) (EthStateOffer, error) {
 	}
 	st := &ethState{Index: len(v.states), Label: label, UserSats: l.UserSats - fee, ExchSats: l.ExchSats + v.fundAmt + fee}
 	v.pend = &xEthPend{kind: "capacity", st: st}
-	return EthStateOffer{r.VaultID, st.Index, label, st.UserSats, st.ExchSats, 0}, nil
+	return EthStateOffer{r.VaultID, st.Index, label, st.UserSats, st.ExchSats, 0, hex.EncodeToString(v.fundAsk)}, nil
 }
 
 func (x *Exchange) ethSettle(r EthSettleReq) (EthSettleResp, error) {
@@ -685,6 +697,7 @@ type wEthVault struct {
 	closeTx, closed string
 	capPending      bool
 	capSats         int64
+	capFor          int // the state it was asked for with; -1: only the exchange says that it was
 	userLast        int
 	userPend        string
 	exchFault       string
@@ -1174,12 +1187,12 @@ func (w *Wallet) EthCapacity(chain string, sats int64) error {
 	}
 	// Written down first: without an answer the wallet asks later whether the
 	// exchange's deposit is on its way (ethCapacityAgree).
-	v.capPending, v.capUnsure, v.capSats = true, true, sats
+	v.capPending, v.capUnsure, v.capSats, v.capFor = true, true, sats, len(v.states)
 	if err := w.saveNow(); err != nil {
 		v.capPending, v.capUnsure = false, false
 		return err
 	}
-	if err := w.call("/v1/eth/capacity", EthCapacityReq{v.key(), sats, we.id}, nil); refused(err) {
+	if err := w.call("/v1/eth/capacity", EthCapacityReq{v.key(), sats, we.id, w.capAsk(we, v, len(v.states), sats)}, nil); refused(err) {
 		v.capPending, v.capUnsure = false, false
 		return err
 	} else if err != nil {
@@ -1188,6 +1201,30 @@ func (w *Wallet) EthCapacity(chain string, sats int64) error {
 	v.capUnsure = false
 	v.log("The exchange is locking %s. %s", fmtCoin(sats, we.ticker), we.c.confirms())
 	return nil
+}
+
+// capDigest is what a wallet signs when it asks for buying capacity: this much
+// for this vault, together with its state number index and no other.
+func capDigest(we *wEth, v *wEthVault, index int, sats int64) []byte {
+	h := sha256.Sum256([]byte(fmt.Sprintf("castlekeep-capacity-v1\n%s\n%s\n%s\n%d\n%d", we.id, strings.ToLower(we.cv(v).contract), v.key(), index, sats)))
+	return h[:]
+}
+
+func (w *Wallet) capAsk(we *wEth, v *wEthVault, index int, sats int64) []byte {
+	sig, err := schnorr.Sign(w.acctKey, capDigest(we, v, index, sats))
+	if err != nil {
+		return nil
+	}
+	return sig.Serialize()
+}
+
+// didAsk: the exchange can show that this wallet asked for the buying capacity
+// it added, which this copy of it doesn't remember. Without that, anyone who
+// runs an exchange could put coins into a vault and take the fee for it.
+func (w *Wallet) didAsk(we *wEth, v *wEthVault, off EthStateOffer) bool {
+	b, _ := hex.DecodeString(off.Ask)
+	sig, err := schnorr.ParseSignature(b)
+	return err == nil && sig.Verify(capDigest(we, v, off.Nonce, v.capSats), w.acctKey.PubKey())
 }
 
 // ethCapacityAgree: after the exchange's deposit confirms, agree the new
@@ -1224,6 +1261,14 @@ func (w *Wallet) ethCapacityAgree(we *wEth, v *wEthVault) {
 	cv, err := we.cv(v).readVaultID(v.id)
 	l := v.latest()
 	if err != nil || cv.amount != l.UserSats+l.ExchSats+v.capSats {
+		return
+	}
+	if fee := addFee(we.id, v.capSats); fee > 0 && v.capFor != off.Nonce && !w.didAsk(we, v, off) {
+		v.capPending = false
+		v.exchFault = fmt.Sprintf("the exchange added %s you never asked for and wants a fee of %s", fmtCoin(v.capSats, we.ticker), fmtCoin(fee, we.ticker))
+		v.log("Problem: %s. Your wallet didn't agree. Request an exit.", v.exchFault)
+		w.notify(we.id, fmt.Sprintf("Your wallet refused a fee: %s. Request an exit to take your share out.", v.exchFault))
+		w.save()
 		return
 	}
 	w.ethAgree(we, v, off, l.UserSats-addFee(we.id, v.capSats), cv.amount, tradeNote{Kind: "capacity"}) // (then capPending is off: tradeDone)

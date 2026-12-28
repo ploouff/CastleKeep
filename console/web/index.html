@@ -3724,6 +3724,9 @@ const signedDollars = c => (c > 0 ? "+" : c < 0 ? "−" : "") + dollarsOf(c);
 // (until they press Got it). The newest entry first; id goes up with each.
 // Someone opening the page for the first time sees none of it.
 const NEWS = [
+  {id: 21, when: "December 2026", items: [
+    "<b>No fee you didn't ask for.</b> An exchange could add its own coins to a vault without being asked and, once the wallet was opened again, take a 0.2% fee for it. Your wallet now pays only for what you asked for, and tells you if an exchange tries.",
+  ]},
   {id: 20, when: "December 2026", items: [
     "<b>Ask a friend for money.</b> <b>Request a payment</b> on the <b>Wallet</b> page makes a link and a QR code with your name, the coin, the amount and what it's for. Your friend opens it and everything is filled in; nothing is sent until they press <b>Send</b>.",
     "<b>See who paid you.</b> When a friend pays you by username, you get a message with their name and what it's for, and <b>History</b> keeps it. The one who pays decides whether to say so.",

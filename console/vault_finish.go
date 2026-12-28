@@ -285,7 +285,7 @@ func (x *Exchange) ethCommitted(v *xEthVault) (EthCommitResp, error) {
 
 // offer is the pending state as the wallet is asked to sign it.
 func (p *xEthPend) offer(vault string) EthStateOffer {
-	return EthStateOffer{vault, p.st.Index, p.st.Label, p.st.UserSats, p.st.ExchSats, 0}
+	return EthStateOffer{vault, p.st.Index, p.st.Label, p.st.UserSats, p.st.ExchSats, 0, ""}
 }
 
 // droppedMost is how many offers a wallet can give up on in one vault output.
@@ -844,10 +844,25 @@ func (w *Wallet) ethClosedUnfinished(we *wEth, v *wEthVault) {
 	w.tradeVoid(we.id, p.Note)
 }
 
+// faultOn: the exchange broke a rule on this coin's open vault, which only gets
+// an exit now; "" if not, or once that's asked for. (w.mu held.)
+func (w *Wallet) faultOn(chain string) string {
+	if we := w.evm[chain]; we != nil && we.vault != nil && we.vault.closed == "" && we.vault.exitTx == "" {
+		return we.vault.exchFault
+	}
+	if wc := w.chains[chain]; wc != nil && wc.vault != nil && wc.vault.closed == "" && !wc.vault.exitSent {
+		return wc.vault.exchFault
+	}
+	return ""
+}
+
 // unfinishedNote is what the page says while a coin's last step is
 // unfinished; "" when nothing is. (w.mu held.)
 func (w *Wallet) unfinishedNote(chain string) string {
 	why, what := "", ""
+	if f := w.faultOn(chain); f != "" {
+		return "Not trading: " + dot(f) + " Request an exit."
+	}
 	if we := w.evm[chain]; we != nil && we.vault != nil && we.vault.wait != nil && we.vault.closed == "" {
 		what, why = "Your last trade on this coin", we.vault.wait.why
 		switch we.vault.wait.Note.Kind {
