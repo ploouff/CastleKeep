@@ -1573,6 +1573,106 @@ By hand:
 4. **Vanish**: 144 blocks later Ann has all of it back without you.
 5. **Look at the payments** under a try shows them whole, and what the network said about a refused one.
 
+## BR. Hammering the Bitcoin vault
+
+The rules of the Bitcoin and Litecoin vault are written down a second time in the tests, and random attacks are checked against them: who may move which
+output, when, and with what. The practice chain checks every payment with btcd's own code, so what it says is what Bitcoin would say.
+
+Automatic tests (about two minutes; the last one builds the console with a mistake planted in it, 39 times):
+```
+go test -run "TestBitcoinHammer" -v -timeout 20m
+```
+
+- `TestBitcoinHammerRules`: any payment anyone could try from any vault output, both kinds of vault, with right and wrong signatures, secrets and waiting times. What the chain takes must be what the rules allow, and the other way round.
+- `TestBitcoinHammerHonest`: whole games between the real exchange and the real wallet. One of them is crooked: it loses messages, lies, publishes old balances. The honest one must end up with its share, also when payments vanish before a block has them.
+- `TestBitcoinHammerCatches`: 39 planted mistakes, each of which the tests must notice.
+
+For longer (this uses nearly every processor):
+```
+set CASTLEKEEP_HAMMER=10m
+go test -run "TestBitcoinHammerRules|TestBitcoinHammerHonest" -v -timeout 60m
+set CASTLEKEEP_HAMMER=
+```
+
+The bugs it found have tests of their own: `TestUnfinishedTradeGetsIn`, `TestWaitingExitThrownOut`, `TestSaleThatOnlyWaited`, `TestOldBalanceOnlyShown`,
+`TestExitThatVanished`, `TestSettlementThatOnlyWaited` and `TestTowerSettlementDropped`.
+
+## BS. Several watchtowers (separate programs and browser wallet)
+
+A wallet has one main watchtower and can have up to four more, anyone's. Trades never wait for those.
+
+Automatic tests (about 20 seconds):
+```
+go test -run "TestSecondWatchtower|TestWatchtowerThatIsOff|TestChangingTheMainWatchtower|TestAddWatcherAddress" -v -timeout 10m
+```
+
+By hand:
+
+1. `go run . start` in one window. In another, a second watchtower: `go run . watchtower -port 9401 -data %USERPROFILE%\castlekeep-data\second`.
+2. On your wallet's **Account** page, under **Watchtowers**, type `http://127.0.0.1:9401` and press **Add**. After a moment the list says what it's doing.
+3. Open a Bitcoin vault, sell, and buy a little. Close the wallet and the first watchtower, set the exchange to cheat on its page, and mine: the second one takes the exchange's share.
+4. **Remove** makes it forget your vaults.
+
+## BT. The extension keeps watch (browser extension)
+
+While no page of your wallet is open, the extension asks the chains every ten minutes whether somebody has begun to close one of your vaults. If so, it starts
+the wallet out of sight, which answers as always, and tells you. With a PIN it asks you to unlock it, and can already punish an old Bitcoin or Litecoin balance by itself.
+
+Automatic tests (about 30 seconds; the last one needs Edge or Chrome):
+```
+go test -run "TestLookout|TestExtensionGuards" -v -timeout 10m
+```
+
+By hand: open a vault in the extension, close every Castlekeep page, set the exchange to cheat on its admin page and mine a block. Within ten minutes there's a message. (The browser has to be running.)
+
+## BU. Buying regularly (separate programs and browser wallet)
+
+Automatic tests (about 15 seconds):
+```
+go test -run "TestRegular" -v -timeout 10m
+```
+
+- `TestRegularDates`: every day, week, two weeks and month, also from the 31st, and after months with the wallet closed.
+- `TestRegularBuys`: buys on time, once and never twice, also when the wallet stops half way; waits for too little cash or a price above the limit; stops when the fee went up or the vault is closed.
+
+By hand:
+
+1. On the **Trade** page of a coin with a vault, open **Buy regularly**. Type 50, pick **every week**, and press **Buy now and every week**. It buys once now and lists the next date.
+2. **Pause** and **Remove** do what they say. With a price limit below the price it waits, and says why.
+
+## BV. Trading bots (separate programs)
+
+[`BOTS.md`](BOTS.md) explains it, and `console/bot` is an example. Automatic tests (about 15 seconds):
+```
+go test ./bot
+go test -run TestBotExample -v -timeout 5m
+```
+
+- The first tests what the bot decides, its limits, and that it only talks to a wallet on your own computer.
+- The second starts the exchange, a wallet and the bot, moves the price, and looks at what was traded.
+
+## BW. The second attack review (separate programs)
+
+Every file was read once more as an attacker would, after the parts above were added. Each hole has a test that failed before the fix.
+
+Automatic tests (about a minute):
+```
+go test -run "TestAttack|TestOldBookFoundAgain|TestBookNumbers|TestHistoryFile|TestWorstPrice" -v -timeout 10m
+```
+
+| Who cheats | What went wrong before | Test |
+| --- | --- | --- |
+| A wallet | Swapping with a much smaller sale than agreed gave it the other coin for almost nothing | `TestAttackSmallerSale` |
+| A wallet | "Trade now", swaps and first coins went on at an old price when the real-world prices stopped coming | `TestAttackOldPrice` |
+| An exchange | It could fill a limit order long after you had cancelled it | `TestAttackCancelledOrder` |
+| An exchange | It could leave itself a share too small to send on, and then your newest Bitcoin balance couldn't be published | `TestAttackTinyShare` |
+| An exchange | Giving two quantum-resistant vaults the same keys made the wallet use its one-time keys twice | `TestAttackSameBook` |
+| An exchange | A wallet opened from an older copy believed what it said about who had put in what | `TestAttackMadeUpDeposit` |
+| An exchange | A wallet could forget a signed deposit of the exchange's that a block took later | `TestAttackForgottenSplice` |
+| An exchange | A sale went through at whatever the price was when it answered. Now the page's price counts, less a little | `TestWorstPrice` |
+| Anyone | The watchtower told anyone who asked on which device an account was signed in | `TestAttackWhereSignedIn` |
+| A friend | A note that starts with `=` was a formula in the downloaded history | `TestHistoryFile` |
+
 ## What a failure looks like
 
 - Automatic tests: a `--- FAIL` line with the expected and actual values.

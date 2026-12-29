@@ -221,7 +221,7 @@ func TestAccounts(t *testing.T) {
 	if err := w3.AccountSignOut(); err != nil {
 		t.Fatal(err)
 	}
-	expect(w3.AccountStillHere(), "You signed out")
+	expect(w3.AccountStillHere(), "isn't signed in to Sam any more")
 	if !signedOut(w3.AccountStillHere()) {
 		t.Fatal("signed out, and it doesn't take it so")
 	}

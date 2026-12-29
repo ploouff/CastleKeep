@@ -169,6 +169,9 @@ func (w *Wallet) addExchange(at string, a AboutResp) *Wallet {
 	if w.tower != "" {
 		o.useTower(w.tower)
 	}
+	for _, m := range w.more {
+		o.more = append(o.more, &wMore{URL: m.URL, Token: newTowerToken(), here: m.here})
+	}
 	w.others = append(w.others, o)
 	for _, e := range w.allHeld() {
 		e.many.Store(true)

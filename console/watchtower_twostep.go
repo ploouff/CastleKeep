@@ -163,7 +163,7 @@ func (t *Tower) acctTwoStep(r AcctTwoStepReq) (AcctTwoStepResp, error) {
 		return AcctTwoStepResp{}, err
 	}
 	if !a.sessionOK(r.Session) {
-		return AcctTwoStepResp{}, a.elsewhere()
+		return AcctTwoStepResp{}, a.elsewhere(r.Session)
 	}
 	if err := t.tryAuth(a, r.Auth, ""); err != nil {
 		return AcctTwoStepResp{}, err

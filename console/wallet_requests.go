@@ -139,7 +139,7 @@ func (t *Tower) acctPaid(r AcctPaidReq) (empty, error) {
 		return empty{}, err
 	}
 	if !a.sessionOK(r.Session) {
-		return empty{}, a.elsewhere()
+		return empty{}, a.elsewhere(r.Session)
 	}
 	who, err := acctUser(r.To)
 	if err != nil {
@@ -183,7 +183,7 @@ func (t *Tower) mayPay(r AcctPaidReq) error {
 		return err
 	}
 	if !a.sessionOK(r.Session) {
-		return a.elsewhere()
+		return a.elsewhere(r.Session)
 	}
 	if t.shared && t.guard != nil && !t.guard.finds.allow(key) {
 		return limitErr("Too many payments in a row. Try again in a few minutes.")
@@ -199,7 +199,7 @@ func (t *Tower) acctInbox(r AcctInboxReq) (AcctInboxResp, error) {
 		return AcctInboxResp{}, err
 	}
 	if !a.sessionOK(r.Session) {
-		return AcctInboxResp{}, a.elsewhere()
+		return AcctInboxResp{}, a.elsewhere(r.Session)
 	}
 	var left []PayNote
 	for _, n := range a.Notes {

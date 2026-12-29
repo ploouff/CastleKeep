@@ -66,12 +66,15 @@ type wVault struct {
 	waitWhy string     // why not
 
 	towerOffer bool       // the separate watchtower may hold the state offered for next
+	towerHigh  bool       // and that one pays the user more than their deposit, so it could publish it
 	towerTry   bool       // the newest state is only an offer, being sent to the watchtower (towerBefore)
 	towerOver  bool       // the next update to it replaces that state with the real newest one (dropUTXO)
 	splices    []*wSplice // splices signed and sent without an answer; saved
 
 	exitSent    bool
-	settling    bool // both sides signed to settle it (errSettling); saved
+	exitSeen    bool   // an exit request for it is on the chain, or waiting
+	told        string // what vaultNews said last (wallet_lookout.go); saved
+	settling    bool   // both sides signed to settle it (errSettling); saved
 	settleTx    *wire.MsgTx
 	closeTx     *wire.MsgTx // whatever closed the vault (settlement, pay-back or a published state)
 	closeSure   bool        // and that's in a block
@@ -79,6 +82,7 @@ type wVault struct {
 	publishedBy string
 	closed      string
 	sweepKind   string
+	sweepSure   bool // the penalty sweep is in a block
 	Events      []string
 }
 
@@ -116,8 +120,10 @@ type Wallet struct {
 	towerErr          string
 	towerAt           time.Time
 	towerStat         *TowerStatus
+	lateFill          map[int]bool  // orders it has told about a fill that came too late (mayFill, exchange_book.go)
 	towerKnew         []TowerNewest // what it had before this wallet's first update (wallet_catchup.go)
 	towerAsked        bool          // towerKnew has been asked for, or isn't needed
+	more              []*wMore      // other watchtowers beside it (wallet_watchers.go); saved
 
 	// answers to the exchange's read-only calls, reused for a moment (app_limits.go)
 	reads readCache
@@ -136,6 +142,7 @@ type Wallet struct {
 	favs       []string            // favourite coins, kept at the top of Markets (chart_markets.go); saved
 	buyMu      sync.Mutex          // held while a one-step buy does a step (taken before mu)
 	buys       map[string]*wBuy    // one-step buys by chain (wallet_buy.go); saved
+	regular    []*wRegular         // and the ones it starts by itself (wallet_regular.go); saved
 	intoVault  map[string]int64    // cents from limit orders on their way to the dollar vault (moveInTick, vault_dollars.go); saved
 	intoNext   time.Time           // when it's tried again
 	paid       wPaid               // being paid by username (wallet_friends.go); whether it's on is saved
@@ -402,7 +409,9 @@ func (w *Wallet) open(chain string, sats int64, hidden bool) error {
 		if def, err = newVaultDef(xonly(vk), keys.ExchPub, req.UserPay, keys.ExchPay, wc.cfg.ExitDelay, wc.cfg.PenaltyDelay); err != nil {
 			return userErr("The exchange sent a bad key: %v", err)
 		}
-		def.anchors = keys.Anchors
+		if def.anchors = keys.Anchors; !def.anchors {
+			return userErr("The exchange left out the small outputs that speed an exit up, so yours couldn't be sped up when fees go up. Refusing.")
+		}
 		if err := def.setMuSig2(keys.MuSig2); err != nil {
 			return userErr("The exchange sent keys that can't be combined: %v", err)
 		}
@@ -492,12 +501,34 @@ func (wc *wChain) buildDeposit(script []byte, sats int64) (*wire.MsgTx, error) {
 // state is valid, before signing anything. It then hands over its secret for
 // the old state and checks the exchange's secret in return.
 func (w *Wallet) Order(chain, side string, sats int64) error {
-	return w.orderAt(chain, side, sats, 0, anyFee)
+	return w.OrderAt(chain, side, sats, 0)
 }
 
-// orderAt is Order for a one-step buy (wallet_buy.go) if most isn't 0: an
-// offer above that price is turned down.
-func (w *Wallet) orderAt(chain, side string, sats, most, agreed int64) error {
+// OrderAt is Order with the worst price to trade at, if worst isn't 0: an offer
+// above it (a buy) or below it (a sale) is turned down. The page and bots send
+// it, since the price can move after it was shown.
+func (w *Wallet) OrderAt(chain, side string, sats, worst int64) error {
+	if isEVM(chain) {
+		return w.ethOrderAt(chain, side, sats, worst, anyFee, false)
+	}
+	return w.orderAt(chain, side, sats, worst, anyFee, false)
+}
+
+// worsePrice turns down an offer at price if that's worse than worst (0: any
+// will do). step: it's the trade of a one-step buy (wallet_buy.go).
+func worsePrice(side string, price, worst int64, step bool) error {
+	switch {
+	case worst <= 0 || side == "buy" && price <= worst || side == "sell" && price >= worst:
+		return nil
+	case step:
+		return overPrice{price, worst}
+	}
+	return userErr("The price is %s now, and this was for %s or better. Nothing happened: look at the new price and try again.", fmtPrice(price), fmtPrice(worst))
+}
+
+// orderAt is OrderAt for Bitcoin and Litecoin. agreed is the most the fee's rate
+// may be (feeNow); step: it's the trade of a one-step buy (wallet_buy.go).
+func (w *Wallet) orderAt(chain, side string, sats, worst, agreed int64, step bool) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	_, v, err := w.openVault(chain)
@@ -526,11 +557,11 @@ func (w *Wallet) orderAt(chain, side string, sats, most, agreed int64) error {
 	if side == "buy" {
 		want = v.latest().UserSats + sats
 	}
-	if most > 0 && off.Price > most {
+	if err := worsePrice(side, off.Price, worst, step); err != nil {
 		w.dropNow(chain)
-		return overPrice{off.Price, most}
+		return err
 	}
-	err = w.utxoAgree(chain, v, off, want, tradeNote{Kind: "now", Side: side, Price: off.Price, Sats: sats, Fee: feeOf(tradeCost(side == "buy", sats, off.Price), rate), Buy: most > 0})
+	err = w.utxoAgree(chain, v, off, want, tradeNote{Kind: "now", Side: side, Price: off.Price, Sats: sats, Fee: feeOf(tradeCost(side == "buy", sats, off.Price), rate), Buy: step})
 	if err != nil {
 		w.dropNow(chain) // (only an offer that wasn't signed)
 	}
@@ -554,6 +585,9 @@ func (w *Wallet) utxoAgree(chain string, v *wVault, off StateOffer, want int64, 
 	}
 	st, err := v.def.buildState(g, off.Index, len(v.gens)-1, off.Label, off.UserSats, off.ExchSats, off.RHash, hash32(v.next))
 	if err != nil {
+		return err
+	}
+	if err := tooSmall(st.utx); err != nil {
 		return err
 	}
 	sp := v.def.statePath(g)
@@ -828,6 +862,9 @@ func (w *Wallet) Capacity(chain string, sats int64) error {
 	if err != nil {
 		return err
 	}
+	if err := tooSmall(st.utx); err != nil {
+		return err
+	}
 	// Everything that can follow the splice must be signed by the exchange
 	// before we sign anything.
 	if !v.def.vaultPath(ng).exchOK(ng.exitTx, off.ExitSig) ||
@@ -938,7 +975,8 @@ func (w *Wallet) Tick() {
 		go e.knock(false)
 		e.evmWarm()
 		e.tick()
-		e.buyTick()    // wallet_buy.go
+		e.buyTick() // wallet_buy.go
+		e.regularTick(time.Now())
 		e.moveInTick() // vault_dollars.go
 	}
 }
@@ -962,6 +1000,7 @@ func (w *Wallet) tick() {
 			if v.closed != "" {
 				w.closedUnfinished(wc.id, v)
 			}
+			w.vaultNews(wc, v) // wallet_lookout.go
 		}
 		w.watchOld(wc)   // vault_btc_earlier.go
 		w.findVaults(wc) // wallet_catchup.go
@@ -999,6 +1038,7 @@ func (w *Wallet) tick() {
 	w.dropLeft(time.Now()) // vault_finish.go
 	w.orderNews()          // wallet_notices.go
 	w.towerSend(false)
+	w.moreTick(time.Now()) // wallet_watchers.go
 	w.reservesTick(time.Now())
 	w.save()
 }
@@ -1010,7 +1050,24 @@ func (v *wVault) ownSweep(s *pstate) *wire.MsgTx {
 
 func (v *wVault) reopen() {
 	v.settleTx, v.closeTx, v.closeSure, v.closed = nil, nil, false, ""
-	v.published, v.publishedBy = nil, ""
+	v.published, v.publishedBy, v.exitSeen = nil, "", false
+}
+
+// closedGen is the generation it was closed from (-1: none is known).
+func (v *wVault) closedGen() int {
+	switch {
+	case v.closed == "published" && v.published != nil:
+		return v.published.Gen
+	case v.closed == "claimed" && v.closeTx != nil:
+		for i, g := range v.gens {
+			if g.refundTx.TxHash() == v.closeTx.TxHash() {
+				return i
+			}
+		}
+	case v.closed == "settled":
+		return len(v.gens) - 1
+	}
+	return -1
 }
 
 func (w *Wallet) watch(wc *wChain, v *wVault) {
@@ -1018,8 +1075,8 @@ func (w *Wallet) watch(wc *wChain, v *wVault) {
 	if v.closed != "" && !v.closeSure {
 		if c.confs(v.closeTx) > 0 {
 			v.closeSure = true
-		} else if v.sweepKind == "" && c.missed(v.closeTx) {
-			v.log("What closed your vault didn't make it into a block: something else spent the coins first")
+		} else if v.sweepKind == "" && c.undone(v.closeTx, v.gens, v.closedGen()) {
+			v.log("What closed your vault didn't make it into a block")
 			v.reopen()
 		}
 	}
@@ -1031,6 +1088,7 @@ func (w *Wallet) watch(wc *wChain, v *wVault) {
 			if !c.isSeen(g.exitTx) {
 				continue
 			}
+			v.exitSeen = true
 			if g.refundSigU != nil && g.refundSigX != nil && c.isSeen(g.refundTx) {
 				v.closeTx, v.closed = v.def.signedRefund(g), "claimed"
 				wc.learn(v.closeTx)
@@ -1085,6 +1143,9 @@ func (w *Wallet) watch(wc *wChain, v *wVault) {
 		}
 		// Just found a published state: look at what followed it straight
 		// away (a wallet coming back may find the penalty sweep already done).
+	}
+	if v.closed == "published" && v.sweepKind == "penalty" && !v.sweepSure {
+		v.sweepSure = c.confs(v.penaltySweep(v.published)) > 0
 	}
 	if v.closed != "published" || v.sweepKind != "" {
 		return

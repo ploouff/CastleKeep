@@ -125,7 +125,7 @@ func dollarsTwoNetworks(t *testing.T, net string) {
 	if got := e.agree(two); got != other-c {
 		t.Fatalf("paid %d, want %d", other-got, c)
 	}
-	_, err = e.w.SellToDollars("btc", two, sats)
+	_, err = e.w.SellToDollars("btc", two, sats, 0)
 	e.ok(err)
 	if got := e.agree(two); got != other {
 		t.Fatalf("%d instead of %d after buying and selling the same", got, other)

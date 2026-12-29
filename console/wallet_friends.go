@@ -163,7 +163,7 @@ func (t *Tower) acctCard(r AcctCardReq) (empty, error) {
 		return empty{}, err
 	}
 	if !a.sessionOK(r.Session) {
-		return empty{}, a.elsewhere()
+		return empty{}, a.elsewhere(r.Session)
 	}
 	if r.Card != nil {
 		if err := r.Card.check(a.User); err != nil {
@@ -188,7 +188,7 @@ func (t *Tower) acctFind(r AcctFindReq) (AcctFindResp, error) {
 		return AcctFindResp{}, err
 	}
 	if !a.sessionOK(r.Session) {
-		return AcctFindResp{}, a.elsewhere()
+		return AcctFindResp{}, a.elsewhere(r.Session)
 	}
 	if t.shared && t.guard != nil && !t.guard.finds.allow(key) {
 		return AcctFindResp{}, limitErr("Too many usernames looked up. Try again in a few minutes.")

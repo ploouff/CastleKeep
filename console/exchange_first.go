@@ -94,8 +94,8 @@ func (x *Exchange) firstInfo(r FirstInfoReq) (FirstInfoResp, error) {
 	if !x.knownChain(r.Chain) || !x.knownChain(coin) || x.modeOf(r.Chain) == "offline" {
 		return FirstInfoResp{}, nil
 	}
-	price, _, err := x.priceOf(coin)
-	if err != nil || price <= 0 {
+	price, ticker, err := x.priceOf(coin)
+	if err != nil || price <= 0 || x.priceFresh(coin, ticker) != nil {
 		return FirstInfoResp{}, nil
 	}
 	fee, err := x.firstFee(coin)
@@ -155,6 +155,8 @@ func (x *Exchange) first(r FirstReq) (FirstResp, error) {
 		return FirstResp{}, userErr("There's no price for this coin yet.")
 	case r.Sats < firstLeast || r.Sats > firstTop(price):
 		return FirstResp{}, userErr("The exchange sends between %s and %s as first coins.", fmtCoin(firstLeast, ticker), fmtCoin(firstTop(price), ticker))
+	case x.priceFresh(coin, ticker) != nil:
+		return FirstResp{}, x.priceFresh(coin, ticker)
 	case x.firstVault(r.Account, r.Chain):
 		return FirstResp{}, userErr("First coins are for opening a vault, and you have one.")
 	case n >= firstPerDay:

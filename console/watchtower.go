@@ -30,7 +30,6 @@ package main
 
 import (
 	http "castlekeep-console/nethttp"
-	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
@@ -516,7 +515,7 @@ func mergeTowerUTXO(tw *towerWallet, in *TowerUTXOVault) {
 			old.Exit = b.Exit // from a wallet that didn't say yet
 		}
 	}
-	have.Done = have.Done || in.Done
+	have.Done = in.Done // (what closed it may be gone again)
 }
 
 // towerEVMKey names an EVM vault in a wallet's record (the two contracts
@@ -541,7 +540,7 @@ func mergeTowerEVM(tw *towerWallet, in *TowerEVMVault) {
 	if in.Index >= have.Index {
 		have.Index, have.UserSats, have.Least, have.UserSig, have.ExchSig = in.Index, in.UserSats, in.Least, in.UserSig, in.ExchSig
 	}
-	have.Done = have.Done || in.Done
+	have.Done = in.Done // (what closed it may be gone again)
 }
 
 // Tick is the watchtower's look at the chains. Bitcoin and Litecoin vaults
@@ -1198,46 +1197,86 @@ var towerClient = &http.Client{Timeout: 10 * time.Second}
 
 type wTowerRec struct{ URL, Token string }
 
-// UseTower makes the wallet keep a separate watchtower up to date. It is
-// saved, so later runs carry on with it until StopTower.
-func (w *Wallet) UseTower(url string) {
+// UseTower makes the wallet keep a separate watchtower up to date: its main
+// one. It is saved, so later runs carry on with it until StopTower. In place of
+// another one, that has to forget the wallet first (StopTower says why).
+func (w *Wallet) UseTower(url string) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if f := w.first(); f.tower != "" && f.tower != strings.TrimRight(url, "/") {
+		if err := w.stopTower(); err != nil {
+			return err
+		}
+	}
 	for _, e := range w.allHeld() { // at each exchange it's a wallet of its own to the watchtower
 		e.useTower(url)
 	}
 	w.save()
+	return nil
 }
 
 func (w *Wallet) useTower(url string) {
 	w.tower = strings.TrimRight(url, "/")
-	if w.towerToken == "" {
-		b := make([]byte, 32)
-		if _, err := rand.Read(b); err != nil {
-			panic(err)
+	for i, m := range w.more {
+		if m.URL == w.tower { // it was one of the others: the same one, with the token it knows
+			w.towerToken = m.Token
+			w.more = append(w.more[:i:i], w.more[i+1:]...)
+			break
 		}
-		w.towerToken = hex.EncodeToString(b)
+	}
+	if w.towerToken == "" {
+		w.towerToken = newTowerToken()
 	}
 	w.towerSent, w.towerErr = "", ""
 }
 
 // StopTower tells the watchtower to forget this wallet, then stops using it.
-// It refuses if the watchtower can't be told: it would keep a state that
-// later trades replace.
+// It refuses if the watchtower can't be told and may have a balance to publish
+// (mayPublishFor): later trades would replace that, and the exchange may punish it.
 func (w *Wallet) StopTower() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	return w.stopTower()
+}
+
+func (w *Wallet) stopTower() error {
 	defer w.save()
 	for _, e := range w.allHeld() {
 		if e.tower == "" {
 			continue
 		}
-		if err := callAs("the watchtower", towerClient, e.tower, "/v1/tower/forget", TowerAuth{e.Account, e.towerToken}, nil); err != nil {
+		var client asker = towerClient
+		if e.towerHere != nil {
+			client = e.towerHere
+		}
+		if err := callAs("the watchtower", client, e.tower, "/v1/tower/forget", TowerAuth{e.Account, e.towerToken}, nil); err != nil && e.mayPublishFor() {
 			return err
 		}
 		e.tower, e.towerToken, e.towerSent, e.towerErr, e.towerStat = "", "", "", "", nil
 	}
 	return nil
+}
+
+// mayPublishFor: the watchtower may hold a balance of an open Bitcoin or
+// Litecoin vault to publish. It only gets one that pays the user more than
+// their deposit. (w.mu held.)
+func (w *Wallet) mayPublishFor() bool {
+	for _, wc := range w.chains {
+		for _, v := range wc.vaults() {
+			if v.closed != "" && v.closeSure {
+				continue
+			}
+			if len(v.splices) > 0 || v.towerHigh {
+				return true // (it may have been given one of these too)
+			}
+			for _, s := range v.states {
+				if s.UserSats > v.gens[s.Gen].userDep {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // TowerURL is the separate watchtower in use ("" for none).
@@ -1277,7 +1316,9 @@ func (w *Wallet) towerUpdate() TowerUpdate {
 			if len(v.states) == 0 {
 				continue
 			}
-			tv := &TowerUTXOVault{Chain: id, VaultID: v.id, Done: v.closed == "settled" || v.closed == "claimed" || v.sweepKind != ""}
+			// Done only once it's in a block: until then something else may close
+			// the vault instead, with an old balance, while this wallet isn't running.
+			tv := &TowerUTXOVault{Chain: id, VaultID: v.id, Done: v.over()}
 			for gi, g := range v.gens {
 				var l *pstate
 				for _, s := range v.states {
@@ -1331,7 +1372,7 @@ func (w *Wallet) towerUpdate() TowerUpdate {
 		}
 		l := v.latest()
 		u.EVM = append(u.EVM, &TowerEVMVault{Chain: id, VaultID: v.id.String(), Contract: we.cv(v).contract, PQ: v.pq != nil, Index: l.Index,
-			UserSats: l.UserSats, Least: v.least(), UserSig: l.userSig, ExchSig: l.exchSig, Done: v.closed != ""})
+			UserSats: l.UserSats, Least: v.least(), UserSig: l.userSig, ExchSig: l.exchSig, Done: v.closeSure})
 	}
 	return u
 }
@@ -1347,12 +1388,12 @@ func (w *Wallet) towerPrint() string {
 					revoked++
 				}
 			}
-			fmt.Fprintf(&b, "%s/%s/%d/%d/%d/%s/%s/%d/%v;", id, v.id, len(v.gens), len(v.states), revoked, v.closed, v.sweepKind, len(v.splices), v.maybeOff())
+			fmt.Fprintf(&b, "%s/%s/%d/%d/%d/%v/%d/%v;", id, v.id, len(v.gens), len(v.states), revoked, v.over(), len(v.splices), v.maybeOff())
 		}
 	}
 	for _, id := range sortedKeys(w.evm) {
 		if v := w.evm[id].vault; v != nil {
-			fmt.Fprintf(&b, "%s/%s/%d/%s;", id, v.key(), len(v.states), v.closed)
+			fmt.Fprintf(&b, "%s/%s/%d/%v;", id, v.key(), len(v.states), v.closeSure)
 		}
 	}
 	return b.String()
@@ -1416,6 +1457,7 @@ func (w *Wallet) towerBefore(v *wVault, st *pstate) error {
 		return nil
 	}
 	v.states, v.towerOffer, v.towerTry = append(v.states, st), true, true
+	v.towerHigh = v.towerHigh || st.UserSats > v.gens[st.Gen].userDep
 	defer func() { v.states, v.towerTry = v.states[:len(v.states)-1], false }()
 	return w.towerSend(true)
 }

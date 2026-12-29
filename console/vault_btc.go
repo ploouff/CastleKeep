@@ -180,6 +180,18 @@ func (d *vaultDef) split(prev wire.OutPoint, amt, user, exch int64, us, xs []byt
 	return
 }
 
+// tooSmall: the network wouldn't pass tx on, because of an output that small.
+// Only an exchange from before noDust, or one that says it is, offers a state
+// like that: our copy of it could never be published.
+func tooSmall(tx *wire.MsgTx) error {
+	for _, o := range tx.TxOut {
+		if o.Value <= sendDust {
+			return userErr("This would leave the exchange a share that's too little for the network to pass on, so you could never publish your new balance yourself. Buy a little less, or all there is.")
+		}
+	}
+	return nil
+}
+
 func (g *vgen) exitOut() wire.OutPoint { return wire.OutPoint{Hash: g.exitTx.TxHash(), Index: 0} }
 
 // revOut is a revocable output: its owner after D2 blocks, or the other side

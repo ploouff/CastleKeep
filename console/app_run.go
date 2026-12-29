@@ -565,7 +565,7 @@ func runWallet(args []string) {
 	fresh := fs.Bool("fresh", false, "start a new wallet with new keys (the old file is renamed, not deleted)")
 	protect := fs.Bool("password", false, "protect the saved file with a password (asked for at start)")
 	unprotect := fs.Bool("remove-password", false, "save the file in plain text again")
-	towerURL := fs.String("watchtower", "", "a separate watchtower to keep up to date, e.g. http://127.0.0.1:9400 (remembered; \"off\" to stop using it)")
+	towerURL := fs.String("watchtower", "", "a separate watchtower to keep up to date, e.g. http://127.0.0.1:9400; more after commas (remembered; \"off\" to stop using it)")
 	serverFlag := fs.String("server", "", "a shared server (SERVER.md), e.g. https://castlekeep.example.com: its chains, exchange and watchtower in one address (remembered; \"local\" to use the programs on this computer again)")
 	fs.Parse(args)
 	if !validName(*name) {
@@ -637,7 +637,24 @@ func runWallet(args []string) {
 		}
 		fmt.Println("Stopped using the separate watchtower; it no longer holds anything for this wallet.")
 	default:
-		w.UseTower(*towerURL)
+		main, more, _ := strings.Cut(*towerURL, ",")
+		if main = strings.TrimSpace(main); main != "" {
+			if err := w.UseTower(main); err != nil {
+				fmt.Println("Couldn't tell the watchtower in use so far to forget this wallet, so it's still the one in use:", err)
+				fmt.Println("Start it, then try again. (Otherwise it would keep a state your next trades replace.)")
+				os.Exit(1)
+			}
+		}
+		for _, u := range strings.Split(more, ",") { // wallet_watchers.go
+			if u = strings.TrimSpace(u); u != "" && !w.watchedBy(u) {
+				if err := w.AddWatcher(u); err != nil {
+					fmt.Printf("Couldn't add the watchtower at %s: %v\n", u, err)
+				}
+			}
+		}
+	}
+	for _, u := range w.Watchers() {
+		fmt.Println("It also watches for you:", u)
 	}
 	if u := w.TowerURL(); u != "" {
 		fmt.Println("Separate watchtower:", u, "(it gets each new state before the old one is given up; -watchtower off to stop)")

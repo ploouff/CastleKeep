@@ -500,6 +500,13 @@ watchtower take 1,000 accounts and wallets now instead of 100, unless your servi
 reload it when it says so; those with the browser extension download it again. Older wallets keep working: they ask for each thing
 separately, as before.
 
+**The update with regular buys, more watchtowers and the second attack review** needs nothing done by hand, and everything saved carries
+over, but don't put it off: until it's in, someone who knows how could take test coins from the exchange with a swap, and an exchange could
+cheat a friend in a few ways ([TESTING.md, BW](TESTING.md#bw-the-second-attack-review-separate-programs)). Friends reload the page when it
+says so. Those with the browser extension download it again: the holes on the wallet's side are only closed in the new one, and it keeps
+watch over their vaults while it's closed. What's different afterwards: when the real-world prices haven't come in for five minutes, the
+exchange doesn't trade at its own price until they're back. Friends' limit orders go on meanwhile.
+
 ## Daily copies of the exchange's and watchtower's files
 
 Once a day the exchange and the watchtower each copy their saved file into a `backups` folder

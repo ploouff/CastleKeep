@@ -4,8 +4,9 @@
 // wallet while none of its pages is open: once a minute, and only when there's
 // something to look out for (report in extension.js), it compares the price
 // alerts with the exchange's prices, and starts the hidden page
-// (extension-keeper.js) if an order or a buy needs the wallet. This part has no
-// access to any page you visit.
+// (extension-keeper.js) if an order or a buy needs the wallet. Every ten
+// minutes it asks the chains whether somebody has started to close one of the
+// wallet's vaults (guard). This part has no access to any page you visit.
 "use strict";
 async function show(to) {
   const page = chrome.runtime.getURL("index.html"), {key, chain, at} = to || {};
@@ -32,7 +33,9 @@ const ask = (m, most) => new Promise(ok => {
 
 // ---- what's kept: watch, what a page of the wallet reported last (key: whose
 // it is; alerts; prices: where the exchange is; waiting: an order or a buy
-// needs the wallet; pin: it only opens with its PIN; off: no notifications),
+// needs the wallet; regular: when it's needed for a regular buy; pin: it only opens with its PIN; off: no notifications;
+// lookout: the questions about its vaults; told: when it was last started or
+// its owner told, by vault),
 // and fired, the alerts that went off while the wallet wasn't open, for it to
 // take off its list.
 const kept = async k => (await chrome.storage.local.get(k))[k];
@@ -41,7 +44,7 @@ const alone = fn => { const r = turn.then(fn); turn = r.catch(() => {}); return 
 
 const report = (w, done) => alone(async () => {
   const had = await kept("watch") || {}, same = had.key === w.key;
-  if (!w.alerts) { w.alerts = same && had.alerts || []; w.prices = same && had.prices || ""; } // (locked: it can't say)
+  if (!w.alerts) Object.assign(w, same ? {alerts: had.alerts || [], prices: had.prices || "", lookout: had.lookout, told: had.told, regular: had.regular} : {alerts: [], prices: ""}); // (locked: it can't say)
   let fired = await kept("fired") || [];
   if (done) fired = fired.filter(f => f.key !== w.key || !done.includes(f.id));
   await chrome.storage.local.set({watch: w, fired});
@@ -53,6 +56,11 @@ async function plan() {
   const w = await kept("watch") || {}, on = !!(w.waiting || !w.off && (w.alerts || []).length), has = await chrome.alarms.get("look");
   if (on && !has) await chrome.alarms.create("look", {periodInMinutes: 1});
   if (!on && has) await chrome.alarms.clear("look");
+  const vaults = !!(w.lookout || []).length, had = await chrome.alarms.get("guard");
+  if (vaults && !had) await chrome.alarms.create("guard", {periodInMinutes: 10});
+  if (!vaults && had) await chrome.alarms.clear("guard");
+  if (w.regular) await chrome.alarms.create("regular", {when: Math.max(w.regular * 1000, Date.now() + 60000)});
+  else await chrome.alarms.clear("regular");
 }
 
 // note shows a notification; a click on it opens the page it's about.
@@ -88,11 +96,15 @@ async function alerts() {
   }
 }
 // An order only fills while the wallet runs: it checks and signs every fill.
+async function isOpen() {
+  const page = chrome.runtime.getURL("index.html");
+  return (await chrome.runtime.getContexts({contextTypes: ["TAB", "POPUP", "OFFSCREEN_DOCUMENT"]})).some(c => c.contextType !== "TAB" || c.documentUrl.split(/[?#]/)[0] === page);
+}
+const start = why => chrome.offscreen.createDocument({url: "keeper.html" + why, reasons: ["LOCAL_STORAGE"],
+  justification: "Runs your wallet, which is kept in the extension's storage, while its small window is closed."});
 async function wake() {
   const w = await kept("watch");
-  if (!w || !w.waiting) return;
-  const page = chrome.runtime.getURL("index.html");
-  if ((await chrome.runtime.getContexts({contextTypes: ["TAB", "POPUP", "OFFSCREEN_DOCUMENT"]})).some(c => c.contextType !== "TAB" || c.documentUrl.split(/[?#]/)[0] === page)) return;
+  if (!w || !w.waiting || await isOpen()) return;
   if (w.pin) {
     if (w.off || w.said) return;
     await alone(async () => { const now = await kept("watch"); if (now && now.key === w.key) await chrome.storage.local.set({watch: {...now, said: true}}); });
@@ -103,8 +115,68 @@ async function wake() {
   const s = (await chrome.storage.session.get("woken")).woken || {n: 0, next: 0};
   if (Date.now() < s.next) return;
   await chrome.storage.session.set({woken: {n: s.n + 1, next: Date.now() + Math.min(30, 2 ** s.n) * 60000}});
-  await chrome.offscreen.createDocument({url: "keeper.html", reasons: ["LOCAL_STORAGE"],
-    justification: "Runs your wallet, which is kept in the extension's storage, while its small window is closed."});
+  await start("");
+}
+
+// regular: a regular buy is due (wallet_regular.go), and only the wallet can do it.
+async function regular() {
+  const w = await kept("watch");
+  if (!w || !w.regular) return;
+  await chrome.alarms.create("regular", {when: Date.now() + 15 * 60000}); // (if it doesn't get to it; else it reports when the next one is)
+  if (await isOpen() || Date.now() < w.regular * 1000) return;
+  if (!w.pin) { await start("#guard"); return; }
+  if (w.off || (w.told || {}).regular === w.regular) return;
+  await alone(async () => { const now = await kept("watch"); if (now && now.key === w.key) await chrome.storage.local.set({watch: {...now, told: {...now.told, regular: w.regular}}}); });
+  await note({id: "regular", text: "It's time for a regular buy. Unlock Castlekeep to let it go ahead.", at: "trade"});
+}
+
+// begun asks a chain's node one of the wallet's questions (Probe in
+// wallet_lookout.go): has somebody asked for an exit from this vault?
+const node = async (url, body) => (await fetch(url, {method: "POST", headers: {"Content-Type": "application/json"}, body, cache: "no-store", signal: AbortSignal.timeout(20000)})).json();
+async function begun(p) {
+  const got = (await node(p.URL, p.Ask)).result;
+  if (!got) return false;
+  if (p.Kind === "tx") return true;
+  if (p.Kind === "word") return /[1-9a-f]/i.test(String(got).slice(2 + 64 * p.At, 2 + 64 * (p.At + 1)));
+  const data = got.value && atob(got.value.data[0]);
+  return !!data && /[^\0]/.test(data.slice(p.At, p.At + 8));
+}
+// punish: if the exchange closed the vault with an old balance, the payment
+// that takes its share for that goes out. The wallet signed it (OldBalance).
+async function punish(p) {
+  const call = (method, param, id) => ({jsonrpc: "1.0", id, method, params: [param]});
+  for (let i = 0; i < p.Old.length; i += 20) {
+    const some = p.Old.slice(i, i + 20), got = await node(p.URL, JSON.stringify(some.map((o, n) => call("getrawtransaction", o.Txid, n + 1))));
+    const used = some.find((o, n) => got[n] && got[n].result);
+    if (used) return !!(await node(p.URL, JSON.stringify(call("sendrawtransaction", used.Sweep, 1)))).result; // (false: it's there already)
+  }
+  return false;
+}
+// guard looks after the vaults while no page of the wallet is open. If one is
+// being closed, the wallet is started, and answers as it always does. It can't
+// be with a PIN, so then its owner is told, and an old balance is punished here.
+// The watchtowers do this too; this is for when they don't.
+async function guard() {
+  const w = await kept("watch"), HOUR = 3600000;
+  if (!w || !(w.lookout || []).length || await isOpen()) return;
+  const told = w.told || {}, due = new Map();
+  for (const p of w.lookout) {
+    if (w.pin && (p.Old || []).length && await begun(p).catch(() => false) && await punish(p).catch(() => false) && !w.off)
+      await note({id: "old-" + p.Key, title: "Your vault was closed", chain: p.Chain, at: "trade", text: `The exchange closed your ${p.Name} vault with an old balance. For that, its share of it is yours too.`});
+    // One that's being closed already is looked at every hour.
+    const every = !p.Going ? (w.pin ? 6 * HOUR : HOUR / 2) : w.pin ? 24 * HOUR : HOUR;
+    if (due.has(p.Key) || Date.now() - (told[p.Key] || 0) < every) continue;
+    if (p.Going || await begun(p).catch(() => false)) due.set(p.Key, p);
+  }
+  if (!due.size || w.pin && w.off || await isOpen()) return;
+  await alone(async () => {
+    const now = await kept("watch");
+    if (now && now.key === w.key) await chrome.storage.local.set({watch: {...now, told: {...now.told, ...Object.fromEntries([...due.keys()].map(k => [k, Date.now()]))}}});
+  });
+  if (!w.pin) { await start("#guard"); return; }
+  for (const p of due.values()) await note({id: "vault-" + p.Key, title: "Your vault is being closed", chain: p.Chain, at: "trade",
+    text: p.Going ? `Unlock Castlekeep, so that your share of your ${p.Name} vault is collected.`
+      : `Somebody asked to close your ${p.Name} vault. Unlock Castlekeep, so that your newest balance counts.`});
 }
 let looking = null;
 const look = () => looking = looking || (async () => {
@@ -112,8 +184,8 @@ const look = () => looking = looking || (async () => {
   await wake().catch(() => {});
   looking = null;
 })();
-chrome.alarms.onAlarm.addListener(a => { if (a.name === "look") look(); });
-chrome.runtime.onStartup.addListener(() => { plan(); look(); });
+chrome.alarms.onAlarm.addListener(a => { if (a.name === "look") look(); if (a.name === "guard") guard().catch(() => {}); if (a.name === "regular") regular().catch(() => {}); });
+chrome.runtime.onStartup.addListener(() => { plan(); look(); guard().catch(() => {}); });
 
 chrome.runtime.onMessage.addListener((m, from, answer) => {
   if (!m || from.id !== chrome.runtime.id) return;
@@ -122,4 +194,4 @@ chrome.runtime.onMessage.addListener((m, from, answer) => {
   todo.then(answer, () => answer(null));
   return true; // (the answer comes later)
 });
-chrome.runtime.onInstalled.addListener(d => { if (d.reason === "install") show(); else { plan(); look(); } });
+chrome.runtime.onInstalled.addListener(d => { if (d.reason === "install") show(); else { plan(); look(); guard().catch(() => {}); } });

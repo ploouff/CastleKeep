@@ -75,6 +75,7 @@ Exit output    (reached by an exit request both sides pre-sign when the vault op
 | Try it on your own computer | [Quick start](#quick-start), then [`console/README.md`](console/README.md) |
 | Put it on a server for friends, or update that server | [`SERVER.md`](SERVER.md) |
 | Check that something works | [`TESTING.md`](TESTING.md) |
+| Let a small program trade for you | [`BOTS.md`](BOTS.md) |
 | Find your way in the code | [The file list](console/README.md#files): the first word of a file's name says what it belongs to |
 
 **The folders and files:**
@@ -85,7 +86,7 @@ Exit output    (reached by an exit request both sides pre-sign when the vault op
 | `Start Castlekeep.bat` | Windows: double-click to run the test chains, two exchanges, a watchtower and your wallet in one window (`go run . start`). |
 | `Join a server.bat` | Windows: double-click to run your wallet against a friend's server. Asks for your name and the server's address the first time. |
 | Browser wallet | `go run . web` serves a page where the wallet itself runs inside the browser (Go built for WebAssembly), so on a server friends only need a link. Someone new first sees a front page that says what Castlekeep is. See [SERVER.md](SERVER.md). |
-| Browser extension | `go run . extension` packs the same browser wallet as an extension for Chrome, Edge or Brave, so its code is on your own computer instead of being sent by the server at every visit. Its toolbar button opens a small window: your money, charts, buy, sell, swap, send and receive. It also tells you when an order fills or a price alert goes off while Castlekeep is closed (the browser has to be running). |
+| Browser extension | `go run . extension` packs the same browser wallet as an extension for Chrome, Edge or Brave, so its code is on your own computer instead of being sent by the server at every visit. Its toolbar button opens a small window: your money, charts, buy, sell, swap, send and receive. It also tells you when an order fills, a price alert goes off or somebody starts closing your vault while Castlekeep is closed (the browser has to be running). |
 | [`console/contract/`](console/contract/) | `CastleVault.sol`, the Ethereum smart contract, and its versions for quantum-resistant and dollar vaults, and the Solana program. |
 | [`prototype/`](prototype/) | The original Bitcoin command-line version that runs four scenarios and checks every result. |
 | [`solana/`](solana/) | The Solana vault program and its tests, plus notes on other coins. |
@@ -273,6 +274,10 @@ Next:
 - Payment links and QR codes: ask a friend for an amount, and see who paid you and what for (browser wallet)
 - Room for a crowd: an open page asks for everything at once, and pages refresh less often when many are open (tried with 1,000 made-up people at once)
 - The vault contracts hammered: millions of random moves at the Ethereum and Solana contracts, checked against the rules written down a second time
+- The Bitcoin vault hammered the same way: random payments and whole games with a crooked side, on a practice chain with Bitcoin's own checks
+- Several watchtowers for one wallet, a friend's for example, and a browser extension that keeps watch while the wallet is closed
+- Buying regularly: a fixed amount every day, week or month, with a price limit
+- A guide and an example for trading bots: [BOTS.md](BOTS.md)
 - A trading fee the operator sets, shown on its own line before every trade and checked by the wallet (test dollars)
 - First coins: a wallet with only cash can buy; the exchange sends the little it needs to open a vault and takes the price out of the cash
 - Starter coins: the server can give each new wallet a little test coin, so friends don't need a faucet (off until the operator turns it on)

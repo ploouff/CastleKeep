@@ -114,7 +114,8 @@ type xPending struct {
 	sats      int64
 	cost      int64 // the cash it moves, with the fee in it
 	fee       int64
-	after     string // it comes after this sale, which pays for it (saleOf, vault_swap.go); "" once that's signed
+	after     string // it comes after this sale, which pays for it (newSale, vault_swap.go); "" once that's signed
+	sale      string // it is that sale
 	at        time.Time
 	st        *pstate
 	gen       *vgen
@@ -464,6 +465,9 @@ func (x *Exchange) order(r OrderReq) (StateOffer, error) {
 	l := v.latest()
 	if r.Sats <= 0 {
 		return StateOffer{}, userErr("Enter an amount above zero.")
+	}
+	if err := x.priceFresh(v.chain, xc.cfg.Info.Ticker); err != nil {
+		return StateOffer{}, err
 	}
 	rate := x.feeOn(v.chain, false)
 	if err := feeAgreed(r.Fee, rate); err != nil {
@@ -952,14 +956,21 @@ func (x *Exchange) Tick() {
 func (x *Exchange) watch(v *xVault, xc *xChain) {
 	c := xc.c
 	defer func() {
-		if v.closed != "" {
-			v.pend = nil // an offer nobody can finish any more
+		// An offer nobody can finish any more: but only once what closed the
+		// vault is in a block. Until then the wallet, which has the exchange's
+		// signature on it, may still get it into a block instead, and then it
+		// counts as traded, cash and all (watchOffers).
+		if v.closed != "" && !v.closeSure && c.confs(v.closedBy(c)) > 0 {
+			v.closeSure = true // (it was in a block when it was first seen)
+		}
+		if v.closed != "" && v.closeSure {
+			v.pend = nil
 		}
 	}()
-	if tx := v.closedBy(); tx != nil && !v.closeSure {
+	if tx := v.closedBy(c); tx != nil && !v.closeSure {
 		if c.confs(tx) > 0 {
 			v.closeSure = true
-		} else if v.sweepKind == "" && c.missed(tx) { // something else spent the coins first
+		} else if v.sweepKind == "" && c.undone(tx, v.gens, v.closedGen(c)) {
 			v.closed, v.published, v.publishedBy = "", nil, ""
 		}
 	}
@@ -1015,7 +1026,10 @@ func (x *Exchange) watch(v *xVault, xc *xChain) {
 			}
 			break
 		}
-		return
+		if v.closed == "" {
+			return
+		}
+		// Just found a published state: an old one is answered straight away.
 	}
 	if v.closed != "published" || v.sweepKind != "" || xc.mode == "offline" {
 		return
@@ -1044,10 +1058,14 @@ func (x *Exchange) watch(v *xVault, xc *xChain) {
 	}
 }
 
-// closedBy is the transaction that closed the vault (nil: it's open, or it
-// isn't known which pay-back did).
-func (v *xVault) closedBy() *wire.MsgTx {
+// closedBy is the transaction that closed the vault (nil: it's open, or the
+// node doesn't know the exit request).
+func (v *xVault) closedBy(c *chainConn) *wire.MsgTx {
 	switch {
+	case v.closed == "claimed" && !v.closeSure:
+		if g := v.closedGen(c); g >= 0 {
+			return v.gens[g].refundTx
+		}
 	case v.closed == "settled":
 		return v.settleTx
 	case v.closed == "published" && v.published != nil && v.publishedBy == "user":
@@ -1056,6 +1074,24 @@ func (v *xVault) closedBy() *wire.MsgTx {
 		return v.published.etx
 	}
 	return nil
+}
+
+// closedGen is the generation it was closed from (-1: the node doesn't know
+// its exit request).
+func (v *xVault) closedGen(c *chainConn) int {
+	switch {
+	case v.closed == "published" && v.published != nil:
+		return v.published.Gen
+	case v.closed == "settled":
+		return len(v.gens) - 1
+	case v.closed == "claimed":
+		for i, g := range v.gens {
+			if c.isSeen(g.exitTx) {
+				return i
+			}
+		}
+	}
+	return -1
 }
 
 // penaltySweep takes the user's share of an old state the user published.

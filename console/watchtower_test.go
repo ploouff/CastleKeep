@@ -260,6 +260,56 @@ func TestTowerBase(t *testing.T)            { runTowerEVM(t, "base", false) }
 func TestTowerSolana(t *testing.T)          { runTowerEVM(t, "sol", false) }
 func TestTowerEthereumQuantum(t *testing.T) { runTowerEVM(t, "eth", true) }
 
+// A settlement is sent and the wallet closes. The node forgets the settlement,
+// and the exchange starts an exit with an old state instead. The watchtower
+// goes on watching until the vault is closed on the chain. (It used to stop as
+// soon as the wallet had sent the settlement.)
+func TestTowerSettlementDropped(t *testing.T) {
+	for _, pq := range []bool{false, true} {
+		s := newSplitEth(t, "eth")
+		s.pq = pq
+		tw, err := NewTower(nil, nil)
+		s.ok(err)
+		s.ok(s.ee.FundAddress(tw.AttachEVM("eth", s.ee.Endpoint()), unit))
+		srv := httptest.NewServer(tw.Handler())
+		t.Cleanup(srv.Close)
+		s.w.UseTower(srv.URL)
+		s.open()
+		s.ok(s.w.EthOrder("eth", "sell", 50_000_000))
+		s.ok(s.w.EthOrder("eth", "buy", 50_000_000))
+		s.ok(s.w.EthSettle("eth"))
+		s.w.Tick() // (it tells the watchtower)
+		v := s.w.evm["eth"].vault
+		if s.w.Lookout()[0].Going {
+			t.Fatal("the extension wouldn't say that an exit began instead")
+		}
+		_, err = s.ee.call("hardhat_dropTransaction", v.closeTx)
+		s.ok(err)
+		// The wallet closes here.
+		xe := s.x.evm["eth"]
+		xv := xe.vaults[v.key()]
+		c := xe.cv(xv)
+		data := c.exitCall(xe.addr, v.id)
+		if pq {
+			data = pqExitCall(v.id, true, xv.pq.book.signPage(pqExitPage, c.exitMessage(v.id)))
+		}
+		_, err = c.send(xe.addr, nil, data, &TxInfo{}, "", "")
+		s.ok(err)
+		s.ok(s.ee.MineEth(1, 0))
+		s.ok(s.w.Admin("eth", "malicious", 0))
+		for i := 0; i < 3; i++ { // old state #1, which pays the exchange most; then the watchtower's answer
+			s.x.Tick()
+			tw.Tick()
+			s.ok(s.ee.MineEth(1, 0))
+		}
+		cv, err := c.readVaultID(v.id)
+		s.ok(err)
+		if !cv.hasBest || cv.bestNonce != 2 {
+			t.Fatalf("quantum %v: the contract holds state #%d, want #2: %v", pq, cv.bestNonce, tw.wallets[s.w.Account].Events)
+		}
+	}
+}
+
 func runTowerEVM(t *testing.T, chain string, pq bool) {
 	s := newSplitEth(t, chain)
 	s.pq = pq

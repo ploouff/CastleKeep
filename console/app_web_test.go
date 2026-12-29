@@ -326,7 +326,8 @@ func newBrowserSite(t *testing.T, more ...string) *browserSite { // more: chains
 		t.Fatal(err)
 	}
 	// (/test-tower?away=1: the watchtower restarts, so only the web server in front answers for it.
-	// /test-price?usd=50000: that's Bitcoin's price now, and the exchange quotes around it.)
+	// /test-price?usd=50000: that's Bitcoin's price now, and the exchange quotes around it.
+	// /test-exit: the exchange asks to leave every Bitcoin vault, and a block has that.)
 	var away atomic.Bool
 	pages := ownPagesAnd(extensionOrigin(), h)
 	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -338,6 +339,16 @@ func newBrowserSite(t *testing.T, more ...string) *browserSite { // more: chains
 			if _, err := x.admin(AdminReq{Chain: "btc", Price: dollars(usd)}); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 			}
+		} else if r.URL.Path == "/test-exit" {
+			x.mu.Lock()
+			for _, v := range x.vaults {
+				if err := x.chains["btc"].c.send(v.def.signedExit(v.gen())); err != nil {
+					http.Error(w, err.Error(), http.StatusBadRequest)
+				}
+			}
+			x.mu.Unlock()
+			e.Mine(1)
+			x.Tick()
 		} else if away.Load() && strings.HasPrefix(r.URL.Path, "/tower/") && r.Method == http.MethodPost {
 			w.Header().Set("Access-Control-Allow-Origin", r.Header.Get("Origin"))
 			w.WriteHeader(http.StatusBadGateway)

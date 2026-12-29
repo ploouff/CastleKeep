@@ -478,7 +478,7 @@ async function run(out) {
 `
 
 // Swapping in the small window, then notifications with every page closed.
-const extensionAlertSteps = `
+const extensionWorkerSteps = `
 const post = (u, b) => ev("fetch('" + u + "', {method: 'POST', body: " + JSON.stringify(JSON.stringify(b)) + "}).then(r => r.json()).then(r => { if (r.error || r.Error) throw new Error(r.error || r.Error); return r; })");
 const act = (chain, b) => post("/api/action", Object.assign({chain}, b));
 const text = () => ev("document.getElementById('main').innerText.replace(/\\s+/g, ' ')");
@@ -498,6 +498,9 @@ const listen = () => worker("(() => { if (self.said) return; self.said = []; con
 const said = () => worker("said.splice(0).join(' | ')");
 const look1 = async () => { await listen(); await worker("look()"); };
 const watching = (x, what) => (async () => { for (let i = 0; i < 100; i++) { const w = await worker("chrome.storage.local.get('watch').then(x => x.watch || {})"); if (x(w)) return w; await sleep(200); } throw new Error("waited too long for " + what + ": " + JSON.stringify(await worker("chrome.storage.local.get()"))); })();
+`
+
+const extensionAlertSteps = extensionWorkerSteps + `
 async function run(out) {
   await usd(50000);
   await type("bwServerIn", server); await press("bwServer");
@@ -560,6 +563,57 @@ async function run(out) {
   out.quiet = !(await worker("chrome.alarms.get('look')"));
   await close("index.html"); await gone("index.html", 5); await usd(75000);
   await look1(); out.off = await said();
+}
+`
+
+// Nobody has the wallet open, and the exchange starts to close its vault: the
+// part without a page notices, and starts the wallet; with a PIN it says so.
+const extensionGuardSteps = extensionWorkerSteps + `
+async function run(out) {
+  await type("bwServerIn", server); await press("bwServer");
+  await until("window.castlekeepExtension.server === '" + server + "' && !!window.castlekeepWallet", "the wallet");
+  await ev("document.querySelector('[data-bwtab=local]').click()");
+  await type("bwName", "Tiny"); await ev("document.getElementById('bwName').form.requestSubmit()", true);
+  await until(opened + " && S.walletSats > 0", "the wallet's first coins");
+  out.before = !!(await worker("chrome.alarms.get('guard')"));
+  await act("btc", {action: "lock", sats: 30000000}); await act("btc", {action: "mine", n: 1});
+  await act("btc", {action: "order", side: "sell", sats: 1000000});
+  const was = (await watching(w => (w.lookout || []).length === 1, "the vault to look out for")).lookout;
+  out.asks = was[0]; out.alarm = await worker("chrome.alarms.get('guard').then(a => a.periodInMinutes)");
+  // A regular buy that waits for a lower price, and gets it with everything closed.
+  await usd(50000); await act("btc", {action: "cash"});
+  await post("/api/regular", {Op: "add", Chain: "btc", Cents: 5000, Every: "day", Most: 40000e6, Fee: await ev("S.fee || 0")});
+  await until("fetch('/api/regular').then(r => r.json()).then(v => v.List.length === 1 && /above your limit/.test(v.List[0].Why))", "the regular buy to wait");
+  const next = (await watching(w => w.regular > Date.now() / 1000, "the regular buy")).regular;
+  await close("index.html"); await gone("index.html", 5);
+  await listen(); await said(); await worker("guard()"); out.calm = !(await own("keeper.html")) && !(await said());
+  await usd(30000); await worker("regular()"); out.early = !!(await own("keeper.html")); // (its time is in a minute)
+  await worker("chrome.storage.local.get('watch').then(x => chrome.storage.local.set({watch: Object.assign(x.watch, {regular: 1700000000})}))");
+  await worker("regular()"); out.bought = "";
+  for (let i = 0; i < 80 && !/Bought/.test(out.bought); i++) { out.bought += await said(); await sleep(250); }
+  await watching(w => w.regular > next + 80000, "the next regular buy, tomorrow");
+  await worker("line.postMessage({op: 'stop', any: true})"); await gone("keeper.html", 5);
+
+  const r = await fetch(server + "/test-exit"); if (!r.ok) throw new Error(await r.text());
+  await listen(); await worker("guard()"); out.keeper = !!(await own("keeper.html"));
+  out.told = "";
+  for (let i = 0; i < 80 && !/being closed/.test(out.told); i++) { out.told += await said(); await sleep(250); }
+  out.going = (await watching(w => (w.lookout || []).some(p => p.Going), "the vault that's being closed")).lookout;
+
+  await open("index.html"); await until(opened, "the full page again");
+  await ev("castlekeepWallet.pin('set', '', 'river-stone-4488').then(() => 1)");
+  await watching(w => w.pin, "the PIN");
+  await close("index.html"); await gone("index.html", 5);
+  const again = async list => {
+    await worker("chrome.storage.local.get('watch').then(x => chrome.storage.local.set({watch: Object.assign(x.watch, {told: {}, lookout: " + JSON.stringify(list) + "})}))");
+    await listen(); await said(); await worker("guard()"); await worker("guard()");
+    return said();
+  };
+  // A regular buy's time: it says so, once.
+  await worker("chrome.storage.local.get('watch').then(x => chrome.storage.local.set({watch: Object.assign(x.watch, {told: {}, regular: 1700000000})}))");
+  await listen(); await said(); await worker("regular()"); await worker("regular()"); out.pinRegular = await said();
+  out.pinGoing = await again(out.going); out.pinBegun = await again(was);
+  out.asleep = !(await own("keeper.html"));
 }
 `
 
@@ -778,6 +832,46 @@ func TestExtensionAlerts(t *testing.T) {
 		t.Fatalf("with a PIN it says %q", out.PinNote)
 	case out.Off != "" || !out.Quiet:
 		t.Fatalf("with notifications off it says %q; still looking every minute: %v", out.Off, !out.Quiet)
+	case len(out.Errors) > 0:
+		t.Fatalf("errors in its pages: %q", out.Errors)
+	}
+}
+
+// TestExtensionGuards closes every page, and has the exchange start an exit.
+func TestExtensionGuards(t *testing.T) {
+	var out struct {
+		ID, Told, PinGoing, PinBegun string
+		PinRegular, Bought           string
+		Early                        bool
+		Before, Calm, Keeper, Asleep bool
+		Alarm                        float64
+		Asks                         Probe
+		Going                        []Probe
+		Errors                       []string
+	}
+	inExtension(t, extensionGuardSteps, &out)
+	t.Logf("it asks %s; and says: %s", out.Asks.Ask, out.Told)
+	switch {
+	case out.Before || out.Alarm != 10:
+		t.Fatalf("it looks every %v minutes; with no vault: %v", out.Alarm, out.Before)
+	case out.Asks.Going || out.Asks.Kind != "tx" || out.Asks.Name != "Bitcoin":
+		t.Fatalf("it asks %+v", out.Asks)
+	case !out.Calm:
+		t.Fatal("with nothing going on it started the wallet, or said something")
+	case !out.Keeper || !strings.Contains(out.Told, "Castlekeep: Your Bitcoin vault is being closed: there's an exit request that this wallet didn't send."):
+		t.Fatalf("somebody closes the vault: the wallet started: %v, and it says %q", out.Keeper, out.Told)
+	case len(out.Going) != 1 || !out.Going[0].Going:
+		t.Fatalf("then it looks out for %+v", out.Going)
+	case out.PinGoing != "Your vault is being closed: Unlock Castlekeep, so that your share of your Bitcoin vault is collected.":
+		t.Fatalf("with a PIN it says %q", out.PinGoing)
+	case out.PinBegun != "Your vault is being closed: Somebody asked to close your Bitcoin vault. Unlock Castlekeep, so that your newest balance counts.":
+		t.Fatalf("with a PIN it says %q", out.PinBegun)
+	case out.Early || !strings.Contains(out.Bought, "Castlekeep: Regular buy: Bought "):
+		t.Fatalf("a regular buy with every page closed: too early: %v; it says %q", out.Early, out.Bought)
+	case out.PinRegular != "Castlekeep: It's time for a regular buy. Unlock Castlekeep to let it go ahead.":
+		t.Fatalf("for a regular buy with a PIN it says %q", out.PinRegular)
+	case !out.Asleep:
+		t.Fatal("it started a wallet that needs its PIN")
 	case len(out.Errors) > 0:
 		t.Fatalf("errors in its pages: %q", out.Errors)
 	}

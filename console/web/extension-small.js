@@ -96,6 +96,7 @@
 
   // act does something with the wallet, and says how it went: said, or the
   // newest line of the wallet's own list.
+  let turn = 0; // how many times it did: an answer from before the last one is out of date
   async function act(body, ex, said) {
     if (busy) return false;
     busy = true; line(); draw();
@@ -115,7 +116,7 @@
         if (snap && snap.chain.id === j.state.chain.id) snap = j.state;
       }
     } catch (e) { toast(e.message, true); }
-    busy = false; line();
+    busy = false; turn++; line();
     for (const b of off) b.disabled = false;
     draw();
     if (btn && btn.isConnected) btn.focus();
@@ -674,7 +675,7 @@
     async deal() {
       const c = chainOf(view.chain), buy = view.name === "buy", q = form.quote, sats = typed(c), ex = form.ex;
       if (form.offerFor !== askFor(c, view.name) || part("go").disabled) return;
-      const ok = await act(buy ? {chain: c.id, action: "buy", sats, price: q.Most, fee: q.Rate || 0, ...(paying() ? {with: paying()} : {})} : {chain: c.id, action: "order", side: "sell", sats, fee: form.offer.Rate || 0, ...(paying() ? {to: paying()} : {})}, ex, buy ? "" : `Sold ${coinOf(sats, c.ticker)} for ${dollars(form.offer.Total)}`);
+      const ok = await act(buy ? {chain: c.id, action: "buy", sats, price: q.Most, fee: q.Rate || 0, ...(paying() ? {with: paying()} : {})} : {chain: c.id, action: "order", side: "sell", sats, price: Math.round((form.offer.Price || 0) * 0.99), fee: form.offer.Rate || 0, ...(paying() ? {to: paying()} : {})}, ex, buy ? "" : `Sold ${coinOf(sats, c.ticker)} for ${dollars(form.offer.Total)}`);
       if (!ok) return;
       if (buy) setBought(c.id);
       if (ex !== exKey()) await pick(ex);
@@ -816,8 +817,8 @@
     hist: [30000, () => view.name === "home" || view.name === "activity", async () => { hist = await call("/api/history"); }],
     orders: [8000, () => view.name === "activity", async () => { orders = await call("/api/orders"); }],
     snap: [2500, () => !!(view.chain || view.name === "home" && bought), async () => {
-      const id = view.chain || bought, s = await call(at("/api/state?chain=" + encodeURIComponent(id)));
-      if ((view.chain || bought) !== id || !s || !s.chain) return;
+      const id = view.chain || bought, was = turn, s = await call(at("/api/state?chain=" + encodeURIComponent(id)));
+      if ((view.chain || bought) !== id || was !== turn || !s || !s.chain) return;
       snap = s;
       if (id === bought && !s.buy && !busy) setBought("");
     }],

@@ -503,6 +503,9 @@ go run . wallet -name alice -watchtower http://127.0.0.1:9400
 The wallet remembers the watchtower (it's saved in the wallet's file); `-watchtower off` stops
 using it and tells the watchtower to forget everything it holds for you.
 
+- **You can have more than one.** Add up to four others on the **Account** page, a friend's for example.
+  Those get only what can't hurt you when it's late: the penalty sweeps, and on the EVM chains and Solana
+  your newest balance. Trades don't wait for them.
 - **It holds no keys to your coins.** After every trade your wallet hands it transactions
   signed in advance that can only pay you: for each state the exchange has revoked, the
   penalty sweep that takes the exchange's share; for each generation, your copy of the newest
@@ -733,6 +736,11 @@ folder. A file ending in `_test.go` holds the tests for the file it's named afte
 | `wallet_alerts.go` | Price alerts |
 | `wallet_catchup.go` | Opening a wallet from an older copy: how it catches up with what it missed |
 | `wallet_notices.go` | Messages when orders fill |
+| `wallet_regular.go` | Buying regularly |
+| `wallet_watchers.go` | More watchtowers beside the main one |
+| `wallet_lookout.go` | What the browser extension watches while the wallet is closed |
+| `wallet_friends.go`, `wallet_requests.go` | Paying a friend by username, payment links, and who paid you |
+| `wallet_rest.go` | Whether the wallet still has something to do (the extension closes its hidden page when not) |
 
 ### `watchtower`: the separate watchtower
 
@@ -794,6 +802,15 @@ folder. A file ending in `_test.go` holds the tests for the file it's named afte
 | `hunt_reorg_test.go` | Replaces the newest blocks while a wallet trades |
 | `hunt_damaged_test.go` | Opens save files with something in them changed |
 
+### Hammers and attacks (tests)
+
+| File | What it does |
+| --- | --- |
+| `vault_btc_hammer_test.go` | The Bitcoin vault's rules a second time, and random payments checked against them |
+| `vault_btc_hammer_honest_test.go` | Whole games between an honest and a crooked side, and a test for each bug they found |
+| `vault_btc_hammer_catch_test.go` | Plants mistakes in the vault, which the two above must notice |
+| `attack_test.go`, `attack_review_test.go` | A test for each hole the attack reviews found |
+
 ### Folders
 
 | File | What it does |
@@ -802,6 +819,8 @@ folder. A file ending in `_test.go` holds the tests for the file it's named afte
 | `web/boot.js` | The browser wallet's start screen |
 | `web/exchange.html` | The exchange's admin page |
 | `web/tower.html` | The watchtower's page |
+| `web/extension*.js`, `web/extension-small.html` | The browser extension: its small window, its toolbar button, and the hidden page that runs the wallet |
+| `bot/` | An example of a trading bot ([BOTS.md](../BOTS.md)) |
 | `web/reserves.html` | The proof of reserves page |
 | `contract/` | The smart contracts: `CastleVault.sol`, `CastleVaultPQ.sol` (quantum-resistant), `CastleVaultUSD.sol` (dollars, with the test token), and their compiled code; `CastleVaultSOL.so` is the Solana program (source in `../solana`) |
 
@@ -828,8 +847,8 @@ folder. A file ending in `_test.go` holds the tests for the file it's named afte
   and it runs whatever wallet program the server sends when the page opens.
 - **Swaps are two signed states, not one transaction.** They are only as safe as the two
   vaults they touch, and there is no hash-locked atomic swap. The buying side is signed first, so
-  you never give up a coin before you hold the other. The other side of that: an altered wallet
-  could sign only the buying side and leave the exchange with cash below zero on that account.
+  you never give up a coin before you hold the other. If your cash doesn't cover it, the sale goes first,
+  so that an altered wallet can't take the coins and not pay.
 - **The exchange stands in between two friends' orders** and carries what the price does until
   both wallets have signed. The same goes for an altered wallet that sits on a price it was
   offered. With **Test prices**, friends' trades set the coin's price, so two of them together can
@@ -839,6 +858,11 @@ folder. A file ending in `_test.go` holds the tests for the file it's named afte
 - **An older copy of a wallet needs the exchange to catch up.** It gets back its vaults, coins and
   cash, but not its History since then, and limit orders placed since are cancelled. A copy from the
   middle of a trade can sometimes only close that vault. If the exchange lies about what it missed,
-  only a separate watchtower can tell.
+  only a separate watchtower can tell (on Bitcoin and Litecoin). With a quantum-resistant vault, an exchange
+  that lies then can get the wallet to use a one-time key twice, which weakens that key: settle such a
+  vault instead of trading on if you had to go back to an old copy of the file.
+- **While the wallet is closed, nobody signs your fills.** An order that matches waits for your wallet for a while and
+  is then taken back. A regular buy is made once the wallet is open again.
+- **A regular buy without a price limit takes the exchange's price**, whatever it is at that moment.
 - **Solana is new**, and only in the separate programs and the browser wallet. Putting the program on a public network
   has worked on real private Solana chains; on devnet it's untried until an exchange there has test SOL.

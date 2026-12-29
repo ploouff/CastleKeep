@@ -135,12 +135,12 @@ func (e *walletEthEngine) Do(r ActionReq) error {
 		}
 	case "order":
 		if r.Side == "sell" && isUSD(r.To) {
-			ok, err = w.SellToDollars(e.id, r.To, r.Sats)
+			ok, err = w.SellToDollars(e.id, r.To, r.Sats, r.Price)
 		} else if isUSD(e.id) {
 			if err = w.EthOrder(e.id, r.Side, r.Sats); err == nil {
 				ok = map[string]string{"buy": "Moved " + fmtCoin(r.Sats, "USD") + " into your vault", "sell": "Moved " + fmtCoin(r.Sats, "USD") + " to the exchange"}[r.Side]
 			}
-		} else if err = w.EthOrder(e.id, r.Side, r.Sats); err == nil {
+		} else if err = w.OrderAt(e.id, r.Side, r.Sats, r.Price); err == nil {
 			ok = "Order filled: " + r.Side + " " + fmtCoin(r.Sats, e.info.Ticker) + ". Both signatures checked"
 		}
 	case "settle":

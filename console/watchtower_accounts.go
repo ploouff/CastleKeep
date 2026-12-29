@@ -221,7 +221,7 @@ type AcctSignInResp struct {
 type AcctSessionReq struct{ User, Session string }
 type AcctSessionResp struct {
 	OK               bool
-	Elsewhere, Since string `json:",omitempty"` // the device signed in now
+	Elsewhere, Since string `json:",omitempty"` // the device signed in now, for the one it signed out ("" = nowhere, or it doesn't say)
 	TwoStep          bool   `json:",omitempty"`
 }
 
@@ -250,9 +250,10 @@ type accountRec struct {
 	User              string // as typed at sign-up
 	AuthHash, RecHash string
 	WrapP, WrapR      []byte
-	Backup            string // the backup id its wallet is kept under (t.backups)
-	Session           string `json:",omitempty"` // SHA-256 of the signed-in device's session token
-	Device, Since     string `json:",omitempty"`
+	Backup            string   // the backup id its wallet is kept under (t.backups)
+	Session           string   `json:",omitempty"` // SHA-256 of the signed-in device's session token
+	Device, Since     string   `json:",omitempty"`
+	Before            []string `json:",omitempty"` // the hashes of the sessions before it, newest first (wasIn)
 	Created           string
 	Fails             int    `json:",omitempty"` // wrong tries in a row
 	Wait              int64  `json:",omitempty"` // no tries before this (Unix seconds)
@@ -273,7 +274,7 @@ func (a *accountRec) same(b *accountRec) bool {
 	return a.User == b.User && a.AuthHash == b.AuthHash && a.RecHash == b.RecHash && a.Backup == b.Backup &&
 		a.Session == b.Session && a.Device == b.Device && a.Since == b.Since && a.Created == b.Created &&
 		a.Fails == b.Fails && a.Wait == b.Wait && a.TwoStepLast == b.TwoStepLast && a.NoteSeq == b.NoteSeq && a.Card == b.Card &&
-		sameSlice(a.WrapP, b.WrapP) && sameSlice(a.WrapR, b.WrapR) && sameSlice(a.TwoStep, b.TwoStep) && sameSlice(a.Notes, b.Notes)
+		sameSlice(a.WrapP, b.WrapP) && sameSlice(a.WrapR, b.WrapR) && sameSlice(a.TwoStep, b.TwoStep) && sameSlice(a.Notes, b.Notes) && sameSlice(a.Before, b.Before)
 }
 
 // sameSlice: a and b are the same piece of memory.
@@ -300,8 +301,37 @@ func (a *accountRec) sessionOK(session string) bool {
 	return a.Session != "" && len(session) == 64 && subtle.ConstantTimeCompare([]byte(a.Session), []byte(tokenHash(session))) == 1
 }
 
+// beforeKeep is how many signed-out sessions an account remembers.
+const beforeKeep = 5
+
+// signedOff ends the session, and remembers it (t.mu held).
+func (a *accountRec) signedOff() {
+	if a.Session != "" {
+		a.Before = append([]string{a.Session}, a.Before[:min(len(a.Before), beforeKeep-1)]...)
+	}
+	a.Session, a.Device, a.Since = "", "", ""
+}
+
+// wasIn: this session was signed in here not long ago. Only such a one is told
+// where the account is signed in now: anyone can make one up and ask.
+func (a *accountRec) wasIn(session string) bool {
+	h := tokenHash(session)
+	for _, b := range a.Before {
+		if len(session) == 64 && subtle.ConstantTimeCompare([]byte(b), []byte(h)) == 1 {
+			return true
+		}
+	}
+	return false
+}
+
+// notIn is what a session that isn't signed in is told.
+const notIn = "This page isn't signed in to %s any more. Sign in again to use it here."
+
 // elsewhere is the "signed in on another device" message.
-func (a *accountRec) elsewhere() error {
+func (a *accountRec) elsewhere(session string) error {
+	if !a.wasIn(session) {
+		return userErr(notIn, a.User)
+	}
 	if a.Session == "" {
 		return userErr("You signed out of %s. Sign in again to use it here.", a.User)
 	}
@@ -385,6 +415,7 @@ func (t *Tower) signIn(a *accountRec, device string) (session, was, since string
 	if a.Session != "" {
 		was, since = a.Device, a.Since
 	}
+	a.signedOff()
 	session = newToken() + newToken()[:16] // 64 hex characters, like a backup token
 	a.Session, a.Device, a.Since = tokenHash(session), deviceText(device), time.Now().UTC().Format("2 Jan 15:04 UTC")
 	if b := t.backupOf(a); b != nil {
@@ -417,6 +448,8 @@ func (t *Tower) acctNew(from string, r AcctNewReq) (AcctNewResp, error) {
 		return AcctNewResp{}, userErr("Bad backup id.")
 	case len(r.Data) == 0 || len(r.Data) > backupMax:
 		return AcctNewResp{}, userErr("A wallet must be between 1 byte and %s.", sizeText(backupMax))
+	case len(r.Nonce) > nonceMost:
+		return AcctNewResp{}, userErr("Bad locked wallet.")
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -487,6 +520,9 @@ func (t *Tower) acctSession(r AcctSessionReq) (AcctSessionResp, error) {
 	if a.sessionOK(r.Session) {
 		return AcctSessionResp{OK: true, TwoStep: a.TwoStep != nil}, nil
 	}
+	if !a.wasIn(r.Session) {
+		return AcctSessionResp{}, nil
+	}
 	return AcctSessionResp{Elsewhere: a.Device, Since: a.Since}, nil
 }
 
@@ -498,7 +534,7 @@ func (t *Tower) acctChange(r AcctChangeReq) (empty, error) {
 		return empty{}, err
 	}
 	if !a.sessionOK(r.Session) {
-		return empty{}, a.elsewhere()
+		return empty{}, a.elsewhere(r.Session)
 	}
 	if r.Rec != "" {
 		r.Auth = ""
@@ -532,7 +568,7 @@ func (t *Tower) acctSignOut(r AcctSignOutReq) (empty, error) {
 	if !a.sessionOK(r.Session) {
 		return empty{}, nil // already signed out here
 	}
-	a.Session, a.Device, a.Since = "", "", ""
+	a.signedOff()
 	if b := t.backupOf(a); b != nil {
 		b.TokenHash = tokenHash(newToken()) // nobody may send copies until the next sign-in
 	}
@@ -548,7 +584,7 @@ func (t *Tower) acctDelete(r AcctDeleteReq) (empty, error) {
 		return empty{}, err
 	}
 	if !a.sessionOK(r.Session) {
-		return empty{}, a.elsewhere()
+		return empty{}, a.elsewhere(r.Session)
 	}
 	if _, err := t.signInAuth(a, AcctSignInReq{Auth: r.Auth, Code: r.Code}); err != nil {
 		return empty{}, err
@@ -969,7 +1005,7 @@ func (w *Wallet) AccountStillHere() error {
 		return nil
 	}
 	if r.Elsewhere == "" {
-		return outErr{userErr("You signed out of %s. Sign in again to use it here.", user)}
+		return outErr{userErr(notIn, user)}
 	}
 	return outErr{userErr("%s was signed in on another device (%s, since %s), so this page stopped. Sign in again to use it here; that signs the other device out.", user, r.Elsewhere, r.Since)}
 }

@@ -149,8 +149,9 @@ type xEthPend struct {
 	cost int64 // the cash it moves, with the fee in it
 	fee  int64
 	st   *ethState
-	// It comes after this sale, which pays for it (saleOf, vault_swap.go); "" once that's signed.
+	// It comes after this sale, which pays for it (newSale, vault_swap.go); "" once that's signed.
 	after string
+	sale  string // it is that sale
 }
 
 func (v *xEthVault) latest() *ethState { return v.states[len(v.states)-1] }
@@ -370,6 +371,9 @@ func (x *Exchange) ethOrder(r EthOrderReq) (EthStateOffer, error) {
 	if err := wholeCents(xe.id, r.Sats); err != nil {
 		return EthStateOffer{}, err
 	}
+	if err := x.priceFresh(xe.id, xe.ticker); err != nil {
+		return EthStateOffer{}, err
+	}
 	rate := x.feeOn(xe.id, false)
 	if err := feeAgreed(r.Fee, rate); err != nil {
 		return EthStateOffer{}, err
@@ -454,6 +458,9 @@ func (x *Exchange) ethCommit(r EthCommitReq) (EthCommitResp, error) {
 			return EthCommitResp{}, userErr("Your signature on the new state doesn't check out.")
 		}
 		p.st.userSig = r.UserSig
+	}
+	if p.kind == "order" && paysSide(p.side) && x.cash[v.account] < p.cost { // (it was set aside: this never happens)
+		return EthCommitResp{}, userErr("The cash for this isn't there.")
 	}
 	sig, err := x.ethSign(xe, v, "castlekeep-state", p.st.Index, p.st.UserSats)
 	if err != nil {
@@ -656,7 +663,8 @@ type wEth struct {
 	*evmPurse
 	exchAddr string
 	vault    *wEthVault
-	seek     // the file may be from before a vault was opened (wallet_catchup.go)
+	books    int64 // the last quantum-resistant vault's number (bookNumber, wallet_catchup.go)
+	seek           // the file may be from before a vault was opened (wallet_catchup.go)
 }
 
 // evmPurse is the wallet's own account on one EVM chain, the same one at
@@ -695,6 +703,7 @@ type wEthVault struct {
 	states          []*ethState
 	openTx, exitTx  string
 	closeTx, closed string
+	closeSure       bool // a block has what closed it (until then something else may)
 	capPending      bool
 	capSats         int64
 	capFor          int // the state it was asked for with; -1: only the exchange says that it was
@@ -711,6 +720,7 @@ type wEthVault struct {
 	capUnsure bool     // no answer yet on whether the exchange is adding buying capacity; saved
 	unproven  bool     // some of its older states came from the exchange, unchecked (least); saved
 	settling  bool     // both sides signed to settle it: it can't trade any more, even if that didn't go through; saved
+	told      string   // what ethVaultNews said last (wallet_lookout.go); saved
 }
 
 // errSettling: the settlement both sides signed pays the split of that moment,
@@ -899,16 +909,25 @@ func (w *Wallet) pqOpen(we *wEth, sats int64, info EthInfoResp) error {
 	if len(br.Key) != 32 || !strings.EqualFold(br.Contract, we.q.contract) {
 		return userErr("The exchange's one-time key book doesn't look right. Refusing.")
 	}
-	book := pqBookFrom(bookSeed(we.key, br.Key), 0) // (wallet_catchup.go)
-	mine := book.Key()
 	b, err := we.q.ethCall(calldata("nextId()"))
 	if err != nil || len(b) < 32 {
 		return userErr("Couldn't read the contract.")
 	}
+	id := new(big.Int).SetBytes(b[:32])
+	number, err := we.bookNumber(id)
+	if err != nil {
+		return err
+	}
+	book := pqBookFrom(w.bookSeed(we, we.q.contract, number, br.Key), 0) // (wallet_catchup.go)
+	mine := book.Key()
 	before := we.vault
-	v := &wEthVault{looks: looks{sure: true}, id: new(big.Int).SetBytes(b[:32]), userLast: -1, pq: &pqSide{book: book, theirKey: br.Key, theirMax: -1, synced: true}}
+	v := &wEthVault{looks: looks{sure: true}, id: id, userLast: -1, pq: &pqSide{book: book, theirKey: br.Key, theirMax: -1, synced: true}}
+	save := w.openSaved(we, v)
 	_, err = we.q.send(we.addr, toWei(sats), pqOpenCall(we.exchAddr, we.delay, mine, br.Key),
-		&TxInfo{Label: "Lock " + we.ticker + " (quantum-resistant)", before: w.openSaved(we, v)}, "sent", "refused")
+		&TxInfo{Label: "Lock " + we.ticker + " (quantum-resistant)", before: func(hash string) error {
+			we.books = number // never again, whether this deposit gets there or not
+			return save(hash)
+		}}, "sent", "refused")
 	if err != nil {
 		we.vault = before
 		w.save()
@@ -1096,6 +1115,7 @@ func (w *Wallet) evmMissed(we *wEth, v *wEthVault) {
 	}
 	c := we.cv(v)
 	if c.receipt(v.closeTx) == 1 {
+		v.closeSure = true
 		return
 	}
 	cv, err := c.readVaultID(v.id)
@@ -1126,11 +1146,11 @@ func (v *wEthVault) lockedNow() int64 {
 }
 
 func (w *Wallet) EthOrder(chain, side string, sats int64) error {
-	return w.ethOrderAt(chain, side, sats, 0, anyFee)
+	return w.ethOrderAt(chain, side, sats, 0, anyFee, false)
 }
 
-// ethOrderAt is EthOrder for a one-step buy (wallet_buy.go) if most isn't 0.
-func (w *Wallet) ethOrderAt(chain, side string, sats, most, agreed int64) error {
+// ethOrderAt is orderAt for an EVM chain.
+func (w *Wallet) ethOrderAt(chain, side string, sats, worst, agreed int64, step bool) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	we, v, err := w.ethVault(chain)
@@ -1158,11 +1178,11 @@ func (w *Wallet) ethOrderAt(chain, side string, sats, most, agreed int64) error 
 	if side == "buy" {
 		want = v.latest().UserSats + sats
 	}
-	if most > 0 && off.Price > most {
+	if err := worsePrice(side, off.Price, worst, step); err != nil {
 		w.dropNow(we.id)
-		return overPrice{off.Price, most}
+		return err
 	}
-	err = w.ethAgree(we, v, off, want, v.lockedNow(), tradeNote{Kind: "now", Side: side, Price: off.Price, Sats: sats, Fee: feeOf(tradeCost(side == "buy", sats, off.Price), rate), Buy: most > 0})
+	err = w.ethAgree(we, v, off, want, v.lockedNow(), tradeNote{Kind: "now", Side: side, Price: off.Price, Sats: sats, Fee: feeOf(tradeCost(side == "buy", sats, off.Price), rate), Buy: step})
 	if err != nil {
 		w.dropNow(we.id) // (only an offer that wasn't signed)
 	}
@@ -1389,16 +1409,21 @@ func (w *Wallet) evmTick(we *wEth) {
 	if v.closed != "" {
 		w.ethClosedUnfinished(we, v)
 	}
-	if len(v.states) == 0 || v.closed != "" {
+	if len(v.states) == 0 || v.closeSure {
 		return
 	}
+	// (Also while what closes it waits for a block: the exchange could use that
+	// time for an exit with an old state.)
 	c := we.cv(v)
 	cv, err := c.readVaultID(v.id)
 	if err != nil {
 		return
 	}
+	w.ethVaultNews(we, v, cv) // wallet_lookout.go
 	if cv.closed {
-		v.closed = "finalized"
+		if v.closeSure = true; v.closed == "" {
+			v.closed = "finalized"
+		}
 		return
 	}
 	if cv.exitStart == 0 {

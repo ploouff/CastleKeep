@@ -1027,12 +1027,17 @@ func (x *Exchange) takeBack(chain string, b *book, o *bookOrder) bool {
 		return false
 	}
 	b.legs = keep
+	live := o.live() || o.status == "filled"
 	if o.live() {
 		b.dropLinked(o, "was cancelled")
 	}
 	_, t, _ := x.priceOf(chain)
+	why := "Cancelled because your wallet was opened from a copy that didn't have this order yet."
+	if !live {
+		why = strings.TrimSpace(o.note)
+	}
 	o.status = "cancelled"
-	o.note = fmt.Sprintf("Cancelled because your wallet was opened from a copy that didn't have this order yet. %s of it had matched, but your wallet hadn't signed that, so it didn't happen.", fmtCoin(back, t))
+	o.note = strings.TrimSpace(fmt.Sprintf("%s %s of it had matched, but your wallet hadn't signed that, so it didn't happen.", why, fmtCoin(back, t)))
 	x.undoWaiting(chain, b, time.Now()) // (exchange_book_pairs.go)
 	return true
 }
@@ -1120,7 +1125,7 @@ func (x *Exchange) nextFill(r FillReq) (FillOffer, error) {
 			}
 		}
 		off, set, err := x.swapLeg(SwapLeg{Chain: r.Chain, VaultID: l.order.vault, UHash: r.UHash}, r.Account, l.side, l.sats, cost, l.fee(), label,
-			"fill-"+l.side, l, "")
+			"fill-"+l.side, l, "", "")
 		if err != nil {
 			return FillOffer{}, err
 		}
@@ -1140,17 +1145,14 @@ func (x *Exchange) nextFill(r FillReq) (FillOffer, error) {
 func (x *Exchange) payFill(l *fillLeg, uHash []byte, cost int64, label string, out *FillOffer) error {
 	o := l.order
 	usd, vault := payVault(o.pay)
-	sale, err := x.saleAt(usd, vault)
-	if err != nil {
-		return err
-	}
+	sale := newSale()
 	_, t, _ := x.priceOf(o.chain)
 	pay, setPay, err := x.swapLeg(SwapLeg{Chain: usd, VaultID: vault}, o.account, "sell", cost*usdCent, cost, 0,
-		fmt.Sprintf("Paid %s for %s (order book)", fmtCoin(cost*usdCent, "USD"), fmtCoin(l.sats, t)), "fill-pay", nil, "")
+		fmt.Sprintf("Paid %s for %s (order book)", fmtCoin(cost*usdCent, "USD"), fmtCoin(l.sats, t)), "fill-pay", nil, sale, "")
 	if err != nil {
 		return userErr("Your dollar vault can't pay for order #%d yet: %v", o.id, err)
 	}
-	leg, setLeg, err := x.swapLeg(SwapLeg{Chain: o.chain, VaultID: o.vault, UHash: uHash}, o.account, "buy", l.sats, cost, l.fee(), label, "fill-buy", l, sale)
+	leg, setLeg, err := x.swapLeg(SwapLeg{Chain: o.chain, VaultID: o.vault, UHash: uHash}, o.account, "buy", l.sats, cost, l.fee(), label, "fill-buy", l, "", sale)
 	if err != nil {
 		return err
 	}
@@ -1181,6 +1183,26 @@ type wOrder struct {
 	With              string `json:",omitempty"` // "usd": paid from the dollar vault, or its money goes there
 	Fee               int64  `json:",omitempty"` // the rate it was placed with (exchange_fee.go)
 	Over              int64  `json:",omitempty"` // what its fills took beyond the exact sum, in parts of a cent (agrees)
+	Ended             int64  `json:",omitempty"` // when the wallet heard that it had been cancelled or was over (Unix seconds)
+	Rest              int64  `json:",omitempty"` // what hadn't matched by then: that never fills any more
+}
+
+// endedSign is how long the wallet still signs fills of an order that's over.
+// One can have matched just before, and the other side signs first sometimes
+// (fillWaitMost). Any later, and the exchange could pick a fill that suits it.
+const endedSign = time.Hour
+
+// over: the order was cancelled, or its time is up, with rest of it not matched.
+func (o *wOrder) over(rest int64, now time.Time) {
+	if o.Ended == 0 {
+		o.Ended = now.Unix()
+	}
+	o.Rest = max(o.Rest, rest)
+}
+
+// mayFill: the wallet still signs a fill of this many sats.
+func (o *wOrder) mayFill(sats int64, now time.Time) bool {
+	return sats > 0 && sats <= o.Left-o.Rest && (o.Ended == 0 || now.Unix()-o.Ended <= int64(endedSign/time.Second))
 }
 
 func (w *Wallet) vaultID(chain string) (string, error) {
@@ -1294,7 +1316,10 @@ func (w *Wallet) Place(chain string, s OrderSpec) (int, error) {
 	case s.FillNow && r.Matched < s.Sats:
 		seen = "cancelled" // the rest was cancelled straight away: the page says so, no message needed
 	}
-	w.addOrder(r.OrderID, chain, s, seen).Met = r.Matched
+	o := w.addOrder(r.OrderID, chain, s, seen)
+	if o.Met = r.Matched; s.FillNow {
+		o.over(s.Sats-r.Matched, time.Now())
+	}
 	w.placing = true
 	defer func() { w.placing = false }()
 	return r.OrderID, w.signFills(chain)
@@ -1306,12 +1331,29 @@ func (w *Wallet) CancelOrder(id int) error {
 	if err := w.call("/v1/book/cancel", CancelReq{Account: w.Account, OrderID: id}, nil); err != nil {
 		return err
 	}
-	if o := w.orders[id]; o != nil {
-		o.Seen = "cancelled" // no message about it (wallet_notices.go)
-		if l := w.orders[o.Link]; l != nil && o.Link != 0 {
-			l.Seen = "cancelled"
-		}
+	o := w.orders[id]
+	if o == nil {
+		return nil
 	}
+	ended := []*wOrder{o}
+	if l := w.orders[o.Link]; l != nil && o.Link != 0 {
+		ended = append(ended, l)
+	}
+	// Part of it can have matched before, and still has to be signed. The rest
+	// never fills now, whatever the exchange says later (mayFill).
+	var b BookResp
+	w.call("/v1/book", BookReq{o.Chain, w.Account}, &b)
+	for _, o := range ended {
+		o.Seen = "cancelled" // no message about it (wallet_notices.go)
+		rest := int64(0)
+		for _, m := range b.Mine {
+			if m.ID == o.ID {
+				rest = m.Left
+			}
+		}
+		o.over(rest, time.Now())
+	}
+	w.save()
 	return nil
 }
 
@@ -1464,7 +1506,21 @@ func (w *Wallet) signFills(chain string) error {
 			w.checkAsked(time.Now()) // it may be one the wallet didn't hear back about
 		}
 		o := w.orders[f.OrderID]
-		ok := o != nil && o.Chain == chain && o.Side == f.Side && f.Sats > 0 && f.Sats <= o.Left &&
+		if o != nil && o.Chain == chain && o.Ended != 0 && !o.mayFill(f.Sats, time.Now()) {
+			giveUp()
+			if !w.lateFill[o.ID] {
+				if w.lateFill == nil {
+					w.lateFill = map[int]bool{}
+				}
+				w.lateFill[o.ID] = true
+				w.notify(chain, fmt.Sprintf("The exchange wanted to fill %s of order #%d, which was over already. Your wallet didn't sign that.", fmtCoin(f.Sats, w.tickerOf(chain)), o.ID))
+			}
+			if err := w.call("/v1/book/cancel", CancelReq{w.Account, o.ID, true}, nil); err != nil {
+				return userErr("The exchange offered a fill for order #%d, which was over already. Not signing it.", o.ID)
+			}
+			continue
+		}
+		ok := o != nil && o.Chain == chain && o.Side == f.Side && o.mayFill(f.Sats, time.Now()) &&
 			((f.Side == "sell" && f.Price >= o.Price) || (f.Side == "buy" && f.Price <= o.Price))
 		if o == nil && len(w.asked) == 0 {
 			// Placed after this copy of the wallet's file was made (wallet_catchup.go).

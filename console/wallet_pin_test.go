@@ -220,7 +220,7 @@ func TestDeleteAccount(t *testing.T) {
 	pk, _ := passwordKeys("Sam", testBackupPass)
 	code := totpCode(key, time.Now().Unix()/twoStepPeriod)
 	_, err = tw.acctDelete(AcctDeleteReq{User: "Sam", Session: strings.Repeat("0", 64), Auth: pk.Auth, Code: code})
-	expect(err, "another device")
+	expect(err, "isn't signed in")
 	if w.AccountUser() != "Sam" {
 		t.Fatal("a refused request changed the wallet")
 	}

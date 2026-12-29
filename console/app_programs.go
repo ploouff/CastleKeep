@@ -361,9 +361,12 @@ func pageMux(w *Wallet, engines []Engine) http.Handler {
 	mux.HandleFunc("/api/user", userAPI(f))                // watchtower_accounts.go
 	mux.HandleFunc("/api/send", sendAPI(w))                // wallet_send.go
 	mux.HandleFunc("/api/friends", friendsAPI(f))          // wallet_friends.go
-	mux.HandleFunc("/api/buy", buyAPI(w))                  // wallet_buy.go
-	mux.HandleFunc("/api/announce", announceAPI(w))        // exchange_announce.go
-	mux.HandleFunc("/api/qr", qrAPI)                       // watchtower_twostep_qr.go
+	mux.HandleFunc("/api/watchers", watchersAPI(f))        // wallet_watchers.go
+	mux.HandleFunc("/api/lookout", func(rw http.ResponseWriter, _ *http.Request) { writeJSON(rw, f.Lookout()) })
+	mux.HandleFunc("/api/buy", buyAPI(w))           // wallet_buy.go
+	mux.HandleFunc("/api/regular", regularAPI(w))   // wallet_regular.go
+	mux.HandleFunc("/api/announce", announceAPI(w)) // exchange_announce.go
+	mux.HandleFunc("/api/qr", qrAPI)                // watchtower_twostep_qr.go
 	return mux
 }
 
@@ -445,8 +448,8 @@ func (e *walletEngine) Do(r ActionReq) error {
 		}
 	case "order":
 		if r.Side == "sell" && isUSD(r.To) {
-			ok, err = w.SellToDollars(e.id, r.To, r.Sats)
-		} else if err = w.Order(e.id, r.Side, r.Sats); err == nil {
+			ok, err = w.SellToDollars(e.id, r.To, r.Sats, r.Price)
+		} else if err = w.OrderAt(e.id, r.Side, r.Sats, r.Price); err == nil {
 			ok = "Order filled: " + r.Side + " " + fmtCoin(r.Sats, e.info.Ticker) + ". Signatures and secrets checked"
 		}
 	case "settle":
