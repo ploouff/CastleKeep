@@ -18,7 +18,7 @@ Each part stands on its own: pick what you want to try.
 | **The page** | [AQ. Pages](#aq-pages-every-version-of-the-wallet)<br>[AB. On a phone](#ab-on-a-phone)<br>[AG. Light or dark colours](#ag-light-or-dark-colours)<br>[AW. Your dollars and Settings](#aw-your-dollars-and-settings-every-version-of-the-wallet)<br>[AH. What's new](#ah-whats-new-wallet-page)<br>[AL. "Castlekeep was updated" bar](#al-castlekeep-was-updated-bar-wallet-page) |
 | **Networks** | [G. The other EVM chains](#g-the-other-evm-chains-polygon-base-bnb-chain-avalanche)<br>[F. Bitcoin signet](#f-bitcoin-signet-public-test-network)<br>[H. Public EVM test networks](#h-public-evm-test-networks-sepolia-amoy-base-sepolia-bnb-chain-testnet-fuji)<br>[O. Starter coins](#o-starter-coins-public-test-networks)<br>[BC. Solana](#bc-solana-separate-programs-and-browser-wallet) |
 | **When something goes wrong** | [J. The separate watchtower](#j-the-separate-watchtower-while-your-wallet-is-closed)<br>[AR. Trades that get interrupted](#ar-trades-that-get-interrupted-separate-programs-and-browser-wallet)<br>[AU. Deposits, and networks that don't answer](#au-deposits-and-networks-that-dont-answer-separate-programs-and-browser-wallet)<br>[AY. The bug hunt](#ay-the-bug-hunt-separate-programs)<br>[BE. The attack review](#be-the-attack-review-separate-programs) |
-| **A server and its admin pages** | [K. Shared mode](#k-shared-mode-a-server-friends-use)<br>[AI. Server health and activity](#ai-server-health-and-activity-admin-page)<br>[AJ. Accounts on the watchtower's page](#aj-accounts-on-the-watchtowers-page)<br>[AT. Pages on the admin and watchtower pages](#at-pages-on-the-admin-and-watchtower-pages)<br>[R. Proof of reserves](#r-proof-of-reserves-separate-programs-and-browser-wallet)<br>[W. Daily copies of the exchange's and watchtower's files](#w-daily-copies-of-the-exchanges-and-watchtowers-files)<br>[AK. Updating a server with one command](#ak-updating-a-server-with-one-command)<br>[BF. Many friends at once](#bf-many-friends-at-once-separate-programs)<br>[BG. The front page](#bg-the-front-page-browser-wallet) |
+| **A server and its admin pages** | [K. Shared mode](#k-shared-mode-a-server-friends-use)<br>[AI. Server health and activity](#ai-server-health-and-activity-admin-page)<br>[AJ. Accounts on the watchtower's page](#aj-accounts-on-the-watchtowers-page)<br>[AT. Pages on the admin and watchtower pages](#at-pages-on-the-admin-and-watchtower-pages)<br>[R. Proof of reserves](#r-proof-of-reserves-separate-programs-and-browser-wallet)<br>[W. Daily copies of the exchange's and watchtower's files](#w-daily-copies-of-the-exchanges-and-watchtowers-files)<br>[AK. Updating a server with one command](#ak-updating-a-server-with-one-command)<br>[BF. Many friends at once](#bf-many-friends-at-once-separate-programs)<br>[BG. The front page](#bg-the-front-page-browser-wallet)<br>[BQ. Rob this vault](#bq-rob-this-vault-browser-wallet) |
 
 At the end: [What a failure looks like](#what-a-failure-looks-like).
 
@@ -1549,6 +1549,29 @@ go test -run TestUnaskedCapacity -v -timeout 10m
 ```
 
 They try coins nobody asked for, another amount than the one asked for, the same request used twice, and a request the exchange said no to and then added after all.
+
+## BQ. Rob this vault (browser wallet)
+
+A page where you play the exchange and try to steal from a vault. It runs the real exchange, wallet and watchtower in your browser, on a practice
+Bitcoin chain in the page's memory. No account, and nothing is sent anywhere.
+
+Automatic tests (about 15 seconds; the last ones need btcd, and Node with Edge or Chrome):
+```
+go test -run "TestRob|TestPracticeChain" -v -timeout 10m
+```
+
+- `TestRob`, `TestRobAgain`: every way in, what comes of it to a hundredth of a coin, and that a failed one leaves the vault as it was.
+- `TestRobOnBitcoin`: the same on a real Bitcoin node (btcd's private test chain).
+- `TestPracticeChainSame`: about 35 good and bad payments sent to btcd and to the practice chain. Both must take the same ones, and refuse the rest for the same reason.
+- `TestRobPage`, `TestRobInBrowser`: the page, with every button pressed in a hidden browser.
+
+By hand:
+
+1. `go run . web`, then open `http://127.0.0.1:9500/rob`, or press **Try to rob a vault** on the front page.
+2. Try each way in. **Just take it**, **Change what she signed** and **Guess her key** get nothing, and so does **Cheat on a trade**: Ann's wallet refuses it.
+3. **Bring back an old balance** when **she's online** or **she's asleep**: you're caught, and lose your 0.10 too. **She's asleep, with no watchtower**: you get away with 0.30. That's how it really is, and why wallets use a watchtower.
+4. **Vanish**: 144 blocks later Ann has all of it back without you.
+5. **Look at the payments** under a try shows them whole, and what the network said about a refused one.
 
 ## What a failure looks like
 

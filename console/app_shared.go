@@ -78,9 +78,12 @@ func (w *Wallet) call(path string, req, resp any) error {
 	if err := w.quietErr(); err != nil {
 		return err // it didn't answer the last time (wallet_exchanges.go)
 	}
-	client := httpClient
+	var client asker = httpClient
 	if w.many.Load() {
 		client = manyClient
+	}
+	if w.exchHere != nil {
+		client = w.exchHere
 	}
 	err := callHeaders("the exchange", client, w.url(), path, req, resp, signedHeaders(w.Account, w.acctKey))
 	w.heard(err)

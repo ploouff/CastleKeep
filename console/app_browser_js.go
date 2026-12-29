@@ -187,6 +187,19 @@ func browserMain() bool {
 			return out, nil
 		})
 	}))
+	// rob(move): a try on the page where the visitor plays the exchange
+	// (app_rob.go, web/rob.js); "" only gets the vault ready. It answers JSON.
+	api.Set("rob", js.FuncOf(func(_ js.Value, a []js.Value) any {
+		move := argStr(a, 0)
+		return promise(func() (any, error) {
+			out, err := robPage(move)
+			if err != nil {
+				return nil, err
+			}
+			b, err := json.Marshal(out)
+			return string(b), err
+		})
+	}))
 	js.Global().Set("castlekeepWallet", api)
 	fmt.Println("Castlekeep browser wallet (test networks only): your keys stay in this browser.")
 	if f := js.Global().Get("castlekeepLoaded"); f.Type() == js.TypeFunction {

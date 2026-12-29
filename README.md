@@ -18,7 +18,7 @@ if the exchange disappears or turns hostile, you get them back on your own.
 
 - Lock Bitcoin, Ethereum, Solana, Polygon, Base, BNB Chain or Avalanche test coins in a vault, trade against it, and get out again.
 - Buy, sell and swap in one step, or place limit, stop and trailing orders in an order book with other people.
-- Turn the exchange against you (on your own computer): switch it off or have it cheat, and watch what happens to your coins.
+- [Try to rob a vault](https://castlekeep.duckdns.org/rob): you run a crooked exchange, somebody's practice bitcoin is inside, and the real programs run in your browser. One way in works if nobody is watching.
 - Send coins to a friend by username, or ask for some with a link, on a page that works on a phone or with a browser extension.
 - Read how it works, look for holes in the design, and [tell us what you find](https://github.com/ploouff/CastleKeep/issues).
 

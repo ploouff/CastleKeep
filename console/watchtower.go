@@ -38,6 +38,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -949,7 +950,7 @@ func (t *Tower) SaveTo(path string) {
 
 // save writes what changed, if anything did (t.mu held; app_save_changes.go).
 func (t *Tower) save() {
-	if t.file == "" {
+	if t.file == "" || runtime.GOOS == "js" { // (a browser has a watchtower only for practice, app_rob.go)
 		return
 	}
 	var err error
@@ -1379,9 +1380,13 @@ func (w *Wallet) towerSend(now bool) error {
 	}
 	var st TowerStatus
 	var err error
+	var client asker = towerClient
+	if w.towerHere != nil {
+		client = w.towerHere
+	}
 	if !w.towerAsked && w.unsure() {
 		// What it has before this wallet's file changes it: a file can be behind (wallet_catchup.go).
-		err = callAs("the watchtower", towerClient, w.tower, "/v1/tower/status", TowerAuth{w.Account, w.towerToken}, &st)
+		err = callAs("the watchtower", client, w.tower, "/v1/tower/status", TowerAuth{w.Account, w.towerToken}, &st)
 		if err != nil && (!refused(err) || tooOften(err)) {
 			w.towerAt, w.towerErr = time.Now(), err.Error()
 			return err
@@ -1391,9 +1396,9 @@ func (w *Wallet) towerSend(now bool) error {
 	// A full update (which also signs the wallet up) unless the watchtower already
 	// has everything: then just its status. After any failure, a full update again.
 	if fp == w.towerSent && w.towerStat != nil && w.towerErr == "" && !now {
-		err = callAs("the watchtower", towerClient, w.tower, "/v1/tower/status", TowerAuth{w.Account, w.towerToken}, &st)
+		err = callAs("the watchtower", client, w.tower, "/v1/tower/status", TowerAuth{w.Account, w.towerToken}, &st)
 	} else {
-		err = callAs("the watchtower", towerClient, w.tower, "/v1/tower/update", w.towerUpdate(), &st)
+		err = callAs("the watchtower", client, w.tower, "/v1/tower/update", w.towerUpdate(), &st)
 	}
 	w.towerAt = time.Now()
 	if err != nil {

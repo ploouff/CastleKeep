@@ -20,7 +20,7 @@ import (
 //go:embed web/front.html
 var frontHTML string
 
-//go:embed web/front-*.webp web/front-link.png
+//go:embed web/front-*.webp web/front-link.png web/rob-link.png
 var frontPictures embed.FS
 
 // frontHead is what a link to the site says about it, for example in a chat.
@@ -53,9 +53,15 @@ func init() {
 	}
 }
 
-// frontPicture is the picture a link to the site shows, at the address the
-// page was asked for ("" if that isn't a plain name).
+// frontPicture is the picture a link to the site shows.
 func frontPicture(r *http.Request) string {
+	return linkPicture(r, "", "front-link.png", "Castlekeep: trade from a vault the exchange can't empty. Test coins only, no real money.")
+}
+
+// linkPicture is the picture (1200 x 630) that a link to one of the site's
+// pages shows, at the address the page was asked for ("" if that isn't a plain
+// name).
+func linkPicture(r *http.Request, page, picture, says string) string {
 	if r == nil || r.Host == "" {
 		return ""
 	}
@@ -70,10 +76,10 @@ func frontPicture(r *http.Request) string {
 	}
 	return fmt.Sprintf(`
 <meta property="og:type" content="website">
-<meta property="og:url" content="%[1]s/">
-<meta property="og:image" content="%[1]s/front-link.png">
+<meta property="og:url" content="%[1]s/%[2]s">
+<meta property="og:image" content="%[1]s/%[3]s">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Castlekeep: trade from a vault the exchange can't empty. Test coins only, no real money.">
-<meta name="twitter:card" content="summary_large_image">`, site)
+<meta property="og:image:alt" content="%[4]s">
+<meta name="twitter:card" content="summary_large_image">`, site, page, picture, says)
 }

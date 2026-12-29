@@ -521,7 +521,7 @@ func (x *Exchange) SaveTo(path string) {
 
 // save writes what changed, if anything did (x.mu held; app_save_changes.go).
 func (x *Exchange) save() {
-	if x.file == "" {
+	if x.file == "" || runtime.GOOS == "js" { // (a browser has an exchange only for practice, app_rob.go)
 		return
 	}
 	asked := x.saveAsked.Load() // whoever asked before this has made their changes

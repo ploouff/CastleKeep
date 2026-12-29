@@ -386,19 +386,25 @@ func handle[Req, Resp any](fn func(Req) (Resp, error)) http.HandlerFunc {
 
 var httpClient = &http.Client{Timeout: 30 * time.Second}
 
+// asker sends a request: an *http.Client, or a program in this one (insideOf,
+// app_rob.go).
+type asker interface {
+	Do(*http.Request) (*http.Response, error)
+}
+
 // call posts req to the exchange and decodes the answer into resp.
 func call(base, path string, req, resp any) error {
 	return callAs("the exchange", httpClient, base, path, req, resp)
 }
 
 // callAs is call for any of the programs; who names it in error messages.
-func callAs(who string, client *http.Client, base, path string, req, resp any) error {
+func callAs(who string, client asker, base, path string, req, resp any) error {
 	return callHeaders(who, client, base, path, req, resp, nil)
 }
 
 // callHeaders is callAs with extra headers made from the request (the
 // wallet's signature on a shared exchange, app_shared.go).
-func callHeaders(who string, client *http.Client, base, path string, req, resp any, headers func(path string, body []byte) map[string]string) error {
+func callHeaders(who string, client asker, base, path string, req, resp any, headers func(path string, body []byte) map[string]string) error {
 	b, err := json.Marshal(req)
 	if err != nil {
 		return err

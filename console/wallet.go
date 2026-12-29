@@ -155,6 +155,9 @@ type Wallet struct {
 	quiet    atomic.Pointer[exchQuiet] // it isn't answering
 	many     atomic.Bool               // there's more than one
 	list     exchangeList
+
+	// on the practice chain (app_rob.go) the exchange and the watchtower run in this program
+	exchHere, towerHere asker
 }
 
 func NewWallet(exchangeURL string, cfgs map[string]UTXOConfig, rpc map[string]string) (*Wallet, error) {
