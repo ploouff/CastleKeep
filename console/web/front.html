@@ -88,7 +88,7 @@ html:has(#fpPage){overflow:hidden;scrollbar-gutter:auto}
   .fp-in{width:calc(100% - 32px)}
   .fp-top .nettag,.fp-top svg{display:none}
   .fp-top b{margin-right:auto;font-size:21px}
-  .fp-do .btn{flex:1}
+  .fp-do .btn{flex:1;text-align:center}
   .fp-coins li{padding:12px 11px;gap:1px 9px;grid-template-columns:26px minmax(0,1fr)}
   .fp-coins .fp-ic{width:26px;height:26px}
   .fp-coins span{font-size:13.5px}
@@ -110,7 +110,7 @@ html:has(#fpPage){overflow:hidden;scrollbar-gutter:auto}
       <p class="fp-ask" id="fpAsk" hidden></p>
       <h1>Trade from a vault the exchange can't empty</h1>
       <p class="fp-lede">Your coins sit in a vault that takes two signatures: yours and the exchange's. If the exchange ever disappears, you get out on your own.</p>
-      <div class="fp-do"><button class="btn primary big" type="button" data-fp="up">Create an account</button><button class="btn big" type="button" data-fp="in">Sign in</button></div>
+      <div class="fp-do"><button class="btn primary big" type="button" data-fp="up">Create an account</button><a class="btn big" href="rob">Try to rob a vault</a></div>
       <p class="fp-small">Test networks only: the coins have no value. <button class="link" type="button" data-fp="local">Try it without an account</button></p>
     </div>
     <div class="fp-shots">

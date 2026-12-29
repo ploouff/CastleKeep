@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script>
+// Light or dark colours: "ck-theme" in this browser (light, dark, or none =
+// follow the computer's own setting). Set before the page draws.
+(() => {
+  const root = document.documentElement, dark = matchMedia("(prefers-color-scheme: dark)");
+  const pick = () => { let t = ""; try { t = localStorage.getItem("ck-theme") || ""; } catch (e) {} return t === "light" || t === "dark" ? t : "auto"; };
+  const apply = () => { const t = pick(); root.dataset.theme = t === "auto" ? (dark.matches ? "dark" : "light") : t; };
+  apply();
+  dark.addEventListener("change", apply);
+  addEventListener("storage", e => { if (e.key === "ck-theme") apply(); });
+})();
+</script>
+<title>Rob this vault: Castlekeep</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='2' y='4' width='28' height='24' rx='5' fill='%232D5D4C'/%3E%3Ccircle cx='16' cy='16' r='5.5' fill='none' stroke='white' stroke-width='2.5'/%3E%3Cpath d='M16 7.5v3M16 21.5v3M7.5 16h3M21.5 16h3' stroke='white' stroke-width='2.5'/%3E%3C/svg%3E">
+<style>
+:root{
+  --paper:#E8ECF0; --panel:#F6F8F9; --ink:#17212B; --steel:#55636F; --rule:#C3CCD5; --rule-soft:#D8DEE4;
+  --pine:#2D5D4C; --pine-tint:#DAE7E0; --slate:#3E5878; --slate-tint:#DCE3EC; --amber:#AD7210; --amber-tint:#F3E5C9; --amber-ink:#7a4f08;
+  --card:#fff; --pine-btn:#2D5D4C; --pine-hover:#244c3e;
+  --display:"Bahnschrift","DIN Alternate","DIN 2014","Barlow","Roboto Condensed","Arial Narrow",sans-serif;
+  --body:"Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;
+  --mono:"Cascadia Mono",Consolas,"SF Mono",ui-monospace,monospace;
+  color-scheme:light;
+}
+:root[data-theme=dark]{
+  color-scheme:dark;
+  --paper:#11171D; --panel:#182028; --ink:#E3E8ED; --steel:#9BA8B4; --rule:#34414D; --rule-soft:#29343E;
+  --pine:#5BAA8C; --pine-tint:#1E372E; --slate:#93AFD0; --slate-tint:#223140; --amber:#D69D3E; --amber-tint:#3A2D16; --amber-ink:#E3BC6E;
+  --card:#1F2830; --pine-btn:#2F6E57; --pine-hover:#38806A;
+}
+*{box-sizing:border-box}
+html{background:var(--paper)}
+body{margin:0;font:16px/1.55 var(--body);color:var(--ink);font-variant-numeric:tabular-nums}
+h1,h2,h3,p,ol,ul{margin:0;padding:0}
+ol,ul{list-style:none}
+a{color:var(--slate)}
+button{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--slate);outline-offset:2px}
+.in{width:min(1120px,100% - 48px);margin:0 auto}
+.btn{display:inline-block;border:1px solid var(--rule);background:var(--card);color:var(--ink);border-radius:7px;padding:8px 15px;font-weight:600;cursor:pointer;text-decoration:none;white-space:nowrap}
+.btn:hover:not(:disabled){border-color:var(--steel)}
+.btn:disabled{opacity:.45;cursor:default}
+.btn.primary{background:var(--pine-btn);border-color:var(--pine-btn);color:#fff}
+.btn.primary:hover{background:var(--pine-hover)}
+
+.top{background:var(--panel);border-bottom:1px solid var(--rule)}
+.top .in{display:flex;align-items:center;gap:10px;min-height:58px}
+.top svg{width:28px;height:28px;flex:none}
+.top a.name{display:flex;align-items:center;gap:10px;color:inherit;text-decoration:none;font:600 24px/1 var(--display);letter-spacing:.02em}
+.tag{font:600 11.5px/1 var(--body);color:var(--amber-ink);background:var(--amber-tint);border-radius:999px;padding:5px 9px;white-space:nowrap}
+.top .btn{margin-left:auto}
+
+.head{padding:46px 0 34px}
+h1{font:600 clamp(36px,5vw,58px)/1.03 var(--display);text-wrap:balance}
+.head p{margin-top:14px;max-width:58ch;font-size:18px;color:var(--steel);text-wrap:pretty}
+.head p b{color:var(--ink);font-weight:600}
+
+.game{display:grid;grid-template-columns:minmax(0,430px) minmax(0,1fr);gap:48px;align-items:start;padding-bottom:60px}
+/* the vault: it stays in sight while a try is told */
+.stage{position:sticky;top:20px;padding:22px 24px 20px;background:var(--panel);border:1px solid var(--rule);border-radius:14px}
+.sides{display:grid;grid-template-columns:1fr 132px 1fr;gap:12px;align-items:center;text-align:center}
+.side span{display:block;font-size:14px;color:var(--steel)}
+.side b{display:block;font:600 34px/1.1 var(--display)}
+.vault{display:block;width:132px;height:132px}
+.vault .wheel{transform-box:fill-box;transform-origin:center;transition:transform .8s cubic-bezier(.3,.8,.3,1)}
+.vault .door{transition:opacity .5s}
+.stage[data-is=open] .wheel{transform:rotate(45deg)}
+.stage[data-is=open] .door{opacity:.45}
+.stage[data-is=no] .vault{animation:no .45s}
+@keyframes no{20%{transform:translateX(-5px)}40%{transform:translateX(5px)}60%{transform:translateX(-3px)}80%{transform:translateX(3px)}}
+.bar{display:flex;height:14px;margin:20px 0 9px}
+.bar i{display:block;flex:0 0 auto;border-radius:4px;border:0 solid var(--panel);background-clip:padding-box!important;transition:width .7s ease;min-width:0}
+.bar i.next{border-left-width:4px}
+.bar .a{background:var(--pine)}.bar .y{background:var(--slate)}
+.bar .w{background:repeating-linear-gradient(135deg,var(--slate) 0 5px,var(--slate-tint) 5px 10px)}
+.under{display:flex;justify-content:space-between;gap:12px;font-size:14px;color:var(--steel)}
+.under span:last-child{white-space:nowrap}
+
+/* the tries */
+.tries>li{border-top:1px solid var(--rule);padding:17px 0}
+.tries>li:last-child{border-bottom:1px solid var(--rule)}
+.try{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 20px;align-items:center}
+.try h2{font:600 21px/1.25 var(--display)}
+.try p{color:var(--steel);grid-column:1}
+.try .go{grid-column:2;grid-row:1/3}
+.ways{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.ways .btn{white-space:normal;text-align:left}
+.got{display:inline-block;margin-left:9px;padding:3px 9px;border-radius:999px;font:600 12.5px/1.4 var(--body);vertical-align:3px;background:var(--pine-tint);color:var(--pine)}
+.got.took{background:var(--amber-tint);color:var(--amber-ink)}
+.ways .got{margin:0 0 0 8px;vertical-align:0;padding:1px 8px}
+.told{margin-top:16px}
+.told li{display:grid;grid-template-columns:104px minmax(0,1fr);gap:0 14px;padding:7px 0;animation:in .35s}
+.told li>b{font-weight:600;color:var(--steel)}
+.told li[data-who=you]>b{color:var(--slate)}
+.told li[data-who=ann]>b,.told li[data-who=tower]>b{color:var(--pine)}
+.told li,.end{scroll-margin-bottom:18px}
+.told p{max-width:60ch}
+@keyframes in{from{opacity:0;transform:translateY(5px)}}
+.end{margin-top:10px;padding:14px 16px;border-left:3px solid var(--pine);background:var(--pine-tint);animation:in .4s}
+.end.took{border-color:var(--amber);background:var(--amber-tint)}
+.end h3{font:600 20px/1.25 var(--display)}
+.end p{margin-top:4px;max-width:62ch}
+.end q{font-style:italic}
+details{margin-top:12px}
+summary{cursor:pointer;font-size:14px;color:var(--steel);width:max-content;max-width:100%}
+summary:hover{color:var(--ink)}
+.tx{margin-top:12px;font-size:14px}
+.tx b{font-weight:600}
+.tx code{display:block;margin-top:4px;padding:9px 11px;max-height:96px;overflow:auto;background:var(--card);border:1px solid var(--rule-soft);border-radius:7px;font:12px/1.5 var(--mono);overflow-wrap:anywhere}
+#say{min-height:1.6em;margin-bottom:14px;color:var(--steel)}
+#say.bad{color:var(--amber-ink)}
+
+.band{padding:52px 0 58px;background:var(--panel);border-top:1px solid var(--rule)}
+.band .in{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:56px}
+.band h2{font:600 clamp(25px,2.8vw,33px)/1.15 var(--display);text-wrap:balance}
+.band ul{margin-top:16px}
+.band li{padding:10px 0;border-top:1px solid var(--rule)}
+.band li:last-child{border-bottom:1px solid var(--rule)}
+.band p{margin-top:14px;color:var(--steel);max-width:56ch}
+.do{display:flex;flex-wrap:wrap;gap:10px;margin-top:22px}
+@media (max-width:900px){
+  .head{padding:32px 0 24px}
+  .game{grid-template-columns:minmax(0,1fr);gap:20px}
+  .stage{top:0;z-index:2;margin:0 -8px;padding:12px 16px 10px;border-radius:0 0 14px 14px;box-shadow:0 8px 20px rgba(0,0,0,.12)}
+  .sides{grid-template-columns:1fr 62px 1fr}
+  .vault{width:62px;height:62px}
+  .side b{font-size:26px}
+  .bar{margin:10px 0 6px;height:10px}
+  .under{font-size:13px}
+  .band .in{grid-template-columns:minmax(0,1fr);gap:40px}
+  .tries>li{scroll-margin-top:170px}
+}
+@media (max-width:480px){
+  .in{width:calc(100% - 32px)}
+  .top .in{gap:8px}
+  .top a.name{font-size:20px;gap:8px}
+  .top svg{width:24px;height:24px}
+  .top .btn{border:0;background:none;padding:8px 0;color:var(--slate)}
+  .try{gap:4px 12px}
+  .try h2{font-size:19px}
+  .told li{grid-template-columns:minmax(0,1fr)}
+  .do .btn{flex:1;text-align:center}
+}
+@media (max-width:340px){.top .tag{display:none}}
+@media (pointer:coarse){.btn{min-height:42px}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header class="top"><div class="in">
+  <a class="name" href="./"><svg viewBox="0 0 32 32" aria-hidden="true"><rect x="2" y="4" width="28" height="24" rx="5" fill="#2D5D4C"/><circle cx="16" cy="16" r="5.5" fill="none" stroke="#fff" stroke-width="2.5"/><path d="M16 7.5v3M16 21.5v3M7.5 16h3M21.5 16h3" stroke="#fff" stroke-width="2.5"/></svg>Castlekeep</a>
+  <span class="tag">Practice coins</span>
+  <a class="btn" href="./">What is it?</a>
+</div></header>
+<main>
+<div class="in head">
+  <h1>Rob this vault</h1>
+  <p>You run an exchange, and you're a crook. One bitcoin sits in a vault you share with a customer, Ann: <b>0.90 is hers, 0.10 is yours</b>. You have your keys, your servers and everything she ever signed. Get more than your 0.10.</p>
+</div>
+<div class="in game">
+  <section class="stage" id="stage" aria-label="The vault">
+    <div class="sides">
+      <div class="side"><span>Ann</span><b id="ann">0.90</b></div>
+      <svg class="vault" viewBox="0 0 140 140" aria-hidden="true"><rect class="door" width="140" height="140" rx="22" fill="#2D5D4C"/><g class="wheel" fill="none" stroke="#fff" stroke-width="7"><circle cx="70" cy="70" r="26"/><path d="M70 28v16M70 96v16M28 70h16M96 70h16"/></g></svg>
+      <div class="side"><span>You</span><b id="you">0.10</b></div>
+    </div>
+    <div class="bar" aria-hidden="true"><i class="a" id="barA" style="width:90%"></i><i class="w" id="barW" style="width:0"></i><i class="y next" id="barY" style="width:10%"></i></div>
+    <div class="under"><span id="where">In the vault</span><span id="block"></span></div>
+  </section>
+  <div>
+    <p id="say" role="status">Getting the vault ready…</p>
+    <ol class="tries" id="tries">
+      <li data-try><div class="try"><h2>Just take it</h2><p>Sign a payment of the whole vault to yourself.</p><button class="btn go" type="button" data-move="take">Try it</button></div></li>
+      <li data-try><div class="try"><h2>Change what she signed</h2><p>You hold one signature of Ann's. Make it pay you.</p><button class="btn go" type="button" data-move="redirect">Try it</button></div></li>
+      <li data-try><div class="try"><h2>Guess her key</h2><p>Try random keys for a second. You might get lucky.</p><button class="btn go" type="button" data-move="guess">Try it</button></div></li>
+      <li data-try><div class="try"><h2>Cheat on a trade</h2><p>Ann sells 0.10. Write yourself down for everything.</p><button class="btn go" type="button" data-move="trade">Try it</button></div></li>
+      <li data-try><div class="try"><h2>Bring back an old balance</h2><p>Before Ann bought coins back, 0.40 was yours. You both signed that. Use it when…</p></div>
+        <div class="ways"><button class="btn" type="button" data-move="old">she's online</button><button class="btn" type="button" data-move="asleep">she's asleep</button><button class="btn" type="button" data-move="unseen">she's asleep, with no watchtower</button></div></li>
+      <li data-try><div class="try"><h2>Vanish</h2><p>Switch everything off, so her coins stay locked up.</p><button class="btn go" type="button" data-move="vanish">Try it</button></div></li>
+    </ol>
+  </div>
+</div>
+<section class="band"><div class="in">
+  <div>
+    <h2>What a vault doesn't stop</h2>
+    <ul>
+      <li>Dollars Ann leaves at the exchange as cash. Those are only your word, unless she locks them in a dollar vault.</li>
+      <li>Someone getting into Ann's computer and using her keys.</li>
+      <li>A mistake in the code. Nobody has audited it, so never use it with real coins.</li>
+      <li>An exchange and a watchtower working together while Ann's wallet is closed. On this test site the same person runs both.</li>
+    </ul>
+  </div>
+  <div>
+    <h2>This isn't a film</h2>
+    <p>Your browser is running Castlekeep's own exchange, wallet and watchtower, on a small practice Bitcoin chain that checks signatures the way the real network does. What you see is what came of your try. The coins exist only on this page.</p>
+    <div class="do"><a class="btn primary" href="./">Be Ann instead</a><button class="btn" type="button" id="share">Copy the link</button></div>
+  </div>
+</div></section>
+</main>
+<script src="rob.js"></script>
+</body>
+</html>

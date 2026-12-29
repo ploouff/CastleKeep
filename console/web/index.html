@@ -3724,6 +3724,9 @@ const signedDollars = c => (c > 0 ? "+" : c < 0 ? "−" : "") + dollarsOf(c);
 // (until they press Got it). The newest entry first; id goes up with each.
 // Someone opening the page for the first time sees none of it.
 const NEWS = [
+  {id: 22, when: "December 2026", web: true, items: [ // (only the website has that page)
+    "<b>Try to rob a vault.</b> On <a href=\"rob\" target=\"_blank\" rel=\"noopener\">a page of its own</a> you run a crooked exchange and try to get at somebody's bitcoin. It runs the real programs with practice coins, and one way works if nobody is watching. No account needed, so you can send the link to anyone.",
+  ]},
   {id: 21, when: "December 2026", items: [
     "<b>No fee you didn't ask for.</b> An exchange could add its own coins to a vault without being asked and, once the wallet was opened again, take a 0.2% fee for it. Your wallet now pays only for what you asked for, and tells you if an exchange tries.",
   ]},
@@ -3834,15 +3837,16 @@ function renderNews() {
     // Used this page before (anything of ours kept here)? Else it's all new anyway.
     for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (/^(ck-|castlekeep:)/.test(k) && k !== "ck-news-seen") before = true; }
   } catch (e) { return; }
-  const latest = NEWS[0].id;
+  const news = NEWS.filter(n => !n.web || window.castlekeepBrowser), latest = news[0].id;
   if (!seen && !before) { try { localStorage.setItem("ck-news-seen", latest); } catch (e) {} return; }
-  const fresh = NEWS.filter(n => n.id > seen).slice(0, 2);
+  const fresh = news.filter(n => n.id > seen).slice(0, 2);
   if (!fresh.length) return;
   const el = $("news");
   const list = fresh.map(n => `<ul>${n.items.map(i => `<li>${i}</li>`).join("")}</ul>`).join(""), ok = `<button class="btn mini" type="button" id="newsOk">Got it</button>`;
   el.classList.toggle("brief", !tools);
   el.innerHTML = tools ? `<h2 id="news-h">What's new<span class="when">${esc(fresh[0].when)}</span></h2>${list}${ok}`
     : `<details><summary id="news-h">What's new<span class="when">${esc(fresh[0].when)}</span></summary>${list}${ok}</details>`;
+  if (window.castlekeepExtension) for (const a of el.querySelectorAll('a[href="rob"]')) a.href = window.castlekeepExtension.server + "/rob";
   el.hidden = false;
   $("newsOk").onclick = () => { try { localStorage.setItem("ck-news-seen", latest); } catch (e) {} el.hidden = true; };
 }

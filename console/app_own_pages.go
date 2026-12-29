@@ -128,6 +128,9 @@ func policyFor(page string) string {
 		scripts += " 'wasm-unsafe-eval'"
 		connect += " https: http://127.0.0.1:* http://localhost:*"
 	}
+	if strings.Contains(page, `<script src="rob.js">`) { // (its program asks nobody anything)
+		scripts += " 'wasm-unsafe-eval'"
+	}
 	return "default-src 'self'; script-src " + scripts + "; connect-src " + connect +
 		"; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 }

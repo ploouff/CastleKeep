@@ -40,7 +40,8 @@ var (
 type btcRPC struct {
 	url  string
 	n    atomic.Uint64
-	kept *btcKept // a public network's answers, kept for a moment (chain_btc_keep.go)
+	kept *btcKept     // a public network's answers, kept for a moment (chain_btc_keep.go)
+	here *practiceBTC // the chain is in this program (chain_btc_practice.go)
 }
 
 // newBTCRPC asks the node at an address: host:port (with a path behind it for
@@ -56,6 +57,9 @@ func newBTCRPC(at string, plain bool) *btcRPC {
 func (c *btcRPC) RawRequest(method string, params []json.RawMessage) (json.RawMessage, error) {
 	if params == nil {
 		params = []json.RawMessage{}
+	}
+	if c.here != nil {
+		return c.here.answer(method, params)
 	}
 	if c.kept != nil {
 		if _, reads := btcKeeps[method]; !reads {

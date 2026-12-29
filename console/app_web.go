@@ -133,6 +133,10 @@ func (a *webApp) handler(pass map[string]string) (http.Handler, error) {
 	})
 	mux.HandleFunc("/version", versionHandler(a.version, a.sourceName)) // app_version.go
 	frontRoutes(mux)
+	mux.HandleFunc("/rob", a.rob) // app_rob_page.go
+	mux.HandleFunc("/rob.js", func(w http.ResponseWriter, r *http.Request) {
+		serveText(w, r, "text/javascript; charset=utf-8", robJS)
+	})
 	mux.HandleFunc("/extension", a.extensionHelp)
 	mux.HandleFunc("/extension.zip", a.extensionZip)
 	mux.HandleFunc("/"+loaderFile, a.file(loaderFile, "text/javascript; charset=utf-8"))
@@ -264,13 +268,15 @@ func (a *webApp) page(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	b, _ := webFS.ReadFile("web/index.html")
-	// The browser starts getting the wallet along with the page.
 	v := a.version()
-	early := fmt.Sprintf(`
+	servePage(w, r, withFront(withVersion(string(b), v, a.preload(v)+"\n<script src=\"boot.js\"></script>"), r)) // app_own_pages.go, app_front.go, app_version.go
+}
+
+// preload has the browser start getting the wallet's program along with a page.
+func (a *webApp) preload(v string) string {
+	return fmt.Sprintf(`
 <link rel="preload" href="%s?v=%s" as="fetch" type="application/wasm" crossorigin>
-<link rel="preload" href="%s?v=%s" as="script">
-<script src="boot.js"></script>`, wasmFile, v, loaderFile, v)
-	servePage(w, r, withFront(withVersion(string(b), v, early), r)) // app_own_pages.go, app_front.go, app_version.go
+<link rel="preload" href="%s?v=%s" as="script">`, wasmFile, v, loaderFile, v)
 }
 
 // version is the build stamp of the wallet being served, "" until it is built.

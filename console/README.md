@@ -690,6 +690,7 @@ folder. A file ending in `_test.go` holds the tests for the file it's named afte
 | `app_save_password.go` | Files protected with a password |
 | `app_web.go` | `go run . web`: builds the browser wallet and serves its page |
 | `app_front.go`, `web/front.html`, `web/front-*.webp` | The website's front page for new visitors, and its pictures |
+| `app_rob.go`, `app_rob_page.go`, `web/rob.html`, `web/rob.js` | "Rob this vault" (`/rob`): a visitor plays the exchange and tries to steal, with the real programs in their browser |
 | `app_browser_js.go` | The wallet as it runs inside the browser (`app_browser_other.go`: nothing, for the normal build) |
 | `app_term_other.go` | Typing a password without showing it (`app_term_js.go`: not in the browser) |
 | `app_version.go` | The "Castlekeep was updated" bar |
@@ -766,6 +767,7 @@ folder. A file ending in `_test.go` holds the tests for the file it's named afte
 | `chain_btc_config.go` | Settings per coin: exit window, fees, wording |
 | `chain_btc_fees.go` | Network fees and Speed up |
 | `chain_btc_signet.go` | Bitcoin's public test network |
+| `chain_btc_practice.go` | A practice Bitcoin chain in memory, for "Rob this vault". It checks payments with btcd's own code |
 | `chain_btc_again.go` | Sending transactions again when a node forgot them |
 | `chain_evm_again.go` | The same for the EVM chains, and coins already promised to a payment that's on its way |
 | `chain_evm.go` | The EVM chains: names, chain IDs, colours, starting Hardhat |
