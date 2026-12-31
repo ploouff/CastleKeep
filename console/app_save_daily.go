@@ -9,6 +9,9 @@ package main
 // help against a damaged or wrongly changed file, not a lost server: copy the
 // folder somewhere else now and then (SERVER.md says how).
 //
+// Each copy is read back from the disk and opened right after it's made: one
+// that can't be used counts as failed, and is tried again in an hour.
+//
 // To go back to a copy: stop the program, put the copy in place of its file
 // (same name as before, e.g. exchange.json), and start it again. (Changes
 // that go with the file it replaces aren't used with it.)
@@ -16,6 +19,8 @@ package main
 // Test networks only. Not audited.
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -33,16 +38,18 @@ var dailyEvery = 24 * time.Hour
 
 // dailyCopies is one program's daily copies of its file.
 type dailyCopies struct {
-	last   time.Time // when the newest copy was made (read from the folder at first)
+	made   time.Time // when the newest copy was made (read from the folder at first)
+	retry  time.Time // after one that didn't work: not before this
 	looked bool      // the folder was read
 	newest string    // its name
-	err    string    // the last thing that went wrong, printed once
+	err    string    // what went wrong the last time, printed once; "" = nothing
 }
 
 // copyDaily makes today's copy of file if the newest is dailyEvery old (or
 // there's none), then drops the oldest beyond dailyKeep.
-// read gives the content (nil: the file as it is on the disk).
-func (d *dailyCopies) copyDaily(file string, now time.Time, read func() ([]byte, error)) {
+// read gives the content (nil: the file as it is on the disk), and check opens
+// the finished copy as a restore would (nil: only that it was written whole).
+func (d *dailyCopies) copyDaily(file string, now time.Time, read func() ([]byte, error), check func(path string) error) {
 	if file == "" {
 		return
 	}
@@ -53,11 +60,11 @@ func (d *dailyCopies) copyDaily(file string, now time.Time, read func() ([]byte,
 		if names := dailyNames(dir, base); len(names) > 0 {
 			d.newest = names[len(names)-1]
 			if fi, err := os.Stat(filepath.Join(dir, d.newest)); err == nil {
-				d.last = fi.ModTime()
+				d.made = fi.ModTime()
 			}
 		}
 	}
-	if !d.last.IsZero() && now.Sub(d.last) < dailyEvery {
+	if !d.made.IsZero() && now.Sub(d.made) < dailyEvery || now.Before(d.retry) {
 		return
 	}
 	if read == nil {
@@ -67,7 +74,10 @@ func (d *dailyCopies) copyDaily(file string, now time.Time, read func() ([]byte,
 	if err == nil {
 		name := base + "-" + now.UTC().Format("2006-01-02") + filepath.Ext(file)
 		if err = writeFile(filepath.Join(dir, name), data); err == nil {
-			d.last, d.newest, d.err = now, name, ""
+			err = copyGood(filepath.Join(dir, name), data, check)
+		}
+		if err == nil {
+			d.made, d.retry, d.newest, d.err = now, time.Time{}, name, ""
 			names := dailyNames(dir, base)
 			for i := 0; i < len(names)-dailyKeep; i++ {
 				os.Remove(filepath.Join(dir, names[i]))
@@ -79,7 +89,24 @@ func (d *dailyCopies) copyDaily(file string, now time.Time, read func() ([]byte,
 		d.err = msg
 		fmt.Println("Couldn't make the daily copy of", filepath.Base(file)+":", msg)
 	}
-	d.last = now.Add(time.Hour - dailyEvery) // try again in an hour
+	d.retry = now.Add(time.Hour)
+}
+
+// copyGood reads a copy back and opens it.
+func copyGood(path string, data []byte, check func(string) error) error {
+	got, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(got, data) {
+		return errors.New("the copy isn't what was written")
+	}
+	if check != nil {
+		if err := check(path); err != nil {
+			return fmt.Errorf("the copy can't be opened: %v", err)
+		}
+	}
+	return nil
 }
 
 // dailyNames are the copies of base in dir, oldest first (the dates in the
@@ -109,8 +136,15 @@ func (d *dailyCopies) view(file string) string {
 	}
 	where := filepath.Join(filepath.Dir(file), dailyDir)
 	if d.newest == "" {
-		return fmt.Sprintf("No daily copy yet. They go in %s, one a day, the newest %d kept.", where, dailyKeep)
+		return fmt.Sprintf("No daily copy yet. They go in %s, one a day, the newest %d kept.%s", where, dailyKeep, d.trouble())
 	}
-	return fmt.Sprintf("Newest daily copy: %s (made %s), in %s. One a day; the newest %d are kept.",
-		d.newest, d.last.Local().Format("2 Jan 15:04"), where, dailyKeep)
+	return fmt.Sprintf("Newest daily copy: %s (made %s and opened to check it), in %s. One a day; the newest %d are kept.%s",
+		d.newest, d.made.Local().Format("2 Jan 15:04"), where, dailyKeep, d.trouble())
+}
+
+func (d *dailyCopies) trouble() string {
+	if d.err == "" {
+		return ""
+	}
+	return " The last try didn't work: " + d.err + "."
 }

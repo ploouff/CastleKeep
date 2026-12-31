@@ -86,20 +86,20 @@ func TestHealth(t *testing.T) {
 		t.Fatalf("health: %+v", h)
 	}
 	now := time.Now()
-	ws := chainWarnings([]XChainHealth{
+	ws := warnTexts(chainWarnings([]XChainHealth{
 		{Chain: "btc", Height: 5, Since: now.Add(-2 * time.Hour).Unix(), Public: true},
 		{Chain: "eth", Height: 9, Since: now.Add(-5 * time.Minute).Unix(), Public: true},
 		{Chain: "ltc", Height: 9, Since: now.Add(-48 * time.Hour).Unix()}, // a private chain: blocks when mined
 		{Chain: "pol", Err: "connection refused"},
 		{Chain: "base", Height: 7, Looked: now.Add(-20 * time.Minute).Unix(), Public: true}, // stuck since the program started
 		{Chain: "bnb", Height: 7, Looked: now.Add(-time.Minute).Unix(), Public: true},
-	}, now)
+	}, now))
 	if len(ws) != 3 || !strings.Contains(ws[0], "No new Bitcoin block for 2 hours") || !strings.Contains(ws[1], "Can't reach the Polygon node") ||
 		!strings.Contains(ws[2], "No new Base block for 20 minutes") {
 		t.Fatalf("warnings: %q", ws)
 	}
 	x.mu.Lock()
-	x.daily.last = now.Add(-4 * 24 * time.Hour)
+	x.daily.made = now.Add(-4 * 24 * time.Hour)
 	x.mu.Unlock()
 	if h := x.healthNow(); !strings.Contains(strings.Join(h.Warnings, " | "), "newest daily copy of the exchange's file is 4 days old") {
 		t.Fatalf("an old daily copy: %q", h.Warnings)

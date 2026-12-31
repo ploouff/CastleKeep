@@ -74,6 +74,8 @@
       const ex = await get("/api/exchanges").catch(() => ({})), at = (ex.List || []).find(e => e.Key === ex.Picked);
       w.prices = at && at.URL || server + "/exchange";
       w.alerts = ((await get("/api/alerts")).Alerts || []).map(a => ({id: a.ID, chain: a.Chain, ticker: a.Ticker, price: a.Price, up: !!a.Up}));
+      w.regular = (await get("/api/regular").catch(() => ({}))).Next || 0; // when it has to be running for a regular buy
+      w.lookout = await get("/api/lookout").catch(() => []); // what to ask the chains about its vaults (wallet_lookout.go)
     }
     const is = JSON.stringify([w, !!pin.locked]);
     if (is === sent || over) return;
@@ -120,6 +122,11 @@
     note: n => send({note: n}), quiet,
     forget: () => { try { localStorage.removeItem("ck-small@" + host); } catch (e) {} },
     allowed: async () => !!server && chrome.permissions.contains(allow(server)),
+    // permit asks the browser for one more address, a watchtower's (straight
+    // from a click).
+    permit: async text => {
+      if (!(await chrome.permissions.request(allow(clean(text))))) throw new Error("Your browser didn't let the extension talk to that address, so it can't be used.");
+    },
     // choose asks the browser to let the extension talk to a server (it has to
     // be called straight from a click), checks that one is there and keeps it.
     choose: async text => {

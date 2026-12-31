@@ -223,6 +223,19 @@ func TestPagePolicy(t *testing.T) {
 		if rec.Header().Get("X-Frame-Options") != "DENY" || rec.Header().Get("Referrer-Policy") != "no-referrer" {
 			t.Errorf("%s: headers %v", name, rec.Header())
 		}
+		if rec.Header().Get("Cross-Origin-Opener-Policy") != "same-origin" || !strings.Contains(rec.Header().Get("Permissions-Policy"), "camera=()") {
+			t.Errorf("%s: headers %v", name, rec.Header())
+		}
+		// Only a page that came over HTTPS says to come back that way: on one's own computer there's none.
+		if s := rec.Header().Get("Strict-Transport-Security"); s != "" {
+			t.Errorf("%s asks for HTTPS on this computer: %s", name, s)
+		}
+		over, r := httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil)
+		r.Header.Set("X-Forwarded-Proto", "https")
+		servePage(over, r, page)
+		if s := over.Header().Get("Strict-Transport-Security"); !strings.HasPrefix(s, "max-age=") || strings.Contains(s, "includeSubDomains") {
+			t.Errorf("%s over HTTPS: %q", name, s)
+		}
 		with := pagePolicy(withVersion(page, "x", "\n<script src=\"boot.js\"></script>"))
 		if !strings.Contains(with, "'wasm-unsafe-eval'") {
 			t.Errorf("%s with the wallet in it: %s", name, with)
@@ -522,6 +535,81 @@ func TestAttackHalfSwap(t *testing.T) {
 		e.ok(err)
 		if c := x.Cash(w.Account); c != 0 || e.agree(to) != v0+r.Got {
 			t.Fatalf("%s to %s: cash %s after half a swap", from, to, fmtUSD(c))
+		}
+	}
+}
+
+// Without the cash for a swap, the sale comes first. A crooked wallet asks for a
+// swap whose sale brings in a lot, and then puts a much smaller sale in its
+// place: that one mustn't count as the first one's.
+func TestAttackSmallerSale(t *testing.T) {
+	e := newFinish(t)
+	e.ready("btc", "ltc", third)
+	x, w := e.x, e.w
+	leg := func(chain string) SwapLeg {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if isEVM(chain) {
+			return SwapLeg{Chain: chain, VaultID: w.evm[chain].vault.key()}
+		}
+		v := w.chains[chain].vault
+		h, err := w.nextHash(chain, v)
+		e.ok(err)
+		return SwapLeg{Chain: chain, VaultID: v.id, UHash: h}
+	}
+	share := func(chain string) int64 {
+		if isEVM(chain) {
+			return w.evm[chain].vault.latest().UserSats
+		}
+		return w.chains[chain].vault.latest().UserSats
+	}
+	for _, c := range [][3]string{{third, "btc", "ltc"}, {"btc", third, "ltc"}} {
+		from, big, small := c[0], c[1], c[2]
+		x.mu.Lock()
+		x.cash[w.Account] = 0
+		x.mu.Unlock()
+		many := coinsFor(3_000, e.price(from)) // $30
+		ask := func(to SwapLeg, sats int64) (r SwapResp) {
+			t.Helper()
+			e.ok(w.call("/v1/swap", SwapReq{Account: w.Account, From: leg(from), To: to, Sats: sats, Proto: centProto, PriceFrom: e.price(from), PriceTo: e.price(to.Chain)}, &r))
+			if !r.SellFirst {
+				t.Fatal("the exchange lets a wallet without cash buy first")
+			}
+			return r
+		}
+		before := share(from)
+		first := ask(leg(big), many)
+		w.mu.Lock()
+		w.dropNow(from) // (on an EVM chain asking again is enough)
+		w.mu.Unlock()
+		second := ask(leg(small), many/50)
+		w.mu.Lock()
+		e.ok(w.swapAgree(from, second.Sell, before-many/50, tradeNote{Kind: "swap-sell", Side: "sell", Price: second.PriceFrom, Sats: many / 50}))
+		var err error
+		if isEVM(big) {
+			we := w.evm[big]
+			sig, serr := w.ethSign(we, we.vault, "castlekeep-state", first.Buy.Eth.Nonce, first.Buy.Eth.UserSats)
+			e.ok(serr)
+			err = w.call("/v1/eth/commit", EthCommitReq{we.vault.key(), first.Buy.Eth.Nonce, sig, big}, nil)
+		} else {
+			err = w.call("/v1/swap/buy", SwapBuyReq{w.Account, big, w.chains[big].vault.id, first.Buy.UTXO.Index}, nil)
+		}
+		w.mu.Unlock()
+		if err == nil {
+			t.Errorf("%s to %s: coins for %s after a sale of %s (cash now %s)", from, big, fmtUSD(3_000), fmtUSD(3_000/50), fmtUSD(x.Cash(w.Account)))
+		}
+		w.mu.Lock()
+		w.dropNow(big)
+		w.dropNow(small)
+		w.mu.Unlock()
+		if err == nil {
+			return
+		}
+		// The rest still works.
+		e.ok(w.Swap(from, small, many))
+		e.ok(w.Swap(from, big, many))
+		if c := x.Cash(w.Account); c < 0 || c > 300 {
+			t.Fatalf("cash %s after two swaps", fmtUSD(c))
 		}
 	}
 }

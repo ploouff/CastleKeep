@@ -261,7 +261,7 @@ func TestSharedTowerLimits(t *testing.T) {
 	bob, carol, dave := TowerAuth{"bob-1", newToken()}, TowerAuth{"carol-1", newToken()}, TowerAuth{"dave-1", newToken()}
 	err = up(bob, "203.0.113.7")
 	expectRefused(t, err, "today")
-	if _, isLimit := err.(limitErr); !isLimit {
+	if !isLimit(err) {
 		t.Fatal("too many new wallets isn't reported as a limit on how often")
 	}
 	ok(up(bob, "198.51.100.1"))

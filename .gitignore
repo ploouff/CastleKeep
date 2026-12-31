@@ -5,3 +5,19 @@
 console/castlekeep
 console/castlekeep.new
 console/castlekeep.built
+
+# Things that must never be published: keys, passwords, and the programs' saved files
+.env
+.env.*
+*.pem
+*.key
+*.keystore
+id_ed25519*
+id_rsa*
+castlekeep-data/
+exchange*.json
+exchange*.json.changes
+watchtower*.json
+watchtower*.json.changes
+wallet-*.json
+miner.json

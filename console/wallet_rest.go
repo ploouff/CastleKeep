@@ -5,10 +5,12 @@ package main
 // a hidden page, and that page closes once the wallet has nothing left to do
 // (web/extension-keeper.js). Test networks only.
 
+import "time"
+
 // Busy: an order that may still fill (the wallet has to check and sign each
-// fill), a buy that's going on, a trade or swap whose answer hasn't arrived,
-// or a vault that isn't quite open. An exit isn't one: the separate watchtower
-// looks after it while no page is open.
+// fill), a buy that's going on or due (wallet_regular.go), a trade or swap
+// whose answer hasn't arrived, or a vault that isn't quite open. An exit isn't
+// one: the separate watchtower looks after it while no page is open.
 func (w *Wallet) Busy() bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -23,7 +25,7 @@ func (w *Wallet) Busy() bool {
 // busyHere is Busy at one exchange (w.mu held).
 func (w *Wallet) busyHere() bool {
 	for _, o := range w.orders {
-		if o.Left > 0 && o.Seen != "cancelled" { // (filled: matched, but not signed yet)
+		if o.Left > 0 && o.Seen != "cancelled" || o.Ended != 0 && o.mayFill(1, time.Now()) { // (filled: matched, but not signed yet)
 			return true
 		}
 	}
@@ -32,7 +34,7 @@ func (w *Wallet) busyHere() bool {
 			return true
 		}
 	}
-	if w.swap != nil || len(w.asked) > 0 {
+	if w.swap != nil || len(w.asked) > 0 || w.regularNow() {
 		return true
 	}
 	for _, wc := range w.chains {

@@ -5,12 +5,13 @@
 // place: when the full page opens it, this page hands it over and closes. It
 // also closes ten minutes after the small window was last open, unless the
 // wallet still has something to do (wallet_rest.go). The extension's button
-// script opens it by itself when an order needs the wallet (extension-button.js).
+// script opens it by itself when an order needs the wallet, or a vault does
+// (extension-button.js; for a vault it closes after two minutes).
 // What the wallet has to say while the small window is closed goes out as
 // notifications of the browser.
 (async () => {
   "use strict";
-  const X = window.castlekeepExtension, W = X.which(), MIN = 60000;
+  const X = window.castlekeepExtension, W = X.which(), MIN = 60000, LONG = location.hash === "#guard" ? 2 : 10;
   const IDLE = "ck-pin-idle"; // as in boot.js: lock after so many minutes unused
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const msgOf = e => String(e && e.message ? e.message : e).replace(/^The watchtower said: /, "");
@@ -147,7 +148,7 @@
     if (/^(pin|out|failed)$/.test(state) && (await navigator.locks.query()).held.some(l => l.name === "castlekeep-" + W.key)) window.close();
     if (state === "open" || state === "locked") {
       await tell().catch(() => {});
-      if (away > 10 * MIN && !doing && !(await window.castlekeepWallet.busy())) { await X.reportNow(); window.close(); }
+      if (away > LONG * MIN && !doing && !(await window.castlekeepWallet.busy())) { await X.reportNow(); window.close(); }
     } else if (away > MIN) window.close();
   }
   now();

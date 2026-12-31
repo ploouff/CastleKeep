@@ -116,7 +116,7 @@ func (x *Exchange) mayRead(acct string, r PageReq) error {
 	g := x.guard
 	x.mu.Unlock()
 	if g != nil && !g.acct.allowN(acct, float64(len(r.Reads))/pageReadsPer) {
-		return limitErr(tooManyWallet)
+		return odd(oddMany, acct, limitErr(tooManyWallet))
 	}
 	for _, a := range r.Reads {
 		k, ok := pageKinds[a.Path]

@@ -81,6 +81,8 @@ type LookResp struct {
 	EVM  []ethStateRec `json:",omitempty"`
 	Fund int64         `json:",omitempty"` // buying capacity the exchange has sent to this vault that isn't in a state yet
 	Exch []byte        `json:",omitempty"` // a quantum-resistant vault: the exchange's one-time key
+	// The exchange was put back from an older copy and asks what the wallet has (app_put_back.go)
+	PutBack bool `json:",omitempty"`
 }
 
 // ------------------------------------------------------------------ the exchange's side
@@ -116,7 +118,7 @@ func (x *Exchange) lookVault(r LookReq) (LookResp, error) {
 		return LookResp{}, userErr(unknownVault)
 	}
 	rec := saveVault(v.def, v.gens, v.states)
-	out := LookResp{Index: v.latest().Index}
+	out := LookResp{Index: v.latest().Index, PutBack: v.putBack}
 	if r.Have < 0 {
 		out.Def = &rec.Def
 	}
@@ -170,6 +172,7 @@ func (x *Exchange) lookEVM(r LookReq) (LookResp, error) {
 	if v == nil || v.account != r.Account {
 		return LookResp{}, userErr(unknownVault)
 	}
+	out.PutBack = v.putBack
 	if v.pq != nil {
 		out.Exch = v.pq.book.Key()
 	}
@@ -426,14 +429,71 @@ func (h *hdWallet) numberOf(script []byte) (uint32, bool) {
 	return 0, false
 }
 
-// bookSeed is the seed of a quantum-resistant vault's one-time keys: it
-// follows from the wallet's key and the exchange's one-time key, which the
-// contract records and which is new for every vault.
-func bookSeed(key *btcec.PrivateKey, exchKey []byte) []byte {
+// bookSeed is the seed of a quantum-resistant vault's one-time keys. It follows
+// from the wallet's key and from things a wallet opened from an older copy can
+// find out again: the contract, the exchange, its one-time key for the vault
+// (which the contract records) and a number close to the vault's own.
+//
+// That number goes up with every vault (bookNumber), so no two of them have
+// the same keys, whatever the exchange says its own key is: a one-time key
+// that signs two messages gives itself away.
+func (w *Wallet) bookSeed(we *wEth, contract string, number int64, exchKey []byte) []byte {
+	m := hmac.New(sha256.New, we.key.Serialize())
+	fmt.Fprintf(m, "castlekeep-pq-book-2/%s/%s/%d/", strings.ToLower(contract), strings.ToLower(we.exchAddr), number)
+	m.Write(w.acctKey.Serialize()) // (another one at every exchange)
+	m.Write(exchKey)
+	return m.Sum(nil)
+}
+
+// oldBookSeed is how it was until 2026-12-29: by the exchange's key alone.
+func oldBookSeed(key *btcec.PrivateKey, exchKey []byte) []byte {
 	m := hmac.New(sha256.New, key.Serialize())
 	m.Write([]byte("castlekeep-pq-book-1/"))
 	m.Write(exchKey)
 	return m.Sum(nil)
+}
+
+// booksOff is how far a vault's number in bookSeed can be from the one it has
+// on the contract: other people's deposits can come first, and deposits that
+// didn't go through count too.
+const booksOff = 8
+
+// bookNumber is the number for the next vault's keys. next is the number that
+// the contract gives out next.
+func (we *wEth) bookNumber(next *big.Int) (int64, error) {
+	if next.BitLen() > 62 {
+		return 0, userErr("Couldn't read the contract.")
+	}
+	return max(next.Int64(), we.books+1), nil
+}
+
+// booksNear are the numbers vault id's keys can have, the likeliest first.
+func booksNear(id *big.Int) []int64 {
+	if id.BitLen() > 62 {
+		return nil
+	}
+	out := []int64{id.Int64()}
+	for i := int64(1); i <= booksOff; i++ {
+		out = append(out, id.Int64()-i, id.Int64()+i)
+	}
+	return out
+}
+
+// findBook makes the one-time keys of our vault id on contract again. uk and
+// ek are the two sides' keys that the contract has. nil: they aren't ours.
+func (w *Wallet) findBook(we *wEth, contract string, id *big.Int, uk, ek []byte) *pqBook {
+	for i, n := range booksNear(id) {
+		if b := pqBookFrom(w.bookSeed(we, contract, n, ek), 0); bytes.Equal(uk, b.Key()) {
+			we.books = max(we.books, n)
+			return b
+		}
+		if i == 0 {
+			if b := pqBookFrom(oldBookSeed(we.key, ek), 0); bytes.Equal(uk, b.Key()) {
+				return b
+			}
+		}
+	}
+	return nil
 }
 
 // looks is how sure the wallet is that it has a vault's newest state.
@@ -442,6 +502,7 @@ type looks struct {
 	looked  time.Time
 	lookErr error
 	held    string    // why it doesn't publish its state, as last logged
+	shown   time.Time // when it last asked whether the exchange needs to be shown its state (app_put_back.go)
 	copied  bool      // the server's copy may hold a state that wasn't agreed after all (saveSafe)
 	behind  bool      // the file was from before the newest state; the wallet has caught up since
 	taken   int       // the last state it took over from the exchange, plus 1 (0: none); saved
@@ -577,12 +638,17 @@ func (w *Wallet) takeOver(wc *wChain, v *wVault, r LookResp) error {
 		if gr.Amt <= 0 || gr.UserDep < 0 || gr.ExchDep < 0 || gr.UserDep+gr.ExchDep != gr.Amt {
 			return bad("deposits that don't add up")
 		}
+		// The first deposit is all the user's, and the exchange adds to it later.
+		// The pay-back goes by this, and we're about to sign one.
+		if i == 0 && gr.ExchDep != 0 || i > 0 && gr.UserDep != gens[i-1].userDep {
+			return bad("it says the deposit was its own")
+		}
 		g := v.def.loadGen(i, gr)
 		vp, rp := v.def.vaultPath(g), v.def.refundPath(g)
 		if !vp.exchOK(g.exitTx, g.exitSigX) || !rp.exchOK(g.refundTx, g.refundSigX) {
 			return bad("its signature on the exit request is wrong")
 		}
-		if !wc.c.isSeenID(g.vaultOut) {
+		if !wc.c.isSeenID(g.vaultOut) || !wc.c.pays(g.vaultOut, g.vaultAmt, v.def.vaultScript(i)) {
 			return laterErr{userErr("Your vault's newest deposit isn't on the chain your wallet sees yet.")}
 		}
 		g.exitSigU, g.refundSigU = vp.sign(g.exitTx, v.key), rp.sign(g.refundTx, v.key)
@@ -610,6 +676,9 @@ func (w *Wallet) takeOver(wc *wChain, v *wVault, r LookResp) error {
 		}
 		if sr.Index != len(states) || sr.Gen < 0 || sr.Gen >= len(gens) {
 			return bad("a state is missing")
+		}
+		if n := len(states); n == 0 && sr.Gen != 0 || n > 0 && sr.Gen != states[n-1].Gen && sr.Gen != states[n-1].Gen+1 {
+			return bad("a deposit without a balance")
 		}
 		g := gens[sr.Gen]
 		s, err := v.def.buildState(g, sr.Index, sr.Gen, sr.Label, sr.UserSats, sr.ExchSats, sr.RHash, sr.UHash)
@@ -647,6 +716,11 @@ func (w *Wallet) takeOver(wc *wChain, v *wVault, r LookResp) error {
 	}
 	if len(states) == 0 || states[len(states)-1].Index != r.Index {
 		return bad("its newest state is missing")
+	}
+	// Every deposit comes with a balance that we signed. One without could be
+	// anything: we'd ask for our exit from it, and trade on nothing.
+	if states[len(states)-1].Gen != len(gens)-1 {
+		return bad("a deposit without a balance")
 	}
 	for _, x := range given {
 		if !secretMatches(x.r, x.s.rHash) {
@@ -1270,8 +1344,11 @@ func (w *Wallet) ethVaultFrom(we *wEth, pq bool, id *big.Int, r LookResp) (*wEth
 		if err != nil {
 			return nil, 0, laterErr{userErr("Your wallet couldn't read the %s. Try again in a moment.", contractWord(we.id))}
 		}
-		v.pq = &pqSide{book: pqBookFrom(bookSeed(we.key, ek), 0), theirKey: ek, theirMax: -1}
-		if len(r.Exch) > 0 && !bytes.Equal(ek, r.Exch) || !bytes.Equal(uk, v.pq.book.Key()) {
+		v.pq = &pqSide{theirKey: ek, theirMax: -1}
+		if len(r.Exch) == 0 || bytes.Equal(ek, r.Exch) {
+			v.pq.book = w.findBook(we, c.contract, id, uk, ek)
+		}
+		if v.pq.book == nil {
 			return nil, 0, errors.New("its one-time keys aren't this wallet's")
 		}
 	}

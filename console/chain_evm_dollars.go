@@ -20,7 +20,6 @@ package main
 import (
 	"bytes"
 	_ "embed"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
@@ -245,28 +244,9 @@ func (e *EthEngine) deployUSD() error {
 		e.usdContract = a
 		return nil
 	}
-	hash, err := e.callStr("eth_sendTransaction", map[string]string{
-		"from": e.faucetAddr, "data": "0x" + strings.TrimSpace(castleVaultUSDBin), "gas": "0x3d0900"})
-	if err != nil {
-		return fmt.Errorf("couldn't deploy the dollar contract: %v", err)
-	}
-	if _, err := e.call("evm_mine"); err != nil {
-		return err
-	}
-	rr, err := e.call("eth_getTransactionReceipt", hash)
-	if err != nil {
-		return err
-	}
-	var rc struct {
-		ContractAddress string `json:"contractAddress"`
-		Status          string `json:"status"`
-	}
-	json.Unmarshal(rr, &rc)
-	if rc.Status != "0x1" || rc.ContractAddress == "" {
-		return errors.New("deploying the dollar contract failed")
-	}
-	e.usdContract = rc.ContractAddress
-	return nil
+	var err error
+	e.usdContract, err = e.deployLocal(castleVaultUSDBin, "0x3d0900", "the dollar contract")
+	return err
 }
 
 // ------------------------------------------------------------------ the exchange

@@ -18,7 +18,7 @@ Each part stands on its own: pick what you want to try.
 | **The page** | [AQ. Pages](#aq-pages-every-version-of-the-wallet)<br>[AB. On a phone](#ab-on-a-phone)<br>[AG. Light or dark colours](#ag-light-or-dark-colours)<br>[AW. Your dollars and Settings](#aw-your-dollars-and-settings-every-version-of-the-wallet)<br>[AH. What's new](#ah-whats-new-wallet-page)<br>[AL. "Castlekeep was updated" bar](#al-castlekeep-was-updated-bar-wallet-page) |
 | **Networks** | [G. The other EVM chains](#g-the-other-evm-chains-polygon-base-bnb-chain-avalanche)<br>[F. Bitcoin signet](#f-bitcoin-signet-public-test-network)<br>[H. Public EVM test networks](#h-public-evm-test-networks-sepolia-amoy-base-sepolia-bnb-chain-testnet-fuji)<br>[O. Starter coins](#o-starter-coins-public-test-networks)<br>[BC. Solana](#bc-solana-separate-programs-and-browser-wallet) |
 | **When something goes wrong** | [J. The separate watchtower](#j-the-separate-watchtower-while-your-wallet-is-closed)<br>[AR. Trades that get interrupted](#ar-trades-that-get-interrupted-separate-programs-and-browser-wallet)<br>[AU. Deposits, and networks that don't answer](#au-deposits-and-networks-that-dont-answer-separate-programs-and-browser-wallet)<br>[AY. The bug hunt](#ay-the-bug-hunt-separate-programs)<br>[BE. The attack review](#be-the-attack-review-separate-programs) |
-| **A server and its admin pages** | [K. Shared mode](#k-shared-mode-a-server-friends-use)<br>[AI. Server health and activity](#ai-server-health-and-activity-admin-page)<br>[AJ. Accounts on the watchtower's page](#aj-accounts-on-the-watchtowers-page)<br>[AT. Pages on the admin and watchtower pages](#at-pages-on-the-admin-and-watchtower-pages)<br>[R. Proof of reserves](#r-proof-of-reserves-separate-programs-and-browser-wallet)<br>[W. Daily copies of the exchange's and watchtower's files](#w-daily-copies-of-the-exchanges-and-watchtowers-files)<br>[AK. Updating a server with one command](#ak-updating-a-server-with-one-command)<br>[BF. Many friends at once](#bf-many-friends-at-once-separate-programs)<br>[BG. The front page](#bg-the-front-page-browser-wallet)<br>[BQ. Rob this vault](#bq-rob-this-vault-browser-wallet) |
+| **A server and its admin pages** | [K. Shared mode](#k-shared-mode-a-server-friends-use)<br>[AI. Server health and activity](#ai-server-health-and-activity-admin-page)<br>[AJ. Accounts on the watchtower's page](#aj-accounts-on-the-watchtowers-page)<br>[AT. Pages on the admin and watchtower pages](#at-pages-on-the-admin-and-watchtower-pages)<br>[R. Proof of reserves](#r-proof-of-reserves-separate-programs-and-browser-wallet)<br>[W. Daily copies of the exchange's and watchtower's files](#w-daily-copies-of-the-exchanges-and-watchtowers-files)<br>[AK. Updating a server with one command](#ak-updating-a-server-with-one-command)<br>[BF. Many friends at once](#bf-many-friends-at-once-separate-programs)<br>[BG. The front page](#bg-the-front-page-browser-wallet)<br>[BQ. Rob this vault](#bq-rob-this-vault-browser-wallet)<br>[BX. The launch checklists](#bx-the-launch-checklists) |
 
 At the end: [What a failure looks like](#what-a-failure-looks-like).
 
@@ -1572,6 +1572,162 @@ By hand:
 3. **Bring back an old balance** when **she's online** or **she's asleep**: you're caught, and lose your 0.10 too. **She's asleep, with no watchtower**: you get away with 0.30. That's how it really is, and why wallets use a watchtower.
 4. **Vanish**: 144 blocks later Ann has all of it back without you.
 5. **Look at the payments** under a try shows them whole, and what the network said about a refused one.
+
+## BR. Hammering the Bitcoin vault
+
+The rules of the Bitcoin and Litecoin vault are written down a second time in the tests, and random attacks are checked against them: who may move which
+output, when, and with what. The practice chain checks every payment with btcd's own code, so what it says is what Bitcoin would say.
+
+Automatic tests (about two minutes; the last one builds the console with 39 mistakes in it that can be switched on, and tries them one at a time):
+```
+go test -run "TestBitcoinHammer" -v -timeout 20m
+```
+
+- `TestBitcoinHammerRules`: any payment anyone could try from any vault output, both kinds of vault, with right and wrong signatures, secrets and waiting times. What the chain takes must be what the rules allow, and the other way round.
+- `TestBitcoinHammerHonest`: whole games between the real exchange and the real wallet. One of them is crooked: it loses messages, lies, publishes old balances. The honest one must end up with its share, also when payments vanish before a block has them.
+- `TestBitcoinHammerCatches`: 39 planted mistakes, each of which the tests must notice.
+
+For longer (this uses nearly every processor):
+```
+set CASTLEKEEP_HAMMER=10m
+go test -run "TestBitcoinHammerRules|TestBitcoinHammerHonest" -v -timeout 60m
+set CASTLEKEEP_HAMMER=
+```
+
+The bugs it found have tests of their own: `TestUnfinishedTradeGetsIn`, `TestWaitingExitThrownOut`, `TestSaleThatOnlyWaited`, `TestOldBalanceOnlyShown`,
+`TestExitThatVanished`, `TestSettlementThatOnlyWaited` and `TestTowerSettlementDropped`.
+
+## BS. Several watchtowers (separate programs and browser wallet)
+
+A wallet has one main watchtower and can have up to four more, anyone's. Trades never wait for those.
+
+Automatic tests (about 20 seconds):
+```
+go test -run "TestSecondWatchtower|TestWatchtowerThatIsOff|TestChangingTheMainWatchtower|TestAddWatcherAddress" -v -timeout 10m
+```
+
+By hand:
+
+1. `go run . start` in one window. In another, a second watchtower: `go run . watchtower -port 9401 -data %USERPROFILE%\castlekeep-data\second`.
+2. On your wallet's **Account** page, under **Watchtowers**, type `http://127.0.0.1:9401` and press **Add**. After a moment the list says what it's doing.
+3. Open a Bitcoin vault, sell, and buy a little. Close the wallet and the first watchtower, set the exchange to cheat on its page, and mine: the second one takes the exchange's share.
+4. **Remove** makes it forget your vaults.
+
+## BT. The extension keeps watch (browser extension)
+
+While no page of your wallet is open, the extension asks the chains every ten minutes whether somebody has begun to close one of your vaults. If so, it starts
+the wallet out of sight, which answers as always, and tells you. With a PIN it asks you to unlock it, and can already punish an old Bitcoin or Litecoin balance by itself.
+
+Automatic tests (about a minute; the last one needs Edge or Chrome):
+```
+go test -run "TestLookout|TestExtensionGuards" -v -timeout 10m
+```
+
+By hand: open a vault in the extension, close every Castlekeep page, set the exchange to cheat on its admin page and mine a block. Within ten minutes there's a message. (The browser has to be running.)
+
+## BU. Buying regularly (separate programs and browser wallet)
+
+Automatic tests (about 15 seconds):
+```
+go test -run "TestRegular" -v -timeout 10m
+```
+
+- `TestRegularDates`: every day, week, two weeks and month, also from the 31st, and after months with the wallet closed.
+- `TestRegularBuys`: buys on time, once and never twice, also when the wallet stops half way; waits for too little cash or a price above the limit; stops when the fee went up or the vault is closed.
+
+By hand:
+
+1. On the **Trade** page of a coin with a vault, open **Buy regularly**. Type 50, pick **every week**, and press **Buy now and every week**. It buys once now and lists the next date.
+2. **Pause** and **Remove** do what they say. With a price limit below the price it waits, and says why.
+
+## BV. Trading bots (separate programs)
+
+[`BOTS.md`](BOTS.md) explains it, and `console/bot` is an example. Automatic tests (about 15 seconds):
+```
+go test ./bot
+go test -run TestBotExample -v -timeout 5m
+```
+
+- The first tests what the bot decides, its limits, and that it only talks to a wallet on your own computer.
+- The second starts the exchange, a wallet and the bot, moves the price, and looks at what was traded.
+
+## BW. The second attack review (separate programs)
+
+Every file was read once more as an attacker would, after the parts above were added. Each hole has a test that failed before the fix.
+
+Automatic tests (about a minute):
+```
+go test -run "TestAttack|TestOldBookFoundAgain|TestBookNumbers|TestHistoryFile|TestWorstPrice" -v -timeout 10m
+```
+
+| Who cheats | What went wrong before | Test |
+| --- | --- | --- |
+| A wallet | Swapping with a much smaller sale than agreed gave it the other coin for almost nothing | `TestAttackSmallerSale` |
+| A wallet | "Trade now", swaps and first coins went on at an old price when the real-world prices stopped coming | `TestAttackOldPrice` |
+| An exchange | It could fill a limit order long after you had cancelled it | `TestAttackCancelledOrder` |
+| An exchange | It could leave itself a share too small to send on, and then your newest Bitcoin balance couldn't be published | `TestAttackTinyShare` |
+| An exchange | Giving two quantum-resistant vaults the same keys made the wallet use its one-time keys twice | `TestAttackSameBook` |
+| An exchange | A wallet opened from an older copy believed what it said about who had put in what | `TestAttackMadeUpDeposit` |
+| An exchange | A wallet could forget a signed deposit of the exchange's that a block took later | `TestAttackForgottenSplice` |
+| An exchange | A sale went through at whatever the price was when it answered. Now the page's price counts, less a little | `TestWorstPrice` |
+| Anyone | The watchtower told anyone who asked on which device an account was signed in | `TestAttackWhereSignedIn` |
+| A friend | A note that starts with `=` was a formula in the downloaded history | `TestHistoryFile` |
+
+## BX. The launch checklists
+
+Four checklists for people who put a new website online went round: what to check first, tricks to try on your own site, and habits that keep it
+running. This part says where Castlekeep stands on each point. It is not an audit, and a checklist can't show that nothing else is wrong.
+
+Automatic tests (about two minutes):
+```
+go test -run "TestLaunch|TestNoSecretsInSources|TestOddLog|TestRefused|TestNewLink|TestTell|TestDailyCopyFails|TestPutBack|TestUpdateScript|TestCopiedOnce|TestNoCopiedCode|TestPagePolicy" -v -timeout 10m
+```
+
+**Tricks to try on your own site**
+
+| Trick | What happens here | Test |
+| --- | --- | --- |
+| Open the admin page by its address | The page comes without anything in it; every request needs the secret link | `TestLaunchExchange` |
+| Change an id to somebody else's | Refused: each request is signed by the wallet it's about | `TestLaunchExchange` |
+| Look for keys in the page | There are none | `TestLaunchFiles` |
+| Send your own price | The exchange uses its own | `TestLaunchExchange` |
+| Order a negative, huge or odd amount | Refused | `TestLaunchExchange` |
+| Fake a payment | A deposit counts when the chain has it, not when somebody says so | the vault tests |
+| Send the same request 100 times at once | It counts once | `TestLaunchExchange` |
+| Make yourself admin when signing up | There is no such setting; extra fields are ignored | `TestLaunchAccounts` |
+| Guess the sign-in code or password | After five wrong ones the account waits, longer each time | `TestLaunchAccounts` |
+| A script as a name | Refused as a username, plain text everywhere else | `TestLaunchAccounts` |
+| Upload something else than asked for | Only a wallet's backup can be uploaded, at most 2 MB; the server can't open it and never runs it | `TestLaunchAccounts` |
+| Open `.env`, `.git`, backups | Not there | `TestLaunchFiles` |
+| Keys in the published sources | None found, and the test looks each time | `TestNoSecretsInSources` |
+
+**Changed because of the lists**
+
+| Point | Before | Now |
+| --- | --- | --- |
+| Write down suspicious things | Refused requests left no trace | **Refused lately** on both operator pages, and a warning when there are many |
+| Know first when something breaks | Only the page said so | Short messages to your phone ([SERVER.md](SERVER.md#when-something-looks-wrong-messages-and-the-refused-list)) |
+| Replace a leaked key | The admin link could only be changed by editing a file | **Make a new link** |
+| Try out going back to a copy | A restored exchange could send an old balance to the chain, which wallets take for cheating | It waits for each wallet to show its newest balance, and each copy is opened once to check it |
+| Undo a bad update | By hand | `update.sh -back` |
+| Codes for a lost password work once | A recovery code worked again and again | Using it gives you a new one |
+| Page headers | Some were missing | A page can't use the camera, microphone, place or payments, other sites' windows can't reach it, and browsers come back over HTTPS only |
+| Unused packages | Two | Removed |
+| Copied code | The same lines in several places | In one place, and a test that looks for copies |
+| Long lists | Drew everything at once | 50 rows at a time, with a **Find** box |
+
+**Doesn't apply:** database queries (there's no database), cookies and forged requests that ride on them (there are no cookies: wallets sign their requests), an AI to talk into
+things, uploading photos.
+
+**Still open, on purpose:** `golang.org/x/crypto` is the old version that the Bitcoin packages ask for. Its known holes are in parts Castlekeep doesn't use (mostly SSH).
+More servers only make sense once one is too small.
+
+By hand, on a server:
+
+1. Open `/exchange/?token=wrong`. The page stays empty. On your own admin page, **Refused lately** has a new line.
+2. Type a wrong password for your account five times: it says how long to wait. The watchtower's page lists it under **Refused lately**.
+3. **Make a new link** on the admin page: the old address stops working in every other tab.
+4. **Forgot your password?** with your recovery code: a new code comes up, and the old one is refused from then on.
 
 ## What a failure looks like
 

@@ -837,6 +837,7 @@ func (b *browserWallet) signIn(user, password, code, appCode, server, device str
 	out.Set("elsewhere", c.Elsewhere)
 	out.Set("since", c.Since)
 	out.Set("twoStepOff", c.TwoStepOff)
+	out.Set("code", c.NewCode) // after a recovery: the new recovery code, to show once
 	out.Set("pinOff", pinOff)
 	return out, nil
 }

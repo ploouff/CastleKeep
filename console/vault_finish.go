@@ -233,7 +233,7 @@ func (x *Exchange) recordTrade(v *xVault, p *xPending) {
 	v.states = append(v.states, p.st)
 	v.pend = nil
 	x.tradeCash(v.account, v.chain, p.side, p.cost, p.fee, p.leg)
-	x.saleSigned(p.side, saleOf(v.chain, v.id, p.st.Index))
+	x.saleSigned(p.sale)
 	v.log("State #%d signed: %s", p.st.Index, p.st.Label)
 	if p.leg == nil { // (a fill from the book was counted when it matched)
 		x.candleTrade(v.chain, p.st.UserSats-was)
@@ -268,7 +268,7 @@ func (x *Exchange) ethRecord(xe *xEth, id string, v *xEthVault, p *xEthPend) {
 	v.pend = nil
 	if p.kind == "order" {
 		x.tradeCash(v.account, xe.id, p.side, p.cost, p.fee, p.leg)
-		x.saleSigned(p.side, saleOf(xe.id, id, p.st.Index))
+		x.saleSigned(p.sale)
 	}
 	v.log("State #%d signed: %s", p.st.Index, p.st.Label)
 	if p.kind == "order" && p.leg == nil {
@@ -294,6 +294,9 @@ const droppedMost = 1000
 // freeToOffer: no offer is waiting on the vault. The exchange signs the
 // user's copy of a state when it offers it, so there's only ever one out.
 func (v *xVault) freeToOffer() error {
+	if v.settleOnly() {
+		return userErr(putBackOnly)
+	}
 	if v.pend != nil && v.pend.kind == "order" {
 		return userErr("An earlier offer on this vault was neither finished nor dropped. Your wallet does that by itself; if this doesn't go away, update the wallet, or settle this vault and open a new one.")
 	}
@@ -326,15 +329,17 @@ func (x *Exchange) drop(r DropReq) (empty, error) {
 }
 
 // watchOffers looks, during an exit, for a state the wallet published without
-// ever finishing it. The pending one counts as if it had been finished, cash
-// and all. A dropped one is an old state: the exchange has its secret, so
-// watch sweeps the user's share of it.
+// ever finishing it, once a block has it (one that only waits can still be
+// replaced by the state before it, which would leave the user the coins and
+// the cash). The pending one then counts as if it had been finished, cash and
+// all. A dropped one is an old state: the exchange has its secret, so watch
+// sweeps the user's share of it.
 func (x *Exchange) watchOffers(v *xVault, gen int, c *chainConn) {
-	if p := v.pend; p != nil && p.kind == "order" && p.st.Gen == gen && c.isSeen(p.st.utx) {
+	if p := v.pend; p != nil && p.kind == "order" && p.st.Gen == gen && c.confs(p.st.utx) > 0 {
 		x.recordTrade(v, p)
 	}
 	for i, s := range v.dropped {
-		if s.Gen == gen && c.isSeen(s.utx) {
+		if s.Gen == gen && c.confs(s.utx) > 0 {
 			v.states = append(v.states, s)
 			v.dropped = append(v.dropped[:i:i], v.dropped[i+1:]...)
 			return
@@ -364,6 +369,7 @@ type xPendRec struct {
 	Leg        int    `json:",omitempty"` // which of the coin's order book fills it's for, from 1
 	After      string `json:",omitempty"`
 	Fee        int64  `json:",omitempty"`
+	Sale       string `json:",omitempty"`
 }
 
 type xEthPendRec struct {
@@ -373,6 +379,7 @@ type xEthPendRec struct {
 	Leg        int          `json:",omitempty"`
 	After      string       `json:",omitempty"`
 	Fee        int64        `json:",omitempty"`
+	Sale       string       `json:",omitempty"`
 }
 
 func (x *Exchange) legNo(chain string, leg *fillLeg) int {
@@ -398,7 +405,7 @@ func (x *Exchange) pendRecord(v *xVault) *xPendRec {
 	if p == nil || p.kind != "order" { // a splice isn't saved: its nonces never are (vault_btc_musig.go)
 		return nil
 	}
-	return &xPendRec{p.side, p.sats, p.cost, stateRecOf(p.st), x.legNo(v.chain, p.leg), p.after, p.fee}
+	return &xPendRec{p.side, p.sats, p.cost, stateRecOf(p.st), x.legNo(v.chain, p.leg), p.after, p.fee, p.sale}
 }
 
 func droppedRecs(ss []*pstate) (out []stateRec) {
@@ -420,7 +427,7 @@ func (v *xVault) loadOffers(p *xPendRec, dropped []stateRec) error {
 		if err != nil {
 			return err
 		}
-		v.pend = &xPending{kind: "order", side: p.Side, sats: p.Sats, cost: p.Cost, fee: p.Fee, st: st, after: p.After}
+		v.pend = &xPending{kind: "order", side: p.Side, sats: p.Sats, cost: p.Cost, fee: p.Fee, st: st, after: p.After, sale: p.Sale}
 	}
 	for _, sr := range dropped {
 		st, err := load(sr)
@@ -437,7 +444,7 @@ func (x *Exchange) ethPendRecord(chain string, v *xEthVault) *xEthPendRec {
 	if p == nil {
 		return nil
 	}
-	r := &xEthPendRec{Kind: p.kind, Side: p.side, Cost: p.cost, Leg: x.legNo(chain, p.leg), After: p.after, Fee: p.fee}
+	r := &xEthPendRec{Kind: p.kind, Side: p.side, Cost: p.cost, Leg: x.legNo(chain, p.leg), After: p.after, Fee: p.fee, Sale: p.sale}
 	if p.st != nil {
 		st := ethStateRecOf(p.st)
 		r.State = &st
@@ -449,7 +456,7 @@ func (r *xEthPendRec) load() *xEthPend {
 	if r == nil {
 		return nil
 	}
-	p := &xEthPend{kind: r.Kind, side: r.Side, cost: r.Cost, fee: r.Fee, after: r.After}
+	p := &xEthPend{kind: r.Kind, side: r.Side, cost: r.Cost, fee: r.Fee, after: r.After, sale: r.Sale}
 	if r.State != nil {
 		p.st = r.State.load()
 	}
@@ -517,6 +524,9 @@ func (w *Wallet) tradeDone(chain string, n tradeNote) {
 		}
 		if o := w.orders[n.Order]; o != nil {
 			o.Left -= n.Sats
+			if l := w.orders[o.Link]; l != nil && o.Link != 0 {
+				l.over(l.Left, time.Now()) // one of the two fills, never both
+			}
 			if n.Priced {
 				o.Over = n.Over
 			}
@@ -596,7 +606,7 @@ func (w *Wallet) dropUTXO(chain string, v *wVault) error {
 			return userErr("Your last request on this coin left an offer to drop, and that waits for your watchtower, which can't be reached. (%v)", err)
 		}
 	}
-	v.towerOffer = false
+	v.towerOffer, v.towerHigh = false, false
 	if err := w.unsaid(&v.looks); err != nil {
 		return err
 	}
@@ -811,8 +821,13 @@ func (w *Wallet) chainOf(chain string) string {
 
 // closedUnfinished: a Bitcoin/Litecoin vault closed while a trade on it was
 // unfinished. If the new state is the one published it counts (the exchange
-// sees it too, watchOffers); otherwise it never happened.
+// sees it too, watchOffers); otherwise it never happened. Only once a block has
+// what closed the vault: until then something else may close it, and the newest
+// state and the splices signed so far may still be needed.
 func (w *Wallet) closedUnfinished(chain string, v *wVault) {
+	if !v.closeSure {
+		return
+	}
 	v.splices = nil
 	if v.wait == nil {
 		return
@@ -1000,8 +1015,10 @@ func (v *wVault) loadSplices(rs []wSpliceRec) error {
 }
 
 // spliceSeen takes over a waiting splice that's on the chain (or waiting for
-// a block), and forgets one that can't get there any more because the
-// exchange's coins in it were spent elsewhere.
+// a block), and forgets one that can't get there any more because a block has
+// the exchange's coins in it spent elsewhere. (A coin the node doesn't show
+// says nothing while the payment that made it isn't in a block either: that
+// payment can come back, and the exchange has what the wallet signed.)
 func (w *Wallet) spliceSeen(wc *wChain, v *wVault) bool {
 	if len(v.splices) == 0 || wc.c.height() == 0 {
 		return false
@@ -1014,12 +1031,8 @@ func (w *Wallet) spliceSeen(wc *wChain, v *wVault) bool {
 		}
 	}
 	for _, c := range v.splices {
-		dead := false
-		for _, in := range c.tx.TxIn[1:] {
-			r, err := wc.c.rpc.GetTxOut(&in.PreviousOutPoint.Hash, in.PreviousOutPoint.Index, true)
-			dead = dead || err == nil && r == nil
-		}
-		if dead && wc.c.unknown(c.tx) {
+		theirs := &wire.MsgTx{TxIn: c.tx.TxIn[1:]}
+		if wc.c.unknown(c.tx) && wc.c.overtaken(theirs) && wc.c.unknown(c.tx) {
 			v.log("The splice for %s of buying capacity can't confirm any more: the exchange's coins in it were spent elsewhere", fmtCoin(c.sats, wc.cfg.Info.Ticker))
 			continue
 		}
@@ -1333,6 +1346,9 @@ func (w *Wallet) checkAsked(now time.Time) {
 			if m.Ref == a.Ref {
 				found = true
 				o := w.addOrder(m.ID, a.Chain, a.Spec, m.Status)
+				if m.Status == "cancelled" {
+					o.over(m.Left, now)
+				}
 				w.notify(a.Chain, fmt.Sprintf("%s was placed after all: %s %s at %s.", orderName(o), a.Spec.Side, fmtCoin(a.Spec.Sats, w.tickerOf(a.Chain)), fmtPrice(a.Spec.Price)))
 			}
 		}

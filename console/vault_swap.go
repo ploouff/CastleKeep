@@ -96,8 +96,9 @@ func (x *Exchange) priceOf(chain string) (int64, string, error) {
 // record (x.mu held). The record is only stored once both sides are ready
 // (set(true); set(false) takes it back). pendSide is how the commit treats
 // cash ("swap-buy", "fill-sell", ...); fill is ticked off with the trade.
-// after is the sale that has to be signed first, if any (saleOf).
-func (x *Exchange) swapLeg(l SwapLeg, account, side string, sats, cost, fee int64, label, pendSide string, fill *fillLeg, after string) (SwapOfferLeg, func(on bool), error) {
+// sale names it if it's the sale that pays for another one (newSale), and
+// after is the sale that has to be signed before it, if any.
+func (x *Exchange) swapLeg(l SwapLeg, account, side string, sats, cost, fee int64, label, pendSide string, fill *fillLeg, sale, after string) (SwapOfferLeg, func(on bool), error) {
 	if isEVM(l.Chain) {
 		xe, v, err := x.ethVault(l.Chain, l.VaultID)
 		if err != nil {
@@ -128,7 +129,7 @@ func (x *Exchange) swapLeg(l SwapLeg, account, side string, sats, cost, fee int6
 		off := SwapOfferLeg{Eth: &EthStateOffer{l.VaultID, st.Index, label, user, exch, 0, ""}}
 		return off, func(on bool) {
 			if v.pend = nil; on {
-				v.pend = &xEthPend{kind: "order", side: pendSide, cost: cost, fee: fee, st: st, leg: fill, after: after}
+				v.pend = &xEthPend{kind: "order", side: pendSide, cost: cost, fee: fee, st: st, leg: fill, after: after, sale: sale}
 			}
 		}, nil
 	}
@@ -181,36 +182,21 @@ func (x *Exchange) swapLeg(l SwapLeg, account, side string, sats, cost, fee int6
 	off := SwapOfferLeg{UTXO: &StateOffer{Index: st.Index, Label: label, UserSats: user, ExchSats: exch, RHash: rh, ExchSigU: sig}}
 	return off, func(on bool) {
 		if v.pend = nil; on {
-			v.pend = &xPending{kind: "order", side: pendSide, sats: sats, cost: cost, fee: fee, at: time.Now(), st: st, leg: fill, after: after}
+			v.pend = &xPending{kind: "order", side: pendSide, sats: sats, cost: cost, fee: fee, at: time.Now(), st: st, leg: fill, after: after, sale: sale}
 		}
 	}, nil
 }
 
-// saleOf names a new state that pays for something: a swap's selling side.
-func saleOf(chain, vault string, index int) string {
-	return fmt.Sprintf("%s#%d", vaultKey(chain, vault), index)
-}
-
-// saleAt is saleOf for the next state of a vault (x.mu held).
-func (x *Exchange) saleAt(chain, vault string) (string, error) {
-	if isEVM(chain) {
-		_, v, err := x.ethVault(chain, vault)
-		if err != nil {
-			return "", err
-		}
-		return saleOf(chain, vault, len(v.states)), nil
-	}
-	v, _, err := x.vault(vault)
-	if err != nil {
-		return "", err
-	}
-	return saleOf(chain, vault, len(v.states)), nil
-}
+// newSale names an offer that pays for another one: a swap's selling side. Each
+// has its own name. (They used to be called after the vault and the number of
+// the new state. A wallet could then drop the offer and sign a much smaller
+// sale in its place, with the same number, for the same coins.)
+func newSale() string { return "sale " + newID() }
 
 // saleSigned: a sale is signed and its money is here, so what waited for it
 // can go on (x.mu held).
-func (x *Exchange) saleSigned(side, sale string) {
-	if side != "swap-sell" && side != "fill-pay" {
+func (x *Exchange) saleSigned(sale string) {
+	if sale == "" {
 		return
 	}
 	paid := func(after *string, leg *fillLeg) {
@@ -254,6 +240,9 @@ func (x *Exchange) swapBuy(r SwapBuyReq) (SwapBuyResp, error) {
 	if p.after != "" {
 		return SwapBuyResp{}, userErr(saleFirst)
 	}
+	if x.cash[v.account] < p.cost { // (it was set aside: this never happens)
+		return SwapBuyResp{}, userErr("The cash for this isn't there.")
+	}
 	if err := x.saveNow(); err != nil {
 		return SwapBuyResp{}, couldntSave()
 	}
@@ -286,6 +275,12 @@ func (x *Exchange) swap(r SwapReq) (SwapResp, error) {
 	}
 	if r.PriceFrom == 0 || r.PriceTo == 0 {
 		return SwapResp{}, userErr("This wallet is older than the exchange, which now has prices with up to six decimals. Update the wallet (git pull) and swap again.")
+	}
+	if err := x.priceFresh(r.From.Chain, tf); err != nil {
+		return SwapResp{}, err
+	}
+	if err := x.priceFresh(r.To.Chain, tt); err != nil {
+		return SwapResp{}, err
 	}
 	if r.PriceFrom != pf || r.PriceTo != pt {
 		return SwapResp{}, userErr(swapMoved)
@@ -325,17 +320,15 @@ func (x *Exchange) swap(r SwapReq) (SwapResp, error) {
 		buyLabel = fmt.Sprintf("Received %s for %s", fmtCoin(got, tt), fmtCoin(r.Sats, tf))
 	}
 	// Without the cash for it, the sale pays, so that comes first.
-	after := ""
+	sale := ""
 	if x.canPay(r.Account, vaultKey(r.To.Chain, r.To.VaultID), cost, false) != nil {
-		if after, err = x.saleAt(r.From.Chain, r.From.VaultID); err != nil {
-			return SwapResp{}, err
-		}
+		sale = newSale()
 	}
-	buy, setBuy, err := x.swapLeg(r.To, r.Account, "buy", got, cost, feeBuy, buyLabel, "swap-buy", nil, after)
+	buy, setBuy, err := x.swapLeg(r.To, r.Account, "buy", got, cost, feeBuy, buyLabel, "swap-buy", nil, "", sale)
 	if err != nil {
 		return SwapResp{}, userErr("Can't buy %s: %s", fmtCoin(got, tt), strings.TrimSuffix(err.Error(), "."))
 	}
-	sell, setSell, err := x.swapLeg(r.From, r.Account, "sell", r.Sats, brings, feeSell, sellLabel, "swap-sell", nil, "")
+	sell, setSell, err := x.swapLeg(r.From, r.Account, "sell", r.Sats, brings, feeSell, sellLabel, "swap-sell", nil, sale, "")
 	if err != nil {
 		return SwapResp{}, err
 	}
@@ -347,7 +340,7 @@ func (x *Exchange) swap(r SwapReq) (SwapResp, error) {
 		return SwapResp{}, err
 	}
 	// Each side's cash moves when that side is finished (commit, ethCommit).
-	return SwapResp{Sell: sell, Buy: buy, Got: got, Proceeds: orderCost(r.Sats, pf), PriceFrom: pf, PriceTo: pt, SellFirst: after != ""}, nil
+	return SwapResp{Sell: sell, Buy: buy, Got: got, Proceeds: orderCost(r.Sats, pf), PriceFrom: pf, PriceTo: pt, SellFirst: sale != ""}, nil
 }
 
 // ------------------------------------------------------------------ wallet side
@@ -358,10 +351,11 @@ func (w *Wallet) Swap(from, to string, sats int64) error {
 }
 
 // swapFor is Swap, or with got a one-step buy (wallet_buy.go) paid from the
-// dollar vault: exactly got of to, at most per coin or less. With least it's a
+// dollar vault: exactly got of to, at worst per coin or less. With least it's a
 // swap in one step: as much of to as sats of from buys, and at least that.
-// agreed is the most the fee's rate may be (feeNow).
-func (w *Wallet) swapFor(from, to string, sats, got, most, least, agreed int64) error {
+// (Without either, worst is the least from may sell for; 0: any price.) agreed
+// is the most the fee's rate may be (feeNow).
+func (w *Wallet) swapFor(from, to string, sats, got, worst, least, agreed int64) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if from == to {
@@ -440,10 +434,12 @@ func (w *Wallet) swapFor(from, to string, sats, got, most, least, agreed int64) 
 			if prices[0] != perDollar {
 				return userErr("The exchange has another price for a dollar than a dollar. Refusing.")
 			}
-			if prices[1] > most {
-				return overPrice{prices[1], most}
+			if prices[1] > worst {
+				return overPrice{prices[1], worst}
 			}
 			sats = withFee(true, tradeCost(true, got, prices[1]), rate) * usdCent
+		} else if err := worsePrice("sell", prices[0], worst, false); err != nil {
+			return err
 		}
 		if _, want, _, fee = swapSums(from, sats, got, prices[0], prices[1], rate); least > 0 && want < least {
 			return underLeast{want, least, w.tickerOf(to)}

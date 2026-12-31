@@ -635,13 +635,24 @@ type XPriceCoin struct {
 func (x *Exchange) feedLive(chain string) bool { return x.feed.On && x.feed.live[chain] }
 
 // feedStale: the price follows the source, which hasn't answered for
-// feedStale (or not yet since the exchange started) (x.mu held).
+// feedStale (or not yet since the exchange started). The exchange has no quotes
+// then and trades nothing itself (priceFresh) (x.mu held).
 func (x *Exchange) feedStale(chain string, now time.Time) bool {
 	if !x.feedLive(chain) {
 		return false
 	}
 	c := x.feed.coins[chain]
 	return c == nil || now.Sub(c.at) > feedStale
+}
+
+// priceFresh refuses a trade with the exchange itself while its price is an old
+// one: whoever knows the real one could pick the better of the two. (Friends'
+// limit orders go on, at their own prices.) (x.mu held.)
+func (x *Exchange) priceFresh(chain, ticker string) error {
+	if !x.feedStale(chain, time.Now()) {
+		return nil
+	}
+	return userErr("The real-world price of %s hasn't come in for a while, so the exchange isn't trading it. That starts again by itself once the price is back.", ticker)
 }
 
 // DefaultPrices turns real-world prices on unless the operator chose before.
@@ -995,10 +1006,10 @@ func (x *Exchange) priceNote(chain string, now time.Time) string {
 		return "Switching to real-world prices: this is still the test price."
 	}
 	if c == nil || c.at.IsZero() {
-		return "Real-world price as the exchange last saw it; it's asking the price source again."
+		return "Real-world price as the exchange last saw it; it's asking the price source again before it trades."
 	}
 	if x.feedStale(chain, now) {
-		return fmt.Sprintf("Real-world price from %s %s ago: the price sources haven't answered since, so the exchange isn't quoting this coin. The coins and cash here are test-only and worth nothing.", c.source, ago(now.Sub(c.at)))
+		return fmt.Sprintf("Real-world price from %s %s ago: the price sources haven't answered since, so the exchange isn't trading this coin until they do. The coins and cash here are test-only and worth nothing.", c.source, ago(now.Sub(c.at)))
 	}
 	return fmt.Sprintf("Real-world price from %s, as a reference. The coins and cash here are test-only and worth nothing.", c.source)
 }

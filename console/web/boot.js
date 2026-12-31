@@ -664,6 +664,12 @@
       await lockTab("account-" + user, "This account");
       const r = await fn();
       rememberAcct(r.user); remember("");
+      if (r.code) { // the recovery code just used is spent: here's the next one
+        say(done);
+        await showCode(r.user, r.code, "Your new recovery code", "The code you just typed won't work again. If you forget your password once more, you'll need this one instead: write it down, or keep the file somewhere safe. It's shown only now.",
+          "The old one is used up. Shown only now.");
+        done = "";
+      }
       opened(r.user, true);
       const note = [done, r.elsewhere ? `${r.user} was signed in on ${r.elsewhere} (since ${r.since}); that device is signed out now.` : "",
         r.twoStepOff ? "Two-step sign-in is off now, since you used your recovery code. Turn it on again on the Account page." : "",
@@ -697,31 +703,43 @@
       say("Making your wallet…", "busy");
       const r = await window.castlekeepWallet.signUp(user, p1, SERVER, device(), t => say(t, "busy"));
       rememberAcct(r.name); remember("");
-      // Show the recovery code once, before the wallet opens.
-      for (const p of document.querySelectorAll("[data-bwpane]")) p.hidden = true;
-      $("bwTabs").hidden = true;
-      $("bwCodeBox").hidden = false;
-      $("bwCodeText").textContent = r.code;
       say("Account made. One more step.");
-      lockForm(false);
-      $("bwCodeOk").onchange = () => { $("bwCodeGo").disabled = !$("bwCodeOk").checked; };
-      $("bwCodeCopy").onclick = async () => {
-        try { await navigator.clipboard.writeText(r.code); say("Copied. Paste it somewhere safe."); } catch (e) { say("Couldn't copy: select the code and copy it.", "bad"); }
-      };
-      $("bwCodeSave").onclick = () => {
-        const text = `Castlekeep recovery code (test networks only)\n\nServer: ${HOST}\nUsername: ${r.name}\nRecovery code: ${r.code}\n\nIf you forget your password, choose "Forgot your password?" on the sign-in screen and type this code. Anyone with it and your username can take over your account.\n`;
-        const a = document.createElement("a");
-        a.href = URL.createObjectURL(new Blob([text], {type: "text/plain"}));
-        a.download = `castlekeep-recovery-${r.name}.txt`;
-        document.body.appendChild(a); a.click(); a.remove();
-        setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-      };
-      $("bwCodeGo").onclick = () => opened(r.name, true);
+      await showCode(r.name, r.code);
+      opened(r.name, true);
     } catch (e) {
       letGo();
       lockForm(false);
       say(msgOf(e), "bad");
     }
+  }
+  // showCode shows a recovery code once, and waits until it's kept: only then
+  // does the wallet open.
+  function showCode(name, code, title, long, short) {
+    for (const p of document.querySelectorAll("[data-bwpane]")) p.hidden = true;
+    $("bwTabs").hidden = true;
+    $("bwCodeBox").hidden = false;
+    $("bwCodeText").textContent = code;
+    if (title) {
+      $("bwCodeBox").querySelector("h2").textContent = title;
+      $("bwCodeBox").querySelector(".hint.tt").textContent = long;
+      $("bwCodeBox").querySelector(".hint.plain").textContent = short;
+    }
+    lockForm(false);
+    return new Promise(kept => {
+      $("bwCodeOk").onchange = () => { $("bwCodeGo").disabled = !$("bwCodeOk").checked; };
+      $("bwCodeCopy").onclick = async () => {
+        try { await navigator.clipboard.writeText(code); say("Copied. Paste it somewhere safe."); } catch (e) { say("Couldn't copy: select the code and copy it.", "bad"); }
+      };
+      $("bwCodeSave").onclick = () => {
+        const text = `Castlekeep recovery code (test networks only)\n\nServer: ${HOST}\nUsername: ${name}\nRecovery code: ${code}\n\nIf you forget your password, choose "Forgot your password?" on the sign-in screen and type this code. It works once: you get a new one then. Anyone with it and your username can take over your account.\n`;
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob([text], {type: "text/plain"}));
+        a.download = `castlekeep-recovery-${name}.txt`;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+      };
+      $("bwCodeGo").onclick = () => kept();
+    });
   }
   // resume opens the account signed in on this browser, unless another
   // device signed in since.

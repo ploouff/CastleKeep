@@ -121,12 +121,15 @@ func (w *Wallet) usdGas(we *wEth) error {
 // SellToDollars sells a coin and has the money in a dollar vault (usd). With room
 // there it's one swap. Otherwise the coin is sold for cash now, at the price
 // now, and the cash then moves into the vault by itself.
-func (w *Wallet) SellToDollars(chain, usd string, sats int64) (string, error) {
+func (w *Wallet) SellToDollars(chain, usd string, sats, worst int64) (string, error) {
 	if isUSD(chain) {
 		return "", userErr("Pick a coin to sell.")
 	}
 	var info InfoResp
 	if err := w.look("/v1/info", InfoReq{chain}, &info); err != nil {
+		return "", err
+	}
+	if err := worsePrice("sell", info.Price, worst, false); err != nil {
 		return "", err
 	}
 	w.mu.Lock()
@@ -138,18 +141,12 @@ func (w *Wallet) SellToDollars(chain, usd string, sats int64) (string, error) {
 	o := w.buyLookVault(usd)
 	w.mu.Unlock()
 	if o.ready() && sats > 0 && o.exch/usdCent > orderCost(sats, info.Price+info.Price/50) { // (the price can move on the way)
-		if err := w.Swap(chain, usd, sats); err != nil {
+		if err := w.swapFor(chain, usd, sats, 0, worst, 0, anyFee); err != nil {
 			return "", err
 		}
 		return "Sold " + fmtCoin(sats, t) + ". The dollars are in your vault", nil
 	}
-	var err error
-	if isEVM(chain) {
-		err = w.EthOrder(chain, "sell", sats)
-	} else {
-		err = w.Order(chain, "sell", sats)
-	}
-	if err != nil {
+	if err := w.OrderAt(chain, "sell", sats, worst); err != nil {
 		return "", err
 	}
 	var cents int64

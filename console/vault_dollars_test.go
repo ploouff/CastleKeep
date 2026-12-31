@@ -282,7 +282,7 @@ func TestDollarVault(t *testing.T) {
 
 	// Sell half of it into the dollar vault: one swap, at once.
 	left := e.agree(usdThird)
-	say, err = e.w.SellToDollars("btc", usdThird, sats/2)
+	say, err = e.w.SellToDollars("btc", usdThird, sats/2, 0)
 	e.ok(err)
 	if got, want := e.agree(usdThird), left+orderCost(sats/2, e.price("btc"))*usdCent; got != want || !strings.Contains(say, "in your vault") || e.x.Cash(e.w.Account) != cash {
 		t.Fatalf("dollars %s, want %s; said %q", fmtCoin(got, "USD"), fmtCoin(want, "USD"), say)
@@ -307,7 +307,7 @@ func TestDollarVault(t *testing.T) {
 	// Selling into a vault that isn't open: sold for cash, which then moves in
 	// by itself, with the dollars the wallet had.
 	e.w.reads.sent("")
-	say, err = e.w.SellToDollars("btc", usdThird, sats/4)
+	say, err = e.w.SellToDollars("btc", usdThird, sats/4, 0)
 	e.ok(err)
 	if !strings.Contains(say, "moving into your vault") {
 		t.Fatalf("said %q", say)
@@ -630,7 +630,7 @@ func TestDollarsShared(t *testing.T) {
 	_, err = e.w.BuyWith(BuyReq{Chain: "btc", Sats: 500_000, With: usdThird})
 	e.ok(err)
 	e.until("btc", 6)
-	_, err = e.w.SellToDollars("btc", usdThird, 200_000)
+	_, err = e.w.SellToDollars("btc", usdThird, 200_000, 0)
 	e.ok(err)
 	share := e.agree(usdThird)
 	e.ok(e.w.EthSettle(usdThird))

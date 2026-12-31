@@ -30,7 +30,6 @@ package main
 
 import (
 	http "castlekeep-console/nethttp"
-	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
@@ -42,6 +41,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/btcsuite/btcd/btcec/v2"
@@ -97,6 +97,7 @@ type TowerUpdate struct {
 	Wallet, Token, Name string
 	UTXO                []*TowerUTXOVault
 	EVM                 []*TowerEVMVault
+	Print               string `json:",omitempty"` // stands for all of it (towerMark)
 }
 
 type TowerAuth struct{ Wallet, Token string }
@@ -111,6 +112,7 @@ type TowerStatus struct {
 	FeeLow    []string      // EVM chains where it has too little for fees
 	Events    []string      // what it did for this wallet, newest last
 	Newest    []TowerNewest `json:",omitempty"` // the Bitcoin and Litecoin states it has (wallet_catchup.go)
+	Print     string        `json:",omitempty"` // the last update's: another one says that it was put back from an older copy
 }
 
 // TowerNewest is the newest state the watchtower has of one vault output.
@@ -199,6 +201,7 @@ type towerWallet struct {
 	UTXO      map[string]*TowerUTXOVault // by chain/vault
 	EVM       map[string]*TowerEVMVault
 	Events    []string
+	Print     string `json:",omitempty"` // the last update's
 
 	touched bool // it may have changed since the last save
 }
@@ -235,6 +238,11 @@ type Tower struct {
 	shared     bool
 	adminToken string // saved
 	guard      *guard // limits (app_limits.go)
+	odd        oddLog // what it refused lately (app_odd.go)
+
+	tell    teller       // messages to the operator (app_tell.go); the address saved
+	beat    atomic.Int64 // when Tick last finished (Unix seconds)
+	heights heightBook   // its nodes' newest blocks (exchange_health.go)
 
 	backups  map[string]*backupRec  // encrypted wallet backups by id (watchtower_backup.go); saved
 	accounts map[string]*accountRec // browser wallets' accounts by lower-case username (watchtower_accounts.go); saved
@@ -298,8 +306,10 @@ func (t *Tower) Handler() http.Handler {
 	m.Handle("/v1/tower/view", adminOnly(t.adminOK, handle(func(empty) (TowerView, error) { return t.View(), nil })))
 	m.Handle("/v1/tower/account", adminOnly(t.adminOK, handle(t.accountAdmin))) // watchtower_accounts.go
 	t.backupHandlers(m)
-	t.accountHandlers(m) // watchtower_accounts.go
-	return perAddress(t.limits, m)
+	t.accountHandlers(m)                                                   // watchtower_accounts.go
+	m.Handle("/v1/tower/newlink", adminOnly(t.adminOK, handle(t.newLink))) // app_odd.go
+	m.Handle("/v1/tower/tell", adminOnly(t.adminOK, handle(t.tellSet)))    // app_tell.go
+	return watchOdd(&t.odd, perAddress(t.limits, m))
 }
 
 func tokenHash(tok string) string {
@@ -327,7 +337,7 @@ func (t *Tower) wallet(a TowerAuth, register bool) (*towerWallet, error) {
 		return tw, nil
 	}
 	if subtle.ConstantTimeCompare([]byte(tw.TokenHash), []byte(tokenHash(a.Token))) != 1 {
-		return nil, userErr("Wrong token for this wallet: the watchtower only takes updates from the wallet that signed up with it.")
+		return nil, odd(oddOther, "", userErr("Wrong token for this wallet: the watchtower only takes updates from the wallet that signed up with it."))
 	}
 	return tw, nil
 }
@@ -368,6 +378,9 @@ func (t *Tower) updateFrom(from string, u TowerUpdate) (TowerStatus, error) {
 	}
 	if validName(u.Name) {
 		tw.Name = u.Name
+	}
+	if len(u.Print) <= 64 {
+		tw.Print = u.Print
 	}
 	for _, v := range u.UTXO {
 		mergeTowerUTXO(tw, v)
@@ -516,7 +529,7 @@ func mergeTowerUTXO(tw *towerWallet, in *TowerUTXOVault) {
 			old.Exit = b.Exit // from a wallet that didn't say yet
 		}
 	}
-	have.Done = have.Done || in.Done
+	have.Done = in.Done // (what closed it may be gone again)
 }
 
 // towerEVMKey names an EVM vault in a wallet's record (the two contracts
@@ -541,7 +554,7 @@ func mergeTowerEVM(tw *towerWallet, in *TowerEVMVault) {
 	if in.Index >= have.Index {
 		have.Index, have.UserSats, have.Least, have.UserSig, have.ExchSig = in.Index, in.UserSats, in.Least, in.UserSig, in.ExchSig
 	}
-	have.Done = have.Done || in.Done
+	have.Done = in.Done // (what closed it may be gone again)
 }
 
 // Tick is the watchtower's look at the chains. Bitcoin and Litecoin vaults
@@ -599,7 +612,25 @@ func (t *Tower) Tick() {
 	t.lastCheck = time.Now()
 	t.save()
 	t.fold(time.Now())
-	t.daily.copyDaily(t.file, time.Now(), func() ([]byte, error) { return json.Marshal(t.record(true)) })
+	t.daily.copyDaily(t.file, time.Now(), func() ([]byte, error) { return json.Marshal(t.record(true)) }, t.copyOpens)
+	t.beat.Store(time.Now().Unix())
+}
+
+// copyOpens reads a copy of the watchtower's file as Load would, and compares
+// it with what the watchtower knows now (t.mu held).
+func (t *Tower) copyOpens(path string) error {
+	data, err := readStored(path)
+	if err != nil {
+		return err
+	}
+	var s towerSave
+	if err := json.Unmarshal(data, &s); err != nil {
+		return err
+	}
+	if s.Changes != "" || len(s.Wallets) != len(t.wallets) || len(s.Backups) != len(t.backups) || len(s.Accounts) != len(t.accounts) {
+		return fmt.Errorf("it holds %d wallets, %d backups and %d accounts instead of %d, %d and %d", len(s.Wallets), len(s.Backups), len(s.Accounts), len(t.wallets), len(t.backups), len(t.accounts))
+	}
+	return nil
 }
 
 // sendOnce broadcasts tx and reports a refusal only the first time. (t.mu held.)
@@ -655,6 +686,7 @@ func (t *Tower) watchUTXO(tw *towerWallet, tc *towerChain, v *TowerUTXOVault) {
 			b.Sent = tx.TxHash().String()
 			tw.log("%s: the exchange published old state #%d of vault %s. Sent the penalty sweep that takes the exchange's share for you (%s).",
 				name, b.Index, shortID(v.VaultID), shortID(b.Sent))
+			t.tell.happened("An old state of a vault on " + name + " was published by the exchange, and the watchtower sent that wallet's penalty sweep.") // app_tell.go
 		}
 	}
 	// An exit request that confirmed with nobody publishing a state: publish
@@ -766,7 +798,7 @@ func shortID(s string) string {
 
 // statusFor is what a wallet sees about its watchtower. (t.mu held.)
 func (t *Tower) statusFor(tw *towerWallet) TowerStatus {
-	s := TowerStatus{}
+	s := TowerStatus{Print: tw.Print}
 	if !t.lastCheck.IsZero() {
 		s.LastCheck = t.lastCheck.Unix()
 	}
@@ -776,7 +808,7 @@ func (t *Tower) statusFor(tw *towerWallet) TowerStatus {
 	for id := range t.evm {
 		s.Chains = append(s.Chains, id)
 	}
-	sort.Slice(s.Chains, func(i, j int) bool { return chainOrder(s.Chains[i]) < chainOrder(s.Chains[j]) })
+	sortChains(s.Chains)
 	for _, v := range tw.UTXO {
 		if v.Done {
 			continue
@@ -814,10 +846,7 @@ func (t *Tower) statusFor(tw *towerWallet) TowerStatus {
 	if te := t.evm[solID]; te != nil {
 		s.SolAddr = te.addr(t)
 	}
-	s.Events = tw.Events
-	if n := len(s.Events); n > 20 {
-		s.Events = s.Events[n-20:]
-	}
+	s.Events = lastOf(tw.Events, 20)
 	return s
 }
 
@@ -834,6 +863,10 @@ type TowerView struct {
 	Daily     string `json:",omitempty"` // its daily copies (app_save_daily.go)
 	// AccountList: each account, for the operator (watchtower_accounts.go).
 	AccountList []TowerAccountView
+	Shared      bool      // it has a secret link, which can be replaced (app_odd.go)
+	Refused     []OddView // what it refused lately
+	Warnings    []string  // what looks wrong
+	Tell        TellView  // messages to the operator (app_tell.go)
 }
 
 type TowerWalletView struct {
@@ -847,9 +880,11 @@ type TowerVaultView struct {
 }
 
 func (t *Tower) View() TowerView {
+	ws, told, odd := warnTexts(t.warnings(time.Now())), t.tell.view(), t.odd.view(oddShown)
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	out := TowerView{Backups: len(t.backups), Accounts: len(t.accounts), Daily: t.daily.view(t.file), AccountList: t.accountsView()}
+	out := TowerView{Backups: len(t.backups), Accounts: len(t.accounts), Daily: t.daily.view(t.file), AccountList: t.accountsView(),
+		Shared: t.shared, Warnings: ws, Tell: told, Refused: odd}
 	if len(t.evm) > 0 {
 		out.FeeAddr = t.addr
 	}
@@ -865,9 +900,9 @@ func (t *Tower) View() TowerView {
 	for id := range t.evm {
 		out.Chains = append(out.Chains, id)
 	}
-	sort.Slice(out.Chains, func(i, j int) bool { return chainOrder(out.Chains[i]) < chainOrder(out.Chains[j]) })
+	sortChains(out.Chains)
 	for acct, tw := range t.wallets {
-		wv := TowerWalletView{Name: tw.Name, Account: acct, Events: tw.Events}
+		wv := TowerWalletView{Name: tw.Name, Account: acct, Events: lastOf(tw.Events, 15)}
 		for _, v := range tw.UTXO {
 			ready, sent := 0, 0
 			for _, g := range v.Gens {
@@ -935,6 +970,7 @@ type towerSave struct {
 	Key        keyHex // the fee key on the EVM chains
 	Wallets    map[string]*towerWallet
 	AdminToken string                 `json:",omitempty"` // shared mode: for its page
+	Tell       string                 `json:",omitempty"` // where messages to the operator go (app_tell.go)
 	Backups    map[string]*backupRec  `json:",omitempty"` // encrypted wallet backups (watchtower_backup.go)
 	Accounts   map[string]*accountRec `json:",omitempty"` // accounts (watchtower_accounts.go)
 	Sent       map[string][]string    `json:",omitempty"` // by chain: transactions not in a block yet (chain_btc_again.go)
@@ -1046,7 +1082,7 @@ func (t *Tower) record(all bool) *towerSave {
 			sent[id] = recs
 		}
 	}
-	s := &towerSave{Version: saveVersion, Key: keyRec(t.key), Wallets: make(map[string]*towerWallet, len(t.wallets)), AdminToken: t.adminToken,
+	s := &towerSave{Version: saveVersion, Key: keyRec(t.key), Wallets: make(map[string]*towerWallet, len(t.wallets)), AdminToken: t.adminToken, Tell: t.tell.addr(),
 		Backups: make(map[string]*backupRec, len(t.backups)), Accounts: make(map[string]*accountRec, len(t.accounts)), Sent: sent}
 	for id, tw := range t.wallets {
 		if !all && !tw.touched && t.saved != nil && t.saved.Wallets[id] != nil {
@@ -1139,6 +1175,7 @@ func (t *Tower) Load(path string) (bool, error) {
 	defer t.mu.Unlock()
 	t.key, t.addr = k, ethAddress(k)
 	t.adminToken = s.AdminToken
+	t.tell.load(s.Tell)
 	t.backups, t.accounts = s.Backups, s.Accounts
 	dropEmpty(t.backups)
 	dropEmpty(t.accounts)
@@ -1198,46 +1235,86 @@ var towerClient = &http.Client{Timeout: 10 * time.Second}
 
 type wTowerRec struct{ URL, Token string }
 
-// UseTower makes the wallet keep a separate watchtower up to date. It is
-// saved, so later runs carry on with it until StopTower.
-func (w *Wallet) UseTower(url string) {
+// UseTower makes the wallet keep a separate watchtower up to date: its main
+// one. It is saved, so later runs carry on with it until StopTower. In place of
+// another one, that has to forget the wallet first (StopTower says why).
+func (w *Wallet) UseTower(url string) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if f := w.first(); f.tower != "" && f.tower != strings.TrimRight(url, "/") {
+		if err := w.stopTower(); err != nil {
+			return err
+		}
+	}
 	for _, e := range w.allHeld() { // at each exchange it's a wallet of its own to the watchtower
 		e.useTower(url)
 	}
 	w.save()
+	return nil
 }
 
 func (w *Wallet) useTower(url string) {
 	w.tower = strings.TrimRight(url, "/")
-	if w.towerToken == "" {
-		b := make([]byte, 32)
-		if _, err := rand.Read(b); err != nil {
-			panic(err)
+	for i, m := range w.more {
+		if m.URL == w.tower { // it was one of the others: the same one, with the token it knows
+			w.towerToken = m.Token
+			w.more = append(w.more[:i:i], w.more[i+1:]...)
+			break
 		}
-		w.towerToken = hex.EncodeToString(b)
+	}
+	if w.towerToken == "" {
+		w.towerToken = newTowerToken()
 	}
 	w.towerSent, w.towerErr = "", ""
 }
 
 // StopTower tells the watchtower to forget this wallet, then stops using it.
-// It refuses if the watchtower can't be told: it would keep a state that
-// later trades replace.
+// It refuses if the watchtower can't be told and may have a balance to publish
+// (mayPublishFor): later trades would replace that, and the exchange may punish it.
 func (w *Wallet) StopTower() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	return w.stopTower()
+}
+
+func (w *Wallet) stopTower() error {
 	defer w.save()
 	for _, e := range w.allHeld() {
 		if e.tower == "" {
 			continue
 		}
-		if err := callAs("the watchtower", towerClient, e.tower, "/v1/tower/forget", TowerAuth{e.Account, e.towerToken}, nil); err != nil {
+		var client asker = towerClient
+		if e.towerHere != nil {
+			client = e.towerHere
+		}
+		if err := callAs("the watchtower", client, e.tower, "/v1/tower/forget", TowerAuth{e.Account, e.towerToken}, nil); err != nil && e.mayPublishFor() {
 			return err
 		}
 		e.tower, e.towerToken, e.towerSent, e.towerErr, e.towerStat = "", "", "", "", nil
 	}
 	return nil
+}
+
+// mayPublishFor: the watchtower may hold a balance of an open Bitcoin or
+// Litecoin vault to publish. It only gets one that pays the user more than
+// their deposit. (w.mu held.)
+func (w *Wallet) mayPublishFor() bool {
+	for _, wc := range w.chains {
+		for _, v := range wc.vaults() {
+			if v.closed != "" && v.closeSure {
+				continue
+			}
+			if len(v.splices) > 0 || v.towerHigh {
+				return true // (it may have been given one of these too)
+			}
+			for _, s := range v.states {
+				if s.UserSats > v.gens[s.Gen].userDep {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // TowerURL is the separate watchtower in use ("" for none).
@@ -1277,7 +1354,9 @@ func (w *Wallet) towerUpdate() TowerUpdate {
 			if len(v.states) == 0 {
 				continue
 			}
-			tv := &TowerUTXOVault{Chain: id, VaultID: v.id, Done: v.closed == "settled" || v.closed == "claimed" || v.sweepKind != ""}
+			// Done only once it's in a block: until then something else may close
+			// the vault instead, with an old balance, while this wallet isn't running.
+			tv := &TowerUTXOVault{Chain: id, VaultID: v.id, Done: v.over()}
 			for gi, g := range v.gens {
 				var l *pstate
 				for _, s := range v.states {
@@ -1331,7 +1410,7 @@ func (w *Wallet) towerUpdate() TowerUpdate {
 		}
 		l := v.latest()
 		u.EVM = append(u.EVM, &TowerEVMVault{Chain: id, VaultID: v.id.String(), Contract: we.cv(v).contract, PQ: v.pq != nil, Index: l.Index,
-			UserSats: l.UserSats, Least: v.least(), UserSig: l.userSig, ExchSig: l.exchSig, Done: v.closed != ""})
+			UserSats: l.UserSats, Least: v.least(), UserSig: l.userSig, ExchSig: l.exchSig, Done: v.closeSure})
 	}
 	return u
 }
@@ -1347,15 +1426,21 @@ func (w *Wallet) towerPrint() string {
 					revoked++
 				}
 			}
-			fmt.Fprintf(&b, "%s/%s/%d/%d/%d/%s/%s/%d/%v;", id, v.id, len(v.gens), len(v.states), revoked, v.closed, v.sweepKind, len(v.splices), v.maybeOff())
+			fmt.Fprintf(&b, "%s/%s/%d/%d/%d/%v/%d/%v;", id, v.id, len(v.gens), len(v.states), revoked, v.over(), len(v.splices), v.maybeOff())
 		}
 	}
 	for _, id := range sortedKeys(w.evm) {
 		if v := w.evm[id].vault; v != nil {
-			fmt.Fprintf(&b, "%s/%s/%d/%s;", id, v.key(), len(v.states), v.closed)
+			fmt.Fprintf(&b, "%s/%s/%d/%v;", id, v.key(), len(v.states), v.closeSure)
 		}
 	}
 	return b.String()
+}
+
+// towerMark is a towerPrint short enough to send along.
+func towerMark(print string) string {
+	h := sha256.Sum256([]byte(print))
+	return hex.EncodeToString(h[:16])
 }
 
 // towerSend gives the watchtower anything new, and refreshes its status every
@@ -1397,8 +1482,13 @@ func (w *Wallet) towerSend(now bool) error {
 	// has everything: then just its status. After any failure, a full update again.
 	if fp == w.towerSent && w.towerStat != nil && w.towerErr == "" && !now {
 		err = callAs("the watchtower", client, w.tower, "/v1/tower/status", TowerAuth{w.Account, w.towerToken}, &st)
+		if err == nil && st.Print != "" && st.Print != towerMark(fp) {
+			fp = "" // it was put back from an older copy of its file: everything again, with the next round
+		}
 	} else {
-		err = callAs("the watchtower", client, w.tower, "/v1/tower/update", w.towerUpdate(), &st)
+		u := w.towerUpdate()
+		u.Print = towerMark(fp)
+		err = callAs("the watchtower", client, w.tower, "/v1/tower/update", u, &st)
 	}
 	w.towerAt = time.Now()
 	if err != nil {
@@ -1416,6 +1506,7 @@ func (w *Wallet) towerBefore(v *wVault, st *pstate) error {
 		return nil
 	}
 	v.states, v.towerOffer, v.towerTry = append(v.states, st), true, true
+	v.towerHigh = v.towerHigh || st.UserSats > v.gens[st.Gen].userDep
 	defer func() { v.states, v.towerTry = v.states[:len(v.states)-1], false }()
 	return w.towerSend(true)
 }

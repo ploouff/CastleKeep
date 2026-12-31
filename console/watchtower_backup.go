@@ -186,6 +186,9 @@ type BackupDelReq struct{ ID, Token string }
 
 // ------------------------------------------------------------------ the watchtower's side
 
+// nonceMost is the longest nonce that's kept (a wallet's has 12 bytes).
+const nonceMost = 32
+
 // backupRec is one backup the watchtower keeps (saved in its file).
 type backupRec struct {
 	TokenHash           string
@@ -225,9 +228,9 @@ func (t *Tower) backup(id, token string) (*backupRec, error) {
 	b.touched = true
 	if subtle.ConstantTimeCompare([]byte(b.TokenHash), []byte(tokenHash(token))) != 1 {
 		if a := t.accountFor(id); a != nil {
-			return nil, a.elsewhere() // watchtower_accounts.go
+			return nil, a.elsewhere(token) // watchtower_accounts.go
 		}
-		return nil, userErr("Wrong token for this backup.")
+		return nil, odd(oddOther, "", userErr("Wrong token for this backup."))
 	}
 	return b, nil
 }
@@ -235,6 +238,9 @@ func (t *Tower) backup(id, token string) (*backupRec, error) {
 func (t *Tower) backupPut(from string, r BackupPutReq) (BackupPutResp, error) {
 	if len(r.Data) == 0 || len(r.Data) > backupMax {
 		return BackupPutResp{}, userErr("A backup must be between 1 byte and %s.", sizeText(backupMax))
+	}
+	if len(r.Nonce) > nonceMost || len(r.Run) > 64 {
+		return BackupPutResp{}, userErr("Bad backup.")
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()

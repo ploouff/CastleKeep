@@ -229,7 +229,7 @@ func TestWhoPaidLimits(t *testing.T) {
 	}
 	e.refused(tell(from[5]), "hasn't collected")
 	_, err := e.tw.acctPaid(AcctPaidReq{User: "ann1", Session: "wrong", To: "sam", Note: PayNote{Chain: "eth", Tx: "0x1"}})
-	e.refused(err, "another device")
+	e.refused(err, "isn't signed in")
 
 	user, session, _, _, _ := sam.acctSession()
 	r, err := e.tw.acctInbox(AcctInboxReq{User: user, Session: session})
@@ -237,7 +237,7 @@ func TestWhoPaidLimits(t *testing.T) {
 		t.Fatalf("%v, %d notes", err, len(r.Notes))
 	}
 	_, err = e.tw.acctInbox(AcctInboxReq{User: "sam", Session: "wrong"})
-	e.refused(err, "another device")
+	e.refused(err, "isn't signed in")
 	r, err = e.tw.acctInbox(AcctInboxReq{User: user, Session: session, Got: 40})
 	if err != nil || len(r.Notes) != 10 || len(e.tw.accounts["sam"].Notes) != 10 {
 		t.Fatalf("%v, %d notes left", err, len(r.Notes))

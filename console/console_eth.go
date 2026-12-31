@@ -649,27 +649,11 @@ func (e *EthEngine) start() error {
 		}
 	}
 	if e.contract == "" {
-		hash, err := e.callStr("eth_sendTransaction", map[string]string{
-			"from": e.faucetAddr, "data": "0x" + strings.TrimSpace(castleVaultBin), "gas": "0x2dc6c0"})
-		if err != nil {
-			return fmt.Errorf("couldn't deploy the contract: %v", err)
-		}
-		if _, err := e.call("evm_mine"); err != nil {
-			return err
-		}
-		rr, err := e.call("eth_getTransactionReceipt", hash)
+		at, err := e.deployLocal(castleVaultBin, "0x2dc6c0", "the contract")
 		if err != nil {
 			return err
 		}
-		var rc struct {
-			ContractAddress string `json:"contractAddress"`
-			Status          string `json:"status"`
-		}
-		json.Unmarshal(rr, &rc)
-		if rc.Status != "0x1" || rc.ContractAddress == "" {
-			return errors.New("contract deployment failed")
-		}
-		e.contract = rc.ContractAddress
+		e.contract = at
 	}
 	if e.cfg.PQ {
 		if err := e.deployPQ(); err != nil {
@@ -782,7 +766,7 @@ func (e *EthEngine) Do(r ActionReq) error {
 	case "lock":
 		return e.lock(r.Sats)
 	case "order":
-		return e.order(r.Side, r.Sats)
+		return demoOrder(e, &e.tradeBook, r.Side, r.Sats) // wallet_both.go
 	case "settle":
 		return e.settle()
 	case "exit":
@@ -1016,27 +1000,6 @@ func (e *EthEngine) recordTrade(side string, sats int64, label string) {
 	s := e.newState(label, user, exch)
 	e.log("sign", fmt.Sprintf("You signed state #%d with the order; the exchange signed it on the fill", s.Index),
 		fmt.Sprintf("Yours: %s, owed to buyers: %s. State #%d now replaces every earlier state.", e.fmt(user), e.fmt(exch), s.Index), "")
-}
-
-func (e *EthEngine) order(side string, sats int64) error {
-	if err := e.canTrade(side, sats); err != nil {
-		return err
-	}
-	cost := orderCost(sats, e.price)
-	var cash int64
-	label := fmt.Sprintf("Sold %s at %s", e.fmt(sats), fmtPrice(e.price))
-	if side == "buy" {
-		var err error
-		if cash, err = e.acct.spend(cost); err != nil {
-			return err
-		}
-		label = fmt.Sprintf("Bought %s at %s", e.fmt(sats), fmtPrice(e.price))
-	} else {
-		cash = e.acct.add(cost)
-	}
-	e.recordTrade(side, sats, label)
-	e.log("ok", label, fmt.Sprintf("Filled instantly on the order book. Cash balance: %s.", fmtUSD(cash)), "")
-	return nil
 }
 
 func (e *EthEngine) payoutIO(user, exch int64) []IO {

@@ -133,6 +133,22 @@ a.tile:hover{border-color:var(--steel)}
     <div class="scroll"><table style="margin-top:12px"><thead><tr><th>Network</th><th>Newest block</th><th>New blocks</th></tr></thead><tbody id="heights"></tbody></table></div>
     <p class="muted" id="healthNote" style="margin:8px 0 0"></p>
   </section>
+  <section class="panel" id="oddPanel" data-on="overview" hidden><h2>Refused lately</h2>
+    <p class="muted">What the exchange turned away that could be someone trying something. Most of it is harmless: a mistyped password, an old tab, a wrong clock. A long row from one address isn't. Kept only until the program restarts.</p>
+    <div class="scroll"><table><thead><tr><th>Last</th><th>What</th><th>Times</th><th>Account</th><th>From</th></tr></thead><tbody id="odd"></tbody></table></div>
+    <p style="margin:8px 0 0"><button class="btn" id="oddMore" hidden>Show all</button></p>
+  </section>
+  <section class="panel" id="tellPanel" data-on="overview" hidden><h2>Messages to you</h2>
+    <p class="muted">The exchange can send you a short message when something looks wrong here. Install the <b>ntfy</b> app on your phone, subscribe to a name nobody would guess, and type <span class="mono">https://ntfy.sh/</span> and that name. (A Discord or Slack webhook works too.) The messages pass through that service, so they hold no usernames, addresses or links.</p>
+    <div class="row"><label for="tellTo">Send to</label><input id="tellTo" type="url" autocomplete="off" spellcheck="false" placeholder="https://ntfy.sh/..." style="width:min(360px,100%)">
+      <button class="btn" id="tellSet">Save and try</button><button class="btn" id="tellTest" hidden>Send a test</button><button class="btn" id="tellOff" hidden>Turn off</button></div>
+    <p class="muted" id="tellNow" style="margin:6px 0 0"></p>
+  </section>
+  <section class="panel" id="linkPanel" data-on="overview" hidden><h2>This page's link</h2>
+    <p class="muted">Anyone with this page's address can do everything here. If it may have got out (a screenshot, a shared screen, someone else's computer), make a new one: the old link stops working at once, and this page moves to the new one. Bookmark it again afterwards.</p>
+    <div class="row"><button class="btn" id="linkNew">Make a new link</button></div>
+    <p class="muted" id="linkNow" style="margin:6px 0 0"></p>
+  </section>
   <section class="panel" id="statsPanel" data-on="overview" hidden><h2>Activity</h2>
     <p id="statsSum" style="margin:0"></p>
     <div class="scroll"><table style="margin-top:10px"><thead><tr><th>Day (UTC)</th><th>Trades</th><th>Traded</th><th>Wallets</th><th>By coin</th></tr></thead><tbody id="statsDays"></tbody></table></div>
@@ -189,7 +205,9 @@ a.tile:hover{border-color:var(--steel)}
     <div class="row" role="group" aria-label="Which vaults to list" style="margin-bottom:10px">
       <button class="btn" data-vaults="open" aria-pressed="true">Open</button>
       <button class="btn" data-vaults="closed" aria-pressed="false">Closed</button></div>
+    <div class="row" style="margin-bottom:10px" hidden><label for="vaultsFind">Find</label><input id="vaultsFind" type="search" autocomplete="off" spellcheck="false" placeholder="an account, a coin, a status" style="width:min(260px,100%)"></div>
     <div class="scroll"><table><thead><tr><th>Vault</th><th>Account</th><th>Chain</th><th>Status</th><th>User's side</th><th>Exchange's side</th><th>States</th><th>Latest events</th></tr></thead><tbody id="vaults"></tbody></table></div>
+    <div class="row" id="vaultsMore"></div>
   </section>
   <section class="panel" data-on="orders"><h2>Order books</h2>
     <p class="muted">Open limit orders from every wallet, and recent trades. The exchange sits in the middle of every trade: each side is a new state in that user's own vault, which their wallet signs.</p>
@@ -242,7 +260,7 @@ const adminToken = new URLSearchParams(location.search).get("token") || "";
 async function post(path, body) {
   const r = await fetch(path.replace(/^\//, ""), {method: "POST", headers: {"Content-Type": "application/json", "X-Castlekeep-Admin": adminToken}, body: JSON.stringify(body || {})});
   const j = await r.json();
-  if (!r.ok) { const e = new Error(j.Error || r.statusText); e.answered = true; throw e; }
+  if (!r.ok) { const e = new Error(j.Error || r.statusText); e.answered = true; e.link = r.status === 403; throw e; }
   return j;
 }
 // ---- pages: the end of the address says which one is open (#/funds), so Back,
@@ -278,8 +296,21 @@ function say(msg) { // what a button couldn't do, for 8 seconds
   said = msg; clearTimeout(sayUntil); sayUntil = setTimeout(() => { said = ""; renderBar(); }, 8000);
   renderBar();
 }
+// longList draws a list of any length: 50 rows, then "Show more", and its Find
+// box picks the rows that have those words in them (the same code in
+// exchange.html and tower.html).
+const rowsShown = {}; // how many rows of each list, once Show more was pressed
+const longList = (id, all, words, row, none) => {
+  const find = $(id + "Find"), ask = find.value.trim().toLowerCase(), most = rowsShown[id] || 50;
+  const list = ask ? all.filter(x => words(x).toLowerCase().includes(ask)) : all;
+  find.parentElement.hidden = all.length < 10 && !ask;
+  setHTML(id, list.slice(0, most).map(row).join("") || (!ask ? none : none.startsWith("<tr") ? `<tr><td colspan="9" class="muted">Nothing in this list has that in it.</td></tr>` : `<p class="muted">Nothing in this list has that in it.</p>`));
+  setHTML(id + "More", list.length > most ? `<button class="btn" data-more="${id}">Show more</button> <span class="muted">${most} of ${list.length}</span>` : "");
+};
 let vaultsShown = "open"; // the Vaults page's list: open or closed ones
 let bookShown = "";       // the coin whose order book is shown
+let drawVaults = () => {};  // draws the Vaults page's list from the last answer
+$("vaultsFind").addEventListener("input", () => drawVaults());
 showPage();
 let editing = false;
 let maker = null; // the market maker's setting, as last shown
@@ -425,12 +456,13 @@ async function refresh() {
         : `Snapshot #${l.N}, ${esc(new Date(l.Time).toLocaleString())}: ${l.Accounts} account${l.Accounts === 1 ? "" : "s"}, ${usd(l.Sums[0] / 100)} of cash owed. ${rec}`)
         + (rv.Next ? ` Next look: ${esc(rv.Next)}.` : "");
     }
-    $("vaults").innerHTML = s.Vaults.filter(v => isOpen(v) === (vaultsShown === "open")).map(v => {
+    drawVaults = () => longList("vaults", s.Vaults.filter(v => isOpen(v) === (vaultsShown === "open")), v => `${v.ID} ${v.Account} ${v.Chain} ${(byChain[v.Chain] || {}).Name || ""} ${v.Status}`, v => {
       const t = tick(v.Chain);
       return `<tr><td class="mono">${esc(v.ID.slice(0, 8))}</td><td class="mono">${esc(v.Account)}</td><td>${label(v.Chain)}</td><td>${esc(v.Status)}</td>
         <td>${esc(coin(v.UserSats, t))}</td><td>${esc(coin(v.ExchSats, t))}</td><td>${v.States}</td>
         <td><ul class="ev">${(v.Events || []).slice(-3).map(e => `<li>${esc(e)}</li>`).join("")}</ul></td></tr>`;
-    }).join("") || `<tr><td colspan="8" class="muted">${vaultsShown === "open" ? "No open vaults. One opens when a wallet locks coins." : "No closed vaults yet."}</td></tr>`;
+    }, `<tr><td colspan="8" class="muted">${vaultsShown === "open" ? "No open vaults. One opens when a wallet locks coins." : "No closed vaults yet."}</td></tr>`);
+    drawVaults();
     // One coin's order book at a time; to start with, one with friends' orders.
     const friends = b => (b.Orders || []).filter(o => !o.House && (o.Status === "open" || o.Status === "waiting")).length;
     if (!s.Books.some(b => b.Chain === bookShown)) bookShown = (s.Books.find(friends) || s.Books[0] || {}).Chain || "";
@@ -447,7 +479,8 @@ async function refresh() {
     }).join("") || `<p class="muted">No orders yet. Place one from a wallet page.</p>`;
   } catch (e) {
     lost = !e.answered ? "Lost contact with the exchange server: " + e.message
-      : e.message + (adminToken ? "" : " Open this page with the address the exchange printed when it started (it ends in ?token=…).");
+      : e.message + (adminToken ? " This link doesn't work any more: use the newest one the exchange printed." : " Open this page with the address the exchange printed when it started (it ends in ?token=…).");
+    if (e.link) { clearInterval(looking); clearInterval(lookingHealth); } // it won't get better by asking again
     renderBar();
   }
 }
@@ -455,6 +488,7 @@ document.addEventListener("click", async e => {
   const b = e.target.closest("button");
   if (!b) return;
   if (b.dataset.vaults) vaultsShown = b.dataset.vaults;
+  if (b.dataset.more) { rowsShown[b.dataset.more] = (rowsShown[b.dataset.more] || 50) + 50; drawVaults(); return; }
   if (b.dataset.book) bookShown = b.dataset.book;
   try {
     if (b.dataset.copy) {
@@ -519,7 +553,9 @@ $("resChain").addEventListener("change", async e => {
   try { await post("/v1/admin/reserves", {Chain: e.target.value}); } catch (err) { say(err.message); }
   e.target.blur(); refresh();
 });
-refresh(); setInterval(refresh, 2000);
+let lookingHealth = 0;
+const looking = setInterval(refresh, 2000);
+refresh();
 
 // Server health and activity (exchange_health.go), every 15 seconds.
 const bytes = n => n >= 1 << 30 ? (n / (1 << 30)).toFixed(1) + " GB" : Math.round(n / (1 << 20)) + " MB";
@@ -531,6 +567,47 @@ const longAgo = s => {
   return `${Math.round(s / 86400)} days`;
 };
 const when = s => new Date(s * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"});
+// Refused lately, messages to the operator, and this page's link
+// (app_odd.go, app_tell.go): the same code in exchange.html and tower.html.
+let oddAll = false, linkSure = 0;
+function renderOperator(v) {
+  const at = s => new Date(s * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"});
+  const odd = v.Refused || [], t = v.Tell || {};
+  $("oddPanel").hidden = $("tellPanel").hidden = false;
+  $("linkPanel").hidden = !v.Shared;
+  setHTML("odd", odd.slice(0, oddAll ? odd.length : 10).map(o => `<tr><td style="white-space:nowrap">${esc(at(o.Last))}</td><td style="min-width:150px">${esc(o.What)}</td><td>${o.Times.toLocaleString("en-US")}</td>
+    <td class="mono">${esc((o.Who || []).join(", "))}${o.More ? ` and ${o.More} more` : ""}</td><td class="mono">${o.From ? esc(o.From) : "this computer"}</td></tr>`).join("")
+    || `<tr><td colspan="5" class="muted">Nothing.</td></tr>`);
+  $("oddMore").hidden = oddAll || odd.length <= 10;
+  $("tellTest").hidden = $("tellOff").hidden = !t.On;
+  $("tellNow").textContent = !t.On ? "Off." : `On, through ${t.Where}.${t.Last ? ` Last message: ${at(t.Last)}.` : ""}${t.Err ? ` The last try didn't get through: ${t.Err}.` : ""}`;
+}
+document.addEventListener("click", async e => {
+  const b = e.target.closest("button");
+  if (!b || !/^(oddMore|tell(Set|Test|Off)|linkNew)$/.test(b.id)) return;
+  if (b.id === "oddMore") { oddAll = true; refreshOperator(); return; }
+  if (b.id === "linkNew" && linkSure < Date.now()) { // a second click within 4 s
+    linkSure = Date.now() + 4000;
+    b.textContent = "Click again: the old link stops working";
+    setTimeout(() => { b.textContent = "Make a new link"; }, 4000);
+    return;
+  }
+  const out = $(b.id === "linkNew" ? "linkNow" : "tellNow");
+  b.disabled = true;
+  out.textContent = b.id === "tellOff" ? "" : "Working…";
+  try {
+    if (b.id === "linkNew") {
+      const r = await operator("newlink", {});
+      location.replace("?token=" + encodeURIComponent(r.Token) + location.hash);
+      return;
+    }
+    await operator("tell", {Op: b.id.slice(4).toLowerCase(), To: $("tellTo").value});
+    $("tellTo").value = "";
+    refreshOperator();
+  } catch (err) { out.textContent = err.message; }
+  b.disabled = false;
+});
+const operator = (what, body) => post("/v1/admin/" + what, body), refreshOperator = () => refreshHealth();
 async function refreshHealth() {
   let h;
   try { h = await post("/v1/admin/health"); } catch (e) { return; } // an older exchange, or not reachable: the other panels say so
@@ -538,6 +615,7 @@ async function refreshHealth() {
   $("healthPanel").hidden = $("statsPanel").hidden = false;
   const w = warnings = h.Warnings || [];
   renderBar();
+  renderOperator(h);
   $("warnings").innerHTML = w.length ? `<ul class="warnlist">${w.map(x => `<li>⚠ ${esc(x)}</li>`).join("")}</ul>` : `<p class="ok" style="margin:0">✓ Nothing looks wrong.</p>`;
   // red when the warning above says so (exchange_health.go: disk under 1 GB, or under 5% and 5 GB; memory under 10%)
   const meter = (free, total, low) => total ? `<div class="meter${low ? " low" : ""}" aria-hidden="true"><i style="width:${Math.min(100, (1 - free / total) * 100).toFixed(1)}%"></i></div>` : "";
@@ -559,7 +637,7 @@ async function refreshHealth() {
     <td>${d.Active || `<span class="muted">–</span>`}</td>
     <td class="muted">${(d.Coins || []).map(c => `${esc(tick(c.Chain))} ${c.Trades} (${esc(coin(c.Sats, tick(c.Chain)))})`).join(", ")}</td></tr>`).join("");
 }
-setTimeout(refreshHealth, 1000); setInterval(refreshHealth, 15000); // after the first refresh, which names the coins
+setTimeout(refreshHealth, 1000); lookingHealth = setInterval(refreshHealth, 15000); // after the first refresh, which names the coins
 // The light/dark button (ckTheme is the script at the top of the page).
 const themeWords = {auto: ["◐", "Auto", "Colours follow your computer's setting. Click for light."], light: ["☀", "Light", "Light colours. Click for dark."], dark: ["☾", "Dark", "Dark colours. Click to follow your computer's setting again."]};
 function renderTheme() {

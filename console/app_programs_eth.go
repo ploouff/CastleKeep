@@ -53,7 +53,7 @@ func (x *Exchange) evmAdminView(xe *xEth, out *XStateResp) {
 			st = "settling"
 		}
 		l := v.latest()
-		out.Vaults = append(out.Vaults, XVaultView{xe.id + "-" + vaultLabel(xe.id, id), v.account, xe.id, st, l.UserSats, l.ExchSats, len(v.states), v.events})
+		out.Vaults = append(out.Vaults, XVaultView{xe.id + "-" + vaultLabel(xe.id, id), v.account, xe.id, st, l.UserSats, l.ExchSats, len(v.states), lastOf(v.events, 3)})
 	}
 }
 
@@ -95,10 +95,7 @@ func (e *walletEthEngine) Do(r ActionReq) error {
 			ok = "Received " + fmtCoin(got, e.info.Ticker) + " of starter coins from the server. " + e.nextBlock()
 		}
 	case "send":
-		var q SendQuote
-		if q, err = w.Send(SendReq{Chain: e.id, Address: r.Address, Sats: r.Sats, All: r.All, Pays: r.Pays, Trust: r.Trust, Text: r.Text, Tell: r.Tell, Code: r.Code}, true); err == nil {
-			ok = sendText(q, e.info.Ticker, map[bool]string{true: "It confirms in a few seconds.", false: "Mine a block to confirm it."}[e.info.Public])
-		}
+		ok, err = w.bothSend(e.id, e.info.Ticker, r, map[bool]string{true: "It confirms in a few seconds.", false: "Mine a block to confirm it."}[e.info.Public])
 	case "faucet":
 		if isUSD(e.id) {
 			err = userErr("Dollars come from your money on the exchange: move some in.")
@@ -135,12 +132,12 @@ func (e *walletEthEngine) Do(r ActionReq) error {
 		}
 	case "order":
 		if r.Side == "sell" && isUSD(r.To) {
-			ok, err = w.SellToDollars(e.id, r.To, r.Sats)
+			ok, err = w.SellToDollars(e.id, r.To, r.Sats, r.Price)
 		} else if isUSD(e.id) {
 			if err = w.EthOrder(e.id, r.Side, r.Sats); err == nil {
 				ok = map[string]string{"buy": "Moved " + fmtCoin(r.Sats, "USD") + " into your vault", "sell": "Moved " + fmtCoin(r.Sats, "USD") + " to the exchange"}[r.Side]
 			}
-		} else if err = w.EthOrder(e.id, r.Side, r.Sats); err == nil {
+		} else if err = w.OrderAt(e.id, r.Side, r.Sats, r.Price); err == nil {
 			ok = "Order filled: " + r.Side + " " + fmtCoin(r.Sats, e.info.Ticker) + ". Both signatures checked"
 		}
 	case "settle":
@@ -159,45 +156,10 @@ func (e *walletEthEngine) Do(r ActionReq) error {
 		if err = w.EthCapacity(e.id, r.Sats); err == nil {
 			ok = "The exchange is locking " + fmtCoin(r.Sats, e.info.Ticker) + ". " + map[bool]string{true: "It confirms in the next block, in a few seconds", false: "Mine a block to confirm it"}[e.info.Public]
 		}
-	case "cash":
-		if _, err = w.AddCash(); err == nil {
-			ok = "Added $10,000 of test cash on the exchange"
-		}
-	case "mode":
-		if err = w.Admin(e.id, r.Mode, 0); err == nil {
-			ok = "Exchange is now " + r.Mode
-		}
-	case "price":
-		err = w.Admin(e.id, "", r.Price)
-	case "watchtower":
-		w.watchtowerOn(r.On)
-		ok = map[bool]string{true: "Your watchtower is on", false: "Your watchtower is off"}[r.On]
-	case "steal":
-		err = userErr("In the separate programs the exchange's keys live in the exchange server, so the wallet can't make it try. The one-program console has this demo.")
 	default:
-		var handled bool
-		if ok, err, handled = w.buyAction(e.id, e.info.Ticker, r); !handled {
-			err = userErr("Unknown action.")
-		}
+		ok, err = w.bothDo(e.id, e.info.Ticker, r) // wallet_both.go
 	}
-	h := e.w.evm[e.id].c.height()
-	if err != nil {
-		e.add(h, "bad", map[bool]string{true: "Not finished yet", false: "Refused"}[isUnfinished(err)], err.Error(), "")
-		return err
-	}
-	if ok != "" {
-		e.add(h, "ok", ok, "", "")
-	}
-	switch r.Action {
-	case "lock", "capacity":
-		w.NoteEvent(r.Action, e.id, r.Sats, 0)
-	case "settle", "exit", "claim":
-		w.NoteEvent(r.Action, e.id, before, 0)
-		w.buyOver(e.id, r.Action)
-	case "starter":
-		w.NoteEvent("starter", e.id, got, 0)
-	}
-	return nil
+	return w.bothDone(&e.eventLog, e.w.evm[e.id].c.height(), e.id, r, ok, err, before, got)
 }
 
 // nodeDown is the page's note while a network's node doesn't answer.
@@ -234,29 +196,10 @@ func (e *walletEthEngine) warm() {
 
 func (e *walletEthEngine) Snapshot() (out Snapshot) {
 	e.warm()
-	s := Snapshot{Chain: e.info, Available: true, Ready: true, Progress: "Ready", Watchtower: e.w.WT, HasUserWT: true, Txs: []*TxInfo{}, Exchange: e.w.url()}
-	var info InfoResp
-	if err := e.w.look("/v1/info", InfoReq{e.id}, &info); err == nil {
-		s.Price, s.Mode, s.PriceLive, s.PriceNote = info.Price, info.Mode, info.Live, info.Note
-		if s.Fee, s.FeeBook = info.Fee, info.FeeBook; isUSD(e.id) {
-			s.Fee, s.FeeBook = 0, 0
-		}
-	} else {
-		s.ExchDown = e.w.downText(err)
-	}
-	var cr CashResp
-	if e.w.look("/v1/cashbalance", CashReq{e.w.Account}, &cr) == nil {
-		s.CashCents = cr.CashCents
-	}
-	s.Who, s.Book = e.w.Name, e.w.bookSnapshot(e.id)
-	if !isUSD(e.id) {
-		s.Starter = e.w.starterView(e.id, e.info.Public)
-	}
-	s.CanSend = true
+	s := e.w.bothSnapshot(e.id, e.info, e.info.Public) // wallet_both.go
 	e.w.mu.Lock()
 	defer e.w.mu.Unlock()
-	s.Tower, s.Unfinished = e.w.towerNote(e.id), e.w.unfinishedNote(e.id)
-	s.CanBuy, s.Buy = true, e.w.buyView(e.id)
+	e.w.bothLocked(&s, e.id)
 	we := e.w.evm[e.id]
 	c := we.c
 	for _, n := range []*EthEngine{we.c, we.q} {

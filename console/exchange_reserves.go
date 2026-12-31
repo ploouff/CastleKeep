@@ -416,7 +416,7 @@ func (x *Exchange) reserveColumns() []string {
 	for id := range x.evm {
 		ids = append(ids, id)
 	}
-	sort.Slice(ids, func(i, j int) bool { return chainOrder(ids[i]) < chainOrder(ids[j]) })
+	sortChains(ids)
 	return append([]string{"cash"}, ids...)
 }
 

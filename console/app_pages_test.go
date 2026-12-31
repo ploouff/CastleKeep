@@ -3,7 +3,9 @@
 package main
 
 import (
+	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -103,6 +105,82 @@ func TestCoinLogos(t *testing.T) {
 		page := strings.Replace(file, ".js", ".html", 1)
 		if raw, err = os.ReadFile(page); err != nil || !strings.Contains(string(raw), `id="solG"`) {
 			t.Errorf("%s: Solana's colours are missing (%v)", page, err)
+		}
+	}
+}
+
+// TestCopiedOnce: each page is one file, so a few small pieces of script are in
+// several of them on purpose. They have to stay the same: a fix to one that
+// misses the others is how a hole comes back.
+func TestCopiedOnce(t *testing.T) {
+	read := func(file string) string {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.ReplaceAll(string(raw), "\r\n", "\n")
+	}
+	for _, p := range []struct {
+		from, to string
+		files    []string
+	}{
+		{"const esc = ", ";\n", []string{"web/index.html", "web/exchange.html", "web/tower.html", "web/reserves.html"}},
+		{"const usd = ", ";\n", []string{"web/index.html", "web/exchange.html"}},
+		{"const money = p => {", "\n};\n", []string{"web/index.html", "web/exchange.html"}},
+		{"const setHTML = ", "}; ", []string{"web/exchange.html", "web/tower.html"}},
+		{"const themeWords = ", "};\n", []string{"web/exchange.html", "web/tower.html"}},
+		{"const longList = ", "\n};\n", []string{"web/exchange.html", "web/tower.html"}},
+		{"function renderOperator(v) {", "\n}\n", []string{"web/exchange.html", "web/tower.html"}},
+	} {
+		first := ""
+		for i, file := range p.files {
+			_, rest, ok := strings.Cut(read(file), p.from)
+			body, _, ok2 := strings.Cut(rest, p.to)
+			if !ok || !ok2 {
+				t.Errorf("%s: no %q", file, p.from)
+				continue
+			}
+			if i == 0 {
+				first = body
+			} else if body != first {
+				t.Errorf("%s: its %q isn't the one %s has", file, p.from, p.files[0])
+			}
+		}
+	}
+}
+
+// TestNoCopiedCode: longer pieces of Go are written once and shared. (Generated
+// code gets the same lines pasted in many places, and then only some of them
+// are fixed.)
+func TestNoCopiedCode(t *testing.T) {
+	const lines = 11
+	files, _ := filepath.Glob("*.go")
+	seen := map[string]string{}
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var code []string
+		var at []int
+		for i, l := range strings.Split(string(raw), "\n") {
+			if l = strings.TrimSpace(l); len(l) > 1 && !strings.HasPrefix(l, "//") { // (a lone brace says nothing)
+				code, at = append(code, l), append(at, i+1)
+			}
+		}
+		last := ""
+		for i := 0; i+lines <= len(code); i++ {
+			block := strings.Join(code[i:i+lines], "\n")
+			here := fmt.Sprintf("%s:%d", file, at[i])
+			if was, ok := seen[block]; ok && last == "" {
+				t.Errorf("%s has the same %d lines as %s: put them in one function", here, lines, was)
+				last = was
+			} else if !ok {
+				seen[block], last = here, ""
+			}
 		}
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
@@ -171,6 +172,10 @@ func chainOrder(id string) int {
 		}
 	}
 	return 100
+}
+
+func sortChains(ids []string) {
+	sort.Slice(ids, func(i, j int) bool { return chainOrder(ids[i]) < chainOrder(ids[j]) })
 }
 
 // netName is the chain and its public test network in a few words, e.g.

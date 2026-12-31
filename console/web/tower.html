@@ -42,6 +42,7 @@ th{color:var(--steel);font-weight:600;font-size:13px}
 .ev{color:var(--steel);font-size:13px;margin:8px 0 0;padding-left:18px}
 .err{color:var(--red)}
 button{font:inherit;font-size:13px;color:inherit;background:var(--card);border:1px solid var(--rule);border-radius:6px;padding:4px 10px;cursor:pointer;margin:0 4px 4px 0}
+input{font:inherit;border:1px solid var(--rule);background:var(--card);color:inherit;border-radius:6px;padding:5px 10px}
 button.danger{color:var(--red);border-color:var(--red)}
 button:disabled{opacity:.6;cursor:default}
 td.acts{white-space:nowrap}
@@ -64,6 +65,10 @@ a.tile:hover{border-color:var(--steel)}
 .facts>div{min-width:0;overflow-wrap:anywhere}
 .facts b{display:block;font:600 13px var(--body);color:var(--steel)}
 .scroll{overflow-x:auto}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}
+.ok{color:var(--pine)}
+.warnlist{margin:0;padding:0;list-style:none}
+.warnlist li{color:var(--red);margin:2px 0}
 #wallets{display:grid;gap:10px}
 #wallets details{border:1px solid var(--rule);border-radius:8px;background:var(--card);padding:0 14px}
 #wallets summary{cursor:pointer;padding:11px 0;font:600 16px var(--display)}
@@ -98,10 +103,27 @@ a.tile:hover{border-color:var(--steel)}
 <main>
   <section class="panel" data-on="overview"><h2>At a glance</h2>
     <div class="tiles" id="glance"><p class="muted">Loading…</p></div>
+    <div id="warnings" role="status" style="margin-top:12px"></div>
     <div class="facts" id="facts"></div>
   </section>
   <section class="panel" data-on="overview"><h2>What it did lately</h2>
     <div class="scroll"><table><thead><tr><th>When (server's time)</th><th>Wallet</th><th>What</th></tr></thead><tbody id="recent"></tbody></table></div>
+  </section>
+  <section class="panel" id="oddPanel" data-on="overview" hidden><h2>Refused lately</h2>
+    <p class="muted">What the watchtower turned away that could be someone trying something. Most of it is harmless: a mistyped password, an old tab, a wrong clock. A long row from one address isn't. Kept only until the program restarts.</p>
+    <div class="scroll"><table><thead><tr><th>Last</th><th>What</th><th>Times</th><th>Account</th><th>From</th></tr></thead><tbody id="odd"></tbody></table></div>
+    <p style="margin:8px 0 0"><button class="btn" id="oddMore" hidden>Show all</button></p>
+  </section>
+  <section class="panel" id="tellPanel" data-on="overview" hidden><h2>Messages to you</h2>
+    <p class="muted">The watchtower can send you a short message when something looks wrong here. Install the <b>ntfy</b> app on your phone, subscribe to a name nobody would guess, and type <span class="mono">https://ntfy.sh/</span> and that name. (A Discord or Slack webhook works too.) The messages pass through that service, so they hold no usernames, addresses or links. The exchange's admin page has its own.</p>
+    <div class="row"><label for="tellTo">Send to</label><input id="tellTo" type="url" autocomplete="off" spellcheck="false" placeholder="https://ntfy.sh/..." style="width:min(360px,100%)">
+      <button class="btn" id="tellSet">Save and try</button><button class="btn" id="tellTest" hidden>Send a test</button><button class="btn" id="tellOff" hidden>Turn off</button></div>
+    <p class="muted" id="tellNow" style="margin:6px 0 0"></p>
+  </section>
+  <section class="panel" id="linkPanel" data-on="overview" hidden><h2>This page's link</h2>
+    <p class="muted">Anyone with this page's address can do everything here. If it may have got out (a screenshot, a shared screen, someone else's computer), make a new one: the old link stops working at once, and this page moves to the new one. Bookmark it again afterwards.</p>
+    <div class="row"><button class="btn" id="linkNew">Make a new link</button></div>
+    <p class="muted" id="linkNow" style="margin:6px 0 0"></p>
   </section>
   <section class="panel" id="acctPanel" data-on="accounts"><h2>Accounts</h2>
     <p class="muted">Friends who signed up with a username and password. Their wallets are kept here locked with
@@ -110,12 +132,16 @@ a.tile:hover{border-color:var(--steel)}
     username: it can't be undone. The wallet stays in the browser it's signed in on (it can still be downloaded
     there), but nobody can sign in to it any more. <b>Turn off</b> under Two-step lets a friend who lost both their
     phone and their recovery code sign in with only the password again; make sure it's really them first.</p>
+    <div class="row" style="margin-bottom:10px" hidden><label for="acctsFind">Find</label><input id="acctsFind" type="search" autocomplete="off" spellcheck="false" placeholder="a username or a device" style="width:min(260px,100%)"></div>
     <div class="scroll"><table><thead><tr><th>Username</th><th>Made (UTC)</th><th>Newest copy (UTC)</th><th>Signed in on</th><th>Wrong tries</th><th>Two-step</th><th></th></tr></thead><tbody id="accts"></tbody></table></div>
+    <div class="row" id="acctsMore"></div>
     <p class="err" id="acctErr"></p>
   </section>
   <section class="panel" data-on="wallets"><h2>Wallets</h2>
     <p class="muted" style="margin:0 0 12px">Every wallet that uses this watchtower. Open one to see its vaults and what the watchtower did for it.</p>
+    <div class="row" style="margin-bottom:10px" hidden><label for="walletsFind">Find</label><input id="walletsFind" type="search" autocomplete="off" spellcheck="false" placeholder="a name, an account, a coin" style="width:min(260px,100%)"></div>
     <div id="wallets"></div>
+    <div class="row" id="walletsMore"></div>
   </section>
 </main>
 <script>
@@ -138,6 +164,17 @@ function showPage() {
 addEventListener("hashchange", showPage);
 showPage();
 const setHTML = (id, html) => { const el = $(id); if (el.dataset.h !== html) { el.innerHTML = html; el.dataset.h = html; } }; // only when it changed
+// longList draws a list of any length: 50 rows, then "Show more", and its Find
+// box picks the rows that have those words in them (the same code in
+// exchange.html and tower.html).
+const rowsShown = {}; // how many rows of each list, once Show more was pressed
+const longList = (id, all, words, row, none) => {
+  const find = $(id + "Find"), ask = find.value.trim().toLowerCase(), most = rowsShown[id] || 50;
+  const list = ask ? all.filter(x => words(x).toLowerCase().includes(ask)) : all;
+  find.parentElement.hidden = all.length < 10 && !ask;
+  setHTML(id, list.slice(0, most).map(row).join("") || (!ask ? none : none.startsWith("<tr") ? `<tr><td colspan="9" class="muted">Nothing in this list has that in it.</td></tr>` : `<p class="muted">Nothing in this list has that in it.</p>`));
+  setHTML(id + "More", list.length > most ? `<button class="btn" data-more="${id}">Show more</button> <span class="muted">${most} of ${list.length}</span>` : "");
+};
 const say = msg => { $("err").textContent = msg; $("err").hidden = !msg; };
 const openWallets = new Set(); // the ones opened on the Wallets page
 document.addEventListener("toggle", e => { const w = e.target.dataset && e.target.dataset.w; if (w) openWallets[e.target.open ? "add" : "delete"](w); }, true);
@@ -148,7 +185,7 @@ const isArmed = (user, op) => armed.user === user && armed.op === op && armed.un
 function renderAccounts(list) {
   const now = Date.now() / 1000;
   const kb = n => n < 1024 ? n + " bytes" : Math.round(n / 1024) + " KB";
-  const html = list.map(a => {
+  longList("accts", list, a => `${a.User} ${a.SignedIn ? a.Device : ""}`, a => {
     const waiting = a.WaitUntil > now;
     const tries = a.Fails ? `${a.Fails}${waiting ? `, waiting until ${new Date(a.WaitUntil * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})}` : ""}` : `<span class="muted">none</span>`;
     const sure = isArmed(a.User, "delete");
@@ -156,10 +193,16 @@ function renderAccounts(list) {
     return `<tr><td><b>${esc(a.User)}</b></td><td>${esc(a.Created)}</td><td>${a.LastCopy ? `${esc(a.LastCopy)} <span class="muted">(${kb(a.Size)})</span>` : `<span class="muted">none</span>`}</td>
       <td>${a.SignedIn ? `${esc(a.Device || "a device")}, since ${esc(a.Since)}` : `<span class="muted">signed out</span>`}</td><td>${tries}</td><td>${two}</td>
       <td class="acts">${a.Fails || waiting ? `<button data-op="unlock" data-user="${esc(a.User)}">Unlock</button>` : ""}<button class="danger" data-op="delete" data-user="${esc(a.User)}">${sure ? "Click again to delete" : "Delete"}</button></td></tr>`;
-  }).join("") || `<tr><td colspan="7" class="muted">Nobody has made an account yet.</td></tr>`;
-  setHTML("accts", html);
+  }, `<tr><td colspan="7" class="muted">Nobody has made an account yet.</td></tr>`);
 }
 let lastAccounts = [];
+let drawWallets = () => {}; // draws the Wallets page's list from the last answer
+const drawLists = () => { renderAccounts(lastAccounts); drawWallets(); };
+for (const id of ["accts", "wallets"]) $(id + "Find").addEventListener("input", drawLists);
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-more]");
+  if (b) { rowsShown[b.dataset.more] = (rowsShown[b.dataset.more] || 50) + 50; drawLists(); }
+});
 $("accts").addEventListener("click", async e => {
   const b = e.target.closest("[data-op]");
   if (!b) return;
@@ -173,19 +216,65 @@ $("accts").addEventListener("click", async e => {
   armed = {user: "", op: "", until: 0};
   b.disabled = true;
   try {
-    const r = await fetch("v1/tower/account", {method: "POST", headers: {"X-Castlekeep-Admin": token()}, body: JSON.stringify({User: user, Op: op})});
-    const v = await r.json();
-    if (!r.ok) throw new Error(v.Error || r.statusText);
+    await post("v1/tower/account", {User: user, Op: op});
     $("acctErr").textContent = "";
   } catch (err) { $("acctErr").textContent = `Couldn't ${op} ${user}: ${err.message}`; }
   load();
 });
+async function post(path, body) {
+  const r = await fetch(path, {method: "POST", headers: {"X-Castlekeep-Admin": token()}, body: JSON.stringify(body)});
+  const v = await r.json();
+  if (!r.ok) { const e = new Error(v.Error || r.statusText); e.answered = true; e.link = r.status === 403; throw e; }
+  return v;
+}
+// Refused lately, messages to the operator, and this page's link
+// (app_odd.go, app_tell.go): the same code in exchange.html and tower.html.
+let oddAll = false, linkSure = 0;
+function renderOperator(v) {
+  const at = s => new Date(s * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"});
+  const odd = v.Refused || [], t = v.Tell || {};
+  $("oddPanel").hidden = $("tellPanel").hidden = false;
+  $("linkPanel").hidden = !v.Shared;
+  setHTML("odd", odd.slice(0, oddAll ? odd.length : 10).map(o => `<tr><td style="white-space:nowrap">${esc(at(o.Last))}</td><td style="min-width:150px">${esc(o.What)}</td><td>${o.Times.toLocaleString("en-US")}</td>
+    <td class="mono">${esc((o.Who || []).join(", "))}${o.More ? ` and ${o.More} more` : ""}</td><td class="mono">${o.From ? esc(o.From) : "this computer"}</td></tr>`).join("")
+    || `<tr><td colspan="5" class="muted">Nothing.</td></tr>`);
+  $("oddMore").hidden = oddAll || odd.length <= 10;
+  $("tellTest").hidden = $("tellOff").hidden = !t.On;
+  $("tellNow").textContent = !t.On ? "Off." : `On, through ${t.Where}.${t.Last ? ` Last message: ${at(t.Last)}.` : ""}${t.Err ? ` The last try didn't get through: ${t.Err}.` : ""}`;
+}
+document.addEventListener("click", async e => {
+  const b = e.target.closest("button");
+  if (!b || !/^(oddMore|tell(Set|Test|Off)|linkNew)$/.test(b.id)) return;
+  if (b.id === "oddMore") { oddAll = true; refreshOperator(); return; }
+  if (b.id === "linkNew" && linkSure < Date.now()) { // a second click within 4 s
+    linkSure = Date.now() + 4000;
+    b.textContent = "Click again: the old link stops working";
+    setTimeout(() => { b.textContent = "Make a new link"; }, 4000);
+    return;
+  }
+  const out = $(b.id === "linkNew" ? "linkNow" : "tellNow");
+  b.disabled = true;
+  out.textContent = b.id === "tellOff" ? "" : "Working…";
+  try {
+    if (b.id === "linkNew") {
+      const r = await operator("newlink", {});
+      location.replace("?token=" + encodeURIComponent(r.Token) + location.hash);
+      return;
+    }
+    await operator("tell", {Op: b.id.slice(4).toLowerCase(), To: $("tellTo").value});
+    $("tellTo").value = "";
+    refreshOperator();
+  } catch (err) { out.textContent = err.message; }
+  b.disabled = false;
+});
+const operator = (what, body) => post("v1/tower/" + what, body), refreshOperator = () => load();
 async function load() {
   try {
-    const r = await fetch("v1/tower/view", {method: "POST", headers: {"X-Castlekeep-Admin": token()}, body: "{}"});
-    const v = await r.json();
-    if (!r.ok) { const e = new Error(v.Error || r.statusText); e.answered = true; throw e; }
+    const v = await post("v1/tower/view", {});
     say("");
+    renderOperator(v);
+    const w = v.Warnings || [];
+    setHTML("warnings", w.length ? `<ul class="warnlist">${w.map(x => `<li>⚠ ${esc(x)}</li>`).join("")}</ul>` : `<p class="ok" style="margin:0">✓ Nothing looks wrong.</p>`);
     lastAccounts = v.AccountList || [];
     renderAccounts(lastAccounts);
     const ago = v.LastCheck ? Math.max(0, Math.round(Date.now() / 1000 - v.LastCheck)) + " s ago" : "not yet";
@@ -213,21 +302,22 @@ async function load() {
     const recent = ws.flatMap(w => (w.Events || []).map((e, i) => ({at: e.slice(0, 16), text: e.slice(16).trim(), who: w.Name || w.Account, i}))).sort((a, b) => b.at.localeCompare(a.at) || b.i - a.i).slice(0, 15);
     setHTML("recent", recent.map(e => `<tr><td style="white-space:nowrap">${esc(e.at)}</td><td>${esc(e.who)}</td><td>${esc(e.text)}</td></tr>`).join("")
       || `<tr><td colspan="3" class="muted">Nothing yet: it only acts when a wallet's vault needs it.</td></tr>`);
-    setHTML("wallets", ws.length ? ws.map(w => `<details data-w="${esc(w.Account)}"${openWallets.has(w.Account) ? " open" : ""}><summary>${esc(w.Name || "(no name)")}<span>${(n => n ? `${plural(n, "vault")} watched` : "nothing to watch now")(w.Vaults.filter(x => x.Status !== "Finished").length)}</span></summary>
+    drawWallets = () => longList("wallets", ws, w => `${w.Name} ${w.Account} ${w.Vaults.map(x => `${names[x.Chain] || x.Chain} ${x.Status}`).join(" ")}`, w => `<details data-w="${esc(w.Account)}"${openWallets.has(w.Account) ? " open" : ""}><summary>${esc(w.Name || "(no name)")}<span>${(n => n ? `${plural(n, "vault")} watched` : "nothing to watch now")(w.Vaults.filter(x => x.Status !== "Finished").length)}</span></summary>
       <p class="muted" style="margin:0 0 8px">Account <span class="mono">${esc(w.Account)}</span></p>
       <div class="scroll"><table><thead><tr><th>Chain</th><th>Vault</th><th>What it holds</th></tr></thead><tbody>
       ${(w.Vaults || []).map(x => `<tr><td>${esc(names[x.Chain] || x.Chain)}</td><td class="mono">${esc(x.ID)}</td><td>${esc(x.Status)}</td></tr>`).join("") || `<tr><td colspan="3" class="muted">No vaults yet.</td></tr>`}
       </tbody></table></div>
-      <ul class="ev">${(w.Events || []).slice(-12).reverse().map(e => `<li>${esc(e)}</li>`).join("")}</ul></details>`).join("")
-      : `<p class="muted">No wallet uses this watchtower yet. Start one with <span class="mono">go run . wallet -name alice -watchtower ${esc((location.origin + location.pathname).replace(/\/$/, ""))}</span>.</p>`);
+      <ul class="ev">${(w.Events || []).slice(-12).reverse().map(e => `<li>${esc(e)}</li>`).join("")}</ul></details>`,
+      `<p class="muted">No wallet uses this watchtower yet. Start one with <span class="mono">go run . wallet -name alice -watchtower ${esc((location.origin + location.pathname).replace(/\/$/, ""))}</span>.</p>`);
+    drawWallets();
   } catch (e) {
-    const token = new URLSearchParams(location.search).get("token");
+    if (e.link) clearInterval(looking); // it won't get better by asking again
     say(!e.answered ? "Can't reach the watchtower: " + e.message
-      : e.message + (token ? "" : " Open this page with the address the watchtower printed when it started (it ends in ?token=…)."));
+      : e.message + (token() ? " This link doesn't work any more: use the newest one the watchtower printed." : " Open this page with the address the watchtower printed when it started (it ends in ?token=…)."));
   }
 }
+const looking = setInterval(load, 3000);
 load();
-setInterval(load, 3000);
 // The light/dark button (ckTheme is the script at the top of the page).
 const themeWords = {auto: ["◐", "Auto", "Colours follow your computer's setting. Click for light."], light: ["☀", "Light", "Light colours. Click for dark."], dark: ["☾", "Dark", "Dark colours. Click to follow your computer's setting again."]};
 function renderTheme() {

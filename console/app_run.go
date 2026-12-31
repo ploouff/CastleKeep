@@ -333,7 +333,8 @@ func runChains(args []string) {
 	if !underStart() {
 		fmt.Println("Press Ctrl+C here to stop the nodes.")
 	}
-	serveHTTP(ln, ownPagesUnless(*shared, perAddress(func() *guard { return gd }, m)))
+	refused := &oddLog{name: "The chains program"} // app_odd.go
+	serveHTTP(ln, ownPagesUnless(*shared, watchOdd(refused, perAddress(func() *guard { return gd }, m))))
 }
 
 func runExchange(args []string) {
@@ -443,14 +444,11 @@ func runExchange(args []string) {
 			carryOn("the exchange", x.Tick)
 		}
 	}()
-	m := http.NewServeMux()
-	h := x.Handler()
-	m.Handle("/v1/", h)
-	m.HandleFunc("/reserves", reservesPage) // the public proof of reserves page
-	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		b, _ := exchangeFS.ReadFile("web/exchange.html")
-		servePage(w, r, string(b))
-	})
+	x.odd.name, x.tell.name = "The exchange", "Castlekeep exchange"
+	if !first {
+		x.tell.name += " " + *name
+	}
+	go tellLoop("the exchange", x.tellRound) // app_tell.go
 	ln, url := listen(*port)
 	go x.announce(*chains, url, exchangePath(*name)) // so wallets find it (exchange_list.go)
 	fmt.Println("Castlekeep exchange server (test networks only)")
@@ -467,11 +465,35 @@ func runExchange(args []string) {
 	if !*noBrowser {
 		openBrowser(url + "/" + adminQuery)
 	}
-	serveHTTP(ln, ownPagesUnless(*shared, m))
+	serveHTTP(ln, ownPagesUnless(*shared, exchangeSite(x)))
+}
+
+// exchangeSite is all the exchange serves: what wallets and its admin page ask,
+// that page, and the public proof of reserves.
+func exchangeSite(x *Exchange) http.Handler {
+	m := http.NewServeMux()
+	m.Handle("/v1/", x.Handler())
+	m.HandleFunc("/reserves", reservesPage)
+	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		b, _ := exchangeFS.ReadFile("web/exchange.html")
+		servePage(w, r, string(b))
+	})
+	return m
 }
 
 //go:embed web/tower.html
 var towerFS embed.FS
+
+// towerSite is all the watchtower serves.
+func towerSite(t *Tower) http.Handler {
+	m := http.NewServeMux()
+	m.Handle("/v1/", t.Handler())
+	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		b, _ := towerFS.ReadFile("web/tower.html")
+		servePage(w, r, string(b))
+	})
+	return m
+}
 
 func runWatchtower(args []string) {
 	fs := flag.NewFlagSet("watchtower", flag.ExitOnError)
@@ -529,12 +551,8 @@ func runWatchtower(args []string) {
 			carryOn("the watchtower", t.Tick)
 		}
 	}()
-	m := http.NewServeMux()
-	m.Handle("/v1/", t.Handler())
-	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		b, _ := towerFS.ReadFile("web/tower.html")
-		servePage(w, r, string(b))
-	})
+	t.odd.name, t.tell.name = "The watchtower", "Castlekeep watchtower"
+	go tellLoop("the watchtower", t.tellRound) // app_tell.go
 	ln, url := listen(*port)
 	fmt.Println("Castlekeep watchtower (test networks only)")
 	fmt.Println("It holds no keys to your coins: only transactions your wallet signed in advance, which pay you.")
@@ -551,7 +569,7 @@ func runWatchtower(args []string) {
 	if !*noBrowser {
 		openBrowser(url + "/" + pageQuery)
 	}
-	serveHTTP(ln, ownPagesUnless(*shared, m))
+	serveHTTP(ln, ownPagesUnless(*shared, towerSite(t)))
 }
 
 func runWallet(args []string) {
@@ -565,7 +583,7 @@ func runWallet(args []string) {
 	fresh := fs.Bool("fresh", false, "start a new wallet with new keys (the old file is renamed, not deleted)")
 	protect := fs.Bool("password", false, "protect the saved file with a password (asked for at start)")
 	unprotect := fs.Bool("remove-password", false, "save the file in plain text again")
-	towerURL := fs.String("watchtower", "", "a separate watchtower to keep up to date, e.g. http://127.0.0.1:9400 (remembered; \"off\" to stop using it)")
+	towerURL := fs.String("watchtower", "", "a separate watchtower to keep up to date, e.g. http://127.0.0.1:9400; more after commas (remembered; \"off\" to stop using it)")
 	serverFlag := fs.String("server", "", "a shared server (SERVER.md), e.g. https://castlekeep.example.com: its chains, exchange and watchtower in one address (remembered; \"local\" to use the programs on this computer again)")
 	fs.Parse(args)
 	if !validName(*name) {
@@ -637,7 +655,24 @@ func runWallet(args []string) {
 		}
 		fmt.Println("Stopped using the separate watchtower; it no longer holds anything for this wallet.")
 	default:
-		w.UseTower(*towerURL)
+		main, more, _ := strings.Cut(*towerURL, ",")
+		if main = strings.TrimSpace(main); main != "" {
+			if err := w.UseTower(main); err != nil {
+				fmt.Println("Couldn't tell the watchtower in use so far to forget this wallet, so it's still the one in use:", err)
+				fmt.Println("Start it, then try again. (Otherwise it would keep a state your next trades replace.)")
+				os.Exit(1)
+			}
+		}
+		for _, u := range strings.Split(more, ",") { // wallet_watchers.go
+			if u = strings.TrimSpace(u); u != "" && !w.watchedBy(u) {
+				if err := w.AddWatcher(u); err != nil {
+					fmt.Printf("Couldn't add the watchtower at %s: %v\n", u, err)
+				}
+			}
+		}
+	}
+	for _, u := range w.Watchers() {
+		fmt.Println("It also watches for you:", u)
 	}
 	if u := w.TowerURL(); u != "" {
 		fmt.Println("Separate watchtower:", u, "(it gets each new state before the old one is given up; -watchtower off to stop)")

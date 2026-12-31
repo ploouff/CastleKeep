@@ -135,18 +135,25 @@ func policyFor(page string) string {
 		"; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 }
 
-// pageHeaders: no other site may show our pages in a frame, guess at their
-// type, or learn their address (the operator's has a token in it).
-func pageHeaders(h http.Header) {
+// pageHeaders: no other site may show our pages in a frame, hold on to their
+// window, or learn their address (the operator's has a token in it); browsers
+// don't guess at their type, don't let them use what they never need, and come
+// back only over HTTPS once they've been here over HTTPS.
+func pageHeaders(h http.Header, r *http.Request) {
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("X-Frame-Options", "DENY")
 	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Cross-Origin-Opener-Policy", "same-origin")
+	h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), midi=(), display-capture=()")
+	if r.Header.Get("X-Forwarded-Proto") == "https" { // (Caddy in front)
+		h.Set("Strict-Transport-Security", "max-age=15552000") // half a year; only this name, not the ones under it
+	}
 }
 
 // servePage writes one of our pages.
 func servePage(w http.ResponseWriter, r *http.Request, page string) {
 	h := w.Header()
-	pageHeaders(h)
+	pageHeaders(h, r)
 	h.Set("Content-Security-Policy", pagePolicy(page))
 	serveText(w, r, "text/html; charset=utf-8", page)
 }

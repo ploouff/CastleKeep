@@ -130,6 +130,10 @@ type InfoResp struct {
 	Fee, FeeBook int64 `json:",omitempty"`
 }
 
+// lastOf is the end of a list: a page that asks every few seconds needn't get
+// all of it.
+func lastOf[T any](list []T, n int) []T { return list[max(0, len(list)-n):] }
+
 type XVaultView struct {
 	ID, Account, Chain, Status string
 	UserSats, ExchSats         int64
@@ -224,7 +228,7 @@ func (x *Exchange) state(empty) (XStateResp, error) {
 			st = "exiting"
 		}
 		l := v.latest()
-		out.Vaults = append(out.Vaults, XVaultView{v.id, v.account, v.chain, st, l.UserSats, l.ExchSats, len(v.states), v.events})
+		out.Vaults = append(out.Vaults, XVaultView{v.id, v.account, v.chain, st, l.UserSats, l.ExchSats, len(v.states), lastOf(v.events, 3)})
 	}
 	x.ethAdminView(&out)
 	sort.SliceStable(out.Chains, func(i, j int) bool { return chainOrder(out.Chains[i].ID) < chainOrder(out.Chains[j].ID) })
@@ -235,7 +239,7 @@ func (x *Exchange) state(empty) (XStateResp, error) {
 	rv := x.reservesAdmin()
 	out.Reserves = &rv
 	out.Prices = x.pricesView(time.Now())
-	out.Daily = x.daily.view(x.file)
+	out.Daily = strings.TrimSpace(x.putBackNote() + " " + x.daily.view(x.file))
 	out.Announce = x.notice
 	sort.Slice(out.Vaults, func(i, j int) bool { return out.Vaults[i].ID < out.Vaults[j].ID })
 	return out, nil
@@ -361,9 +365,12 @@ func pageMux(w *Wallet, engines []Engine) http.Handler {
 	mux.HandleFunc("/api/user", userAPI(f))                // watchtower_accounts.go
 	mux.HandleFunc("/api/send", sendAPI(w))                // wallet_send.go
 	mux.HandleFunc("/api/friends", friendsAPI(f))          // wallet_friends.go
-	mux.HandleFunc("/api/buy", buyAPI(w))                  // wallet_buy.go
-	mux.HandleFunc("/api/announce", announceAPI(w))        // exchange_announce.go
-	mux.HandleFunc("/api/qr", qrAPI)                       // watchtower_twostep_qr.go
+	mux.HandleFunc("/api/watchers", watchersAPI(f))        // wallet_watchers.go
+	mux.HandleFunc("/api/lookout", func(rw http.ResponseWriter, _ *http.Request) { writeJSON(rw, f.Lookout()) })
+	mux.HandleFunc("/api/buy", buyAPI(w))           // wallet_buy.go
+	mux.HandleFunc("/api/regular", regularAPI(w))   // wallet_regular.go
+	mux.HandleFunc("/api/announce", announceAPI(w)) // exchange_announce.go
+	mux.HandleFunc("/api/qr", qrAPI)                // watchtower_twostep_qr.go
 	return mux
 }
 
@@ -403,10 +410,7 @@ func (e *walletEngine) Do(r ActionReq) error {
 	case "speedup":
 		ok, err = w.SpeedUp(e.id)
 	case "send":
-		var q SendQuote
-		if q, err = w.Send(SendReq{Chain: e.id, Address: r.Address, Sats: r.Sats, All: r.All, Pays: r.Pays, Trust: r.Trust, Text: r.Text, Tell: r.Tell, Code: r.Code}, true); err == nil {
-			ok = sendText(q, e.info.Ticker, map[bool]string{true: "It confirms in the next block (about 10 minutes).", false: "Mine a block to confirm it."}[e.info.Signet])
-		}
+		ok, err = w.bothSend(e.id, e.info.Ticker, r, map[bool]string{true: "It confirms in the next block (about 10 minutes).", false: "Mine a block to confirm it."}[e.info.Signet])
 	case "starter":
 		if got, err = w.Starter(e.id); err == nil {
 			ok = "Received " + fmtCoin(got, e.info.Ticker) + " of starter coins from the server. They can be locked once they're in a block"
@@ -445,8 +449,8 @@ func (e *walletEngine) Do(r ActionReq) error {
 		}
 	case "order":
 		if r.Side == "sell" && isUSD(r.To) {
-			ok, err = w.SellToDollars(e.id, r.To, r.Sats)
-		} else if err = w.Order(e.id, r.Side, r.Sats); err == nil {
+			ok, err = w.SellToDollars(e.id, r.To, r.Sats, r.Price)
+		} else if err = w.OrderAt(e.id, r.Side, r.Sats, r.Price); err == nil {
 			ok = "Order filled: " + r.Side + " " + fmtCoin(r.Sats, e.info.Ticker) + ". Signatures and secrets checked"
 		}
 	case "settle":
@@ -469,45 +473,10 @@ func (e *walletEngine) Do(r ActionReq) error {
 		if err = w.Cheat(e.id); err == nil {
 			ok = "You published an older state"
 		}
-	case "cash":
-		if _, err = w.AddCash(); err == nil {
-			ok = "Added $10,000 of test cash on the exchange"
-		}
-	case "mode":
-		if err = w.Admin(e.id, r.Mode, 0); err == nil {
-			ok = "Exchange is now " + r.Mode
-		}
-	case "price":
-		err = w.Admin(e.id, "", r.Price)
-	case "watchtower":
-		w.watchtowerOn(r.On)
-		ok = map[bool]string{true: "Your watchtower is on", false: "Your watchtower is off"}[r.On]
-	case "steal":
-		err = userErr("In the separate programs the exchange's keys live in the exchange server, so the wallet can't make it try. The one-program console has this demo.")
 	default:
-		var handled bool
-		if ok, err, handled = w.buyAction(e.id, e.info.Ticker, r); !handled {
-			err = userErr("Unknown action.")
-		}
+		ok, err = w.bothDo(e.id, e.info.Ticker, r) // wallet_both.go
 	}
-	h := e.height()
-	if err != nil {
-		e.add(h, "bad", map[bool]string{true: "Not finished yet", false: "Refused"}[isUnfinished(err)], err.Error(), "")
-		return err
-	}
-	if ok != "" {
-		e.add(h, "ok", ok, "", "")
-	}
-	switch r.Action {
-	case "lock", "capacity":
-		w.NoteEvent(r.Action, e.id, r.Sats, 0)
-	case "settle", "exit", "claim":
-		w.NoteEvent(r.Action, e.id, before, 0)
-		w.buyOver(e.id, r.Action)
-	case "starter":
-		w.NoteEvent("starter", e.id, got, 0)
-	}
-	return nil
+	return w.bothDone(&e.eventLog, e.height(), e.id, r, ok, err, before, got)
 }
 
 func (e *walletEngine) height() int64 {
@@ -517,30 +486,14 @@ func (e *walletEngine) height() int64 {
 }
 
 func (e *walletEngine) Snapshot() Snapshot {
-	s := Snapshot{Chain: e.info, Available: true, Ready: true, Progress: "Ready", Watchtower: e.w.WT, HasUserWT: true, Txs: []*TxInfo{}, Exchange: e.w.url()}
-	var info InfoResp
-	if err := e.w.look("/v1/info", InfoReq{e.id}, &info); err == nil {
-		s.Price, s.Mode, s.PriceLive, s.PriceNote = info.Price, info.Mode, info.Live, info.Note
-		if s.Fee, s.FeeBook = info.Fee, info.FeeBook; isUSD(e.id) {
-			s.Fee, s.FeeBook = 0, 0
-		}
-	} else {
-		s.ExchDown = e.w.downText(err)
-	}
-	var cr CashResp
-	if e.w.look("/v1/cashbalance", CashReq{e.w.Account}, &cr) == nil {
-		s.CashCents = cr.CashCents
-	}
-	s.Who, s.Book = e.w.Name, e.w.bookSnapshot(e.id)
-	s.Starter = e.w.starterView(e.id, e.info.Signet)
-	s.HiddenReady, s.CanSend = true, true
+	s := e.w.bothSnapshot(e.id, e.info, e.info.Signet) // wallet_both.go
+	s.HiddenReady = true
 	if e.info.Signet || e.w.findsCoins(e.id) {
 		s.ReceiveAddr = e.w.Address(e.id)
 	}
 	e.w.mu.Lock()
 	defer e.w.mu.Unlock()
-	s.Tower, s.Unfinished = e.w.towerNote(e.id), e.w.unfinishedNote(e.id)
-	s.CanBuy, s.Buy = true, e.w.buyView(e.id)
+	e.w.bothLocked(&s, e.id)
 	wc := e.w.chains[e.id]
 	s.Height = wc.c.height()
 	s.Bumpable, s.FeeNote = len(wc.bumpable()), wc.c.feeNote()

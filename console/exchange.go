@@ -12,6 +12,7 @@ import (
 	http "castlekeep-console/nethttp"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -105,6 +106,8 @@ type xVault struct {
 	rec     *xVaultRec
 	mark    vaultMark
 	touched bool // asked for since the record was made
+
+	putBack bool // the exchange's file was an older copy, and the wallet hasn't shown what it has yet (app_put_back.go); saved
 }
 
 type xPending struct {
@@ -114,7 +117,8 @@ type xPending struct {
 	sats      int64
 	cost      int64 // the cash it moves, with the fee in it
 	fee       int64
-	after     string // it comes after this sale, which pays for it (saleOf, vault_swap.go); "" once that's signed
+	after     string // it comes after this sale, which pays for it (newSale, vault_swap.go); "" once that's signed
+	sale      string // it is that sale
 	at        time.Time
 	st        *pstate
 	gen       *vgen
@@ -129,17 +133,18 @@ type xPending struct {
 
 // Exchange is the exchange server's state.
 type Exchange struct {
-	mu       sync.Mutex
-	id, name string // what it calls itself (exchange_list.go); saved
-	chains   map[string]*xChain
-	vaults   map[string]*xVault
-	cash     map[string]int64 // account -> cents
-	tamper   bool             // tests only: corrupt the next signature sent to the wallet
-	evm      map[string]*xEth // EVM chains by ID (eth, pol, base, bnb, avax)
-	books    map[string]*book
-	orderSeq int
-	firing   bool      // fireTriggers is running (exchange_book.go)
-	tidied   time.Time // when finished orders were last cleared out (tidyBooks)
+	mu        sync.Mutex
+	id, name  string // what it calls itself (exchange_list.go); saved
+	chains    map[string]*xChain
+	vaults    map[string]*xVault
+	cash      map[string]int64 // account -> cents
+	tamper    bool             // tests only: corrupt the next signature sent to the wallet
+	evm       map[string]*xEth // EVM chains by ID (eth, pol, base, bnb, avax)
+	books     map[string]*book
+	orderSeq  int
+	putBackAt int64     // it was started from a daily copy made then (app_put_back.go)
+	firing    bool      // fireTriggers is running (exchange_book.go)
+	tidied    time.Time // when finished orders were last cleared out (tidyBooks)
 
 	// saving (app_save.go)
 	rounds        sync.Mutex // Tick: one at a time
@@ -156,6 +161,9 @@ type Exchange struct {
 	acctKeys   map[string]string // account -> its key (x-only, hex), from its first signed request; saved
 	seen       map[string]int64  // signatures already used -> when
 	guard      *guard            // limits (app_limits.go)
+	odd        oddLog            // what it refused lately (app_odd.go)
+	tell       teller            // messages to the operator (app_tell.go); the address saved
+	beat       atomic.Int64      // when Tick last finished (Unix seconds)
 
 	starter starterCfg // starter coins for new wallets (exchange_starter.go); saved
 	firsts  []firstPay // first coins sold lately (exchange_first.go); saved
@@ -215,6 +223,7 @@ func (x *Exchange) Handler() http.Handler {
 	m.Handle("/v1/order/drop", authed(x, x.drop)) // vault_finish.go
 	m.Handle("/v1/settle", authed(x, x.settle))
 	m.Handle("/v1/vault/look", authed(x, x.lookVault)) // wallet_catchup.go
+	m.Handle("/v1/vault/show", authed(x, x.show))      // app_put_back.go
 	m.Handle("/v1/capacity", authed(x, x.capacity))
 	m.Handle("/v1/capacity/commit", authed(x, x.capacityCommit))
 	m.Handle("/v1/capacity/finish", authed(x, x.capacityFinish))
@@ -248,6 +257,8 @@ func (x *Exchange) Handler() http.Handler {
 	m.Handle("/v1/admin/reserves", adminOnly(x.adminOK, handle(x.reservesSet)))
 	m.Handle("/v1/admin/prices", adminOnly(x.adminOK, handle(x.pricesSet)))
 	m.Handle("/v1/admin/health", adminOnly(x.adminOK, handle(x.healthView))) // exchange_health.go
+	m.Handle("/v1/admin/newlink", adminOnly(x.adminOK, handle(x.newLink)))   // app_odd.go
+	m.Handle("/v1/admin/tell", adminOnly(x.adminOK, handle(x.tellSet)))      // app_tell.go
 	// Public and unsigned, like the reserves: the price history is the same for everyone.
 	m.Handle(aboutPath, handle(func(empty) (AboutResp, error) { return x.About(), nil })) // exchange_list.go
 	m.Handle(candlesPath, handle(x.candlesView))
@@ -259,13 +270,13 @@ func (x *Exchange) Handler() http.Handler {
 	m.Handle("/v1/state", adminOnly(x.adminOK, handle(x.state)))
 	m.Handle("/v1/tick", adminOnly(x.adminOK, handle(func(empty) (empty, error) { x.Tick(); return empty{}, nil })))
 	// Save after every request (only writes when something changed).
-	return perAddress(x.limits, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return watchOdd(&x.odd, perAddress(x.limits, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		m.ServeHTTP(w, r)
 		if noSave(r.URL.Path) {
 			return
 		}
 		x.saveSoon()
-	}))
+	})))
 }
 
 // saveSoon returns once what's known now is in the file. Requests that end
@@ -422,6 +433,9 @@ func (x *Exchange) tradable(v *xVault, xc *xChain) error {
 	if xc.mode == "offline" {
 		return userErr("The exchange is offline and isn't accepting orders.")
 	}
+	if v.putBack {
+		return userErr(askShow)
+	}
 	g := v.gen()
 	if n, _ := xc.c.seen(g.vaultOut.Hash); n == 0 {
 		return userErr("The latest deposit into this vault hasn't confirmed yet: it needs a block first.")
@@ -464,6 +478,9 @@ func (x *Exchange) order(r OrderReq) (StateOffer, error) {
 	l := v.latest()
 	if r.Sats <= 0 {
 		return StateOffer{}, userErr("Enter an amount above zero.")
+	}
+	if err := x.priceFresh(v.chain, xc.cfg.Info.Ticker); err != nil {
+		return StateOffer{}, err
 	}
 	rate := x.feeOn(v.chain, false)
 	if err := feeAgreed(r.Fee, rate); err != nil {
@@ -946,20 +963,53 @@ func (x *Exchange) Tick() {
 	x.pricesTick(time.Now())
 	x.save()
 	x.fold(time.Now())
-	x.daily.copyDaily(x.file, time.Now(), func() ([]byte, error) { return x.fileData(x.parts(true), "") })
+	x.daily.copyDaily(x.file, time.Now(), x.copyData, x.copyOpens)
+	x.beat.Store(time.Now().Unix())
+}
+
+// copyData is the exchange's whole file, marked as a copy: an exchange that
+// starts from it has to find out what it missed (app_put_back.go).
+func (x *Exchange) copyData() ([]byte, error) {
+	p := x.parts(true)
+	p.Head.Copy = time.Now().Unix()
+	return x.fileData(p, "")
+}
+
+// copyOpens reads a copy of the exchange's file as Load would, and compares
+// what's in it with what the exchange knows now (x.mu held).
+func (x *Exchange) copyOpens(path string) error {
+	data, err := readSaved(path, x.seal)
+	if err != nil {
+		return err
+	}
+	var s xSave
+	if err := json.Unmarshal(data, &s); err != nil {
+		return err
+	}
+	if s.Copy == 0 || s.Changes != "" || len(s.Cash) != len(x.cash) || len(s.Vaults) != len(x.vaults)+len(x.kept.Vaults) || len(s.Accounts) != len(x.acctKeys) {
+		return fmt.Errorf("it holds %d vaults and %d accounts' cash instead of %d and %d", len(s.Vaults), len(s.Cash), len(x.vaults)+len(x.kept.Vaults), len(x.cash))
+	}
+	return nil
 }
 
 func (x *Exchange) watch(v *xVault, xc *xChain) {
 	c := xc.c
 	defer func() {
-		if v.closed != "" {
-			v.pend = nil // an offer nobody can finish any more
+		// An offer nobody can finish any more: but only once what closed the
+		// vault is in a block. Until then the wallet, which has the exchange's
+		// signature on it, may still get it into a block instead, and then it
+		// counts as traded, cash and all (watchOffers).
+		if v.closed != "" && !v.closeSure && c.confs(v.closedBy(c)) > 0 {
+			v.closeSure = true // (it was in a block when it was first seen)
+		}
+		if v.closed != "" && v.closeSure {
+			v.pend = nil
 		}
 	}()
-	if tx := v.closedBy(); tx != nil && !v.closeSure {
+	if tx := v.closedBy(c); tx != nil && !v.closeSure {
 		if c.confs(tx) > 0 {
 			v.closeSure = true
-		} else if v.sweepKind == "" && c.missed(tx) { // something else spent the coins first
+		} else if v.sweepKind == "" && c.undone(tx, v.gens, v.closedGen(c)) {
 			v.closed, v.published, v.publishedBy = "", nil, ""
 		}
 	}
@@ -993,6 +1043,9 @@ func (x *Exchange) watch(v *xVault, xc *xChain) {
 			if v.closed != "" || xc.mode == "offline" || c.confs(g.exitTx) == 0 {
 				break
 			}
+			if v.putBack && c.confs(g.exitTx) < max(1, v.def.delay/2) {
+				break // there may be a newer one: the wallet has half the window to say so (app_put_back.go)
+			}
 			// Answer the exit with this generation's latest state (or, when
 			// malicious, whichever of its states pays the exchange most).
 			var pick *pstate
@@ -1015,7 +1068,10 @@ func (x *Exchange) watch(v *xVault, xc *xChain) {
 			}
 			break
 		}
-		return
+		if v.closed == "" {
+			return
+		}
+		// Just found a published state: an old one is answered straight away.
 	}
 	if v.closed != "published" || v.sweepKind != "" || xc.mode == "offline" {
 		return
@@ -1044,10 +1100,14 @@ func (x *Exchange) watch(v *xVault, xc *xChain) {
 	}
 }
 
-// closedBy is the transaction that closed the vault (nil: it's open, or it
-// isn't known which pay-back did).
-func (v *xVault) closedBy() *wire.MsgTx {
+// closedBy is the transaction that closed the vault (nil: it's open, or the
+// node doesn't know the exit request).
+func (v *xVault) closedBy(c *chainConn) *wire.MsgTx {
 	switch {
+	case v.closed == "claimed" && !v.closeSure:
+		if g := v.closedGen(c); g >= 0 {
+			return v.gens[g].refundTx
+		}
 	case v.closed == "settled":
 		return v.settleTx
 	case v.closed == "published" && v.published != nil && v.publishedBy == "user":
@@ -1056,6 +1116,24 @@ func (v *xVault) closedBy() *wire.MsgTx {
 		return v.published.etx
 	}
 	return nil
+}
+
+// closedGen is the generation it was closed from (-1: the node doesn't know
+// its exit request).
+func (v *xVault) closedGen(c *chainConn) int {
+	switch {
+	case v.closed == "published" && v.published != nil:
+		return v.published.Gen
+	case v.closed == "settled":
+		return len(v.gens) - 1
+	case v.closed == "claimed":
+		for i, g := range v.gens {
+			if c.isSeen(g.exitTx) {
+				return i
+			}
+		}
+	}
+	return -1
 }
 
 // penaltySweep takes the user's share of an old state the user published.

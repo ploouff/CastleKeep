@@ -49,7 +49,7 @@ type ActionReq struct {
 	Sats    int64  `json:"sats"`
 	N       int    `json:"n"`
 	Secs    int64  `json:"secs"`
-	Price   int64  `json:"price"` // the "price" action and limit orders: millionths of a dollar per coin (base_price.go)
+	Price   int64  `json:"price"` // the "price" action, limit orders, and the worst price for "order" and "buy": millionths of a dollar per coin (base_price.go)
 	Mode    string `json:"mode"`
 	Side    string `json:"side"`
 	By      string `json:"by"`

@@ -18,6 +18,9 @@ func (v *wVault) over() bool {
 		return false
 	}
 	s := v.published
+	if v.sweepKind == "penalty" {
+		return v.sweepSure // (until then the exchange could still collect that share itself)
+	}
 	if v.closed != "published" || v.sweepKind != "" || s == nil {
 		return true
 	}

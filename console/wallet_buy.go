@@ -80,6 +80,7 @@ type wBuy struct {
 	Block      bool   `json:",omitempty"` // it's waiting for a block
 	End        string `json:",omitempty"` // how it ended; "" while it's running
 	OK         bool   `json:",omitempty"` // and whether it bought
+	Regular    int    `json:",omitempty"` // which regular buy started it (wallet_regular.go)
 
 	next  time.Time // not before this
 	fails int
@@ -117,6 +118,9 @@ type BuyReq struct {
 	// A swap: give this much of With, for as much as that buys (Sats and Most
 	// aren't used) but at least Least (0 = 1% less than now).
 	Give, Least int64
+
+	regular int   // a regular buy's number (wallet_regular.go),
+	agreed  int64 // and the fee the user agreed to for it
 }
 
 // BuyQuote is what it takes: the page shows it before anything happens.
@@ -683,6 +687,9 @@ func (w *Wallet) BuyWith(r BuyReq) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if b.Regular = r.regular; r.regular > 0 && b.Rate > r.agreed {
+		return "", overFee{b.Rate, r.agreed}
+	}
 	b.Until, b.quiet = time.Now().Add(buyFor).Unix(), true
 	w.mu.Lock()
 	if w.buys == nil {
@@ -779,8 +786,11 @@ func (w *Wallet) buyEnd(chain, how string, ok bool) {
 		return
 	}
 	b.End, b.OK, b.Why, b.Block = how, ok, "", false
+	if !ok {
+		w.regularEnded(b, how, 0, 0)
+	}
 	if !b.quiet {
-		w.notify(chain, how+".")
+		w.notify(chain, map[bool]string{true: "Regular buy: "}[b.Regular > 0]+how+".")
 	}
 }
 
@@ -836,6 +846,7 @@ func (w *Wallet) buyDone(chain string, price, sats, cost, fee int64) {
 	if fee > 0 {
 		how += fmt.Sprintf(" with the %s fee", fmtCash(fee))
 	}
+	w.regularEnded(w.buys[chain], how, sats, cost+fee)
 	w.buyEnd(chain, how, true)
 }
 
@@ -1001,9 +1012,9 @@ func (w *Wallet) buyStep(chain string, b *wBuy) error {
 		return w.swapFor(b.With, chain, 0, b.Sats, b.Most, 0, b.Rate)
 	}
 	if evm {
-		return w.ethOrderAt(chain, "buy", b.Sats, b.Most, b.Rate)
+		return w.ethOrderAt(chain, "buy", b.Sats, b.Most, b.Rate, true)
 	}
-	return w.orderAt(chain, "buy", b.Sats, b.Most, b.Rate)
+	return w.orderAt(chain, "buy", b.Sats, b.Most, b.Rate, true)
 }
 
 func (w *Wallet) buySay(b *wBuy, why string, block bool) {

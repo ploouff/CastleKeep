@@ -78,6 +78,53 @@ func (c *chainConn) missed(tx *wire.MsgTx) bool {
 	return tx != nil && c.unknown(tx) && c.overtaken(tx) && c.unknown(tx)
 }
 
+// never: nobody can leave the vault from generation g's output any more.
+// Either a block has something else that spent that output, or the splice that
+// makes it can't come any more, because a block has something else that spent
+// the output before it (or what makes that one, and so on). missed can't tell
+// the second for a payment further down such a chain: when the first of them is
+// thrown out, the node forgets them all, and doesn't know what the later ones
+// were to spend.
+func (c *chainConn) never(gens []*vgen, g int) bool {
+	if g < 0 || g >= len(gens) {
+		return false
+	}
+	if c.missed(gens[g].exitTx) {
+		return true
+	}
+	for ; g > 0; g-- {
+		splice, before := gens[g].vaultOut.Hash, gens[g-1].vaultOut
+		if !c.unknownID(splice) {
+			return false
+		}
+		if n, _ := c.seen(before.Hash); n > 0 && c.spent(before) && c.unknownID(splice) {
+			return true
+		}
+	}
+	return false
+}
+
+// undone: what closed a vault, from generation g's output, isn't there any more
+// and hasn't been in a block: something else came first, or nobody sends it.
+// What this program sent itself it sends again (sendAgain), so that only counts
+// as undone when it can't come any more. The vault is as it was before, then,
+// and if that payment does come back, it's noticed like the first time.
+func (c *chainConn) undone(tx *wire.MsgTx, gens []*vgen, g int) bool {
+	if tx == nil || !c.unknown(tx) {
+		return false
+	}
+	if c.missed(tx) || c.never(gens, g) {
+		return true
+	}
+	hash := tx.TxHash()
+	for _, t := range c.sent {
+		if t.TxHash() == hash {
+			return false
+		}
+	}
+	return c.unknown(tx)
+}
+
 // post sends a transaction of the wallet's own. What it changes is written
 // down first (mark, if any, which answers how to take it back) and saved, so
 // a wallet that stops right after sending still knows. If the node doesn't

@@ -253,7 +253,12 @@ type XHealth struct {
 	Daily     int64 `json:",omitempty"` // when the newest daily copy was made (Unix seconds)
 	Warnings  []string
 	Stats     XStatsView
-	Checked   int64 // when this was put together
+	Checked   int64     // when this was put together
+	Shared    bool      // the admin page has a secret link, which can be replaced (app_odd.go)
+	Refused   []OddView // what was refused lately
+	Tell      TellView  // messages to the operator (app_tell.go)
+
+	warns []warn // Warnings, with their keys
 }
 
 // XChainHealth is one chain's newest block, as far as the exchange can tell.
@@ -272,8 +277,14 @@ type healthState struct {
 	mu      sync.Mutex
 	at      time.Time
 	last    XHealth
-	heights map[string]seenHeight
+	heights heightBook
 	looking bool
+}
+
+// heightBook is when each chain's newest block was first seen.
+type heightBook struct {
+	mu   sync.Mutex
+	seen map[string]seenHeight
 }
 
 // seenHeight is a chain's newest block as this program saw it last.
@@ -292,6 +303,7 @@ func (x *Exchange) healthView(empty) (XHealth, error) {
 		out := h.last
 		h.mu.Unlock()
 		if out.Checked != 0 {
+			out.Tell, out.Refused = x.tell.view(), x.odd.view(oddShown) // (a click on the page shows at once)
 			return out, nil
 		}
 		return x.healthNow(), nil // a first look already under way: answer without the nodes' heights
@@ -300,7 +312,8 @@ func (x *Exchange) healthView(empty) (XHealth, error) {
 	h.mu.Unlock()
 	out := x.healthNow()
 	out.Chains = x.chainHeights()
-	out.Warnings = append(chainWarnings(out.Chains, time.Now()), out.Warnings...)
+	out.warns = append(chainWarnings(out.Chains, time.Now()), out.warns...)
+	out.Warnings = warnTexts(out.warns)
 	h.mu.Lock()
 	h.last, h.at, h.looking = out, time.Now(), false
 	h.mu.Unlock()
@@ -328,11 +341,12 @@ func (x *Exchange) healthNow() XHealth {
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
 	out.MemSelf = m.Sys
+	out.Tell, out.Refused = x.tell.view(), x.odd.view(oddShown)
 	x.mu.Lock()
-	file := x.file
-	out.Stats = x.statsView(now)
-	if !x.daily.last.IsZero() {
-		out.Daily = x.daily.last.Unix()
+	file, saveErr, daily, dailyErr := x.file, x.saveErr, x.daily.made, x.daily.err
+	out.Stats, out.Shared = x.statsView(now), x.shared
+	if !daily.IsZero() {
+		out.Daily = daily.Unix()
 	}
 	var stale []string
 	for _, id := range x.makerChains() {
@@ -341,75 +355,101 @@ func (x *Exchange) healthNow() XHealth {
 		}
 	}
 	x.mu.Unlock()
-	out.Folder = "."
-	if file != "" {
-		out.Folder, _ = filepath.Abs(filepath.Dir(file))
-	}
+	out.Folder = folderOf(file)
 	out.DiskFree, out.DiskTotal, _ = diskSpace(out.Folder)
 	out.MemFree, out.MemTotal, _ = sysMemory()
-	gb := func(b uint64) string { return strconv.FormatFloat(float64(b)/(1<<30), 'f', 1, 64) + " GB" }
-	if out.DiskTotal > 0 && (out.DiskFree < 1<<30 || (out.DiskFree < out.DiskTotal/20 && out.DiskFree < 5<<30)) {
-		out.Warnings = append(out.Warnings, fmt.Sprintf("The disk is nearly full: %s free of %s. The exchange can't save its file without room.", gb(out.DiskFree), gb(out.DiskTotal)))
-	}
-	if out.MemTotal > 0 && out.MemFree < out.MemTotal/10 {
-		out.Warnings = append(out.Warnings, fmt.Sprintf("The computer is low on memory: %s free of %s.", gb(out.MemFree), gb(out.MemTotal)))
-	}
-	if file != "" && out.Daily != 0 && now.Sub(time.Unix(out.Daily, 0)) > 50*time.Hour {
-		out.Warnings = append(out.Warnings, fmt.Sprintf("The newest daily copy of the exchange's file is %s old: copies may be failing (see the program's output).", ago(now.Sub(time.Unix(out.Daily, 0)))))
-	}
+	out.warns = computerWarnings("exchange", out.Folder, daily, dailyErr, saveErr, now) // app_tell.go
 	if len(stale) > 0 {
-		out.Warnings = append(out.Warnings, fmt.Sprintf("No real-world price for %s for over %s: the exchange's own quotes are off until one comes.", strings.Join(stale, ", "), ago(feedStale)))
+		out.warns = append(out.warns, warn{"prices", fmt.Sprintf("No real-world price for %s for over %s: the exchange's own quotes are off until one comes.", strings.Join(stale, ", "), ago(feedStale))})
 	}
+	out.warns = append(out.warns, x.odd.warnings(now)...) // app_odd.go
+	out.Warnings = warnTexts(out.warns)
 	return out
 }
 
-// chainHeights asks each node for its newest block, without holding x.mu
-// (a public node may be slow), at most 10 seconds each, all at once.
-func (x *Exchange) chainHeights() []XChainHealth {
-	type ask struct {
-		id     string
-		public bool
-		get    func() (int64, error)
+// folderOf is the folder a program's file is in, written out.
+func folderOf(file string) string {
+	if file == "" {
+		return "."
 	}
-	var asks []ask
-	x.mu.Lock()
-	for id, xc := range x.chains {
-		c := xc.c
-		if c == nil || c.rpc == nil {
-			continue
-		}
-		asks = append(asks, ask{id, xc.cfg.Network == "signet", func() (int64, error) { return c.rpc.GetBlockCount() }})
-	}
-	for id, xe := range x.evm {
-		e := xe.c
-		if e == nil || isUSD(id) { // (dollars are on Ethereum's network)
-			continue
-		}
-		asks = append(asks, ask{id, e.public, func() (int64, error) {
-			if e.sol != nil {
-				raw, err := e.rpc("getSlot", []any{map[string]string{"commitment": e.sol.node.level()}})
-				if err != nil {
-					return 0, err
-				}
-				return strconv.ParseInt(string(raw), 10, 64)
-			}
-			raw, err := e.rpc("eth_blockNumber", []any{})
+	dir, _ := filepath.Abs(filepath.Dir(file))
+	return dir
+}
+
+// heightAsk is one node to ask for its newest block.
+type heightAsk struct {
+	id     string
+	public bool
+	get    func() (int64, error)
+}
+
+func (c *chainConn) heightAsk(id string, cfg UTXOConfig) heightAsk {
+	return heightAsk{id, cfg.Network == "signet", func() (int64, error) { return c.rpc.GetBlockCount() }}
+}
+
+func (e *EthEngine) heightAsk(id string) heightAsk {
+	return heightAsk{id, e.public, func() (int64, error) {
+		if e.sol != nil {
+			raw, err := e.rpc("getSlot", []any{map[string]string{"commitment": e.sol.node.level()}})
 			if err != nil {
 				return 0, err
 			}
-			var hexN string
-			if err := json.Unmarshal(raw, &hexN); err != nil {
-				return 0, err
-			}
-			return strconv.ParseInt(strings.TrimPrefix(hexN, "0x"), 16, 64)
-		}})
+			return strconv.ParseInt(string(raw), 10, 64)
+		}
+		raw, err := e.rpc("eth_blockNumber", []any{})
+		if err != nil {
+			return 0, err
+		}
+		var hexN string
+		if err := json.Unmarshal(raw, &hexN); err != nil {
+			return 0, err
+		}
+		return strconv.ParseInt(strings.TrimPrefix(hexN, "0x"), 16, 64)
+	}}
+}
+
+func (x *Exchange) chainHeights() []XChainHealth {
+	var asks []heightAsk
+	x.mu.Lock()
+	for id, xc := range x.chains {
+		if xc.c != nil && xc.c.rpc != nil {
+			asks = append(asks, xc.c.heightAsk(id, xc.cfg))
+		}
+	}
+	for id, xe := range x.evm {
+		if xe.c != nil && !isUSD(id) { // (dollars are on Ethereum's network)
+			asks = append(asks, xe.c.heightAsk(id))
+		}
 	}
 	x.mu.Unlock()
+	return x.health.heights.ask(asks)
+}
+
+func (t *Tower) chainHeights() []XChainHealth {
+	var asks []heightAsk
+	t.mu.Lock()
+	for id, tc := range t.chains {
+		if tc.c != nil && tc.c.rpc != nil {
+			asks = append(asks, tc.c.heightAsk(id, tc.cfg))
+		}
+	}
+	for id, te := range t.evm {
+		if te.c != nil && !isUSD(id) {
+			asks = append(asks, te.c.heightAsk(id))
+		}
+	}
+	t.mu.Unlock()
+	return t.heights.ask(asks)
+}
+
+// ask asks each node for its newest block, all at once and at most 10 seconds
+// each. No program's lock is held: a public node may be slow.
+func (h *heightBook) ask(asks []heightAsk) []XChainHealth {
 	out := make([]XChainHealth, len(asks))
 	var wg sync.WaitGroup
 	for i, a := range asks {
 		wg.Add(1)
-		go func(i int, a ask) {
+		go func(i int, a heightAsk) {
 			defer wg.Done()
 			got := make(chan XChainHealth, 1)
 			go func() {
@@ -430,21 +470,20 @@ func (x *Exchange) chainHeights() []XChainHealth {
 	}
 	wg.Wait()
 	sort.Slice(out, func(i, j int) bool { return chainOrder(out[i].Chain) < chainOrder(out[j].Chain) })
-	h := &x.health
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.heights == nil {
-		h.heights = map[string]seenHeight{}
+	if h.seen == nil {
+		h.seen = map[string]seenHeight{}
 	}
 	now := time.Now().Unix()
 	for i, c := range out {
 		if c.Err != "" {
 			continue
 		}
-		seen, ok := h.heights[c.Chain]
+		seen, ok := h.seen[c.Chain]
 		if !ok || seen.n != c.Height {
 			seen = seenHeight{c.Height, now, !ok}
-			h.heights[c.Chain] = seen
+			h.seen[c.Chain] = seen
 		}
 		if seen.first {
 			out[i].Looked = seen.at
@@ -457,16 +496,16 @@ func (x *Exchange) chainHeights() []XChainHealth {
 
 // chainWarnings: a node that doesn't answer, or a public network with no new
 // block for a while (private test chains only get blocks when someone mines).
-func chainWarnings(cs []XChainHealth, now time.Time) []string {
-	var out []string
+func chainWarnings(cs []XChainHealth, now time.Time) []warn {
+	var out []warn
 	for _, c := range cs {
 		switch {
 		case c.Err != "":
-			out = append(out, fmt.Sprintf("Can't reach the %s node: %s.", chainName(c.Chain), c.Err))
+			out = append(out, warn{"node " + c.Chain, fmt.Sprintf("Can't reach the %s node: %s.", chainName(c.Chain), c.Err)})
 		case c.Public && c.Since+c.Looked != 0: // only one of them is set
 			quiet := now.Sub(time.Unix(c.Since+c.Looked, 0))
 			if (c.Chain == "btc" && quiet > time.Hour) || (c.Chain != "btc" && quiet > 15*time.Minute) {
-				out = append(out, fmt.Sprintf("No new %s block for %s: is the node still in touch with the network?", chainName(c.Chain), ago(quiet)))
+				out = append(out, warn{"blocks " + c.Chain, fmt.Sprintf("No new %s block for %s: is the node still in touch with the network?", chainName(c.Chain), ago(quiet))})
 			}
 		}
 	}

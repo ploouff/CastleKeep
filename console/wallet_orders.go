@@ -62,7 +62,7 @@ func (w *Wallet) myOrders() MyOrdersView {
 	for c := range on {
 		chains = append(chains, c)
 	}
-	sort.Slice(chains, func(i, j int) bool { return chainOrder(chains[i]) < chainOrder(chains[j]) })
+	sortChains(chains)
 	v := MyOrdersView{Orders: []MyOrder{}}
 	for _, chain := range chains {
 		var b BookResp

@@ -162,6 +162,24 @@ label{display:block;font-size:13.5px;color:var(--steel);margin-bottom:5px}
 .resList{list-style:none;padding:0;margin:8px 0 0;font-size:13px}
 .resList li{margin:4px 0;padding-left:20px;text-indent:-20px}
 .resList b{font-weight:600}
+#regBox{margin:14px 0 0;padding:0 14px}
+#regBox>summary{font-size:15px;padding:11px 0}
+#regBox[open]{padding-bottom:14px}
+.reglist{list-style:none;padding:0;margin:0 0 10px;font-size:14px}
+.reglist li{padding:8px 0;border-bottom:1px solid var(--rule)}
+.reglist .do{display:flex;gap:8px;margin-top:6px}
+.reglist small{display:block;color:var(--steel)}
+.reglist .off{color:var(--red)}
+#regForm .field{margin-top:8px;align-items:center}
+#regForm label{flex:0 0 84px;margin:0}
+#regForm #regUSD{flex:1 1 60px;min-width:60px}
+#regForm select{flex:0 1 auto;width:auto;min-width:0}
+#regForm .btn{margin-top:10px}
+.watchList li{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;padding:0;text-indent:0;margin:8px 0}
+.watchList .at{font-weight:600;overflow-wrap:anywhere}
+.watchList .is{color:var(--steel);flex:1 1 200px}
+.watchList .off{color:var(--red)}
+.watchList .tag{font-size:11px;color:var(--steel);border:1px solid var(--rule);border-radius:4px;padding:0 5px}
 .r-ok{color:var(--pine)} .r-bad{color:var(--red)} .r-skip{color:var(--steel)}
 a.btn{text-decoration:none;display:inline-block}
 
@@ -860,6 +878,17 @@ window.ckPayLink = t => {
     <p class="hint" id="orderHint"></p>
     <p class="small" id="bookLink" hidden style="margin:6px 0 0"><button class="link" type="button" id="toBook"><span class="tt">Or set your own price in the order book, with other wallets</span><span class="plain">Set your own price</span></button></p>
     </div>
+    <details class="fold nousd" id="regBox" hidden>
+      <summary>Buy regularly<span id="regCount"></span></summary>
+      <ul class="reglist" id="regList"></ul>
+      <p class="hint tt">Your wallet buys by itself while it's open, with your cash on the exchange. One that's due while it's closed is bought once you open it. If you close your vault, it stops.</p>
+      <form id="regForm">
+        <div class="field"><label for="regUSD">Dollars</label><input id="regUSD" type="number" min="1" step="any" inputmode="decimal" placeholder="50">
+          <select id="regEvery" aria-label="How often"><option value="day">every day</option><option value="week" selected>every week</option><option value="2weeks">every two weeks</option><option value="month">every month</option></select></div>
+        <div class="field"><label for="regMost">Price limit</label><input id="regMost" type="number" min="0" step="any" inputmode="decimal" placeholder="none" style="max-width:160px"></div>
+        <button class="btn block" type="submit" id="regGo">Buy now and every week</button>
+      </form>
+    </details>
     <div class="nousd" id="swapBox">
     <hr class="divider">
     <label for="swapTo">Swap into another coin</label>
@@ -1200,6 +1229,15 @@ window.ckPayLink = t => {
       <div class="field" style="margin-top:8px;flex-wrap:wrap"><button class="btn mini" type="button" id="resCheck">Check now</button><a class="btn mini" id="resPage" target="_blank" rel="noopener">See the public page</a></div>
       <p class="hint tt">Once an hour the exchange publishes the total it owes everyone and records it on a chain. Your wallet checks by itself that you are counted, with the cash the exchange shows you and each vault's side from the states you signed.</p>
   </section>
+
+  <section class="panel" id="watchBox" aria-labelledby="wt-h" hidden>
+    <h2 id="wt-h">Watchtowers</h2>
+      <p class="hint tt">A watchtower looks at the chains while your wallet is closed. If the exchange tries to use an old balance, it answers for you. It has none of your keys.</p>
+      <ul class="resList watchList" id="watchList"></ul>
+      <form id="watchForm" class="field" style="margin-top:8px;flex-wrap:wrap" hidden><input type="text" id="watchAt" placeholder="https://…" aria-label="A watchtower's address" autocomplete="off" autocapitalize="off" spellcheck="false" style="flex:1 1 220px"><button class="btn mini" type="submit" id="watchAdd">Add</button></form>
+      <p class="hint tt" id="watchWhat">Yours or a friend's: anyone can run one with <b>go run . watchtower</b>, and every Castlekeep server has one. The ones you add see your vaults' amounts, and can only take the exchange's share when it cheats, or send in your newest signed balance on Ethereum and the like. Trades never wait for them. Only your main one can publish your newest Bitcoin or Litecoin balance.</p>
+      <p class="hint" id="watchWeb" hidden></p>
+  </section>
 </div>
 <p class="muted pageempty" id="pageEmpty" hidden></p>
 
@@ -1384,6 +1422,7 @@ function showPage() {
   if (page === "trade") { drawChart(); drawDepth(true); pollChart(); }
   if (page === "history") { drawValues(); pollHistory(); }
   if (page === "account" && res) pollReserves();
+  if (page === "account" && wts) pollWatch();
   if (page === "account" || page === "wallet") pollFriends();
 }
 function goPage(page, part) {
@@ -1395,7 +1434,7 @@ function goPage(page, part) {
 // one-program console has no history or account).
 function renderPages() {
   const {page, part} = asked(), split = !$("chartPanel").hidden || !$("bookPanel").hidden;
-  const none = {history: !!hist.asked && $("histPanel").hidden, account: resAsked && $("resBox").hidden && $("browserBox").hidden};
+  const none = {history: !!hist.asked && $("histPanel").hidden, account: resAsked && $("resBox").hidden && $("browserBox").hidden && $("watchBox").hidden};
   document.querySelectorAll("#pages a").forEach(a => {
     a.hidden = !!none[a.dataset.page];
     if (a.dataset.page === page) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
@@ -1403,7 +1442,7 @@ function renderPages() {
   document.body.dataset.part = split ? part : "deal";
   $("parts").hidden = !split;
   document.querySelectorAll("#parts button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.part === part)));
-  $("pageEmpty").hidden = !(page === "history" && $("histPanel").hidden || page === "account" && $("resBox").hidden && $("browserBox").hidden);
+  $("pageEmpty").hidden = !(page === "history" && $("histPanel").hidden || page === "account" && $("resBox").hidden && $("browserBox").hidden && $("watchBox").hidden);
   $("pageEmpty").textContent = none[page] ? "There's nothing here in this version of Castlekeep." : "Loading…";
   // Trade is marked while its vault needs watching.
   const v = S && S.vault, wait = !!v && ["exit_pending", "exit_window", "ready"].includes(v.status);
@@ -2077,6 +2116,63 @@ $("resCheck").onclick = async () => {
   finally { $("resCheck").disabled = false; $("resCheck").classList.remove("working"); }
 };
 pollReserves();
+
+// The watchtowers this wallet has (wallet_watchers.go). A web page may only
+// talk to the server it came from, so more of them can be added in the
+// extension and in the wallet program.
+let wts = null, watchTimer = null;
+const canAddWatch = () => !window.castlekeepBrowser || !!window.castlekeepExtension;
+async function watchCall(body) {
+  const r = await fetch("/api/watchers", body ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : undefined);
+  if (!r.ok) throw new Error(r.statusText);
+  wts = await r.json();
+  renderWatch();
+  if (wts.Error) throw new Error(wts.Error);
+}
+function renderWatch() {
+  if (!wts) return;
+  const add = canAddWatch(), more = wts.List.filter(t => !t.Main).length;
+  $("watchBox").hidden = !wts.List.length && !add;
+  $("watchForm").hidden = !add || more >= wts.Most;
+  $("watchWeb").hidden = add || !tools;
+  $("watchWeb").textContent = "More watchtowers can be added in the browser extension and in the wallet program: a website can only ask its own server.";
+  $("watchWhat").hidden = !add;
+  setHTML("watchList", wts.List.map(t => {
+    const look = t.LastCheck ? `looked ${new Date(t.LastCheck * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})}` : "hasn't looked yet";
+    const is = !t.OK ? `<span class="is off">${esc(t.Note)}</span>`
+      : `<span class="is">${t.Vaults ? `watching ${t.Vaults} vault${t.Vaults === 1 ? "" : "s"}, ${look}` : "nothing to watch right now"}${t.FeeLow && t.FeeLow.length ? `; needs test coins for fees on ${esc(t.FeeLow.join(", "))}` : ""}</span>`;
+    return `<li><span class="at">${esc(t.URL.replace(/^https:\/\//, ""))}</span>${t.Main ? ' <span class="tag">main</span>' : ""} ${is}${t.Main ? "" : `<button class="btn mini" type="button" data-unwatch="${esc(t.URL)}" aria-label="Remove ${esc(t.URL)}">Remove</button>`}</li>`;
+  }).join("") + (window.castlekeepExtension ? '<li><span class="at">This browser</span> <span class="is">looks every 10 minutes while Castlekeep is closed</span></li>' : wts.List.length ? ""
+    : `<li class="is">${say("None yet. Your wallet watches by itself while it's open.", "None yet")}</li>`));
+}
+async function pollWatch() {
+  clearTimeout(watchTimer);
+  try { await watchCall(); } catch (e) { if (!wts) return; } // (the one-program console has none)
+  renderPages();
+  if (asked().page === "account") watchTimer = setTimeout(pollWatch, every(15000));
+}
+$("watchForm").onsubmit = async e => {
+  e.preventDefault();
+  const at = $("watchAt").value.trim(), b = $("watchAdd");
+  if (!at) { toast("Type the watchtower's address first.", true); $("watchAt").focus(); return; }
+  b.disabled = true; b.classList.add("working");
+  try {
+    if (window.castlekeepExtension) await window.castlekeepExtension.permit(at); // (straight from the click)
+    await watchCall({Op: "add", URL: at});
+    $("watchAt").value = "";
+    toast("It watches for you too, from now on.");
+    setTimeout(pollWatch, 1500);
+  } catch (err) { toast(err.message, true); }
+  finally { b.disabled = false; b.classList.remove("working"); }
+};
+$("watchList").addEventListener("click", async e => {
+  const b = e.target.closest("[data-unwatch]");
+  if (!b) return;
+  b.disabled = true;
+  try { await watchCall({Op: "remove", URL: b.dataset.unwatch}); toast("Removed. It forgets your wallet."); }
+  catch (err) { toast(err.message, true); b.disabled = false; }
+});
+pollWatch();
 
 // The account bar: every coin, the shared cash and the total, on every tab.
 // Pick a coin to go to its tab. On a narrow screen only the totals show,
@@ -2786,6 +2882,7 @@ function render() {
     $("steal").disabled = !v || v.status === "closed" || v.status === "closing";
   }
   renderSwap();
+  renderReg();
   renderBook();
   if ($("chartPanel").hidden !== (!chart.ok || !S.book || S.chain.id !== chart.chain)) drawChart();
   drawDepth(); // the book may have changed
@@ -2927,6 +3024,65 @@ document.addEventListener("click", e => {
   act({action: "stopbuy"});
 });
 $("buyMost").addEventListener("input", () => { if (S && S.ready) render(); });
+
+// ---- Buying regularly (wallet_regular.go): the wallet starts these by itself.
+let regs = null, regAt = "";
+async function regCall(body) {
+  const at = exs.key, r = await fetch(api("/api/regular"), body ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : undefined);
+  if (!r.ok) throw new Error(r.statusText);
+  const v = await r.json();
+  if (at !== exs.key) return;
+  regs = v.List; regAt = at;
+  renderReg();
+  if (window.castlekeepExtension) castlekeepExtension.soon();
+  if (v.Error) throw new Error(v.Error);
+}
+async function pollReg() {
+  if (document.hidden || document.body.dataset.page !== "trade" || !S || !S.canBuy) return;
+  try { await regCall(); } catch (e) {}
+}
+setInterval(pollReg, 5000);
+const regEvery = {day: "every day", week: "every week", "2weeks": "every two weeks", month: "every month"};
+const regDay = t => { const d = new Date(t * 1000); return d.toLocaleDateString([], {weekday: "short", day: "numeric", month: "short"}) + ", " + d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}); };
+function renderReg() {
+  const c = S && S.chain;
+  $("regBox").hidden = !c || !S.canBuy || isUSD(c.id);
+  if ($("regBox").hidden) return;
+  if (regAt !== exs.key) { regs = null; pollReg(); }
+  const list = regs || [];
+  $("regCount").textContent = list.length ? ` (${list.length})` : "";
+  setHTML("regList", list.map(p => {
+    const now = p.Next * 1000 <= Date.now();
+    const next = p.Off ? `<small class="off">Paused: ${esc(p.Off)}.</small>` : p.Why && now ? `<small>Waiting. ${esc(p.Why)}</small>` : `<small>Next: ${now ? "now" : esc(regDay(p.Next))}${p.Most ? `, below ${money(p.Most)}` : ""}</small>`;
+    return `<li><b>${dollarsOf(p.Cents)} of ${esc(p.Ticker)} ${regEvery[p.Every]}</b>${next}${
+      p.Buys ? `<small>Bought ${esc(coinOf(p.Got, p.Ticker))} for ${dollarsOf(p.Spent)} so far, at ${money(roundPrice(p.Spent / p.Got * 1e12))} on average</small>` : ""}${
+      p.Last && !p.LastOK ? `<small class="off">${esc(p.Last)}.</small>` : ""}
+      <div class="do"><button class="btn mini" type="button" data-reg="${p.Off ? "resume" : "pause"}" data-id="${p.ID}">${p.Off ? "Resume" : "Pause"}</button><button class="btn mini" type="button" data-reg="remove" data-id="${p.ID}">Remove</button></div></li>`;
+  }).join(""));
+  $("regList").hidden = !list.length;
+  const usdEach = parseFloat($("regUSD").value) || 0;
+  $("regGo").textContent = `Buy ${usdEach > 0 ? dollarsOf(Math.round(usdEach * 100)) + " of " : ""}${c.ticker} now and ${regEvery[$("regEvery").value]}`;
+}
+["regUSD", "regEvery"].forEach(id => $(id).addEventListener("input", renderReg));
+$("regForm").onsubmit = async e => {
+  e.preventDefault();
+  const cents = Math.round((parseFloat($("regUSD").value) || 0) * 100), b = $("regGo");
+  if (!(cents > 0)) { toast("Type how many dollars to buy for each time.", true); $("regUSD").focus(); return; }
+  b.disabled = true; b.classList.add("working");
+  try {
+    await regCall({Op: "add", Chain: S.chain.id, Cents: cents, Every: $("regEvery").value, Most: $("regMost").value ? priceFrom("regMost") || -1 : 0, Fee: S.fee || 0});
+    $("regUSD").value = $("regMost").value = "";
+    toast("Set up. The first one starts now.");
+    renderReg();
+  } catch (err) { toast(err.message, true); }
+  finally { b.disabled = false; b.classList.remove("working"); }
+};
+$("regList").addEventListener("click", async e => {
+  const b = e.target.closest("[data-reg]");
+  if (!b) return;
+  b.disabled = true;
+  try { await regCall({Op: b.dataset.reg, ID: +b.dataset.id, Fee: S.fee || 0}); } catch (err) { toast(err.message, true); b.disabled = false; }
+});
 
 // The order book panel: only the separate wallet program sends a book.
 let bside = "sell", lpChain = null, lpWhen = "now";
@@ -3545,7 +3701,7 @@ function renderSettings() {
   $("setNote").checked = canNotify() && perm === "granted";
   $("setNoteHint").textContent = !can ? say("This browser can't show them for this page. Messages still show on the page itself.", "Not available here.")
     : perm === "denied" ? say("Blocked in this browser. To allow them, use the icon beside the page's address. Messages still show on the page itself.", "Blocked in this browser.")
-    : window.castlekeepExtension ? say("When an order fills or a price alert goes off, also with Castlekeep closed. Your browser has to be running.")
+    : window.castlekeepExtension ? say("When an order fills or a price alert goes off, also with Castlekeep closed, and when somebody else closes your vault. Your browser has to be running.")
     : say("When an order fills or a price alert goes off, also while you're on another tab. A page of this wallet has to be open.");
   $("setGuide").checked = !startHidden;
   $("setAcctRow").hidden = $("browserBox").hidden;
@@ -3724,6 +3880,17 @@ const signedDollars = c => (c > 0 ? "+" : c < 0 ? "−" : "") + dollarsOf(c);
 // (until they press Got it). The newest entry first; id goes up with each.
 // Someone opening the page for the first time sees none of it.
 const NEWS = [
+  {id: 24, when: "December 2026", items: [
+    "<b>Recovery codes work once.</b> If you ever sign in with your recovery code, you get a new one straight away, and the old one stops working. The one you have now still works.",
+    "<b>Trades carry on after a server problem.</b> If the exchange has to go back to an older copy of its records, your wallet shows it your newest balance by itself.",
+  ]},
+  {id: 23, when: "December 2026", items: [
+    "<b>Buy regularly.</b> On the <b>Trade</b> page your wallet can buy a coin for the same amount every day, week, two weeks or month. You can set the highest price it may pay. It buys while your wallet is open, or as soon as you open it.",
+    "<b>More watchtowers.</b> On the <b>Account</b> page you can add up to four besides the server's own, a friend's for example. They get none of your keys, and they can only act for you.",
+    "<b>The browser extension keeps watch too.</b> While your wallet is closed, it looks every ten minutes whether somebody is closing your vault, and tells you. The extension doesn't change by itself: download it again with <b>Get it</b>.",
+    "<b>Holes closed.</b> A long search through all the code found several ways to cheat, on both sides: a swap that gave away the exchange's coins, and an exchange that filled limit orders you had already cancelled, among others. All that were found are fixed.",
+    "<b>No trades on an old price.</b> If the real-world price hasn't come in for five minutes, the exchange waits for it before it trades.",
+  ]},
   {id: 22, when: "December 2026", web: true, items: [ // (only the website has that page)
     "<b>Try to rob a vault.</b> On <a href=\"rob\" target=\"_blank\" rel=\"noopener\">a page of its own</a> you run a crooked exchange and try to get at somebody's bitcoin. It runs the real programs with practice coins, and one way works if nobody is watching. No account needed, so you can send the link to anyone.",
   ]},
@@ -4167,15 +4334,24 @@ $("valIvs").addEventListener("click", e => {
 });
 $("histMore").onclick = () => { hist.shown += 100; renderHistory(); };
 // The spreadsheet: every entry, oldest first, amounts as plain numbers.
+// csv:start (TestHistoryFile in attack_review_test.go runs this part)
+// csvCell is one cell of the file. Spreadsheets take a text that starts with
+// one of these signs for a formula, and a friend's note or an exchange's name
+// isn't one: the ' says it's text. (A number below zero stays a number.)
+function csvCell(v) {
+  let s = String(v);
+  if (/^\s*[=+\-@]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = "'" + s;
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+// csv:end
 $("histCsv").onclick = () => {
   const d = hist.data;
   if (!d) return;
-  const q = v => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v);
   const lines = [["Date (UTC)", "What", "Coin", "Amount", "Price (USD)", "Cash (USD)", "Fee in that (USD)", "Note", ...(d.Names ? ["Exchange"] : [])].join(",")];
   for (const e of d.Entries || []) {
     const w = histWhat(e), k = e.Chain ? chainOf(e.Chain) : null;
     lines.push([new Date(e.T * 1000).toISOString().replace("T", " ").replace(/\.\d+Z$/, ""), w.what, k ? k.ticker + (k.id === "base" ? " (Base)" : "") : "",
-      e.Sats ? (e.Sats / 1e8).toFixed(8) : "", e.Price ? priceIn(e.Price) : "", w.cash ? (w.cash / 100).toFixed(2) : "", e.Fee ? (e.Fee / 100).toFixed(2) : "", w.note, ...(d.Names ? [w.at] : [])].map(q).join(","));
+      e.Sats ? (e.Sats / 1e8).toFixed(8) : "", e.Price ? priceIn(e.Price) : "", w.cash ? (w.cash / 100).toFixed(2) : "", e.Fee ? (e.Fee / 100).toFixed(2) : "", w.note, ...(d.Names ? [w.at] : [])].map(csvCell).join(","));
   }
   const url = URL.createObjectURL(new Blob([lines.join("\r\n") + "\r\n"], {type: "text/csv"}));
   const a = document.createElement("a");
@@ -4561,7 +4737,8 @@ $("sendGo").onclick = async () => {
 $("starter").onclick = () => act({action: "starter"});
 $("speedup").onclick = () => act({action: "speedup"});
 $("order").onclick = async () => {
-  if (!buyInSteps()) return act({action: "order", side, sats: orderSats(), fee: S.fee || 0, ...(side === "sell" && payUSD() ? {to: payUSD()} : {})});
+  // (price: the worst to trade at, 1% from the one that's shown)
+  if (!buyInSteps()) return act({action: "order", side, sats: orderSats(), price: isUSD(S.chain.id) ? 0 : Math.round(S.price * (side === "sell" ? 0.99 : 1.01)), fee: S.fee || 0, ...(side === "sell" && payUSD() ? {to: payUSD()} : {})});
   if (!buyReady()) return;
   if (await act({action: "buy", sats: plan.q.Sats, price: isUSD(S.chain.id) ? 0 : plan.q.Most, fee: plan.q.Rate || 0, ...(payUSD() ? {with: payUSD()} : {})})) { $("buyMost").value = ""; plan.key = ""; plan.q = null; render(); }
 };
@@ -4600,7 +4777,7 @@ $("startShowBtn").onclick = () => { startHidden = false; remember("ck-start-hidd
 $("toolsOn").onchange = e => {
   setTools(e.target.checked);
   if (S && S.ready) { lastChain = lastChain && lastChain + "?"; render(); } // (every text again)
-  renderAccount(); renderUser(); renderReserves(); renderAlerts(); renderSettings(); drawChart(); renderNews();
+  renderAccount(); renderUser(); renderReserves(); renderWatch(); renderAlerts(); renderSettings(); drawChart(); renderNews();
 };
 setTools(tools);
 showPage();

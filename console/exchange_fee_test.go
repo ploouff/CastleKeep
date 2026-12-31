@@ -408,7 +408,7 @@ func TestFeeDollars(t *testing.T) {
 		}
 		usd = e.agree(usdThird)
 		e.paid(chain+" sold for dollars", 0, fee, func() {
-			_, err := e.w.SellToDollars(chain, usdThird, sats)
+			_, err := e.w.SellToDollars(chain, usdThird, sats, 0)
 			e.ok(err)
 		})
 		if got := e.agree(usdThird) - usd; got != (cost-fee)*usdCent {
