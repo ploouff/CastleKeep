@@ -85,9 +85,9 @@ func engine(t *testing.T, chain string) Engine {
 			url := ethRPCURL()
 			switch {
 			case ethReachable(url):
-				e = NewEthEngine(withPQ(ethConfig("", url)))
+				e = newEthDemo(withPQ(ethConfig("", url)))
 			case hardhatInstalled(defaultHardhatDir()):
-				e = NewEthEngine(withPQ(evmConfig(evmChains[0], "", defaultHardhatDir(), "")))
+				e = newEthDemo(withPQ(evmConfig(evmChains[0], "", defaultHardhatDir(), "")))
 			default:
 				t.Skipf("no Ethereum node at %s and no Hardhat in %s; start Hardhat (npx hardhat node) to run the Ethereum tests", url, defaultHardhatDir())
 			}
@@ -96,8 +96,8 @@ func engine(t *testing.T, chain string) Engine {
 			sol := solLight(solEndpoint(httptest.NewServer(sim).URL, 86400))
 			sol.sol.sim, sol.cfg.DefaultPrice = sim, dollars(evmChains[0].Price) // (the same numbers as on Ethereum)
 			sol.cfg.Info.ID = solID
-			engines_[chain] = sol
-			return sol
+			engines_[chain] = &ethDemo{EthEngine: sol}
+			return engines_[chain]
 		default:
 			c, ok := evmByID(chain)
 			if !ok {
@@ -106,7 +106,7 @@ func engine(t *testing.T, chain string) Engine {
 			if !hardhatInstalled(defaultHardhatDir()) {
 				t.Skipf("Hardhat isn't installed in %s, needed to start a %s test node", defaultHardhatDir(), c.Name)
 			}
-			e = NewEthEngine(withPQ(evmConfig(c, "", defaultHardhatDir(), "")))
+			e = newEthDemo(withPQ(evmConfig(c, "", defaultHardhatDir(), "")))
 		}
 		if s := e.Snapshot(); !s.Available {
 			t.Skipf("%s not available: %s", chain, s.Unavailable)
@@ -155,7 +155,7 @@ func (h *harness) fresh() {
 		e.acct.set(0)
 		e.events = nil
 		e.mu.Unlock()
-	case *EthEngine:
+	case *ethDemo:
 		e.mu.Lock()
 		e.vault, e.mode, e.price, e.userWT = nil, "honest", e.cfg.DefaultPrice, true
 		e.acct.set(0)
@@ -939,7 +939,7 @@ func ethOldStateCantSettle(h *harness) {
 	w0 := h.wallet()
 	ethLock(h)
 	h.order("sell", 60_000_000)
-	e := h.e.(*EthEngine)
+	e := h.e.(*ethDemo)
 	e.mu.Lock()
 	s0 := e.vault.states[0] // you owned everything before the sale
 	e.send(e.userAddr, nil, e.stateCall("settle", s0, s0.userSig), &TxInfo{Label: "Settle with old state #0"},

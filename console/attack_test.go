@@ -382,7 +382,7 @@ func TestAttackLastMoment(t *testing.T) {
 			for _, v = range xe.vaults {
 			}
 			c := xe.cv(v)
-			c.send(xe.addr, nil, c.submitFor(v.pq != nil, v.id, v.states[1]), &TxInfo{Label: "old state"}, "submitted", "refused")
+			c.send(xe.addr, nil, v.states[1].submitCall(c, v.id, v.pq != nil), &TxInfo{Label: "old state"}, "submitted", "refused")
 			s.ok(s.ee.MineEth(1, 0))
 			if cv, err := c.readVaultID(v.id); err != nil || !cv.hasBest || cv.bestNonce != 2 {
 				t.Fatalf("the contract holds state #%d, want #2 (%v)", cv.bestNonce, err)

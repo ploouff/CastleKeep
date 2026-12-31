@@ -186,14 +186,6 @@ func (x *Exchange) ethSign(xe *xEth, v *xEthVault, what string, s split) ([]byte
 	return xe.signs(v).sign(xe.key, what, s, x.saveNow, "The exchange has used all its one-time keys for this vault. Settle it or request an exit, then open a new one.")
 }
 
-// ethSubmit is the calldata to submit a state during an exit.
-func ethSubmit(pq bool, id *big.Int, st *ethState) string {
-	if pq {
-		return pqSubmitCall(id, int64(st.Index), st.UserSats, st.userSig, st.exchSig)
-	}
-	return submitData(id, int64(st.Index), st.UserSats, st.userSig, st.exchSig)
-}
-
 // ------------------------------------------------------------------ wallet side
 
 func (we *wEth) cv(v *wEthVault) *EthEngine {

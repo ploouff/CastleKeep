@@ -11,7 +11,7 @@ package main
 //   - Changing the exchange's modes and prices, the admin page's data and
 //     /v1/tick need the operator's admin token (adminOK).
 //   - On the EVM chains a wallet proves a vault is its own before the exchange
-//     registers it (claimDigest), so nobody else can take the vault's number.
+//     registers it (claimDigest, chain_evm_client.go), so nobody else can take the vault's number.
 //   - The chains program passes on to the Bitcoin node only the calls the
 //     programs need (rpcGateway), and its faucet, mine and contract endpoints
 //     only answer programs on the same computer (localOnly).
@@ -24,18 +24,18 @@ package main
 
 import (
 	"bytes"
-	http "castlekeep-console/nethttp"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"io"
-	"math/big"
 	"net"
 	"strconv"
 	"strings"
 	"time"
+
+	http "castlekeep-console/nethttp"
 
 	"github.com/btcsuite/btcd/btcec/v2"
 	"github.com/btcsuite/btcd/btcec/v2/schnorr"
@@ -417,16 +417,6 @@ func (t *Tower) adminOK(r *http.Request) bool {
 	shared, tok := t.shared, t.adminToken
 	t.mu.Unlock()
 	return !shared || (tok != "" && subtle.ConstantTimeCompare([]byte(r.Header.Get(hdrAdmin)), []byte(tok)) == 1)
-}
-
-// claimDigest is what a wallet's EVM key signs to show a vault is its own
-// before the exchange registers it under the wallet's account.
-func claimDigest(chainID *big.Int, contract, vaultID, account string) []byte {
-	id := "0"
-	if chainID != nil {
-		id = chainID.String()
-	}
-	return keccak([]byte("castlekeep-claim\n" + id + "\n" + strings.ToLower(contract) + "\n" + vaultID + "\n" + account))
 }
 
 // ------------------------------------------------------------------ the chains program

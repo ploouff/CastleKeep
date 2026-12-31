@@ -205,18 +205,21 @@ func TestSolanaNumbers(t *testing.T) {
 		t.Fatal("signed for a vault that isn't in a block")
 	}
 	// Signatures are for one vault, one kind of message and one split.
-	c, l := xe.c, v.latest()
-	if !c.signedBy(xe.addr, "castlekeep-state", v.id, 0, l.UserSats, l.exchSig) {
+	l := v.latest()
+	by := func(addr string, id *big.Int, what string, n int, user int64, sig []byte) bool {
+		return ethSigns{c: xe.c, id: id, theirs: addr}.signed(what, split{n, user, 0}, sig)
+	}
+	if !by(xe.addr, v.id, "castlekeep-state", 0, l.UserSats, l.exchSig) {
 		t.Fatal("the exchange's own signature")
 	}
 	for what, ok := range map[string]bool{
-		"another split":   c.signedBy(xe.addr, "castlekeep-state", v.id, 0, l.UserSats-1, l.exchSig),
-		"another number":  c.signedBy(xe.addr, "castlekeep-state", v.id, 1, l.UserSats, l.exchSig),
-		"a settlement":    c.signedBy(xe.addr, "castlekeep-settle", v.id, 0, l.UserSats, l.exchSig),
-		"another opening": c.signedBy(xe.addr, "castlekeep-state", solVaultID(at, opened+1), 0, l.UserSats, l.exchSig),
-		"somebody else":   c.signedBy(s.w.EthAddress(solID), "castlekeep-state", v.id, 0, l.UserSats, l.exchSig),
-		"below zero":      c.signedBy(xe.addr, "castlekeep-state", v.id, -1, l.UserSats, l.exchSig),
-		"cut short":       c.signedBy(xe.addr, "castlekeep-state", v.id, 0, l.UserSats, l.exchSig[:63]),
+		"another split":   by(xe.addr, v.id, "castlekeep-state", 0, l.UserSats-1, l.exchSig),
+		"another number":  by(xe.addr, v.id, "castlekeep-state", 1, l.UserSats, l.exchSig),
+		"a settlement":    by(xe.addr, v.id, "castlekeep-settle", 0, l.UserSats, l.exchSig),
+		"another opening": by(xe.addr, solVaultID(at, opened+1), "castlekeep-state", 0, l.UserSats, l.exchSig),
+		"somebody else":   by(s.w.EthAddress(solID), v.id, "castlekeep-state", 0, l.UserSats, l.exchSig),
+		"below zero":      by(xe.addr, v.id, "castlekeep-state", -1, l.UserSats, l.exchSig),
+		"cut short":       by(xe.addr, v.id, "castlekeep-state", 0, l.UserSats, l.exchSig[:63]),
 	} {
 		if ok {
 			t.Errorf("a signature also counts for %s", what)

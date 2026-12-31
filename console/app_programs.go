@@ -567,9 +567,12 @@ func (e *btcPage) vaultView(wc *wChain, v *wVault, height int64) *VaultView {
 // rememberContract saves the contract address once the engine is ready, so
 // the next run uses the same contract.
 func rememberContract(ee *EthEngine, file string) {
-	for !ee.Snapshot().Ready {
-		if ee.Snapshot().InitErr != "" {
+	for {
+		_, failed, ready := ee.where()
+		if failed != "" {
 			return
+		} else if ready {
+			break
 		}
 		time.Sleep(time.Second)
 	}

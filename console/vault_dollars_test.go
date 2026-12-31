@@ -19,7 +19,7 @@ import (
 )
 
 func TestUSDContract(t *testing.T) {
-	ee := engine(t, third).(*EthEngine)
+	ee := engine(t, third).(*ethDemo).EthEngine
 	if ee.usdContract == "" {
 		t.Fatal("the test node has no CastleVaultUSD")
 	}

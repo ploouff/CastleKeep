@@ -212,12 +212,12 @@ func runChains(args []string) {
 				Gateway: "/rpc/" + id, Shared: *shared})
 		}
 		for id, ee := range evms {
-			s := ee.Snapshot()
-			cs := ChainStatus{ID: id, RPC: ee.cfg.RPCURL, Progress: s.Progress, Ready: s.Ready}
-			if s.InitErr != "" {
-				cs.Progress = "Failed: " + s.InitErr
+			progress, failed, ready := ee.where()
+			cs := ChainStatus{ID: id, RPC: ee.cfg.RPCURL, Progress: progress, Ready: ready}
+			if failed != "" {
+				cs.Progress = "Failed: " + failed
 			}
-			if s.Ready {
+			if ready {
 				ep := ee.Endpoint()
 				cs.Eth = &ep
 			}

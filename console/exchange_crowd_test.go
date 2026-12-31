@@ -131,7 +131,7 @@ func TestCrowdServer(t *testing.T) {
 
 func TestCrowd(t *testing.T) {
 	n, secs := int(envInt("CASTLEKEEP_CROWD", 30)), envInt("CASTLEKEEP_CROWD_SECS", 5)
-	be, ee := engine(t, "btc").(*UTXOEngine), engine(t, "eth").(*EthEngine)
+	be, ee := engine(t, "btc").(*UTXOEngine), engine(t, "eth").(*ethDemo).EthEngine
 	ok := func(err error) {
 		t.Helper()
 		if err != nil {

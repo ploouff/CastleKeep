@@ -17,7 +17,7 @@ func init() { tidyEvery = 0 } // on every round, in every test
 func TestTidyBooks(t *testing.T) {
 	most, keep := ordersMost, ordersKeep
 	defer func() { ordersMost, ordersKeep = most, keep }()
-	ee := engine(t, "eth").(*EthEngine)
+	ee := engine(t, "eth").(*ethDemo).EthEngine
 	ok := func(err error) {
 		t.Helper()
 		if err != nil {

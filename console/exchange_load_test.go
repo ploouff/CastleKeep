@@ -70,7 +70,7 @@ func TestManyWallets(t *testing.T) {
 		checkSaves = false
 		defer func() { checkSaves = true }()
 	}
-	be, ee := engine(t, "btc").(*UTXOEngine), engine(t, "eth").(*EthEngine)
+	be, ee := engine(t, "btc").(*UTXOEngine), engine(t, "eth").(*ethDemo).EthEngine
 	dir := t.TempDir()
 	cfgs, rpc := map[string]UTXOConfig{"btc": be.cfg}, map[string]string{"btc": be.RPCAddr()}
 	ok := func(err error) {

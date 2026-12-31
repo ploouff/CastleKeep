@@ -20,7 +20,7 @@ type splitAll struct {
 func newSplitAll(t *testing.T) *splitAll {
 	btc := engine(t, "btc").(*UTXOEngine)
 	ltc := engine(t, "ltc").(*UTXOEngine)
-	ee := engine(t, third).(*EthEngine)
+	ee := engine(t, third).(*ethDemo).EthEngine
 	cfgs := map[string]UTXOConfig{"btc": btc.cfg, "ltc": ltc.cfg}
 	rpc := map[string]string{"btc": btc.RPCAddr(), "ltc": ltc.RPCAddr()}
 	x, err := NewExchange(cfgs, rpc)

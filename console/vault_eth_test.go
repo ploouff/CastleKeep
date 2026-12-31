@@ -20,7 +20,7 @@ type splitEth struct {
 }
 
 func newSplitEth(t *testing.T, chain string) *splitEth {
-	ee := engine(t, chain).(*EthEngine)
+	ee := engine(t, chain).(*ethDemo).EthEngine
 	x, err := NewExchange(map[string]UTXOConfig{}, map[string]string{})
 	if err != nil {
 		t.Fatal(err)

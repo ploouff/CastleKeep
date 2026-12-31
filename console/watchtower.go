@@ -627,10 +627,10 @@ func (t *Tower) watchEVM(tw *towerWallet, te *towerEVM, v *TowerEVMVault, cv eth
 	if v.Pend != "" && te.c.receipt(v.Pend) == 0 {
 		return // its submission is waiting for a block
 	}
-	if !cv.needs(v.Index, v.UserSats, v.Least) {
+	if !needs(cv, v.Index, v.UserSats, v.Least) {
 		return
 	}
-	hash, err := te.c.send(te.addr(t), nil, te.c.submitFor(v.PQ, id, &ethState{Index: v.Index, UserSats: v.UserSats, userSig: v.UserSig, exchSig: v.ExchSig}),
+	hash, err := te.c.send(te.addr(t), nil, te.c.submitFor(v.PQ, id, v.Index, v.UserSats, v.UserSig, v.ExchSig),
 		&TxInfo{Label: "Watchtower submits"}, "submitted", "refused")
 	if err != nil {
 		note := revertReason(err)

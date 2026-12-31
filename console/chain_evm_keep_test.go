@@ -24,7 +24,7 @@ func TestKeptEVMChainRestarts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := NewEthEngine(evmConfig(c, "", "", k.URL))
+	e := newEthDemo(evmConfig(c, "", "", k.URL))
 	e.UseAccount(NewAccount())
 	e.Start()
 	for !e.Snapshot().Ready {
@@ -78,7 +78,7 @@ func TestKeptEVMChainRestarts(t *testing.T) {
 	e.mu.Lock()
 	openTx := e.vault.openTx
 	e.mu.Unlock()
-	before := lookAt(e, "", openTx)
+	before := lookAt(e.EthEngine, "", openTx)
 	ep := e.Endpoint()
 	e.Stop()
 	k.Stop()

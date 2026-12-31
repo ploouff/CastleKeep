@@ -7,21 +7,54 @@ package main
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math/big"
 	"strings"
 
 	"github.com/btcsuite/btcd/btcec/v2"
+	secpecdsa "github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
 )
 
-// What a signature is for: a state, or settling at once. The contract tells
-// them apart, so a trade's signature can never close a vault early.
-const (
-	forState  = "castlekeep-state"
-	forSettle = "castlekeep-settle"
-)
+// signedBy: sig is the ordinary signature of the side with address addr on such
+// a message, for vault id in the contract c speaks for.
+func signedBy(e *EthEngine, addr, tag string, id *big.Int, nonce, user int64, sig []byte) bool {
+	if e.sol == nil {
+		return strings.EqualFold(recoverAddr(e.digest(tag, id, nonce, user), sig), addr)
+	}
+	return solSigned(addr, e.solSaid(tag, id, nonce, user), sig)
+}
+
+func solSigned(addr string, msg, sig []byte) bool {
+	a, err := parseSolAddr(addr)
+	return err == nil && msg != nil && len(sig) == ed25519.SignatureSize && ed25519.Verify(a[:], msg, sig)
+}
+
+// recoverAddr returns the Ethereum address that made sig (r||s||v) over digest.
+func recoverAddr(digest, sig []byte) string {
+	if len(sig) != 65 {
+		return ""
+	}
+	c := append([]byte{sig[64]}, sig[:64]...)
+	pk, _, err := secpecdsa.RecoverCompact(c, digest)
+	if err != nil {
+		return ""
+	}
+	return "0x" + hex.EncodeToString(keccak(pk.SerializeUncompressed()[1:])[12:])
+}
+
+// claimedBy: the owner of a vault (its address at the contract) says it belongs
+// to this account at the exchange.
+func claimedBy(e *EthEngine, addr string, id *big.Int, account string, sig []byte) bool {
+	d := claimDigest(e.chainID, e.contract, id.String(), account)
+	if e.sol != nil {
+		return solSigned(addr, append([]byte("castlekeep-claim"), d...), sig)
+	}
+	return strings.EqualFold(recoverAddr(d, sig), addr)
+}
 
 // ethSigns is one vault in a contract, as far as signatures go, seen from one
 // of its two sides.
@@ -37,7 +70,7 @@ type ethSigns struct {
 // quantum-resistant vault its one-time key counts as used from now on.
 func (v ethSigns) signed(what string, s split, sig []byte) bool {
 	if v.pq == nil {
-		return v.c.signedBy(v.theirs, what, v.id, int64(s.Index), s.User, sig)
+		return signedBy(v.c, v.theirs, what, v.id, int64(s.Index), s.User, sig)
 	}
 	page := pqPage(sig)
 	if page < 0 || page >= pqExitPage || v.once && page <= v.pq.theirMax { // (the last page is for the exit request)
@@ -54,7 +87,7 @@ func (v ethSigns) signed(what string, s split, sig []byte) bool {
 func (v ethSigns) signedBoth(s split, mine, theirs []byte) bool {
 	if v.pq == nil {
 		n := int64(s.Index)
-		return v.c.signedBy(v.mine, forState, v.id, n, s.User, mine) && v.c.signedBy(v.theirs, forState, v.id, n, s.User, theirs)
+		return signedBy(v.c, v.mine, forState, v.id, n, s.User, mine) && signedBy(v.c, v.theirs, forState, v.id, n, s.User, theirs)
 	}
 	msg := v.c.message(forState, v.id, int64(s.Index), s.User)
 	return pqVerify(v.pq.book.Key(), msg, mine) && pqVerify(v.pq.theirKey, msg, theirs)
@@ -126,6 +159,32 @@ func (s split) fits(cv ethChainVault) error {
 		return errors.New("its newest state doesn't fit the vault")
 	}
 	return nil
+}
+
+// ------------------------------------------------------------------ during an exit
+
+// needs: during an exit the user's side should send in the newest state (its
+// number, and what the user gets in it) now. least is the least any state so
+// far gives the user: with an older one that pays less, the exchange could wait
+// and send it in at the last moment, too late to be answered.
+func needs(cv ethChainVault, index int, user, least int64) bool {
+	if cv.hasBest {
+		return cv.bestNonce < int64(index)
+	}
+	return user > cv.userDep || index > 0 && least < user
+}
+
+func leastFor(states []*ethState) int64 {
+	least := states[0].UserSats
+	for _, s := range states {
+		least = min(least, s.UserSats)
+	}
+	return least
+}
+
+// submitCall is the data to send state s in with, during an exit.
+func (s *ethState) submitCall(c *EthEngine, id *big.Int, pq bool) string {
+	return c.submitFor(pq, id, s.Index, s.UserSats, s.userSig, s.exchSig)
 }
 
 // ------------------------------------------------------------------ buying capacity

@@ -30,7 +30,7 @@ func newBookEnv(t *testing.T, chain string) *bookEnv {
 	var ue *UTXOEngine
 	var ee *EthEngine
 	if isEVM(chain) {
-		ee = engine(t, e.chain).(*EthEngine)
+		ee = engine(t, e.chain).(*ethDemo).EthEngine
 	} else {
 		ue = engine(t, chain).(*UTXOEngine)
 		cfgs[chain], rpc[chain] = ue.cfg, ue.RPCAddr()

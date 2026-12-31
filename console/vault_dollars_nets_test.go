@@ -36,7 +36,7 @@ func TestDollarsTwoNetworks(t *testing.T) { dollarsTwoNetworks(t, "base") }
 func dollarsTwoNetworks(t *testing.T, net string) {
 	e := dollarEnv(t)
 	two, price := usdOn(net), int64(0)
-	ee := engine(t, net).(*EthEngine)
+	ee := engine(t, net).(*ethDemo).EthEngine
 	e.ok(ee.FundAddress(e.x.AttachEVM(net, ee.Endpoint(), ee.cfg.DefaultPrice), 10*unit))
 	e.ok(ee.FundAddress(e.w.AttachEVM(net, ee.Endpoint()), 2*unit))
 	e.more = append(e.more, ee)

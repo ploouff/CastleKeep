@@ -525,7 +525,7 @@ func (h *hunt) utxoEngine(chain string) *UTXOEngine {
 func newHunt(t *testing.T, seed int64) *hunt {
 	h := &hunt{t: t, seed: seed, dir: t.TempDir(), rnd: rand.New(rand.NewSource(seed)), running: map[uint64]*huntProg{}, spells: map[string]*huntSpell{},
 		texts: map[string]int{}, exits: map[string]bool{}, taint: map[string]bool{}, cheats: map[string]bool{}, alone: map[string]bool{}}
-	h.btc, h.ltc, h.ee = engine(t, "btc").(*UTXOEngine), engine(t, "ltc").(*UTXOEngine), engine(t, third).(*EthEngine)
+	h.btc, h.ltc, h.ee = engine(t, "btc").(*UTXOEngine), engine(t, "ltc").(*UTXOEngine), engine(t, third).(*ethDemo).EthEngine
 	looked, wait, between, retry := lookAgain, backupWait, backupEvery, backupRetry
 	lookAgain, backupWait, backupEvery, backupRetry = 0, 20*time.Millisecond, 50*time.Millisecond, 50*time.Millisecond
 	// Every now and then the wallet is on a device whose clock is wrong.

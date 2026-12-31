@@ -1600,7 +1600,7 @@ func TestHammerWords(t *testing.T) {
 
 // The same moves on Hardhat's Ethereum and on the small machine.
 func TestHammerMachine(t *testing.T) {
-	ee := engine(t, "eth").(*EthEngine)
+	ee := engine(t, "eth").(*ethDemo).EthEngine
 	for _, k := range hamKinds() {
 		k := k
 		t.Run(k.name, func(t *testing.T) { hamCompare(t, ee, k) })

@@ -218,35 +218,14 @@ func (e *EthEngine) signFor(k *btcec.PrivateKey, tag string, id *big.Int, nonce,
 	return ed25519.Sign(solKeyOf(k), m), nil
 }
 
-// signedBy checks such a signature.
-func (e *EthEngine) signedBy(addr, tag string, id *big.Int, nonce, user int64, sig []byte) bool {
-	if e.sol == nil {
-		return strings.EqualFold(recoverAddr(e.digest(tag, id, nonce, user), sig), addr)
-	}
-	return solSigned(addr, e.solSaid(tag, id, nonce, user), sig)
-}
-
-func solSigned(addr string, msg, sig []byte) bool {
-	a, err := parseSolAddr(addr)
-	return err == nil && msg != nil && len(sig) == ed25519.SignatureSize && ed25519.Verify(a[:], msg, sig)
-}
-
 // signClaim signs that a vault belongs to an account at the exchange
-// (claimDigest, app_shared.go).
+// (claimDigest, chain_evm_client.go).
 func (e *EthEngine) signClaim(k *btcec.PrivateKey, id *big.Int, account string) []byte {
 	d := claimDigest(e.chainID, e.contract, id.String(), account)
 	if e.sol != nil {
 		return ed25519.Sign(solKeyOf(k), append([]byte("castlekeep-claim"), d...))
 	}
 	return signDigest(k, d)
-}
-
-func (e *EthEngine) claimedBy(addr string, id *big.Int, account string, sig []byte) bool {
-	d := claimDigest(e.chainID, e.contract, id.String(), account)
-	if e.sol != nil {
-		return solSigned(addr, append([]byte("castlekeep-claim"), d...), sig)
-	}
-	return strings.EqualFold(recoverAddr(d, sig), addr)
 }
 
 // ------------------------------------------------------------------ reading
@@ -617,19 +596,22 @@ func (e *EthEngine) solSettleData(id *big.Int, nonce, user int64, us, xs []byte)
 }
 
 // submitFor is the data to submit a state during an exit.
-func (e *EthEngine) submitFor(pq bool, id *big.Int, st *ethState) string {
+func (e *EthEngine) submitFor(pq bool, id *big.Int, index int, user int64, us, xs []byte) string {
 	if e.sol == nil {
-		return ethSubmit(pq, id, st)
+		if pq {
+			return pqSubmitCall(id, int64(index), user, us, xs)
+		}
+		return submitData(id, int64(index), user, us, xs)
 	}
 	v, _, err := e.solVaultNow(id)
 	p, err2 := e.solProgram()
-	m := e.solSaid(forState, id, int64(st.Index), st.UserSats)
-	if err != nil || err2 != nil || v == nil || m == nil || len(st.userSig) != 64 || len(st.exchSig) != 64 {
+	m := e.solSaid(forState, id, int64(index), user)
+	if err != nil || err2 != nil || v == nil || m == nil || len(us) != 64 || len(xs) != 64 {
 		return solData()
 	}
 	at, _ := solVaultOf(id)
-	return solData([]solStep{solBothSigned(v.User, v.Exchange, st.userSig, st.exchSig, m),
-		p.submit(at, uint64(st.Index), uint64(st.UserSats)*e.solPer())})
+	return solData([]solStep{solBothSigned(v.User, v.Exchange, us, xs, m),
+		p.submit(at, uint64(index), uint64(user)*e.solPer())})
 }
 
 // ------------------------------------------------------------------ sending

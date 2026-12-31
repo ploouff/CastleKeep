@@ -124,7 +124,7 @@ func main() {
 		if c.ID == "eth" {
 			rpc = *ethRPC
 		}
-		engines = append(engines, NewEthEngine(evmConfig(c, *anvilPath, *hardhat, rpc)))
+		engines = append(engines, newEthDemo(evmConfig(c, *anvilPath, *hardhat, rpc)))
 	}
 	if len(engines) == 0 {
 		fmt.Println("No chains picked. Use -chains btc,ltc,eth,pol,base,bnb,avax (or some of them).")

@@ -41,7 +41,7 @@ type EthChainReq struct{ Chain string } // empty: Ethereum
 type EthOpenReq struct {
 	Account, VaultID string
 	Chain            string
-	Claim            []byte `json:",omitempty"` // the vault owner's EVM signature on claimDigest (app_shared.go)
+	Claim            []byte `json:",omitempty"` // the vault owner's EVM signature on claimDigest (chain_evm_client.go)
 }
 type EthStateOffer struct {
 	VaultID            string
@@ -269,7 +269,7 @@ func (x *Exchange) ethOpen(r EthOpenReq) (EthStateOffer, error) {
 	// The vault's owner must sign for this account, so nobody else can register
 	// the vault's number first (required on a shared exchange).
 	if x.shared || len(r.Claim) > 0 {
-		if !c.claimedBy(cv.user, id, r.Account, r.Claim) {
+		if !claimedBy(c, cv.user, id, r.Account, r.Claim) {
 			return EthStateOffer{}, userErr("That vault isn't yours: its owner's signature for your account is missing.")
 		}
 	}
@@ -549,7 +549,7 @@ func (x *Exchange) evmTick(xe *xEth) {
 		if busy || v.exchLast == pick.Index || (cv.hasBest && int64(pick.Index) <= cv.bestNonce) {
 			continue
 		}
-		hash, err := c.send(xe.addr, nil, c.submitFor(v.pq != nil, v.id, pick),
+		hash, err := c.send(xe.addr, nil, pick.submitCall(c, v.id, v.pq != nil),
 			&TxInfo{Label: "Exchange submits a state"}, "submitted", "refused")
 		if err == nil {
 			v.exchLast, v.exchPend = pick.Index, hash
@@ -1120,26 +1120,15 @@ func (w *Wallet) evmTick(we *wEth) {
 		v.userLast, v.userPend = -1, "" // it didn't happen: submit again
 	}
 	busy := v.userPend != "" && c.receipt(v.userPend) == 0
-	if busy || !cv.needs(l.Index, l.UserSats, v.least()) || v.userLast == l.Index {
+	if busy || !needs(cv, l.Index, l.UserSats, v.least()) || v.userLast == l.Index {
 		return
 	}
-	hash, err := c.send(we.addr, nil, c.submitFor(v.pq != nil, v.id, l),
+	hash, err := c.send(we.addr, nil, l.submitCall(c, v.id, v.pq != nil),
 		&TxInfo{Label: "Your watchtower submits"}, "submitted", "refused")
 	if err == nil {
 		v.userLast, v.userPend = l.Index, hash
 		v.log("Your watchtower submitted your latest state #%d", l.Index)
 	}
-}
-
-// needs: during an exit the user's side should send in the newest state (its
-// number, and what the user gets in it) now. least is the least any state so
-// far gives the user: with an older one that pays less, the exchange could wait
-// and send it in at the last moment, too late to be answered.
-func (cv ethChainVault) needs(index int, user, least int64) bool {
-	if cv.hasBest {
-		return cv.bestNonce < int64(index)
-	}
-	return user > cv.userDep || index > 0 && least < user
 }
 
 // least is leastFor this vault. The exchange may have told us what an older
@@ -1149,14 +1138,6 @@ func (v *wEthVault) least() int64 {
 		return 0
 	}
 	return leastFor(v.states)
-}
-
-func leastFor(states []*ethState) int64 {
-	least := states[0].UserSats
-	for _, s := range states {
-		least = min(least, s.UserSats)
-	}
-	return least
 }
 
 // EthVault is a summary for tests.

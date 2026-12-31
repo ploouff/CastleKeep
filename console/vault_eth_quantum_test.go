@@ -34,7 +34,7 @@ func gasUsed(t *testing.T, c *EthEngine, hash string) int64 {
 // forged, edited and reused ones, and runs a whole vault: open, fund, exit
 // request, state, payout. It reports the gas each step takes.
 func TestPQContract(t *testing.T) {
-	ee := engine(t, "eth").(*EthEngine)
+	ee := engine(t, "eth").(*ethDemo).EthEngine
 	if ee.pqContract == "" {
 		t.Fatal("the test node has no CastleVaultPQ")
 	}

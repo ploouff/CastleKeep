@@ -34,7 +34,7 @@ func (e *bookEnv) restart(dir string, owner *testing.T) {
 	cfgs, rpc := map[string]UTXOConfig{}, map[string]string{}
 	var ee *EthEngine
 	if isEVM(e.chain) {
-		ee = engine(t, e.chain).(*EthEngine)
+		ee = engine(t, e.chain).(*ethDemo).EthEngine
 	} else {
 		ue := engine(t, e.chain).(*UTXOEngine)
 		cfgs[e.chain], rpc[e.chain] = ue.cfg, ue.RPCAddr()
@@ -84,7 +84,7 @@ func (e *bookEnv) keptWhileAway(dir string) {
 	cfgs, rpc := map[string]UTXOConfig{}, map[string]string{}
 	var ee *EthEngine
 	if isEVM(e.chain) {
-		ee = engine(t, e.chain).(*EthEngine)
+		ee = engine(t, e.chain).(*ethDemo).EthEngine
 	} else {
 		ue := engine(t, e.chain).(*UTXOEngine)
 		cfgs[e.chain], rpc[e.chain] = ue.cfg, ue.RPCAddr()

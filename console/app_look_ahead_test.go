@@ -113,7 +113,7 @@ func (n *nodeLine) cut() {
 // Ethereum go on as usual, one on Bitcoin gets a clear answer at once, and
 // afterwards everything carries on, including an exit it missed.
 func TestNodeDown(t *testing.T) {
-	be, ee := engine(t, "btc").(*UTXOEngine), engine(t, "eth").(*EthEngine)
+	be, ee := engine(t, "btc").(*UTXOEngine), engine(t, "eth").(*ethDemo).EthEngine
 	ok := func(err error) {
 		t.Helper()
 		if err != nil {
