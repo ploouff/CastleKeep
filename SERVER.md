@@ -535,6 +535,11 @@ and everything saved carries over. New on both operator pages: **Refused lately*
 [the server's own updates and a newer Go](#the-servers-own-updates-and-a-newer-go), and
 [messages to your phone](#when-something-looks-wrong-messages-and-the-refused-list).
 
+**The update with the privacy page, the terms and the rearranged code** ([TESTING.md, BY](TESTING.md#by-privacy-terms-licences-and-pages-everyone-can-use)
+and [BZ](TESTING.md#bz-how-the-code-is-arranged)) carries over everything saved, and older wallets and extensions keep working. Do two things
+afterwards. Read `/privacy` and `/terms` on your site: they speak for you. Then open your admin page, **Overview**, and
+type who runs the server and how people can reach you, under **Who runs this server**. Everyone can read what you put there.
+
 ## Daily copies of the exchange's and watchtower's files
 
 Once a day the exchange and the watchtower each copy their saved file into a `backups` folder

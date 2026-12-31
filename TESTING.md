@@ -31,11 +31,12 @@ At the end: [What a failure looks like](#what-a-failure-looks-like).
 2. In a Command Prompt window:
    ```
    cd console
-   go test -v -timeout 30m ./...
+   go test -v -timeout 90m ./...
    ```
-3. It takes about five minutes. The last lines should say `PASS` and `ok castlekeep-console`.
-   Every `--- PASS` line is one scenario; a `--- FAIL` line is followed by what was expected
-   and what happened.
+3. It takes a while (allow an hour), because there are hundreds of scenarios on real test nodes. At the
+   end there's a line like `ok castlekeep-console/rules` for each part of the code, and none that starts
+   with `FAIL`. Every `--- PASS` line is one scenario; a `--- FAIL` line is followed by what was expected
+   and what happened. `./...` means every part: without it, only the main folder's tests run.
 
 If you use your own Hardhat node at 8545, stop any console that uses it first (Ctrl+C): both
 mine blocks and move its clock. Without Hardhat, the EVM tests are skipped with a message.
@@ -909,11 +910,11 @@ Automatic test: `go test -run TestPageVersion -v` (the page carries its version,
 answers it, the browser wallet's says nothing while it is being built).
 
 By hand, browser wallet: open the page from `go run . web`, then change something small in
-`web/index.html` and restart the web program (it builds the wallet again). Within five
+`web/page/home.html` and restart the web program (it builds the wallet again). Within five
 minutes, or as soon as you switch back to the tab, a green bar at the top says
 **Castlekeep was updated** with **Reload now**; reloading opens the same wallet again and the
 bar is gone. While the web program is still building, nothing shows yet. The separate wallet
-program: change `web/index.html`, restart `go run . wallet`; once the page has reconnected
+program: change `web/page/home.html`, restart `go run . wallet`; once the page has reconnected
 (the red "Lost contact" bar goes away) the green bar shows. An unchanged restart shows none.
 
 ## AM. All your orders (separate programs and browser wallet)
@@ -1317,7 +1318,7 @@ go test -run "TestExtension|TestWalletBusy|TestQRAddress" -v ./...
 3. Start the programs (part C) and the page program (`go run . web`) in other windows. Type `127.0.0.1:9500` as the
    server and allow it.
 4. Make an account, lock, trade, and reload the tab: it opens the same wallet again.
-5. Change something small in the source, for example a word in `web/index.html`, and restart `go run . web`. The extension
+5. Change something small in the source, for example a word in `web/page/home.html`, and restart `go run . web`. The extension
    says its server runs another version, and stays as it was. Undo the change afterwards.
 6. Build it twice: the fingerprint is the same.
 
@@ -1762,6 +1763,33 @@ By hand:
    book fills in the order form.
 2. On your admin page, **Overview**: type something under **Who runs this server** and press **Save**. It's on `/privacy` and `/terms` after a reload.
 3. **New account** has a line with the terms. They open in a new tab, so nothing you typed is lost.
+
+## BZ. How the code is arranged
+
+Castlekeep's code is in parts with walls between them, and the pages are put together from pieces.
+[`console/MAP.md`](console/MAP.md) says what each part and file is for, and where to go to change something. Some tests
+keep it that way: they fail when a part uses one it shouldn't, when something that belongs in one place is done in
+another, or when the map doesn't have a file.
+
+```
+go test -run "TestWalls|TestMap|TestDoors|TestRulesOnly|TestNoCopiedCode|TestPieces|TestOnePlace|TestScripts" -v ./...
+```
+
+To see one work: write `crypto/rand` into the imports of any file outside `basics`, use it there, and run `go test -run TestMap .`
+It names the file and the line, and says where secrets are made. Undo it afterwards.
+
+What the wallet's page looks like didn't change, and neither did the contracts, the saved files or what the programs say to
+each other. The version before this one and this one were run on the same files, and against each other, with ordinary,
+hidden-key, quantum-resistant and Solana vaults, open orders and cash. Nothing was lost in either direction.
+
+Four older bugs came to light on the way. Each has a test:
+
+| What went wrong | Test |
+| --- | --- |
+| The exchange stopped right after sending somebody's first coins or starter coins, before it had saved that: it forgot the payment | `TestPaymentsWrittenDown`, `TestPaymentNeverMade` |
+| After an order was filled and saved, another waiting fill could be saved under the wrong place in the list | `TestSavedFillPlace` |
+| A quantum-resistant vault with nearly all of its one-time keys used couldn't be settled any more, only left alone | `TestQuantumLastPages` |
+| An exchange that went back to an older file never got an Ethereum vault's newest balance if the wallet had been restarted meanwhile | `TestPutBackBehind/EVMRestarted` |
 
 ## What a failure looks like
 

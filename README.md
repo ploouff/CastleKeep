@@ -76,7 +76,7 @@ Exit output    (reached by an exit request both sides pre-sign when the vault op
 | Put it on a server for friends, or update that server | [`SERVER.md`](SERVER.md) |
 | Check that something works | [`TESTING.md`](TESTING.md) |
 | Let a small program trade for you | [`BOTS.md`](BOTS.md) |
-| Find your way in the code | [The file list](console/README.md#files): the first word of a file's name says what it belongs to |
+| Find your way in the code, or change something | [`console/MAP.md`](console/MAP.md): the parts, and where to go for what |
 
 **The folders and files:**
 
