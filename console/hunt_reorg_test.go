@@ -118,7 +118,7 @@ func TestReorg(t *testing.T) {
 		}
 		have := func() (sum int64) {
 			for _, u := range xc.coins {
-				if xc.spendable(u.op) {
+				if xc.live(u) {
 					sum += u.amt
 				}
 			}

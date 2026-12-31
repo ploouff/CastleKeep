@@ -125,62 +125,13 @@ func (c *chainConn) undone(tx *wire.MsgTx, gens []*vgen, g int) bool {
 	return c.unknown(tx)
 }
 
-// post sends a transaction of the wallet's own. What it changes is written
-// down first (mark, if any, which answers how to take it back) and saved, so
-// a wallet that stops right after sending still knows. If the node doesn't
-// answer, sendAgain sends it until it's in a block; if the node refuses it,
-// everything is taken back. (w.mu held.)
+// post sends a transaction of the wallet's own (purse.post). A node that didn't
+// answer is no error here: it's sent again until it's in a block. (w.mu held.)
 func (w *Wallet) post(wc *wChain, tx *wire.MsgTx, mark func() func()) error {
-	if err := w.postOr(wc, tx, mark); err != errQuiet {
+	if err := wc.post(tx, mark, w.saveNow, w.save); err != errQuiet {
 		return err
 	}
 	return nil
-}
-
-// postOr is post for a caller that tells the user when the node didn't answer
-// (errQuiet; nothing is taken back then).
-func (w *Wallet) postOr(wc *wChain, tx *wire.MsgTx, mark func() func()) error {
-	coins, sent, spent := append([]utxo(nil), wc.coins...), wc.c.sent, map[wire.OutPoint]bool{}
-	for op := range wc.spent {
-		spent[op] = true
-	}
-	undo := func() {}
-	if mark != nil {
-		undo = mark()
-	}
-	wc.learn(tx)
-	wc.c.keepSent(tx)
-	back := func() {
-		undo()
-		wc.coins, wc.c.sent, wc.spent = coins, sent, spent
-	}
-	if err := w.saveNow(); err != nil {
-		back()
-		return err
-	}
-	err := wc.c.send(tx)
-	if err == nil || err == errQuiet {
-		return err
-	}
-	back()
-	w.save()
-	return err
-}
-
-// unlearn takes back what learn noted for a transaction that didn't happen:
-// the coins it paid the wallet never were, and those it spent are free again.
-func (wc *wChain) unlearn(tx *wire.MsgTx) {
-	for _, in := range tx.TxIn {
-		delete(wc.spent, in.PreviousOutPoint)
-	}
-	hash := tx.TxHash()
-	var coins []utxo
-	for _, u := range wc.coins {
-		if u.op.Hash != hash {
-			coins = append(coins, u)
-		}
-	}
-	wc.coins = coins
 }
 
 // spent: the node says for certain that op isn't there to spend. (unspent

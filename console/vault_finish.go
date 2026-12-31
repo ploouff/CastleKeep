@@ -921,13 +921,13 @@ func (w *Wallet) sendDeposit(wc *wChain, before *wVault) error {
 		w.save()
 		return err
 	}
-	err := w.postOr(wc, wc.vault.fund, func() func() {
+	err := wc.post(wc.vault.fund, func() func() {
 		old := wc.old
 		if before != nil && !before.over() {
 			wc.old = append(append([]*wVault(nil), old...), before)
 		}
 		return func() { wc.vault, wc.old = before, old }
-	})
+	}, w.saveNow, w.save)
 	if err == errQuiet {
 		return unfinishedErr{fmt.Sprintf("Your deposit is signed, but the %s node didn't answer, so it isn't clear yet whether it was sent. Your wallet sends it again once the node is back.", wc.cfg.Info.Name), err}
 	}

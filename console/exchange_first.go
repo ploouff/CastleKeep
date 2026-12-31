@@ -9,8 +9,7 @@ package main
 //
 // The wallet names the most it pays and a Ref of its own. The same Ref always
 // gets the same answer, so asking again after a lost answer costs nothing. The
-// exchange notes a payment as soon as it's sent; if it stops in between, the
-// coins are sent without having been paid for, never the other way round.
+// exchange writes a payment down before it sends it (exchange_pay.go).
 // Test networks only. Not audited.
 
 import (
@@ -173,26 +172,25 @@ func (x *Exchange) first(r FirstReq) (FirstResp, error) {
 	if free := x.cash[r.Account] - x.cashReserved(r.Account) - x.cashHeld(r.Account, "", false); cents > free {
 		return FirstResp{}, userErr("Your first %s costs %s, and you have %s of cash free.", ticker, fmtCash(cents), fmtCash(max(0, free)))
 	}
-	var p StarterResp
-	if xe := x.evm[coin]; xe != nil {
-		p, err = x.starterEVM(xe, r.Addr, r.Sats, "first coins")
-	} else {
-		p, err = x.starterUTXO(x.chains[coin], r.Script, r.Sats, "first coins")
-	}
+	p, err := x.payOut(coin, r.Script, r.Addr, r.Sats, "first coins", func(p StarterResp) func() {
+		x.cashMove(r.Account, -cents)
+		now, firsts := time.Now(), x.firsts
+		var keep []firstPay
+		for _, f := range firsts {
+			if now.Unix()-f.T < int64(firstKeep/time.Second) {
+				keep = append(keep, f)
+			}
+		}
+		x.firsts = append(keep, firstPay{Chain: r.Chain, Account: r.Account, Ref: r.Ref, Day: day, T: now.Unix(),
+			Sats: r.Sats, Cents: cents, Price: price, Tx: p.Tx, Op: p.Op})
+		return func() {
+			x.cashMove(r.Account, cents)
+			x.firsts = firsts
+		}
+	})
 	if err != nil {
 		return FirstResp{}, err
 	}
-	x.cashMove(r.Account, -cents)
-	now := time.Now()
-	keep := x.firsts[:0]
-	for _, f := range x.firsts {
-		if now.Unix()-f.T < int64(firstKeep/time.Second) {
-			keep = append(keep, f)
-		}
-	}
-	x.firsts = append(keep, firstPay{Chain: r.Chain, Account: r.Account, Ref: r.Ref, Day: day, T: now.Unix(),
-		Sats: r.Sats, Cents: cents, Price: price, Tx: p.Tx, Op: p.Op})
-	x.save()
 	return FirstResp{r.Sats, cents, price, p.Tx, p.Op}, nil
 }
 

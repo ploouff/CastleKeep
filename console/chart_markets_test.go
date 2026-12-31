@@ -58,7 +58,7 @@ func TestMarkets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	x.chains["btc"] = &xChain{id: "btc", price: dollars(65000), mode: "honest"}
+	x.chains["btc"] = &xChain{purse: &purse{id: "btc"}, price: dollars(65000), mode: "honest"}
 	x.candlesFor("btc")["15m"] = []candle{{from - 100, dollars(60000), dollars(60000), dollars(60000), dollars(60000), 0}}
 	m := x.marketsAt(now)
 	if len(m.Coins) != 1 || m.Coins[0].Chain != "btc" || m.Coins[0].Open24 != dollars(60000) || m.Coins[0].Price != dollars(65000) {

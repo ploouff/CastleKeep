@@ -833,6 +833,7 @@ type vaultMark struct {
 	published                            *pstate
 	by, closed, sweep, after             string
 	pend                                 *xPending
+	leg                                  int // the fill pend is for is saved by its place in a list that gets shorter
 	last                                 [2]stateMark
 }
 
@@ -844,9 +845,9 @@ type stateMark struct {
 
 func (x *Exchange) vaultRecord(v *xVault, all bool) *xVaultRec {
 	m := vaultMark{len(v.states), len(v.gens), len(v.events), len(v.dropped), v.opened, v.spliceFinished, v.settling, v.regained,
-		v.spliceTx, v.settleTx, v.published, v.publishedBy, v.closed, v.sweepKind, "", v.pend, [2]stateMark{}}
+		v.spliceTx, v.settleTx, v.published, v.publishedBy, v.closed, v.sweepKind, "", v.pend, 0, [2]stateMark{}}
 	if v.pend != nil {
-		m.after = v.pend.after
+		m.after, m.leg = v.pend.after, x.legNo(v.chain, v.pend.leg)
 	}
 	for i := range m.last {
 		if n := len(v.states) - 1 - i; n >= 0 {
@@ -874,6 +875,7 @@ type ethVaultMark struct {
 	fund, sent, after         string
 	last                      int
 	pend                      *xEthPend
+	leg                       int
 	newest                    *ethState
 	sigs                      int
 }
@@ -885,7 +887,7 @@ func (x *Exchange) ethVaultRecord(chain string, v *xEthVault, all bool) *xEthVau
 		m.next, m.max = v.pq.book.next, v.pq.theirMax
 	}
 	if v.pend != nil {
-		m.after = v.pend.after
+		m.after, m.leg = v.pend.after, x.legNo(chain, v.pend.leg)
 	}
 	if len(v.states) > 0 {
 		m.newest = v.latest()

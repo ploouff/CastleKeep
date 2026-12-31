@@ -22,13 +22,10 @@ import (
 	"encoding/hex"
 	"fmt"
 	"maps"
-	"math/big"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/btcsuite/btcd/btcutil"
-	"github.com/btcsuite/btcd/txscript"
 	"github.com/btcsuite/btcd/wire"
 )
 
@@ -230,99 +227,11 @@ func (x *Exchange) starterGive(r StarterReq, addr string) (StarterResp, error) {
 			return StarterResp{}, limitErr(fmt.Sprintf("Starter coins have already gone to %d wallets from your internet connection today. Try again tomorrow, or use a faucet.", starterPerAddress))
 		}
 	}
-	var resp StarterResp
-	var err error
-	if xe := x.evm[r.Chain]; xe != nil {
-		resp, err = x.starterEVM(xe, r.Addr, sats, "starter coins")
-	} else {
-		resp, err = x.starterUTXO(x.chains[r.Chain], r.Script, sats, "starter coins")
-	}
-	if err != nil {
-		return StarterResp{}, err
-	}
-	x.starter.given = append(x.starter.given, starterGift{Chain: r.Chain, Account: r.Account, Addr: h, Day: d, Tx: resp.Tx, Sats: sats})
-	x.save()
-	return resp, nil
-}
-
-// starterUTXO pays sats to script from the exchange's wallet, as starter coins
-// or first coins (exchange_first.go): what says which (x.mu held).
-func (x *Exchange) starterUTXO(xc *xChain, script []byte, sats int64, what string) (StarterResp, error) {
-	if !txscript.IsPayToTaproot(script) && !txscript.IsPayToWitnessPubKeyHash(script) && !txscript.IsPayToWitnessScriptHash(script) {
-		return StarterResp{}, userErr("That isn't an address the exchange can pay to.")
-	}
-	tx := wire.NewMsgTx(2)
-	prevs := map[wire.OutPoint]*wire.TxOut{}
-	var in int64
-	// The fee is the current rate for its size (chain_btc_fees.go): Taproot key-path
-	// inputs, the payment and change.
-	fee := func() int64 { return xc.c.feeFor(int64(childOverheadB + 2*childOutputVB + 58*len(tx.TxIn))) }
-	promised := x.promisedCoins(nil)
-	for _, u := range xc.coins {
-		if in >= sats+fee() {
-			break
-		}
-		if !xc.spendable(u.op) || promised[u.op] {
-			continue
-		}
-		op := u.op
-		tx.AddTxIn(wire.NewTxIn(&op, nil, nil))
-		prevs[op] = wire.NewTxOut(u.amt, xc.pay)
-		in += u.amt
-	}
-	if in < sats+fee() {
-		return StarterResp{}, userErr("The exchange's wallet doesn't hold enough %s for %s right now. Tell the server's operator, or use a faucet.", xc.cfg.Info.Ticker, what)
-	}
-	tx.AddTxOut(wire.NewTxOut(sats, script))
-	if ch := in - sats - fee(); ch > 546 {
-		tx.AddTxOut(wire.NewTxOut(ch, xc.pay))
-	}
-	hashes := txscript.NewTxSigHashes(tx, txscript.NewMultiPrevOutFetcher(prevs))
-	for i, ti := range tx.TxIn {
-		p := prevs[ti.PreviousOutPoint]
-		wit, err := txscript.TaprootWitnessSignature(tx, hashes, i, p.Value, p.PkScript, txscript.SigHashDefault, xc.key)
-		if err != nil {
-			return StarterResp{}, err
-		}
-		tx.TxIn[i].Witness = wit
-	}
-	if err := xc.c.send(tx); err != nil && err != errQuiet {
-		return StarterResp{}, err
-	}
-	xc.markSpent(tx)
-	if len(tx.TxOut) > 1 {
-		xc.coins = append(xc.coins, utxo{wire.OutPoint{Hash: tx.TxHash(), Index: 1}, tx.TxOut[1].Value, xc.pay})
-	}
-	fmt.Printf("Sent %s to a new wallet as %s (%s).\n", fmtCoin(sats, xc.cfg.Info.Ticker), what, tx.TxHash())
-	return StarterResp{Sats: sats, Tx: tx.TxHash().String(), Op: wire.OutPoint{Hash: tx.TxHash(), Index: 0}}, nil
-}
-
-// starterEVM sends sats to addr from the exchange's address (x.mu held).
-func (x *Exchange) starterEVM(xe *xEth, addr string, sats int64, what string) (StarterResp, error) {
-	if !xe.c.addrOK(addr) {
-		return StarterResp{}, userErr("That isn't an address the exchange can pay to.")
-	}
-	if xe.c.sol == nil {
-		// A new wallet's address has no code. Paying one that does would run
-		// that code with the exchange's gas.
-		if code, err := xe.c.callStr("eth_getCode", addr, "latest"); err != nil {
-			return StarterResp{}, userErr("Couldn't look at your address on the network. Try again in a moment.")
-		} else if len(code) > 2 {
-			return StarterResp{}, userErr("The exchange only sends %s to a wallet's own address, not to a contract's.", what)
-		}
-	}
-	need := new(big.Int).Add(toWei(sats), toWei(starterGasRoom))
-	if xe.c.balance(xe.addr).Cmp(need) < 0 {
-		return StarterResp{}, userErr("The exchange's wallet doesn't hold enough %s for %s right now. Tell the server's operator, or use a faucet.", xe.ticker, what)
-	}
-	tx := map[string]string{"from": xe.addr, "to": addr, "value": "0x" + toWei(sats).Text(16)}
-	label := strings.ToUpper(what[:1]) + what[1:]
-	hash, err := xe.c.sendRaw(tx, &TxInfo{Label: label}, label+" sent", label+" refused")
-	if err != nil {
-		return StarterResp{}, userErr("Couldn't send the %s: %s", what, revertReason(err))
-	}
-	fmt.Printf("Sent %s to a new wallet as %s (%s).\n", fmtCoin(sats, xe.ticker), what, hash)
-	return StarterResp{Sats: sats, Tx: hash}, nil
+	return x.payOut(r.Chain, r.Script, r.Addr, sats, "starter coins", func(p StarterResp) func() {
+		given := x.starter.given
+		x.starter.given = append(given[:len(given):len(given)], starterGift{Chain: r.Chain, Account: r.Account, Addr: h, Day: d, Tx: p.Tx, Sats: sats})
+		return func() { x.starter.given = given }
+	})
 }
 
 // starterSet changes the setting (admin page).

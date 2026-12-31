@@ -25,53 +25,17 @@ import (
 )
 
 type xChain struct {
-	id       string
-	cfg      UTXOConfig
-	c        *chainConn
-	key      *btcec.PrivateKey // the exchange's wallet key
-	pay      []byte
-	coins    []utxo
-	price    int64
-	mode     string                 // honest, offline, malicious
-	lastScan time.Time              // signet: last look for coins sent to the exchange
-	spent    map[wire.OutPoint]bool // coins this exchange spent in transactions that may still be waiting for a block
-	spare    *int64                 // what it can still add to vaults, as last looked up (spareLook)
-	spareAt  time.Time
+	*purse  // the exchange's own coins
+	price   int64
+	mode    string // honest, offline, malicious
+	spare   *int64 // what it can still add to vaults, as last looked up (spareLook)
+	spareAt time.Time
 
 	// the round of looking at the vaults (app_look_ahead.go)
 	looked int64           // the block at which every vault was last looked at
 	due    map[string]bool // the vaults looked at this round (nil: the node didn't answer)
 	down   bool            // it didn't answer the last round
 	turn   turns
-}
-
-// spendable: the coin is unspent and not already spent by one of the
-// exchange's own transactions that is still waiting for a block (the node's
-// gettxout only sees spends once they're in a block).
-func (xc *xChain) spendable(op wire.OutPoint) bool {
-	if xc.spent[op] {
-		return false
-	}
-	return xc.c.stillThere(op)
-}
-
-// markSpent remembers the coins tx spends (see spendable).
-func (xc *xChain) markSpent(tx *wire.MsgTx) {
-	if xc.spent == nil {
-		xc.spent = map[wire.OutPoint]bool{}
-	}
-	for _, in := range tx.TxIn {
-		xc.spent[in.PreviousOutPoint] = true
-	}
-}
-
-// pruneSpent forgets marked coins the node itself now shows as spent.
-func (xc *xChain) pruneSpent() {
-	for op := range xc.spent {
-		if xc.c.spent(op) {
-			delete(xc.spent, op)
-		}
-	}
 }
 
 type xVault struct {
@@ -199,7 +163,7 @@ func NewExchange(cfgs map[string]UTXOConfig, rpc map[string]string) (*Exchange, 
 			return nil, err
 		}
 		k, _ := btcec.NewPrivateKey()
-		x.chains[id] = &xChain{id: id, cfg: cfg, c: c, key: k, pay: walletScript(k), price: cfg.DefaultPrice, mode: "honest"}
+		x.chains[id] = &xChain{purse: &purse{id: id, cfg: cfg, c: c, key: k, pay: walletScript(k)}, price: cfg.DefaultPrice, mode: "honest"}
 	}
 	return x, nil
 }
@@ -696,7 +660,7 @@ func (x *Exchange) spareLook(now time.Time) {
 		xc.spareAt = now
 		promised, have := x.promisedCoins(nil), int64(-txFee)
 		for _, u := range xc.coins {
-			if xc.spendable(u.op) && !promised[u.op] {
+			if xc.live(u) && !promised[u.op] {
 				have += u.amt
 			}
 		}
@@ -761,7 +725,7 @@ func (x *Exchange) capacity(r CapacityReq) (CapacityOffer, error) {
 		if in >= r.Sats+txFee {
 			break
 		}
-		if xc.spendable(u.op) && !promised[u.op] {
+		if xc.live(u) && !promised[u.op] {
 			ins = append(ins, spliceIn{u.op, u.amt, xc.pay})
 			in += u.amt
 		}
@@ -864,26 +828,19 @@ func (x *Exchange) capacityCommit(r CapacityCommitReq) (empty, error) {
 	// On record, and saved, before it's sent: a program that stops right after
 	// sending mustn't forget it (Tick sends it again if it isn't on the chain).
 	// If it can't be sent, everything is put back.
-	gens, states, was, wasDone, coins := v.gens, v.states, v.spliceTx, v.spliceFinished, xc.coins
-	ng.exitSigU, ng.refundSigU, st.userSigE = r.ExitSig, r.RefundSig, r.UserSigE
-	v.gens = append(v.gens, ng)
-	v.states = append(v.states, st)
-	v.spliceTx, v.spliceFinished, v.pend = tx, false, nil
-	if len(tx.TxOut) > 1 {
-		xc.coins = append(xc.coins, utxo{wire.OutPoint{Hash: tx.TxHash(), Index: 1}, tx.TxOut[1].Value, xc.pay})
-	}
-	err = x.saveNow()
-	if err == nil {
-		if err = xc.c.send(tx); err == errQuiet {
-			err = nil // it may be on its way: taking it back would forget where the vault's coins are
+	err = x.post(xc, tx, func() func() {
+		gens, states, was, wasDone := v.gens, v.states, v.spliceTx, v.spliceFinished
+		ng.exitSigU, ng.refundSigU, st.userSigE = r.ExitSig, r.RefundSig, r.UserSigE
+		v.gens = append(v.gens, ng)
+		v.states = append(v.states, st)
+		v.spliceTx, v.spliceFinished, v.pend = tx, false, nil
+		return func() {
+			v.gens, v.states, v.spliceTx, v.spliceFinished, v.pend = gens, states, was, wasDone, p
 		}
-	}
+	})
 	if err != nil {
-		v.gens, v.states, v.spliceTx, v.spliceFinished, xc.coins, v.pend = gens, states, was, wasDone, coins, p
-		x.save()
 		return empty{}, err
 	}
-	xc.markSpent(tx)
 	v.log("Splice sent: the exchange added %s", fmtCoin(p.sats, xc.cfg.Info.Ticker))
 	return empty{}, nil
 }
@@ -936,9 +893,8 @@ func (x *Exchange) Tick() {
 		}
 		x.scan(xc)
 		for _, tx := range xc.c.sendAgain() {
-			for _, in := range tx.TxIn {
-				delete(xc.spent, in.PreviousOutPoint)
-			}
+			xc.unlearn(tx)
+			x.unsent(xc.id, tx.TxHash().String())
 		}
 		xc.pruneSpent()
 	}

@@ -848,7 +848,7 @@ func (h *hunt) contracts(last bool) {
 				continue
 			}
 			key, coin := ethVaultKey(kind == "q", id), huntCoin(kind)
-			who := "nobody"
+			who, lost := "nobody", false
 			for _, w := range h.ws {
 				if !strings.EqualFold(w.w.EthAddress(coin), cv.user) {
 					continue
@@ -867,8 +867,11 @@ func (h *hunt) contracts(last bool) {
 				if !found && (reg || !w.far) {
 					h.wrong("%s has forgotten its open vault %s of %d on %s", w.name, key, cv.amount, coin)
 				}
+				// Put back from a copy older than the vault, which no exchange
+				// heard of either: nobody is left to close it.
+				lost = !found && !reg && w.far
 			}
-			if last {
+			if last && !lost {
 				h.wrong("vault %s on %s (%s's) is still open at the end", key, coin, who)
 			}
 		}

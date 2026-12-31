@@ -166,14 +166,14 @@ func TestPutBackBehind(t *testing.T) {
 				t.Fatalf("a limit order: %v", err)
 			}
 			e.refused(e.w.Capacity("btc", oneCoin), "can't trade in this vault any more")
-			before := e.xCoins("btc")
+			before := e.ownCoins("btc")
 			e.ok(e.w.Settle("btc"))
 			e.mineAll()
 			e.mineAll()
 			if d := e.w.Balance("btc") - start - share; d > 0 || d < -6*txFee {
 				t.Fatalf("the wallet got %d, not its share of %d", e.w.Balance("btc")-start, share)
 			}
-			if d := e.xCoins("btc") - before; d < oneCoin+50_000_000 {
+			if d := e.ownCoins("btc") - before; d < oneCoin+50_000_000 {
 				t.Fatalf("the exchange got %d back", d)
 			}
 			// And all over again.
@@ -435,17 +435,4 @@ func TestPutBackTower(t *testing.T) {
 	if !towerSaid(back, s.w.Account, "enalty") {
 		t.Fatal("no penalty sweep")
 	}
-}
-
-// xCoins is what the exchange's own wallet holds.
-func (e *finishEnv) xCoins(chain string) (n int64) {
-	e.x.mu.Lock()
-	defer e.x.mu.Unlock()
-	xc := e.x.chains[chain]
-	for _, u := range xc.coins {
-		if xc.spendable(u.op) {
-			n += u.amt
-		}
-	}
-	return n
 }

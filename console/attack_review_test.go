@@ -480,7 +480,7 @@ func TestAttackForgottenSplice(t *testing.T) {
 			g.mustOrder(t, "sell", 600_000)
 			g.x.mu.Lock()
 			xc := g.x.chains["btc"]
-			_, err := g.x.starterUTXO(xc, p2wpkh(xc.key.PubKey().SerializeCompressed()), 100_000, "a test")
+			_, err := g.x.payUTXO(xc, p2wpkh(xc.key.PubKey().SerializeCompressed()), 100_000, "a test", unnoted)
 			last := xc.coins[len(xc.coins)-1]
 			xc.coins = []utxo{last}
 			g.x.mu.Unlock()
@@ -503,7 +503,7 @@ func TestAttackForgottenSplice(t *testing.T) {
 			if comes == "spent elsewhere" { // the coins were in a block, and now something else has spent them
 				x.pend, xc.c.sent = nil, nil
 				g.x.mu.Lock()
-				_, err := g.x.starterUTXO(xc, xc.pay, 100_000, "a test")
+				_, err := g.x.payUTXO(xc, xc.pay, 100_000, "a test", unnoted)
 				g.x.mu.Unlock()
 				if err != nil {
 					t.Fatal(err)

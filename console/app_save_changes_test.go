@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -346,5 +347,21 @@ func TestChangesFile(t *testing.T) {
 				t.Fatalf("added to a missing file: %v", err)
 			}
 		})
+	}
+}
+
+// TestSavedFillPlace: an offer's record says which fill it's for by its place
+// in the list of fills. When one before it leaves the list, the record of a
+// vault that nobody touched has to follow.
+func TestSavedFillPlace(t *testing.T) {
+	first, mine := &fillLeg{order: &bookOrder{id: 1}}, &fillLeg{order: &bookOrder{id: 2}}
+	x := &Exchange{books: map[string]*book{"eth": {legs: []*fillLeg{first, mine}}}}
+	v := &xEthVault{id: big.NewInt(1), pend: &xEthPend{kind: "order", leg: mine}}
+	if r := x.ethVaultRecord("eth", v, false); r.Pend.Leg != 2 {
+		t.Fatalf("the offer's fill is saved as number %d, not 2", r.Pend.Leg)
+	}
+	x.books["eth"].legs = []*fillLeg{mine}
+	if r := x.ethVaultRecord("eth", v, false); r.Pend.Leg != 1 {
+		t.Fatalf("a fill before it is gone, and it's still saved as number %d", r.Pend.Leg)
 	}
 }

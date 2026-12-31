@@ -15,7 +15,7 @@ func TestHealth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	x.chains["btc"] = &xChain{id: "btc", price: dollars(60000), mode: "honest"}
+	x.chains["btc"] = &xChain{purse: &purse{id: "btc"}, price: dollars(60000), mode: "honest"}
 
 	// Trades and wallets, today and on an older day.
 	x.mu.Lock()
@@ -68,7 +68,7 @@ func TestHealth(t *testing.T) {
 	if ok, err := x3.Load(file); !ok || err != nil {
 		t.Fatal(ok, err)
 	}
-	x3.chains["btc"] = &xChain{id: "btc", price: dollars(60000), mode: "honest"}
+	x3.chains["btc"] = &xChain{purse: &purse{id: "btc"}, price: dollars(60000), mode: "honest"}
 	x3.mu.Lock()
 	x3.candleTrade("btc", 10_000_000)
 	v3 := x3.statsView(time.Now())

@@ -606,6 +606,7 @@ func (x *Exchange) evmTick(xe *xEth) {
 		x.usdStock(xe)
 	} else {
 		x.evmSetup(xe)
+		x.unsentEVM(xe) // (before sendAgain, which clears out what's done)
 		xe.c.sendAgain()
 	}
 	if xe.c.sol == nil && xe.c.contract != "" && time.Since(xe.scanned) > ownersEvery {

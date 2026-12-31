@@ -16,7 +16,6 @@ import (
 
 	"github.com/btcsuite/btcd/btcec/v2"
 	"github.com/btcsuite/btcd/btcutil"
-	"github.com/btcsuite/btcd/chaincfg/chainhash"
 	"github.com/btcsuite/btcd/txscript"
 	"github.com/btcsuite/btcd/wire"
 )
@@ -27,23 +26,6 @@ type wChain struct {
 	vault *wVault
 	old   []*wVault // closed before it, with something still to collect or to wait for (vault_btc_earlier.go); saved
 	seek            // the file may be from before a vault was opened (wallet_catchup.go)
-}
-
-// purse is the wallet's own coins on one chain, with their keys. A wallet that
-// uses several exchanges (wallet_exchanges.go) has one, shared by all of them.
-type purse struct {
-	id        string
-	cfg       UTXOConfig
-	c         *chainConn
-	key       *btcec.PrivateKey // the wallet's first key: a Taproot address (wallets made before wallet_addresses.go received here)
-	pay       []byte
-	hd        *hdWallet // new addresses, one per use (wallet_addresses.go)
-	coins     []utxo
-	spent     map[wire.OutPoint]bool   // coins spent by transactions that may still be waiting for a block
-	lastScan  time.Time                // signet: last look for coins sent to the wallet
-	scans     int                      // signet: looks so far (chain_btc_signet.go)
-	oldAt     uint32                   // signet: the older address to look at next (scan)
-	firstSeen map[chainhash.Hash]int64 // when each waiting transaction was first seen (chain_btc_fees.go)
 }
 
 type wVault struct {
@@ -224,35 +206,6 @@ func (w *Wallet) AddCoins(chain string, op wire.OutPoint, amt int64) {
 	wc.addCoin(op, amt, script)
 }
 
-// live: the coin is unspent, and not spent by one of the wallet's own
-// transactions still waiting for a block (the node's gettxout only sees
-// spends once they're in a block).
-func (wc *wChain) live(u utxo) bool {
-	if wc.spent[u.op] {
-		return false
-	}
-	return wc.c.stillThere(u.op)
-}
-
-// pruneSpent forgets marked coins the node itself now shows as spent.
-func (wc *wChain) pruneSpent() {
-	for op := range wc.spent {
-		if wc.c.spent(op) {
-			delete(wc.spent, op)
-		}
-	}
-}
-
-// markSpent remembers the coins tx spends (see live).
-func (wc *wChain) markSpent(tx *wire.MsgTx) {
-	if wc.spent == nil {
-		wc.spent = map[wire.OutPoint]bool{}
-	}
-	for _, in := range tx.TxIn {
-		wc.spent[in.PreviousOutPoint] = true
-	}
-}
-
 // Balance is the wallet's unspent coins on a chain (mempool included).
 func (w *Wallet) Balance(chain string) int64 {
 	w.mu.Lock()
@@ -265,26 +218,6 @@ func (w *Wallet) Balance(chain string) int64 {
 		}
 	}
 	return sum
-}
-
-// learn adds any output of tx that pays the wallet, and marks the wallet's
-// coins tx spends as spent (tx was sent, or seen on the chain).
-func (wc *wChain) learn(tx *wire.MsgTx) {
-	for i, o := range tx.TxOut {
-		if wc.ours(o.PkScript) {
-			wc.addCoin(wire.OutPoint{Hash: tx.TxHash(), Index: uint32(i)}, o.Value, o.PkScript)
-		}
-	}
-	for _, in := range tx.TxIn {
-		for _, u := range wc.coins {
-			if u.op == in.PreviousOutPoint {
-				if wc.spent == nil {
-					wc.spent = map[wire.OutPoint]bool{}
-				}
-				wc.spent[u.op] = true
-			}
-		}
-	}
 }
 
 // pick chooses unspent coins worth at least need, oldest first (confirmed

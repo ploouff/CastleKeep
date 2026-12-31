@@ -21,7 +21,6 @@ import (
 	"github.com/btcsuite/btcd/btcutil/hdkeychain"
 	"github.com/btcsuite/btcd/chaincfg"
 	"github.com/btcsuite/btcd/txscript"
-	"github.com/btcsuite/btcd/wire"
 )
 
 // hdLookahead: addresses past the last one handed out that still count as
@@ -130,72 +129,6 @@ func (h *hdWallet) used(script []byte) {
 }
 
 // ------------------------------------------------------------------ the wallet's coins
-
-// ours reports whether coins paid to script belong to the wallet.
-func (wc *wChain) ours(script []byte) bool {
-	if string(script) == string(wc.pay) {
-		return true
-	}
-	_, ok := wc.hd.scripts[string(script)]
-	return ok
-}
-
-// keyFor is the private key for coins paid to script.
-func (wc *wChain) keyFor(script []byte) (*btcec.PrivateKey, bool) {
-	if string(script) == string(wc.pay) {
-		return wc.key, true
-	}
-	if i, ok := wc.hd.scripts[string(script)]; ok {
-		return wc.hd.key(i), true
-	}
-	return nil, false
-}
-
-// addCoin records a coin paid to one of the wallet's addresses.
-func (wc *wChain) addCoin(op wire.OutPoint, amt int64, script []byte) bool {
-	for _, u := range wc.coins {
-		if u.op == op {
-			return false
-		}
-	}
-	wc.coins = append(wc.coins, utxo{op, amt, script})
-	wc.hd.used(script)
-	return true
-}
-
-// scriptOf is a coin's address script: as recorded, or the first key's
-// (coins saved before scripts were recorded).
-func (wc *wChain) scriptOf(u utxo) []byte {
-	if u.script != nil {
-		return u.script
-	}
-	return wc.pay
-}
-
-// signInputs signs every input of tx that spends one of the wallet's coins
-// (prevs: every input's previous output).
-func (wc *wChain) signInputs(tx *wire.MsgTx, prevs map[wire.OutPoint]*wire.TxOut) error {
-	hashes := txscript.NewTxSigHashes(tx, txscript.NewMultiPrevOutFetcher(prevs))
-	for i, in := range tx.TxIn {
-		p := prevs[in.PreviousOutPoint]
-		k, ok := wc.keyFor(p.PkScript)
-		if !ok {
-			return fmt.Errorf("input %d isn't one of the wallet's coins", i)
-		}
-		var wit wire.TxWitness
-		var err error
-		if txscript.IsPayToTaproot(p.PkScript) {
-			wit, err = txscript.TaprootWitnessSignature(tx, hashes, i, p.Value, p.PkScript, txscript.SigHashDefault, k)
-		} else {
-			wit, err = txscript.WitnessSignature(tx, hashes, i, p.Value, p.PkScript, txscript.SigHashAll, k, true)
-		}
-		if err != nil {
-			return err
-		}
-		tx.TxIn[i].Witness = wit
-	}
-	return nil
-}
 
 // scriptAddr is an address script as text (any SegWit or Taproot address).
 func scriptAddr(script []byte, params *chaincfg.Params) (btcutil.Address, error) {
