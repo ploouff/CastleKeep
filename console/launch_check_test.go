@@ -485,6 +485,29 @@ func (x *Exchange) copyNow(t *testing.T) {
 	x.daily.copyDaily(x.file, time.Now(), nil, func(string) error { return nil })
 }
 
+// TestNodeAddressWithKey: a node provider's address has the key in it, and a
+// shared server would tell it to everyone.
+func TestNodeAddressWithKey(t *testing.T) {
+	key := strings.Repeat("a1B2c3D4", 4)
+	for _, a := range []string{
+		"https://sepolia.infura.io/v3/" + key, "https://eth-sepolia.g.alchemy.com/v2/" + key[:20] + "_-" + key[:8],
+		"https://some-name.quiknode.pro/" + strings.ToLower(key) + "/", "https://node.example/?api-key=" + key[:8] + "-" + key[:4] + "-" + key[:12],
+		"https://" + strings.ToLower(key) + ".node.example/rpc", "https://me:word@node.example",
+	} {
+		if err := nodesToShare(true, map[string]string{"eth": a}); err == nil || strings.Contains(err.Error(), key[:8]) {
+			t.Errorf("%s: %v", a, err)
+		}
+		if err := nodesToShare(false, map[string]string{"eth": a}); err != nil {
+			t.Errorf("on one's own computer: %v", err)
+		}
+	}
+	for _, c := range evmAll() {
+		if holdsKey(c.RPC) {
+			t.Errorf("the usual address for %s: %s", c.ID, c.RPC)
+		}
+	}
+}
+
 // TestNoSecretsInSources: nothing that looks like a key somebody could use is
 // in the files that go to GitHub.
 func TestNoSecretsInSources(t *testing.T) {
@@ -497,6 +520,7 @@ func TestNoSecretsInSources(t *testing.T) {
 		"a webhook":           regexp.MustCompile(`https://(discord\.com/api/webhooks/\d{17,}|hooks\.slack\.com/services/T[A-Z0-9]{8,}/B)`),
 		"a DuckDNS token":     regexp.MustCompile(`(?i)duckdns[^\n]{0,60}token[^\n]{0,10}[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`),
 		"an admin link":       regexp.MustCompile(`castlekeep\.duckdns\.org[^\s"]*[?&]token=[0-9a-f]{16,}`),
+		"a node's key":        regexp.MustCompile(`(infura\.io/v3|alchemy\.com/v2|quiknode\.pro)/[A-Za-z0-9_-]{20,}`),
 		"a database password": regexp.MustCompile(`\b(postgres|mysql|mongodb(\+srv)?)://[^\s:/"]+:[^\s@"]+@`),
 	}
 	files := 0

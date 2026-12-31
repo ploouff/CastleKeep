@@ -579,7 +579,8 @@ EVM chains, and Solana's (devnet, below). Their coins have no value and come fro
   expected test network. That chain is then left out.
 - **Choosing networks:** `-coins eth,pol` uses only those, and leaving out `btc` skips signet
   (no signet download). `-rpc eth=https://...,pol=https://...` uses other nodes, for
-  example your own from a node provider.
+  example your own from a node provider. Not on a shared server: such an address has your key in it, and every
+  visitor's wallet gets it. With `-shared`, the program refuses one.
 - **Exit window:** `-exit-window` sets it for new EVM vaults, from `1m` to `24h` (default
   `24h`). With `1h` you can try "the exchange disappears" in an afternoon. Bitcoin's exit
   window is counted in blocks and stays 144 (about a day on signet).

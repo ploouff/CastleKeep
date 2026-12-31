@@ -11,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -74,6 +75,10 @@ func runChains(args []string) {
 		if id, u, ok := strings.Cut(strings.TrimSpace(kv), "="); ok {
 			nodeURL[id] = u
 		}
+	}
+	if err := nodesToShare(*shared, nodeURL); err != nil {
+		fmt.Println(err)
+		os.Exit(1)
 	}
 	if *data == "" {
 		*data = filepath.Join(DataDir(), map[bool]string{false: "chains", true: "chains-signet"}[signet])
@@ -695,4 +700,34 @@ func runWallet(args []string) {
 		openBrowser(url)
 	}
 	http.Serve(ln, ownPages(page)) // app_own_pages.go
+}
+
+// holdsKey says whether a node's address has something in it that only its
+// owner should know, as node providers' addresses do (.../v3/<key>).
+func holdsKey(address string) bool {
+	u, err := url.Parse(address)
+	if err != nil || u.User != nil {
+		return true
+	}
+	parts := append(strings.Split(u.Hostname(), "."), strings.Split(u.Path, "/")...)
+	for _, vs := range u.Query() {
+		parts = append(parts, vs...)
+	}
+	for _, p := range parts {
+		if len(p) >= 16 && strings.ContainsAny(p, "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ") {
+			return true
+		}
+	}
+	return false
+}
+
+// nodesToShare refuses such an address on a shared server: every wallet asks
+// the nodes itself, so the server tells their addresses to anyone.
+func nodesToShare(shared bool, nodes map[string]string) error {
+	for id, a := range nodes {
+		if shared && holdsKey(a) {
+			return fmt.Errorf("The address for %s in -rpc seems to have a key in it. With -shared, every visitor's wallet gets that address, so the key would be public. Use a node address without a key, or leave %s out of -rpc for the usual public one.", id, id)
+		}
+	}
+	return nil
 }
