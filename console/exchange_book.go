@@ -196,29 +196,11 @@ func (x *Exchange) tidyBooks(now time.Time) {
 		if len(legs) != len(b.legs) {
 			b.legs = legs
 			// An offer's record says which fill it's for by its place in the list.
-			for _, v := range x.vaults {
-				if v.chain == chain && v.pend != nil && v.pend.leg != nil {
-					busy[v.pend.leg.order], v.touched = true, true
+			x.vaultsOn(chain, func(v anyVault) {
+				if d := trade(v); d != nil && d.leg != nil {
+					busy[d.leg.order], v.base().touched = true, true
 				}
-			}
-			if xe := x.evm[chain]; xe != nil {
-				for _, v := range xe.vaults {
-					if v.pend != nil && v.pend.leg != nil {
-						busy[v.pend.leg.order], v.touched = true, true
-					}
-				}
-			}
-			for _, n := range usdNets { // (a fill paid from a dollar vault)
-				usd := x.evm[n.ID]
-				if usd == nil || isUSD(chain) {
-					continue
-				}
-				for _, v := range usd.vaults {
-					if v.pend != nil && v.pend.leg != nil {
-						busy[v.pend.leg.order], v.touched = true, true
-					}
-				}
-			}
+			})
 		}
 		kept := map[string]int{} // finished ones by account, newest first
 		keep := make([]*bookOrder, 0, len(b.orders))
@@ -330,45 +312,6 @@ func (b *book) counted(o *bookOrder, need func(*bookOrder) int64) bool {
 	return a > c || a == c && o.seq < p.seq
 }
 
-// vaultOver says why a vault can't trade any more ("" while it can), and
-// which of its fills a wallet may still finish: during an exit on Bitcoin and
-// Litecoin it may publish a state it was offered (watchOffers).
-func (x *Exchange) vaultOver(chain, id string) (why string, out *fillLeg) {
-	if xe := x.evm[chain]; xe != nil {
-		switch v := xe.vaults[id]; {
-		case v == nil || v.closed && !v.settling:
-			return "its vault is closed", nil
-		case v.settling:
-			return "its vault was settled", nil
-		case v.exiting:
-			return "an exit from its vault was requested", nil
-		case v.putBack:
-			return putBackWhy, nil
-		}
-		return "", nil
-	}
-	if x.chains[chain] == nil {
-		return "", nil // not running this time
-	}
-	v := x.vaults[id]
-	switch {
-	case v == nil:
-		return "its vault is closed", nil
-	case v.settling:
-		why = "its vault was settled"
-	case v.exiting:
-		why = "an exit from its vault was requested"
-	case v.closed != "":
-		why = "its vault is closed"
-	case v.putBack || v.settleOnly():
-		why = putBackWhy
-	}
-	if v.pend != nil && v.closed == "" {
-		out = v.pend.leg
-	}
-	return why, out
-}
-
 // endOrders cancels the orders of vaults that can't trade any more (x.mu
 // held). Fills their wallets haven't signed don't happen any more either:
 // left in line, they'd keep the account's later fills waiting.
@@ -432,23 +375,38 @@ func (x *Exchange) endOrders() {
 	}
 }
 
+// vaultOver says why a vault can't trade any more ("" while it can), and
+// which of its fills a wallet may still finish: during an exit on Bitcoin and
+// Litecoin it may publish a state it was offered (watchOffers).
+func (x *Exchange) vaultOver(chain, id string) (why string, out *fillLeg) {
+	if x.coin(chain) == nil {
+		return "", nil // not running this time
+	}
+	v := x.find(chain, id)
+	if v == nil {
+		return "its vault is closed", nil
+	}
+	utxo, _ := v.(*xVault)
+	switch b := v.base(); {
+	case b.settling:
+		why = "its vault was settled"
+	case v.over():
+		why = "its vault is closed"
+	case b.exiting:
+		why = "an exit from its vault was requested"
+	case b.putBack || utxo != nil && utxo.settleOnly():
+		why = putBackWhy
+	}
+	if d := trade(v); utxo != nil && d != nil && !v.over() {
+		out = d.leg
+	}
+	return why, out
+}
+
 // fillShort: a vault with nothing under way holds too little for a fill.
 func (x *Exchange) fillShort(chain string, l *fillLeg) bool {
-	var user, exch int64
-	if xe := x.evm[chain]; xe != nil {
-		v := xe.vaults[l.order.vault]
-		if v == nil || v.pend != nil || len(v.states) == 0 {
-			return false
-		}
-		user, exch = v.latest().UserSats, v.latest().ExchSats
-	} else {
-		v := x.vaults[l.order.vault]
-		if v == nil || v.pend != nil || len(v.states) == 0 {
-			return false
-		}
-		user, exch = v.latest().UserSats, v.latest().ExchSats
-	}
-	return l.sats > map[string]int64{"sell": user, "buy": exch}[l.side]
+	v := x.find(chain, l.order.vault)
+	return v != nil && v.idle() && v.now().Index >= 0 && v.now().after(l.side, l.sats).short()
 }
 
 // owes: the dollars for this fill are still in the dollar vault.
@@ -457,12 +415,8 @@ func (l *fillLeg) owes() bool { return l.order.pay != "" && !l.paid && !l.done }
 // dollarsShort: a dollar vault with nothing under way holds too little for a fill.
 func (x *Exchange) dollarsShort(l *fillLeg) bool {
 	usd, vault := payVault(l.order.pay)
-	xe := x.evm[usd]
-	if xe == nil {
-		return false // not running this time
-	}
-	v := xe.vaults[vault]
-	return v != nil && v.pend == nil && len(v.states) > 0 && l.cash()*usdCent > v.latest().UserSats
+	v := x.find(usd, vault) // (nil: not running this time)
+	return v != nil && v.idle() && v.now().Index >= 0 && l.cash()*usdCent > v.now().User
 }
 
 // dollarsHeld is what orders set aside in a dollar vault (its payKey), in cents.
@@ -494,7 +448,7 @@ func (o *bookOrder) payWith() string {
 // hasUSD: the exchange has dollar vaults on some network (x.mu held).
 func (x *Exchange) hasUSD() bool {
 	for _, n := range usdNets {
-		if x.evm[n.ID] != nil {
+		if x.knownChain(n.ID) {
 			return true
 		}
 	}
@@ -553,48 +507,30 @@ func (x *Exchange) bookFor(chain string) *book {
 	return b
 }
 
-// vaultShares returns the user's and the exchange's side of a vault now.
+// vaultShares returns the user's and the exchange's side of a vault now. What a
+// trade being signed takes, or the fee for buying capacity, isn't free.
 func (x *Exchange) vaultShares(chain, vault, account string) (user, exch int64, err error) {
-	if isEVM(chain) {
-		xe, v, err := x.ethVault(chain, vault)
-		if err != nil {
-			return 0, 0, err
-		}
-		if v.account != account || len(v.states) == 0 {
-			return 0, 0, userErr("That vault isn't yours or isn't open.")
-		}
-		if err := x.ethTradable(xe, v); err != nil {
-			return 0, 0, err
-		}
-		l := v.latest()
-		user, exch = l.UserSats, l.ExchSats
-		if p := v.pend; p != nil && p.st != nil && p.leg == nil && p.side != "fill-pay" { // what a trade being signed takes isn't free
-			user, exch = min(user, p.st.UserSats), min(exch, p.st.ExchSats)
-		}
-		return user, exch, nil
-	}
-	v, xc, err := x.vault(vault)
+	v, err := x.vaultAt(chain, vault)
 	if err != nil {
 		return 0, 0, err
 	}
-	if v.account != account || v.chain != chain {
+	if v.base().account != account {
 		return 0, 0, userErr("That vault isn't yours.")
 	}
-	if v.settling {
+	if v.base().settling {
 		return 0, 0, userErr("A settlement was signed for this vault, so it can't trade any more.")
 	}
-	if err := x.tradable(v, xc); err != nil {
+	if err := x.tradable(v); err != nil {
 		return 0, 0, err
 	}
-	if v.settleOnly() {
+	if v, ok := v.(*xVault); ok && v.settleOnly() {
 		return 0, 0, userErr(putBackOnly)
 	}
-	l := v.latest()
-	user, exch = l.UserSats, l.ExchSats
-	if p := v.pend; p != nil && p.st != nil && p.leg == nil { // (or the fee for buying capacity)
-		user, exch = min(user, p.st.UserSats), min(exch, p.st.ExchSats)
+	now := v.now()
+	if d, next := v.pending(); d != nil && d.leg == nil && d.side != "fill-pay" {
+		return min(now.User, next.User), min(now.Exch, next.Exch), nil
 	}
-	return user, exch, nil
+	return now.User, now.Exch, nil
 }
 
 // reserved: what open and waiting orders and unsigned fills already need
@@ -621,13 +557,11 @@ type OrdersHold struct{ Sell, Buy, Cash int64 }
 func (x *Exchange) ordersHold(chain, account string) (h OrdersHold) {
 	h.Cash = x.cashReserved(account) + x.cashHeld(account, "", false)
 	if isUSD(chain) {
-		if xe := x.evm[chain]; xe != nil {
-			for id, v := range xe.vaults {
-				if v.account == account {
-					h.Sell += x.dollarsHeld(payKey(chain, id)) * usdCent
-				}
+		x.vaultsOn(chain, func(v anyVault) {
+			if v.base().account == account {
+				h.Sell += x.dollarsHeld(payKey(chain, v.vid())) * usdCent
 			}
-		}
+		})
 		return
 	}
 	b, seen := x.bookFor(chain), map[string]bool{}
@@ -906,19 +840,6 @@ func (x *Exchange) nextOrderID() int {
 	return x.orderSeq
 }
 
-func (x *Exchange) modeOf(chain string) string {
-	if isEVM(chain) {
-		if xe := x.evm[chain]; xe != nil {
-			return xe.mode
-		}
-		return "offline"
-	}
-	if xc, ok := x.chains[chain]; ok {
-		return xc.mode
-	}
-	return "offline"
-}
-
 // match fills o against the other side of the book while prices cross.
 // The trade price is the resting order's price. At the same price a
 // friend's order goes before the exchange's own quote, then the oldest first.
@@ -975,17 +896,6 @@ func (x *Exchange) match(b *book, o *bookOrder) (matched int64) {
 	return
 }
 
-func (x *Exchange) setPrice(chain string, price int64) {
-	if xe := x.evm[chain]; xe != nil {
-		xe.price = price
-	} else if xc, ok := x.chains[chain]; ok {
-		xc.price = price
-	} else {
-		return
-	}
-	x.candlesFor(chain).sample(price, time.Now()) // the price history (chart_prices.go)
-}
-
 func (x *Exchange) cancel(r CancelReq) (empty, error) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
@@ -1012,18 +922,10 @@ func (x *Exchange) cancel(r CancelReq) (empty, error) {
 // wait for it don't happen; left in line, they'd keep its later fills waiting.
 // It says whether there were any.
 func (x *Exchange) takeBack(chain string, b *book, o *bookOrder) bool {
-	var busy *fillLeg // being signed right now
-	if xe := x.evm[chain]; xe != nil {
-		if v := xe.vaults[o.vault]; v != nil && v.pend != nil {
-			busy = v.pend.leg
-		}
-	} else if v := x.vaults[o.vault]; v != nil && v.pend != nil {
-		busy = v.pend.leg
-	}
 	var keep []*fillLeg
 	var back int64
 	for _, l := range b.legs {
-		if l.order == o && !l.done && l != busy {
+		if l.order == o && !l.done && !x.signing(chain, l) {
 			l.gone = true
 			o.undo(l)
 			back += l.sats
@@ -1135,8 +1037,8 @@ func (x *Exchange) nextFill(r FillReq) (FillOffer, error) {
 				return FillOffer{}, err
 			}
 		}
-		off, set, err := x.swapLeg(SwapLeg{Chain: r.Chain, VaultID: l.order.vault, UHash: r.UHash}, r.Account, l.side, l.sats, cost, l.fee(), label,
-			"fill-"+l.side, l, "", "")
+		off, set, err := x.offer(SwapLeg{Chain: r.Chain, VaultID: l.order.vault, UHash: r.UHash}, r.Account, l.side, l.sats, label,
+			deal{side: "fill-" + l.side, cost: cost, fee: l.fee(), leg: l})
 		if err != nil {
 			return FillOffer{}, err
 		}
@@ -1158,12 +1060,13 @@ func (x *Exchange) payFill(l *fillLeg, uHash []byte, cost int64, label string, o
 	usd, vault := payVault(o.pay)
 	sale := newSale()
 	_, t, _ := x.priceOf(o.chain)
-	pay, setPay, err := x.swapLeg(SwapLeg{Chain: usd, VaultID: vault}, o.account, "sell", cost*usdCent, cost, 0,
-		fmt.Sprintf("Paid %s for %s (order book)", fmtCoin(cost*usdCent, "USD"), fmtCoin(l.sats, t)), "fill-pay", nil, sale, "")
+	pay, setPay, err := x.offer(SwapLeg{Chain: usd, VaultID: vault}, o.account, "sell", cost*usdCent,
+		fmt.Sprintf("Paid %s for %s (order book)", fmtCoin(cost*usdCent, "USD"), fmtCoin(l.sats, t)), deal{side: "fill-pay", cost: cost, sale: sale})
 	if err != nil {
 		return userErr("Your dollar vault can't pay for order #%d yet: %v", o.id, err)
 	}
-	leg, setLeg, err := x.swapLeg(SwapLeg{Chain: o.chain, VaultID: o.vault, UHash: uHash}, o.account, "buy", l.sats, cost, l.fee(), label, "fill-buy", l, "", sale)
+	leg, setLeg, err := x.offer(SwapLeg{Chain: o.chain, VaultID: o.vault, UHash: uHash}, o.account, "buy", l.sats, label,
+		deal{side: "fill-buy", cost: cost, fee: l.fee(), leg: l, after: sale})
 	if err != nil {
 		return err
 	}
@@ -1198,10 +1101,10 @@ type wOrder struct {
 	Rest              int64  `json:",omitempty"` // what hadn't matched by then: that never fills any more
 }
 
-// endedSign is how long the wallet still signs fills of an order that's over.
-// One can have matched just before, and the other side signs first sometimes
-// (fillWaitMost). Any later, and the exchange could pick a fill that suits it.
-const endedSign = time.Hour
+// terms are what a fill of this order has to fit (rules.go).
+func (o *wOrder) terms() orderTerms {
+	return orderTerms{Side: o.Side, Price: o.Price, Left: o.Left, Rest: o.Rest, Ended: o.Ended, Fee: o.Fee, Over: o.Over}
+}
 
 // over: the order was cancelled, or its time is up, with rest of it not matched.
 func (o *wOrder) over(rest int64, now time.Time) {
@@ -1209,11 +1112,6 @@ func (o *wOrder) over(rest int64, now time.Time) {
 		o.Ended = now.Unix()
 	}
 	o.Rest = max(o.Rest, rest)
-}
-
-// mayFill: the wallet still signs a fill of this many sats.
-func (o *wOrder) mayFill(sats int64, now time.Time) bool {
-	return sats > 0 && sats <= o.Left-o.Rest && (o.Ended == 0 || now.Unix()-o.Ended <= int64(endedSign/time.Second))
 }
 
 func (w *Wallet) vaultID(chain string) (string, error) {
@@ -1520,7 +1418,7 @@ func (w *Wallet) signFills(chain string) error {
 			w.checkAsked(time.Now()) // it may be one the wallet didn't hear back about
 		}
 		o := w.orders[f.OrderID]
-		if o != nil && o.Chain == chain && o.Ended != 0 && !o.mayFill(f.Sats, time.Now()) {
+		if o != nil && o.Chain == chain && o.Ended != 0 && !o.terms().mayFill(f.Sats, time.Now()) {
 			giveUp()
 			if !w.lateFill[o.ID] {
 				if w.lateFill == nil {
@@ -1534,8 +1432,7 @@ func (w *Wallet) signFills(chain string) error {
 			}
 			continue
 		}
-		ok := o != nil && o.Chain == chain && o.Side == f.Side && o.mayFill(f.Sats, time.Now()) &&
-			((f.Side == "sell" && f.Price >= o.Price) || (f.Side == "buy" && f.Price <= o.Price))
+		ok := o != nil && o.Chain == chain && o.terms().fits(f, time.Now())
 		if o == nil && len(w.asked) == 0 {
 			// Placed after this copy of the wallet's file was made (wallet_catchup.go).
 			giveUp()
@@ -1551,7 +1448,7 @@ func (w *Wallet) signFills(chain string) error {
 		}
 		var cost, fee, over int64
 		if ok {
-			cost, fee, over, ok = o.agrees(f)
+			cost, fee, over, ok = o.terms().agrees(f)
 		}
 		if !ok {
 			giveUp()

@@ -170,27 +170,21 @@ func paysSide(side string) bool { return side == "buy" || side == "fill-buy" || 
 // vaultKey names a vault on any chain.
 func vaultKey(chain, id string) string { return chain + "/" + id }
 
-// cashHeld is the cash an account's unfinished buys need, except on the vault
-// skip; without fills, the order book's own count (cashReserved) has those.
-func (x *Exchange) cashHeld(account, skip string, fills bool) (cents int64) {
-	for _, v := range x.vaults {
-		if p := v.pend; p != nil && p.kind == "order" && p.after == "" && v.account == account && paysSide(p.side) && (fills || p.leg == nil) && vaultKey(v.chain, v.id) != skip {
-			cents += p.cost
-		}
-	}
-	for chain, xe := range x.evm {
-		for id, v := range xe.vaults {
-			if p := v.pend; p != nil && p.kind == "order" && p.after == "" && v.account == account && paysSide(p.side) && (fills || p.leg == nil) && vaultKey(chain, id) != skip {
-				cents += p.cost
-			}
-		}
-	}
-	return
-}
-
 // feeHeld: the fee for buying capacity would come out of coins the user's
 // orders have set aside.
 const feeHeld = "The fee comes out of your share of the vault, and your orders in the order book need all of that. Cancel an order first."
+
+// cashHeld is the cash an account's unfinished buys need, except on the vault
+// skip; without fills, the order book's own count (cashReserved) has those.
+func (x *Exchange) cashHeld(account, skip string, fills bool) (cents int64) {
+	x.eachVault(func(v anyVault) {
+		d, b := trade(v), v.base()
+		if d != nil && d.after == "" && b.account == account && paysSide(d.side) && (fills || d.leg == nil) && vaultKey(b.chain, v.vid()) != skip {
+			cents += d.cost
+		}
+	})
+	return
+}
 
 // canPay checks, before an offer to buy is made on a vault, that the account
 // has the cash for it beside what its other unfinished buys need. A fill's
@@ -213,74 +207,10 @@ func (x *Exchange) canPay(account, vault string, cost int64, fill bool) error {
 	return userErr("That costs %s and you have %s in cash.", fmtUSD(cost), fmtUSD(x.cash[account]))
 }
 
-// tradeCash moves a recorded trade's cash (the fee is in it) and ticks off the
-// fill it was for.
-func (x *Exchange) tradeCash(account, chain, side string, cost, fee int64, leg *fillLeg) {
-	if paysSide(side) {
-		cost = -cost
-	}
-	x.cashMove(account, cost)
-	x.statFee(chain, fee)
-	if leg != nil {
-		leg.done = true
-	}
-}
-
-// recordTrade makes a pending Bitcoin/Litecoin trade the vault's newest
-// state, with its cash. Nothing in it can be refused any more.
-func (x *Exchange) recordTrade(v *xVault, p *xPending) {
-	was := v.latest().UserSats
-	v.states = append(v.states, p.st)
-	v.pend = nil
-	x.tradeCash(v.account, v.chain, p.side, p.cost, p.fee, p.leg)
-	x.saleSigned(p.sale)
-	v.log("State #%d signed: %s", p.st.Index, p.st.Label)
-	if p.leg == nil { // (a fill from the book was counted when it matched)
-		x.candleTrade(v.chain, p.st.UserSats-was)
-	}
-}
-
 // couldntSave: the trade is recorded but isn't in the file, so the wallet
 // doesn't get the answer yet. It asks again.
 func couldntSave() error {
 	return userErr("The exchange couldn't save the trade yet, so it hasn't answered it.")
-}
-
-// committed is the answer to a wallet's commit, the first time and any other.
-func (x *Exchange) committed(v *xVault, prev *pstate, r CommitReq) (CommitResp, error) {
-	prev.uSecret, prev.revoked = r.USecretPrev, true
-	if last := v.latest(); last.userSigE == nil && v.def.statePath(v.gens[last.Gen]).userOK(last.etx, r.UserSigE) {
-		last.userSigE = r.UserSigE
-	}
-	if x.saveNow() != nil {
-		return CommitResp{}, couldntSave()
-	}
-	return CommitResp{RSecretPrev: prev.rSecret, CashCents: x.cash[v.account]}, nil
-}
-
-// ethRecord makes a signed EVM state the vault's newest, with its cash.
-func (x *Exchange) ethRecord(xe *xEth, id string, v *xEthVault, p *xEthPend) {
-	var was int64
-	if len(v.states) > 0 {
-		was = v.latest().UserSats
-	}
-	v.states = append(v.states, p.st)
-	v.pend = nil
-	if p.kind == "order" {
-		x.tradeCash(v.account, xe.id, p.side, p.cost, p.fee, p.leg)
-		x.saleSigned(p.sale)
-	}
-	v.log("State #%d signed: %s", p.st.Index, p.st.Label)
-	if p.kind == "order" && p.leg == nil {
-		x.candleTrade(xe.id, p.st.UserSats-was)
-	}
-}
-
-func (x *Exchange) ethCommitted(v *xEthVault) (EthCommitResp, error) {
-	if x.saveNow() != nil {
-		return EthCommitResp{}, couldntSave()
-	}
-	return EthCommitResp{x.maybeTamper(v.latest().exchSig), x.cash[v.account]}, nil
 }
 
 // offer is the pending state as the wallet is asked to sign it.
@@ -291,9 +221,9 @@ func (p *xEthPend) offer(vault string) EthStateOffer {
 // droppedMost is how many offers a wallet can give up on in one vault output.
 const droppedMost = 1000
 
-// freeToOffer: no offer is waiting on the vault. The exchange signs the
-// user's copy of a state when it offers it, so there's only ever one out.
-func (v *xVault) freeToOffer() error {
+// room: no offer is waiting on the vault. The exchange signs the user's copy
+// of a state when it offers it, so there's only ever one out.
+func (v *xVault) room() error {
 	if v.settleOnly() {
 		return userErr(putBackOnly)
 	}
@@ -306,26 +236,12 @@ func (v *xVault) freeToOffer() error {
 	return nil
 }
 
-// drop gives up on a vault's pending offer.
-func (x *Exchange) drop(r DropReq) (empty, error) {
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	if isEVM(r.Chain) {
-		_, v, err := x.ethVault(r.Chain, r.VaultID)
-		if err == nil && v.pend != nil && v.pend.kind == "order" {
-			v.pend = nil // the exchange hadn't signed it
-		}
-		return empty{}, err
+// forget drops the offer once the wallet's secret for it is here: with that its
+// copy of the offered state is worthless.
+func (v *xVault) forget(secret []byte) {
+	if v.pend.st.end(theUser, secret) {
+		v.dropped, v.pend = append(v.dropped, v.pend.st), nil
 	}
-	v, _, err := x.vault(r.VaultID)
-	if err != nil {
-		return empty{}, err
-	}
-	if p := v.pend; p != nil && p.kind == "order" && secretMatches(r.USecret, p.st.uHash) {
-		p.st.uSecret, p.st.revoked = r.USecret, true
-		v.dropped, v.pend = append(v.dropped, p.st), nil
-	}
-	return empty{}, x.saveNow()
 }
 
 // watchOffers looks, during an exit, for a state the wallet published without
@@ -336,7 +252,7 @@ func (x *Exchange) drop(r DropReq) (empty, error) {
 // sweeps the user's share of it.
 func (x *Exchange) watchOffers(v *xVault, gen int, c *chainConn) {
 	if p := v.pend; p != nil && p.kind == "order" && p.st.Gen == gen && c.confs(p.st.utx) > 0 {
-		x.recordTrade(v, p)
+		x.moveOn(v)
 	}
 	for i, s := range v.dropped {
 		if s.Gen == gen && c.confs(s.utx) > 0 {
@@ -427,7 +343,7 @@ func (v *xVault) loadOffers(p *xPendRec, dropped []stateRec) error {
 		if err != nil {
 			return err
 		}
-		v.pend = &xPending{kind: "order", side: p.Side, sats: p.Sats, cost: p.Cost, fee: p.Fee, st: st, after: p.After, sale: p.Sale}
+		v.pend = &xPending{deal: deal{kind: "order", side: p.Side, sats: p.Sats, cost: p.Cost, fee: p.Fee, after: p.After, sale: p.Sale}, st: st}
 	}
 	for _, sr := range dropped {
 		st, err := load(sr)
@@ -439,12 +355,12 @@ func (v *xVault) loadOffers(p *xPendRec, dropped []stateRec) error {
 	return nil
 }
 
-func (x *Exchange) ethPendRecord(chain string, v *xEthVault) *xEthPendRec {
+func (x *Exchange) ethPendRecord(v *xEthVault) *xEthPendRec {
 	p := v.pend
 	if p == nil {
 		return nil
 	}
-	r := &xEthPendRec{Kind: p.kind, Side: p.side, Cost: p.cost, Leg: x.legNo(chain, p.leg), After: p.after, Fee: p.fee, Sale: p.sale}
+	r := &xEthPendRec{Kind: p.kind, Side: p.side, Cost: p.cost, Leg: x.legNo(v.chain, p.leg), After: p.after, Fee: p.fee, Sale: p.sale}
 	if p.st != nil {
 		st := ethStateRecOf(p.st)
 		r.State = &st
@@ -456,7 +372,7 @@ func (r *xEthPendRec) load() *xEthPend {
 	if r == nil {
 		return nil
 	}
-	p := &xEthPend{kind: r.Kind, side: r.Side, cost: r.Cost, fee: r.Fee, after: r.After, sale: r.Sale}
+	p := &xEthPend{deal: deal{kind: r.Kind, side: r.Side, cost: r.Cost, fee: r.Fee, after: r.After, sale: r.Sale}}
 	if r.State != nil {
 		p.st = r.State.load()
 	}
@@ -719,14 +635,13 @@ func (w *Wallet) utxoFinish(chain string, v *wVault) error {
 	}
 	note := *v.wait
 	v.wait, v.waitWhy = nil, ""
-	if !secretMatches(cr.RSecretPrev, l.rHash) {
+	if !l.end(theExchange, cr.RSecretPrev) {
 		// We already revoked our old copy but the exchange didn't revoke its
 		// own. Stop trading; the safe move is to exit with the latest state.
 		v.exchFault = fmt.Sprintf("the exchange didn't hand over its secret for state #%d", l.Index)
 		v.log("Problem: %s. Request an exit.", v.exchFault)
 		return userErr("The exchange didn't revoke state #%d. Request an exit.", l.Index)
 	}
-	l.rSecret, l.revoked = cr.RSecretPrev, true
 	v.log("State #%d: %s", st.Index, st.Label)
 	w.tradeDone(chain, note)
 	w.save()
@@ -747,7 +662,7 @@ func (w *Wallet) ethFinish(we *wEth, v *wEthVault) error {
 		return unfinishedTrade(err)
 	}
 	v.wait = nil
-	if !we.exchSigOK(v, "castlekeep-state", off.Nonce, off.UserSats, cr.ExchSig) {
+	if !we.signs(v).signed(forState, off.split(), cr.ExchSig) {
 		// The exchange holds our signature but we don't hold its: our newest
 		// fully signed state is the previous one. Stop and exit.
 		v.exchFault = fmt.Sprintf("the exchange's signature on state #%d doesn't check out", off.Nonce)

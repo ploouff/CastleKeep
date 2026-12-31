@@ -138,19 +138,11 @@ func (x *Exchange) makerSet(r MakerSetReq) (empty, error) {
 	return empty{}, x.setMaker(r)
 }
 
-func (x *Exchange) knownChain(id string) bool {
-	_, ok := x.chains[id]
-	return ok || x.evm[id] != nil
-}
-
 // makerChains lists every coin the exchange trades, in a fixed order (not
 // dollars: they're what the others are traded for).
 func (x *Exchange) makerChains() []string {
 	var ids []string
-	for id := range x.chains {
-		ids = append(ids, id)
-	}
-	for id := range x.evm {
+	for _, id := range x.coinIDs() {
 		if !isUSD(id) {
 			ids = append(ids, id)
 		}

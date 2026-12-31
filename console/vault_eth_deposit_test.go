@@ -149,7 +149,7 @@ func TestDepositStuckBefore(t *testing.T) {
 		s, _ := openReady(t, 3600)
 		s.ok(s.w.EthOpen("eth", 10_000_000, false))
 		id := s.we.vault.key()
-		s.xe.vaults[id] = &xEthVault{id: s.we.vault.id, account: s.w.Account, user: s.we.addr, exchLast: -1}
+		s.xe.vaults[id] = &xEthVault{id: s.we.vault.id, vaultBase: vaultBase{account: s.w.Account, chain: "eth"}, user: s.we.addr, exchLast: -1}
 		s.tick()
 		if s.states() != 1 || len(s.xe.vaults[id].states) != 1 {
 			t.Fatalf("still stuck: %d states", s.states())
@@ -160,7 +160,7 @@ func TestDepositStuckBefore(t *testing.T) {
 		s, _ := openReady(t, 3600)
 		s.ok(s.w.EthOpen("eth", 10_000_000, false))
 		off := EthStateOffer{VaultID: s.we.vault.key(), Label: "Opening balance", UserSats: 10_000_000}
-		sig, err := s.w.ethSign(s.we, s.we.vault, "castlekeep-state", 0, off.UserSats)
+		sig, err := s.w.ethSign(s.we, s.we.vault, forState, off.split())
 		s.ok(err)
 		s.we.vault.wait = &ethWait{Off: off, Sig: sig, Note: tradeNote{Kind: "open"}}
 		s.tick()
@@ -171,7 +171,7 @@ func TestDepositStuckBefore(t *testing.T) {
 	t.Run("Someone else's account", func(t *testing.T) {
 		s, _ := openReady(t, 3600)
 		s.ok(s.w.EthOpen("eth", 10_000_000, false))
-		s.xe.vaults[s.we.vault.key()] = &xEthVault{id: s.we.vault.id, account: "somebody", user: s.we.addr, exchLast: -1}
+		s.xe.vaults[s.we.vault.key()] = &xEthVault{id: s.we.vault.id, vaultBase: vaultBase{account: "somebody", chain: "eth"}, user: s.we.addr, exchLast: -1}
 		s.tick()
 		if s.states() != 0 {
 			t.Fatal("the exchange handed a vault to another account")

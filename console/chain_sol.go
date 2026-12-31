@@ -301,11 +301,11 @@ func parseSolVault(d []byte) (*solVault, error) {
 // opened is the slot the vault was opened in: a vault opened later at the same
 // address can't use them.
 func solStateMsg(vault solAddr, opened, nonce, user uint64) []byte {
-	return solMsg("castlekeep-state", vault, opened, nonce, user)
+	return solMsg(forState, vault, opened, nonce, user)
 }
 
 func solSettleMsg(vault solAddr, opened, nonce, user uint64) []byte {
-	return solMsg("castlekeep-settle", vault, opened, nonce, user)
+	return solMsg(forSettle, vault, opened, nonce, user)
 }
 
 func solMsg(prefix string, vault solAddr, opened, nonce, user uint64) []byte {

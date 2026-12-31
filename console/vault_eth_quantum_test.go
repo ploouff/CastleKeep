@@ -265,7 +265,7 @@ func TestSplitQuantumPages(t *testing.T) {
 	}
 	// What matters is which page it signs with when it does.
 	nl := nv.latest()
-	_, err = nw.ethSign(nw.evm["eth"], nv, "castlekeep-settle", nl.Index, nl.UserSats)
+	_, err = nw.ethSign(nw.evm["eth"], nv, forSettle, nl.split())
 	s.ok(err)
 	if nv.pq.book.next != 5 || !nv.pq.synced {
 		t.Fatalf("restored wallet used page %d, want 4 (after the exchange's 3)", nv.pq.book.next-1)
@@ -291,5 +291,28 @@ func TestSplitQuantumPages(t *testing.T) {
 	s.ok(err)
 	if cv.exitStart == 0 {
 		t.Fatal("the restored wallet's exit request didn't start the window")
+	}
+}
+
+// TestQuantumLastPages: with nearly all of a vault's one-time keys used, it
+// doesn't trade any more, but it still settles.
+func TestQuantumLastPages(t *testing.T) {
+	s := newSplitEth(t, "eth")
+	s.pq = true
+	s.open()
+	we := s.w.evm["eth"]
+	v, xv := we.vault, s.x.evm["eth"].vaults[we.vault.key()]
+	v.pq.book.next, xv.pq.book.next = pqExitPage-1, pqExitPage-1
+	s.refused(s.w.EthOrder("eth", "sell", 10_000_000), "nearly all used")
+	user := v.latest().UserSats
+	before, err := we.c.coinsOf(we.addr)
+	s.ok(err)
+	s.ok(s.w.EthSettle("eth"))
+	s.ok(s.ee.MineEth(1, 0))
+	s.w.Tick()
+	after, err := we.c.coinsOf(we.addr)
+	s.ok(err)
+	if got := fromWei(after) - fromWei(before); v.closed == "" || got < user-unit/1000 || got > user {
+		t.Fatalf("settling paid %d of %d (closed: %q)", got, user, v.closed)
 	}
 }

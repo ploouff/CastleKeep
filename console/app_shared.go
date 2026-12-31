@@ -220,9 +220,7 @@ func (x *Exchange) checkSigned(r *http.Request, body []byte) (string, error) {
 	if err1 != nil || err2 != nil {
 		return "", odd(oddSignature, acct, userErr("Your request's signature can't be read."))
 	}
-	pk, err1 := schnorr.ParsePubKey(kb)
-	sig, err2 := schnorr.ParseSignature(sb)
-	if err1 != nil || err2 != nil || len(nonce) > 64 || !sig.Verify(requestDigest(r.URL.Path, ts, nonce, body), pk) {
+	if len(nonce) > 64 || !keySigned(kb, requestDigest(r.URL.Path, ts, nonce, body), sb) {
 		return "", odd(oddSignature, acct, userErr("Your request's signature doesn't check out."))
 	}
 	x.mu.Lock()
@@ -280,20 +278,13 @@ func (x *Exchange) authorize(acct string, req any) error {
 		}
 		return nil // an unknown vault is the endpoint's to report
 	}
-	evault := func(chain, id string) error {
-		if xe := x.evm[evmID(chain)]; xe != nil {
-			if v := xe.vaults[id]; v != nil {
-				return mine(v.account)
-			}
+	leg := func(chain, id string) error {
+		if v := x.find(chain, id); v != nil {
+			return mine(v.base().account)
 		}
 		return nil
 	}
-	leg := func(chain, id string) error {
-		if isEVM(chain) {
-			return evault(chain, id)
-		}
-		return vault(id)
-	}
+	evault := func(chain, id string) error { return leg(evmID(chain), id) }
 	both := func(a, b error) error {
 		if a != nil {
 			return a

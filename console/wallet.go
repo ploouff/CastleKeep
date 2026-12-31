@@ -7,7 +7,6 @@ package main
 // Test networks only. Not audited.
 
 import (
-	"bytes"
 	"encoding/hex"
 	"fmt"
 	"sync"
@@ -16,7 +15,7 @@ import (
 
 	"github.com/btcsuite/btcd/btcec/v2"
 	"github.com/btcsuite/btcd/btcutil"
-	"github.com/btcsuite/btcd/txscript"
+	"github.com/btcsuite/btcd/chaincfg/chainhash"
 	"github.com/btcsuite/btcd/wire"
 )
 
@@ -323,16 +322,8 @@ func (w *Wallet) open(chain string, sats int64, hidden bool) error {
 	if err := w.call("/v1/open/keys", req, &keys); err != nil {
 		return err
 	}
-	// Our own rules, not the exchange's: the delays must be the ones we expect.
-	if keys.Delay != wc.cfg.ExitDelay || keys.D2 != wc.cfg.PenaltyDelay {
-		return userErr("The exchange asked for different exit delays (%d/%d). Refusing.", keys.Delay, keys.D2)
-	}
-	// Its payout address must be a standard one, or our copy of a state couldn't be relayed.
-	if !payable(keys.ExchPay) {
-		return userErr("The exchange's payout address isn't a standard one. Refusing.")
-	}
-	if keys.Hidden != hidden {
-		return userErr("The exchange opened a different kind of vault than asked for. Refusing.")
+	if err := takeTerms(keys, hidden, wc.cfg.ExitDelay, wc.cfg.PenaltyDelay); err != nil {
+		return err
 	}
 	var def *vaultDef
 	if hidden {
@@ -343,9 +334,7 @@ func (w *Wallet) open(chain string, sats int64, hidden bool) error {
 		if def, err = newVaultDef(xonly(vk), keys.ExchPub, req.UserPay, keys.ExchPay, wc.cfg.ExitDelay, wc.cfg.PenaltyDelay); err != nil {
 			return userErr("The exchange sent a bad key: %v", err)
 		}
-		if def.anchors = keys.Anchors; !def.anchors {
-			return userErr("The exchange left out the small outputs that speed an exit up, so yours couldn't be sped up when fees go up. Refusing.")
-		}
+		def.anchors = true
 		if err := def.setMuSig2(keys.MuSig2); err != nil {
 			return userErr("The exchange sent keys that can't be combined: %v", err)
 		}
@@ -367,14 +356,12 @@ func (w *Wallet) open(chain string, sats int64, hidden bool) error {
 	if err != nil {
 		return err
 	}
-	vp, rp, sp := def.vaultPath(g), def.refundPath(g), def.statePath(g)
-	if !vp.exchOK(g.exitTx, st.ExitSig) || !rp.exchOK(g.refundTx, st.RefundSig) || !sp.exchOK(s0.utx, st.ExchSigU) {
+	if !def.takeGen(theExchange, g, s0, st.ExitSig, st.RefundSig, st.ExchSigU) {
 		return userErr("A signature from the exchange doesn't check out, so the deposit was not sent.")
 	}
-	g.exitSigX, g.refundSigX, s0.exchSigU, s0.uSecret = st.ExitSig, st.RefundSig, st.ExchSigU, us
-	g.exitSigU = vp.sign(g.exitTx, vk)
-	g.refundSigU = rp.sign(g.refundTx, vk)
-	s0.userSigE = sp.sign(s0.etx, vk)
+	s0.uSecret = us
+	g.exitSigU, g.refundSigU = def.signGen(g, vk)
+	s0.userSigE = def.signState(theUser, g, s0, vk)
 	if err := w.call("/v1/open/finish", OpenFinishReq{keys.VaultID, g.exitSigU, g.refundSigU, s0.userSigE}, nil); err != nil {
 		return err
 	}
@@ -448,18 +435,6 @@ func (w *Wallet) OrderAt(chain, side string, sats, worst int64) error {
 	return w.orderAt(chain, side, sats, worst, anyFee, false)
 }
 
-// worsePrice turns down an offer at price if that's worse than worst (0: any
-// will do). step: it's the trade of a one-step buy (wallet_buy.go).
-func worsePrice(side string, price, worst int64, step bool) error {
-	switch {
-	case worst <= 0 || side == "buy" && price <= worst || side == "sell" && price >= worst:
-		return nil
-	case step:
-		return overPrice{price, worst}
-	}
-	return userErr("The price is %s now, and this was for %s or better. Nothing happened: look at the new price and try again.", fmtPrice(price), fmtPrice(worst))
-}
-
 // orderAt is OrderAt for Bitcoin and Litecoin. agreed is the most the fee's rate
 // may be (feeNow); step: it's the trade of a one-step buy (wallet_buy.go).
 func (w *Wallet) orderAt(chain, side string, sats, worst, agreed int64, step bool) error {
@@ -514,22 +489,11 @@ func (w *Wallet) utxoAgree(chain string, v *wVault, off StateOffer, want int64, 
 		return errSettling
 	}
 	g := v.gen()
-	if v.next == nil || off.Index != len(v.states) || off.UserSats != want || off.UserSats+off.ExchSats != g.vaultAmt {
-		return userErr("The exchange offered a different split than agreed. Refusing.")
-	}
-	st, err := v.def.buildState(g, off.Index, len(v.gens)-1, off.Label, off.UserSats, off.ExchSats, off.RHash, hash32(v.next))
+	st, err := v.def.takeOffer(g, g.num, off, split{len(v.states), want, g.vaultAmt - want}, v.next)
 	if err != nil {
 		return err
 	}
-	if err := tooSmall(st.utx); err != nil {
-		return err
-	}
-	sp := v.def.statePath(g)
-	if !sp.exchOK(st.utx, off.ExchSigU) {
-		return userErr("The exchange's signature on the new state doesn't check out. Nothing was signed.")
-	}
-	st.exchSigU, st.uSecret = off.ExchSigU, v.next
-	st.userSigE = sp.sign(st.etx, v.key)
+	st.userSigE = v.def.signState(theUser, g, st, v.key)
 	// A separate watchtower must hold the new state before we hand over our
 	// secret for the old one. Otherwise, after an exit, it could still publish
 	// the old state for us, and the exchange would take our share with that
@@ -565,10 +529,6 @@ func (w *Wallet) Settle(chain string) error {
 	if err := w.spliceStuck(chain, v); err != nil {
 		return err
 	}
-	g := v.gen()
-	tx := v.def.settleTx(g, v.latest())
-	vp := v.def.vaultPath(g)
-	fetch := vp.fetch()
 	req := SettleReq{VaultID: v.id}
 	var nonce *musigNonce
 	if v.def.musig {
@@ -582,32 +542,9 @@ func (w *Wallet) Settle(chain string) error {
 	if err := w.call("/v1/settle", req, &sr); err != nil {
 		return err
 	}
-	var full *wire.MsgTx
-	if v.def.musig {
-		// Key path: check the exchange's partial signature on the
-		// settlement we built ourselves, add ours, check the result.
-		ks, err := v.def.vaultSpend(tx, 0, fetch)
-		if err != nil {
-			return err
-		}
-		theirs, ok := ks.verifyPartial(sr.ExchPartial, v.def.exch, sr.ExchNonce, req.UserNonce)
-		if !ok {
-			return userErr("The exchange's MuSig2 signature for the settlement doesn't check out.")
-		}
-		mine, err := ks.sign(v.key, nonce, sr.ExchNonce)
-		if err != nil {
-			return err
-		}
-		sig, err := ks.combine(mine, theirs)
-		if err != nil {
-			return userErr("The settlement signature doesn't check out: %v", err)
-		}
-		full = withKeySig(tx, sig)
-	} else {
-		if !vp.exchOK(tx, sr.ExchSig) {
-			return userErr("The exchange's settlement signature doesn't check out.")
-		}
-		full = vp.both(tx, vp.sign(tx, v.key), sr.ExchSig)
+	full, err := v.def.takeSettle(v.gen(), v.latest(), v.key, nonce, sr)
+	if err != nil {
+		return err
 	}
 	return w.post(wc, full, func() func() {
 		v.settleTx, v.closeTx, v.closed, v.settling = full, full, "settled", true
@@ -709,8 +646,7 @@ func (w *Wallet) Cheat(chain string) error {
 	if pick == nil {
 		return userErr("This copy of your wallet has no state it could publish.")
 	}
-	sp := v.def.statePath(g)
-	tx := sp.both(pick.utx, sp.sign(pick.utx, v.key), pick.exchSigU)
+	tx := v.def.signedState(theUser, g, pick, v.key)
 	return w.post(wc, tx, func() func() {
 		v.published, v.publishedBy, v.closeTx, v.closed = pick, "user", tx, "published"
 		return v.reopen
@@ -759,54 +695,15 @@ func (w *Wallet) Capacity(chain string, sats int64) error {
 		return err
 	}
 	v.offered = false // the exchange's signatures here are worth nothing until it sends the splice
-	g, l := v.gen(), v.latest()
-	tx, err := parseTxHex(off.SpliceTx)
-	if err != nil {
-		return userErr("The exchange sent a splice that can't be read.")
+	g := v.gen()
+	var before []chainhash.Hash
+	for _, c := range v.splices {
+		before = append(before, c.tx.TxHash())
 	}
-	if err := v.def.checkSplice(g, tx, sats); err != nil {
-		return userErr("Refusing the splice: %v", err)
-	}
-	for _, c := range v.splices { // (spliceNumber, vault_btc.go)
-		if c.tx.TxHash() == tx.TxHash() {
-			return userErr("The exchange offered the same transaction as for your earlier request. With both signed, one of the two splits could never be given up. Nothing was signed; ask again in a moment.")
-		}
-	}
-	if len(off.Prevouts) != len(tx.TxIn) || off.Prevouts[0].Op != g.vaultOut || off.Prevouts[0].Amt != g.vaultAmt {
-		return userErr("The splice's inputs don't match what the exchange described.")
-	}
-	prevs := map[wire.OutPoint]*wire.TxOut{}
-	for i, p := range off.Prevouts {
-		if tx.TxIn[i].PreviousOutPoint != p.Op {
-			return userErr("The splice's inputs don't match what the exchange described.")
-		}
-		prevs[p.Op] = wire.NewTxOut(p.Amt, p.Script)
-	}
-	if err := wc.checkTheirs(tx, off.Prevouts); err != nil {
-		return err
-	}
-	prevs[g.vaultOut] = wire.NewTxOut(g.vaultAmt, v.def.vaultScript(g.num))
-	fetch := txscript.NewMultiPrevOutFetcher(prevs)
-	fee := capacityFee(sats)
-	if off.State.UserSats != l.UserSats-fee || off.State.ExchSats != l.ExchSats+sats+fee || off.State.Index != len(v.states) {
-		return userErr("The exchange's new split isn't the one agreed (0.2%% fee from your share). Refusing.")
-	}
-	ng := v.def.buildGen(len(v.gens), wire.OutPoint{Hash: tx.TxHash(), Index: 0}, g.vaultAmt+sats, g.userDep, g.exchDep+sats)
-	st, err := v.def.buildState(ng, off.State.Index, len(v.gens), off.State.Label, off.State.UserSats, off.State.ExchSats, off.RHash, uh)
+	ng, st, tx, fetch, err := v.def.takeSplice(g, v.latest().split(), sats, off, v.next, before, wc.coinAt)
 	if err != nil {
 		return err
 	}
-	if err := tooSmall(st.utx); err != nil {
-		return err
-	}
-	// Everything that can follow the splice must be signed by the exchange
-	// before we sign anything.
-	if !v.def.vaultPath(ng).exchOK(ng.exitTx, off.ExitSig) ||
-		!v.def.refundPath(ng).exchOK(ng.refundTx, off.RefundSig) ||
-		!v.def.statePath(ng).exchOK(st.utx, off.ExchSigU) {
-		return userErr("A signature from the exchange doesn't check out. Nothing was signed.")
-	}
-	ng.exitSigX, ng.refundSigX, st.exchSigU, st.uSecret = off.ExitSig, off.RefundSig, off.ExchSigU, v.next
 	// The splice spends the vault: through the key path on a MuSig2 vault (our
 	// partial signature), otherwise through the 2-of-2 script. The exchange
 	// adds its own half and sends it.
@@ -824,9 +721,8 @@ func (w *Wallet) Capacity(chain string, sats int64) error {
 	} else {
 		c.sig = v.def.vaultPath(g).signIn(tx, 0, fetch, v.key)
 	}
-	ng.exitSigU = v.def.vaultPath(ng).sign(ng.exitTx, v.key)
-	ng.refundSigU = v.def.refundPath(ng).sign(ng.refundTx, v.key)
-	st.userSigE = v.def.statePath(ng).sign(st.etx, v.key)
+	ng.exitSigU, ng.refundSigU = v.def.signGen(ng, v.key)
+	st.userSigE = v.def.signState(theUser, ng, st, v.key)
 	// Saved before it's sent: once the exchange has it, the coins may move to
 	// the new vault output, and only these signatures get them out of there.
 	v.splices, v.next = append(v.splices, c), nil
@@ -862,40 +758,21 @@ func (w *Wallet) finishSplice(wc *wChain, v *wVault) {
 		return
 	}
 	v.spliceFinished = true
-	if !secretMatches(cr.RSecretPrev, prev.rHash) {
+	if !prev.end(theExchange, cr.RSecretPrev) {
 		v.exchFault = fmt.Sprintf("the exchange didn't hand over its secret for state #%d", prev.Index)
 		v.log("Problem: %s. Request an exit.", v.exchFault)
-		return
 	}
-	prev.rSecret, prev.revoked = cr.RSecretPrev, true
 }
 
-// checkTheirs looks up the coins the exchange wants to add to the vault with
-// the wallet's own node. They must be of the kind (SegWit) that's signed
-// outside the transaction's id. With older kinds the exchange could sign after
-// the wallet did and so change the id: the coins would be in a vault output
-// that the signed exit request isn't for, and nobody could leave alone.
-func (wc *wChain) checkTheirs(tx *wire.MsgTx, all []spliceIn) error {
-	for i, p := range all {
-		if len(tx.TxIn[i].SignatureScript) > 0 {
-			return userErr("The exchange's transaction could still be changed after you sign it. Nothing was signed.")
-		}
-		if i == 0 {
-			continue // the vault
-		}
-		r, err := wc.c.rpc.GetTxOut(&p.Op.Hash, p.Op.Index, true)
-		if wc.c.heard(err) != nil || r == nil {
-			return laterErr{userErr("Your wallet can't find the coins that the exchange wants to add. Nothing was signed; try again in a moment.")}
-		}
-		script, _ := hex.DecodeString(r.ScriptPubKey.Hex)
-		if amt, _ := btcutil.NewAmount(r.Value); int64(amt) != p.Amt || !bytes.Equal(script, p.Script) {
-			return userErr("The coins that the exchange wants to add aren't what it said they are. Nothing was signed.")
-		}
-		if !txscript.IsWitnessProgram(script) {
-			return userErr("The exchange's transaction could still be changed after you sign it. Nothing was signed.")
-		}
+// coinAt asks the wallet's own node about a coin (takeSplice).
+func (wc *wChain) coinAt(op wire.OutPoint) (newCoin, error) {
+	r, err := wc.c.rpc.GetTxOut(&op.Hash, op.Index, true)
+	if wc.c.heard(err) != nil || r == nil {
+		return newCoin{}, laterErr{userErr("Your wallet can't find the coins that the exchange wants to add. Nothing was signed; try again in a moment.")}
 	}
-	return nil
+	script, _ := hex.DecodeString(r.ScriptPubKey.Hex)
+	amt, _ := btcutil.NewAmount(r.Value)
+	return newCoin{int64(amt), script}, nil
 }
 
 // ------------------------------------------------------------------ watchtower

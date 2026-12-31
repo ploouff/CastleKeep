@@ -99,9 +99,7 @@ func (c *PayCard) check(user string) error {
 	if err1 != nil || err2 != nil || c.Key != strings.ToLower(c.Key) {
 		return bad
 	}
-	pk, err1 := schnorr.ParsePubKey(kb)
-	sig, err2 := schnorr.ParseSignature(sb)
-	if err1 != nil || err2 != nil || !sig.Verify(c.digest(), pk) {
+	if !keySigned(kb, c.digest(), sb) {
 		return bad
 	}
 	return nil

@@ -176,35 +176,14 @@ func (x *Exchange) ethPages(r EthPagesReq) (EthPagesResp, error) {
 	return EthPagesResp{v.pq.theirMax}, nil
 }
 
-// ethSign signs a state or settle message (tag) for vault v. On a
-// quantum-resistant vault the page is saved as used before signing.
-func (x *Exchange) ethSign(xe *xEth, v *xEthVault, tag string, nonce int, user int64) ([]byte, error) {
-	if v.pq == nil {
-		return xe.cv(v).signFor(xe.key, tag, v.id, int64(nonce), user)
-	}
-	b := v.pq.book
-	if b.next >= pqExitPage {
-		return nil, userErr("The exchange has used all its one-time keys for this vault. Settle it or request an exit, then open a new one.")
-	}
-	page := b.next
-	b.next++
-	if err := x.saveNow(); err != nil {
-		return nil, err
-	}
-	return b.signPage(page, xe.cv(v).message(tag, v.id, int64(nonce), user)), nil
+// signs is a vault as the exchange signs for it (rules_evm.go).
+func (xe *xEth) signs(v *xEthVault) ethSigns {
+	return ethSigns{c: xe.cv(v), id: v.id, mine: xe.addr, theirs: v.user, pq: v.pq, once: true}
 }
 
-// userSigOK checks the wallet's signature on a state or settle message.
-func (xe *xEth) userSigOK(v *xEthVault, tag string, nonce int, user int64, sig []byte) bool {
-	if v.pq == nil {
-		return xe.cv(v).signedBy(v.user, tag, v.id, int64(nonce), user, sig)
-	}
-	page := pqPage(sig)
-	if page <= v.pq.theirMax || page >= pqExitPage || !pqVerify(v.pq.theirKey, xe.cv(v).message(tag, v.id, int64(nonce), user), sig) {
-		return false // a used page, the exit page, or not a good signature
-	}
-	v.pq.theirMax = page
-	return true
+// ethSign signs a split of a vault for the exchange, to be a state or to settle at once.
+func (x *Exchange) ethSign(xe *xEth, v *xEthVault, what string, s split) ([]byte, error) {
+	return xe.signs(v).sign(xe.key, what, s, x.saveNow, "The exchange has used all its one-time keys for this vault. Settle it or request an exit, then open a new one.")
 }
 
 // ethSubmit is the calldata to submit a state during an exit.
@@ -264,40 +243,19 @@ func (w *Wallet) pqSync(we *wEth, v *wEthVault) error {
 	return w.saveNow()
 }
 
-// ethSign signs a state or settle message (tag) for our vault. On a
-// quantum-resistant vault the page is saved as used before signing.
-func (w *Wallet) ethSign(we *wEth, v *wEthVault, tag string, nonce int, user int64) ([]byte, error) {
-	if v.pq == nil {
-		return we.cv(v).signFor(we.key, tag, v.id, int64(nonce), user)
-	}
-	if err := w.pqSync(we, v); err != nil {
-		return nil, err
-	}
-	b := v.pq.book
-	if b.next >= pqExitPage {
-		return nil, userErr("All of this vault's one-time keys are used. Request an exit to get your coins out.")
-	}
-	page := b.next
-	b.next++
-	if err := w.saveNow(); err != nil {
-		return nil, err
-	}
-	return b.signPage(page, we.cv(v).message(tag, v.id, int64(nonce), user)), nil
+// signs is a vault as the wallet signs for it (rules_evm.go).
+func (we *wEth) signs(v *wEthVault) ethSigns {
+	return ethSigns{c: we.cv(v), id: v.id, mine: we.addr, theirs: we.exchAddr, pq: v.pq}
 }
 
-// exchSigOK checks the exchange's signature on a state or settle message.
-func (we *wEth) exchSigOK(v *wEthVault, tag string, nonce int, user int64, sig []byte) bool {
-	if v.pq == nil {
-		return we.cv(v).signedBy(we.exchAddr, tag, v.id, int64(nonce), user, sig)
+// ethSign signs a split of our vault, to be a state or to settle at once.
+func (w *Wallet) ethSign(we *wEth, v *wEthVault, what string, s split) ([]byte, error) {
+	if v.pq != nil {
+		if err := w.pqSync(we, v); err != nil {
+			return nil, err
+		}
 	}
-	page := pqPage(sig)
-	if page < 0 || page >= pqExitPage || !pqVerify(v.pq.theirKey, we.cv(v).message(tag, v.id, int64(nonce), user), sig) {
-		return false
-	}
-	if page > v.pq.theirMax {
-		v.pq.theirMax = page
-	}
-	return true
+	return we.signs(v).sign(we.key, what, s, w.saveNow, "All of this vault's one-time keys are used. Request an exit to get your coins out.")
 }
 
 // pqExit is the calldata for our exit request: the exit message signed with

@@ -105,20 +105,17 @@ func (x *Exchange) firstInfo(r FirstInfoReq) (FirstInfoResp, error) {
 }
 
 // firstVault: the account has a vault of chain that isn't closed (x.mu held).
-func (x *Exchange) firstVault(acct, chain string) bool {
-	if xe := x.evm[chain]; xe != nil {
-		for _, v := range xe.vaults {
-			if v.account == acct && !v.closed {
-				return true
-			}
+func (x *Exchange) firstVault(acct, chain string) (has bool) {
+	x.vaultsOn(chain, func(v anyVault) {
+		if v.base().account != acct || v.over() {
+			return
 		}
-	}
-	for _, v := range x.vaults { // (one without a deposit is only an offer)
-		if v.chain == chain && v.account == acct && v.closed == "" && len(v.gens) > 0 && x.chains[chain] != nil && x.chains[chain].c.isSeenID(v.gen().vaultOut) {
-			return true
+		if v, ok := v.(*xVault); ok && (len(v.gens) == 0 || !x.chains[chain].c.isSeenID(v.gen().vaultOut)) {
+			return // without a deposit it's only an offer
 		}
-	}
-	return false
+		has = true
+	})
+	return
 }
 
 // first sends a wallet its first coins and takes their price from its cash.

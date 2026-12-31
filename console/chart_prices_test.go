@@ -507,7 +507,7 @@ func TestPricesWhileFilling(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	x.chains["btc"] = &xChain{purse: &purse{id: "btc"}, price: dollars(65000), mode: "honest"}
+	x.chains["btc"] = &xChain{purse: &purse{id: "btc"}, xCoin: xCoin{price: dollars(65000), mode: "honest"}}
 	src := &slowHistory{fakeSource: fakeSource{prices: map[string]int64{"BTC": dollars(47000)}}, release: make(chan struct{})}
 	defer x.SetPrices(false) // the loop then does nothing
 	defer close(src.release)
@@ -570,7 +570,7 @@ func TestCandleWeeksMonths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	x.chains["btc"] = &xChain{purse: &purse{id: "btc"}, price: dollars(65000), mode: "honest"}
+	x.chains["btc"] = &xChain{purse: &purse{id: "btc"}, xCoin: xCoin{price: dollars(65000), mode: "honest"}}
 	for _, c := range []struct {
 		n    int
 		want string

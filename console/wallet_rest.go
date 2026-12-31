@@ -25,7 +25,7 @@ func (w *Wallet) Busy() bool {
 // busyHere is Busy at one exchange (w.mu held).
 func (w *Wallet) busyHere() bool {
 	for _, o := range w.orders {
-		if o.Left > 0 && o.Seen != "cancelled" || o.Ended != 0 && o.mayFill(1, time.Now()) { // (filled: matched, but not signed yet)
+		if o.Left > 0 && o.Seen != "cancelled" || o.Ended != 0 && o.terms().mayFill(1, time.Now()) { // (filled: matched, but not signed yet)
 			return true
 		}
 	}

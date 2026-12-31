@@ -128,7 +128,7 @@ func runSplitEVM(t *testing.T, chain string, pq bool) {
 		// The exchange gave a settle signature for state #0. If it kept
 		// trading, the wallet could settle later with that old split.
 		we, v := s.w.evm[s.chain], s.w.evm[s.chain].vault
-		us, err := s.w.ethSign(we, v, "castlekeep-settle", 0, v.latest().UserSats)
+		us, err := s.w.ethSign(we, v, forSettle, v.latest().split())
 		s.ok(err)
 		s.ok(call(s.w.base, "/v1/eth/settle", EthSettleReq{v.key(), us, s.chain}, &EthSettleResp{}))
 		s.refused(s.w.EthOrder(s.chain, "sell", 10_000_000), "settlement was signed")

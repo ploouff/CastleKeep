@@ -190,13 +190,12 @@ func (x *Exchange) info(r InfoReq) (InfoResp, error) {
 	note := x.priceNote(r.Chain, time.Now())
 	if xe := x.evm[r.Chain]; xe != nil {
 		xe.wanted = true
-		return InfoResp{xe.price, xe.mode, x.feedLive(r.Chain), note, xe.spare, x.feeOn(r.Chain, false), x.feeOn(r.Chain, true)}, nil
 	}
-	xc, ok := x.chains[r.Chain]
-	if !ok {
+	c := x.coin(r.Chain)
+	if c == nil {
 		return InfoResp{}, userErr("Unknown chain.")
 	}
-	return InfoResp{xc.price, xc.mode, x.feedLive(r.Chain), note, xc.spare, x.feeOn(r.Chain, false), x.feeOn(r.Chain, true)}, nil
+	return InfoResp{c.price, c.mode, x.feedLive(r.Chain), note, c.spare, x.feeOn(r.Chain, false), x.feeOn(r.Chain, true)}, nil
 }
 
 func (x *Exchange) state(empty) (XStateResp, error) {

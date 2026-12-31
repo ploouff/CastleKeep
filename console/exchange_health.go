@@ -206,20 +206,12 @@ func (x *Exchange) statsView(now time.Time) XStatsView {
 	for a := range x.cash {
 		accts[a] = true
 	}
-	for _, v := range x.vaults {
-		accts[v.account] = true
-		if len(v.states) > 0 && v.closed == "" {
+	x.eachVault(func(v anyVault) {
+		accts[v.base().account] = true
+		if v.open() {
 			out.OpenVaults++
 		}
-	}
-	for _, xe := range x.evm {
-		for _, v := range xe.vaults {
-			accts[v.account] = true
-			if len(v.states) > 0 && !v.closed {
-				out.OpenVaults++
-			}
-		}
-	}
+	})
 	out.Accounts = len(accts)
 	for _, b := range x.books {
 		for _, o := range b.orders {

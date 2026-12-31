@@ -68,20 +68,12 @@ type ShowResp struct {
 // (x.mu held, everything loaded). at is when the copy was made.
 func (x *Exchange) putBackFrom(at int64) {
 	n := 0
-	for _, v := range x.vaults {
-		if v.closed == "" && len(v.states) > 0 {
-			v.putBack, v.touched = true, true
+	x.eachVault(func(v anyVault) {
+		if v.open() {
+			v.base().putBack, v.base().touched = true, true
 			n++
 		}
-	}
-	for _, xe := range x.evm {
-		for _, v := range xe.vaults {
-			if !v.closed && len(v.states) > 0 {
-				v.putBack, v.touched = true, true
-				n++
-			}
-		}
-	}
+	})
 	x.putBackAt = at
 	x.orderSeq += idsSkipped
 	x.endOrders()
@@ -95,18 +87,11 @@ func (x *Exchange) putBackNote() string {
 		return ""
 	}
 	n := 0
-	for _, v := range x.vaults {
-		if v.putBack && v.closed == "" {
+	x.eachVault(func(v anyVault) {
+		if v.base().putBack && !v.over() {
 			n++
 		}
-	}
-	for _, xe := range x.evm {
-		for _, v := range xe.vaults {
-			if v.putBack && !v.closed {
-				n++
-			}
-		}
-	}
+	})
 	s := "This exchange was put back from its copy of " + time.Unix(x.putBackAt, 0).Format("2 Jan 15:04") + "."
 	if n > 0 {
 		s += " " + plural(n, "open vault") + " still to hear from: trading there goes on once the wallet has been in touch."
@@ -115,24 +100,13 @@ func (x *Exchange) putBackNote() string {
 }
 
 // asksToShow: a vault of this account on this coin is still to hear from.
-func (x *Exchange) asksToShow(account, chain string) bool {
-	if x.putBackAt == 0 {
-		return false
+func (x *Exchange) asksToShow(account, chain string) (asks bool) {
+	if x.putBackAt != 0 {
+		x.vaultsOn(chain, func(v anyVault) {
+			asks = asks || v.base().putBack && !v.over() && v.base().account == account
+		})
 	}
-	if xe := x.evm[chain]; xe != nil {
-		for _, v := range xe.vaults {
-			if v.putBack && !v.closed && v.account == account {
-				return true
-			}
-		}
-		return false
-	}
-	for _, v := range x.vaults {
-		if v.putBack && v.closed == "" && v.chain == chain && v.account == account {
-			return true
-		}
-	}
-	return false
+	return
 }
 
 // settleOnly: the exchange has no secret for the newest state.
@@ -172,13 +146,9 @@ func (x *Exchange) show(r ShowReq) (ShowResp, error) {
 			}
 			continue
 		}
-		if gr.Amt <= 0 || gr.ExchDep < 0 || gr.UserDep != gens[i-1].userDep || gr.UserDep+gr.ExchDep != gr.Amt {
-			return ShowResp{}, notTheirs("deposits that don't add up")
-		}
-		g := v.def.loadGen(i, gr)
-		vp, rp := v.def.vaultPath(g), v.def.refundPath(g)
-		if !vp.exchOK(g.exitTx, g.exitSigX) || !rp.exchOK(g.refundTx, g.refundSigX) || !vp.userOK(g.exitTx, g.exitSigU) || !rp.userOK(g.refundTx, g.refundSigU) {
-			return ShowResp{}, notTheirs("a deposit isn't signed by both sides")
+		g, err := v.def.nextGen(gens, gr, theUser, theExchange) // (rules_btc.go)
+		if err != nil {
+			return ShowResp{}, notTheirs("%v", err)
 		}
 		gens = append(gens, g)
 	}
@@ -189,28 +159,24 @@ func (x *Exchange) show(r ShowReq) (ShowResp, error) {
 			gaveUp = sr.USecret
 			continue
 		}
-		last := states[len(states)-1]
-		if sr.Index != last.Index+1 || sr.Gen < last.Gen || sr.Gen > last.Gen+1 || sr.Gen >= len(gens) {
-			return ShowResp{}, notTheirs("a state is missing")
-		}
-		s, err := v.def.loadState(gens[sr.Gen], sr)
+		s, err := v.def.nextState(gens, states[len(states)-1], sr)
 		if err != nil {
 			return ShowResp{}, notTheirs("%v", err)
 		}
-		if s.revoked = secretMatches(s.uSecret, s.uHash); !s.revoked {
+		if s.revoked = s.ends(theUser, s.uSecret); !s.revoked {
 			s.uSecret = nil
 		}
-		if !secretMatches(s.rSecret, s.rHash) {
+		if !s.ends(theExchange, s.rSecret) {
 			s.rSecret = nil
 		}
 		states = append(states, s)
 	}
 	l := states[len(states)-1]
-	if sp := v.def.statePath(gens[l.Gen]); l != have && (!sp.exchOK(l.utx, l.exchSigU) || !sp.userOK(l.etx, l.userSigE)) {
+	if g := gens[l.Gen]; l != have && (!v.def.stateSigned(theExchange, g, l, l.exchSigU) || !v.def.stateSigned(theUser, g, l, l.userSigE)) {
 		return ShowResp{}, notTheirs("state #%d isn't signed by both sides", l.Index)
 	}
-	if l.Gen != len(gens)-1 {
-		return ShowResp{}, notTheirs("a deposit without a balance")
+	if err := wholeRecord(gens, l); err != nil {
+		return ShowResp{}, notTheirs("%v", err)
 	}
 	splice, err := txLoad(r.Splice)
 	if err != nil {
@@ -220,9 +186,7 @@ func (x *Exchange) show(r ShowReq) (ShowResp, error) {
 	// All of it checks out.
 	took := len(states) - len(v.states)
 	if took > 0 {
-		if secretMatches(gaveUp, have.uHash) {
-			have.uSecret, have.revoked = gaveUp, true
-		}
+		have.end(theUser, gaveUp)
 		if len(gens) > len(v.gens) {
 			v.spliceTx, v.spliceFinished = splice, splice == nil
 		}
@@ -249,35 +213,26 @@ func (x *Exchange) showEVM(r ShowReq) (ShowResp, error) {
 		return ShowResp{}, nil
 	}
 	have, shown := v.latest(), ethStatesLoad(r.EVM)
-	if len(shown) == 0 || shown[0].Index != have.Index || shown[0].UserSats != have.UserSats || shown[0].ExchSats != have.ExchSats {
+	if len(shown) == 0 || shown[0].split() != have.split() {
 		return ShowResp{}, notTheirs("state #%d isn't the one the exchange has", have.Index)
 	}
-	for i, s := range shown {
-		if s.Index != have.Index+i || s.UserSats < 0 || s.ExchSats < 0 {
-			return ShowResp{}, notTheirs("a state is missing")
-		}
+	states, err := nextEthStates(v.states, r.EVM) // (rules_evm.go)
+	if err != nil {
+		return ShowResp{}, notTheirs("%v", err)
 	}
-	c, l, took := xe.cv(v), shown[len(shown)-1], len(shown)-1
+	c, l, took := xe.cv(v), states[len(states)-1], len(states)-len(v.states)
 	if took > 0 {
 		cv, err := c.readVaultID(v.id)
 		if err != nil {
 			return ShowResp{}, err
 		}
-		if !cv.closed && l.UserSats+l.ExchSats > cv.amount {
-			return ShowResp{}, notTheirs("its newest state is for more than the vault holds")
+		if err := l.split().fits(cv); err != nil {
+			return ShowResp{}, notTheirs("%v", err)
 		}
-		ours, theirs := false, false
-		if v.pq == nil {
-			ours = c.signedBy(xe.addr, "castlekeep-state", v.id, int64(l.Index), l.UserSats, l.exchSig)
-			theirs = c.signedBy(v.user, "castlekeep-state", v.id, int64(l.Index), l.UserSats, l.userSig)
-		} else {
-			msg := c.message("castlekeep-state", v.id, int64(l.Index), l.UserSats)
-			ours, theirs = pqVerify(v.pq.book.Key(), msg, l.exchSig), pqVerify(v.pq.theirKey, msg, l.userSig)
-		}
-		if !ours || !theirs {
+		if !xe.signs(v).signedBoth(l.split(), l.exchSig, l.userSig) {
 			return ShowResp{}, notTheirs("state #%d isn't signed by both sides", l.Index)
 		}
-		v.states = append(v.states, shown[1:]...)
+		v.states = states
 		if v.pend != nil {
 			v.pend = nil
 		}

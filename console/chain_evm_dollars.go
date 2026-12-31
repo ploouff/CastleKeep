@@ -258,7 +258,7 @@ func (x *Exchange) attachUSD(eth *xEth, ep EthEndpoint) {
 	if id == "" || !ep.Public && ep.USDContract == "" {
 		return
 	}
-	xe := &xEth{id: id, ticker: usdChain(id).Ticker, c: usdLight(eth.c, ep.USDContract), delay: ep.ExitDelay, price: dollars(1), mode: "honest",
+	xe := &xEth{id: id, xCoin: xCoin{ticker: usdChain(id).Ticker, price: dollars(1), mode: "honest"}, c: usdLight(eth.c, ep.USDContract), delay: ep.ExitDelay,
 		vaults: map[string]*xEthVault{}}
 	xe.q = pqLight(xe.c)
 	x.evm[id] = xe

@@ -609,18 +609,13 @@ func (w *Wallet) calledOff(wc *wChain, v *wVault, r LookResp) {
 		return
 	}
 	for _, s := range r.Given {
-		if secretMatches(s, v.states[n].uHash) {
+		if v.states[n].ends(theUser, s) {
 			v.states, v.wait, v.waitWhy = v.states[:n:n], nil, ""
 			v.next, v.offered, v.towerOffer = nil, false, false
 			w.notify(wc.id, "Your last trade here was called off after this copy of your wallet was made, so it didn't happen.")
 			return
 		}
 	}
-}
-
-func sameState(s *pstate, r stateRec) bool {
-	return s.Index == r.Index && s.Gen == r.Gen && s.UserSats == r.UserSats && s.ExchSats == r.ExchSats &&
-		bytes.Equal(s.rHash, r.RHash) && bytes.Equal(s.uHash, r.UHash)
 }
 
 // takeOver adds the states and vault outputs the exchange has and the wallet
@@ -634,24 +629,14 @@ func (w *Wallet) takeOver(wc *wChain, v *wVault, r LookResp) error {
 	}
 	gens, states, wait := append([]*vgen(nil), v.gens...), append([]*pstate(nil), v.states...), v.wait
 	for _, gr := range r.Gens {
-		i := len(gens)
-		if gr.Amt <= 0 || gr.UserDep < 0 || gr.ExchDep < 0 || gr.UserDep+gr.ExchDep != gr.Amt {
-			return bad("deposits that don't add up")
+		g, err := v.def.nextGen(gens, gr, theExchange) // (rules_btc.go)
+		if err != nil {
+			return bad("%v", err)
 		}
-		// The first deposit is all the user's, and the exchange adds to it later.
-		// The pay-back goes by this, and we're about to sign one.
-		if i == 0 && gr.ExchDep != 0 || i > 0 && gr.UserDep != gens[i-1].userDep {
-			return bad("it says the deposit was its own")
-		}
-		g := v.def.loadGen(i, gr)
-		vp, rp := v.def.vaultPath(g), v.def.refundPath(g)
-		if !vp.exchOK(g.exitTx, g.exitSigX) || !rp.exchOK(g.refundTx, g.refundSigX) {
-			return bad("its signature on the exit request is wrong")
-		}
-		if !wc.c.isSeenID(g.vaultOut) || !wc.c.pays(g.vaultOut, g.vaultAmt, v.def.vaultScript(i)) {
+		if !wc.c.isSeenID(g.vaultOut) || !wc.c.pays(g.vaultOut, g.vaultAmt, v.def.vaultScript(g.num)) {
 			return laterErr{userErr("Your vault's newest deposit isn't on the chain your wallet sees yet.")}
 		}
-		g.exitSigU, g.refundSigU = vp.sign(g.exitTx, v.key), rp.sign(g.refundTx, v.key)
+		g.exitSigU, g.refundSigU = v.def.signGen(g, v.key)
 		gens = append(gens, g)
 	}
 	type late struct {
@@ -674,26 +659,19 @@ func (w *Wallet) takeOver(wc *wChain, v *wVault, r LookResp) error {
 			}
 			states, wait = states[:sr.Index], nil // ours was never finished
 		}
-		if sr.Index != len(states) || sr.Gen < 0 || sr.Gen >= len(gens) {
-			return bad("a state is missing")
-		}
-		if n := len(states); n == 0 && sr.Gen != 0 || n > 0 && sr.Gen != states[n-1].Gen && sr.Gen != states[n-1].Gen+1 {
-			return bad("a deposit without a balance")
-		}
-		g := gens[sr.Gen]
-		s, err := v.def.buildState(g, sr.Index, sr.Gen, sr.Label, sr.UserSats, sr.ExchSats, sr.RHash, sr.UHash)
+		s, err := v.def.nextState(gens, stateAt(states, len(states)-1), sr)
 		if err != nil {
 			return bad("%v", err)
 		}
-		sp := v.def.statePath(g)
-		if !sp.userOK(s.etx, sr.UserSigE) {
+		g := gens[s.Gen]
+		if !v.def.stateSigned(theUser, g, s, sr.UserSigE) {
 			return bad("state #%d isn't signed by you", sr.Index)
 		}
-		s.userSigE = sr.UserSigE
+		s.exchSigU, s.rSecret, s.uSecret, s.revoked = nil, nil, nil, false // these only once they check out
 		if len(sr.RSecret) > 0 {
 			given = append(given, late{s, sr.RSecret})
 		}
-		if secretMatches(v.next, s.uHash) {
+		if s.ends(theUser, v.next) {
 			s.uSecret = v.next
 		}
 		// The newest state's secret, and one from before buying capacity that
@@ -705,7 +683,7 @@ func (w *Wallet) takeOver(wc *wChain, v *wVault, r LookResp) error {
 		if sr.Index == r.Index {
 			// Our own copy of it is only safe to publish if the secret in it
 			// is ours, and nobody else's.
-			if s.uSecret != nil && sp.exchOK(s.utx, sr.ExchSigU) {
+			if s.uSecret != nil && v.def.stateSigned(theExchange, g, s, sr.ExchSigU) {
 				s.exchSigU = sr.ExchSigU
 			}
 		}
@@ -717,13 +695,11 @@ func (w *Wallet) takeOver(wc *wChain, v *wVault, r LookResp) error {
 	if len(states) == 0 || states[len(states)-1].Index != r.Index {
 		return bad("its newest state is missing")
 	}
-	// Every deposit comes with a balance that we signed. One without could be
-	// anything: we'd ask for our exit from it, and trade on nothing.
-	if states[len(states)-1].Gen != len(gens)-1 {
-		return bad("a deposit without a balance")
+	if err := wholeRecord(gens, states[len(states)-1]); err != nil {
+		return bad("%v", err)
 	}
 	for _, x := range given {
-		if !secretMatches(x.r, x.s.rHash) {
+		if !x.s.ends(theExchange, x.r) {
 			return bad("its secret for state #%d is wrong", x.s.Index)
 		}
 	}
@@ -734,7 +710,7 @@ func (w *Wallet) takeOver(wc *wChain, v *wVault, r LookResp) error {
 
 	// All of it checks out.
 	for _, x := range given {
-		x.s.rSecret, x.s.revoked = x.r, true
+		x.s.end(theExchange, x.r)
 	}
 	if from < 0 {
 		return nil // nothing was missing
@@ -906,19 +882,6 @@ func (w *Wallet) sureOf(wc *wChain, v *wVault, now bool) error {
 	return err
 }
 
-// towerMarks are what the wallet puts on a state it gives its watchtower, made
-// with the vault's key. When the watchtower says what it has, the wallet looks
-// for them (ownWords): otherwise anyone running a watchtower could keep it from
-// publishing its newest state by speaking of a newer one.
-func (v *wVault) towerMarks(exit string, index int, state string, agreed int) (m [2][]byte) {
-	for i, s := range []string{fmt.Sprintf("newest %s %d %s", exit, index, state), fmt.Sprintf("agreed %s %d", exit, agreed)} {
-		h := hmac.New(sha256.New, v.key.Serialize())
-		h.Write([]byte("castlekeep-tower-mark " + s))
-		m[i] = h.Sum(nil)[:16]
-	}
-	return m
-}
-
 // ownWords are the watchtower's answers that carry this wallet's own marks.
 func (w *Wallet) ownWords(all []TowerNewest) (out []TowerNewest) {
 	for _, n := range all {
@@ -928,8 +891,7 @@ func (w *Wallet) ownWords(all []TowerNewest) (out []TowerNewest) {
 					if g.exitTx.TxHash().String() != n.Exit {
 						continue
 					}
-					m := v.towerMarks(n.Exit, n.Index, n.State, n.Agreed)
-					if hmac.Equal(m[0], n.Marks[0]) && hmac.Equal(m[1], n.Marks[1]) {
+					if ownMarks(v.key, n) {
 						out = append(out, n)
 					}
 				}
@@ -1109,7 +1071,7 @@ func (w *Wallet) vaultFrom(wc *wChain, id string, r LookResp) (*wVault, error) {
 			n = i
 		}
 	}
-	if def.delay != wc.cfg.ExitDelay || def.d2 != wc.cfg.PenaltyDelay || !payable(def.exchPay) {
+	if usualTerms(def.delay, def.d2, wc.cfg.ExitDelay, wc.cfg.PenaltyDelay, def.exchPay) != nil {
 		return nil, errors.New("its rules aren't the usual ones")
 	}
 	v := &wVault{looks: looks{sure: true}, id: id, key: k, def: def}
@@ -1164,15 +1126,9 @@ func (w *Wallet) ethTakeOver(we *wEth, v *wEthVault, r LookResp) error {
 	bad := func(what string) error {
 		return userErr("The exchange's record of your vault doesn't check out: %s.", what)
 	}
-	states := append([]*ethState(nil), v.states...)
-	for _, s := range ethStatesLoad(r.EVM) {
-		if s.Index < len(states) {
-			continue
-		}
-		if s.Index != len(states) {
-			return bad("a state is missing")
-		}
-		states = append(states, s)
+	states, err := nextEthStates(v.states, r.EVM) // (rules_evm.go)
+	if err != nil {
+		return bad(err.Error())
 	}
 	l := states[max(0, len(states)-1)]
 	if l.Index != r.Index {
@@ -1182,10 +1138,10 @@ func (w *Wallet) ethTakeOver(we *wEth, v *wEthVault, r LookResp) error {
 	if err != nil {
 		return laterErr{userErr("Your wallet couldn't read the %s. Try again in a moment.", contractWord(we.id))}
 	}
-	if l.UserSats < 0 || l.ExchSats < 0 || l.UserSats+l.ExchSats > cv.amount && !cv.closed {
-		return bad("its newest state doesn't fit the vault")
+	if err := l.split().fits(cv); err != nil {
+		return bad(err.Error())
 	}
-	if !we.mySigOK(v, l) || !we.exchSigOK(v, "castlekeep-state", l.Index, l.UserSats, l.exchSig) {
+	if p := we.signs(v); !p.signedBoth(l.split(), l.userSig, l.exchSig) || !p.signed(forState, l.split(), l.exchSig) {
 		return bad(fmt.Sprintf("state #%d isn't signed by both of you", l.Index))
 	}
 	v.unproven = v.unproven || len(states) > have+2 // only the newest one is checked
@@ -1203,14 +1159,6 @@ func (w *Wallet) ethTakeOver(we *wEth, v *wEthVault, r LookResp) error {
 		v.log("State #%d: %s", s.Index, s.Label)
 	}
 	return nil
-}
-
-// mySigOK: the wallet did sign this state itself.
-func (we *wEth) mySigOK(v *wEthVault, s *ethState) bool {
-	if v.pq == nil {
-		return we.cv(v).signedBy(we.addr, "castlekeep-state", v.id, int64(s.Index), s.UserSats, s.userSig)
-	}
-	return pqVerify(v.pq.book.Key(), we.cv(v).message("castlekeep-state", v.id, int64(s.Index), s.UserSats), s.userSig)
 }
 
 // ethSureOf is sureOf for an EVM vault.
@@ -1336,7 +1284,7 @@ func (w *Wallet) ethVaultFrom(we *wEth, pq bool, id *big.Int, r LookResp) (*wEth
 	switch {
 	case err != nil:
 		return nil, 0, laterErr{userErr("Your wallet couldn't read the %s. Try again in a moment.", contractWord(we.id))}
-	case cv.closed || !we.ours(cv):
+	case cv.closed || !between(cv, we.addr, we.exchAddr):
 		return nil, 0, errors.New("it isn't this wallet's, or it has closed")
 	}
 	if pq {

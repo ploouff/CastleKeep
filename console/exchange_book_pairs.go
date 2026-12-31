@@ -51,12 +51,12 @@ func signFirst(legs []*fillLeg, mark int64, now time.Time) {
 
 // signing: a wallet has been offered this fill and is finishing it.
 func (x *Exchange) signing(chain string, l *fillLeg) bool {
-	if xe := x.evm[chain]; xe != nil {
-		v := xe.vaults[l.order.vault]
-		return v != nil && v.pend != nil && v.pend.leg == l
+	v := x.find(chain, l.order.vault)
+	if v == nil {
+		return false
 	}
-	v := x.vaults[l.order.vault]
-	return v != nil && v.pend != nil && v.pend.leg == l
+	d := trade(v)
+	return d != nil && d.leg == l
 }
 
 // undoWaiting undoes the matches whose first side won't be signed any more
@@ -112,7 +112,7 @@ func (x *Exchange) undoWaiting(chain string, b *book, now time.Time) {
 		}
 		if o.pay != "" {
 			usd, vault := payVault(o.pay)
-			if v := x.evm[usd]; v != nil && v.vaults[vault] != nil && len(v.vaults[vault].states) > 0 && v.vaults[vault].latest().UserSats < x.dollarsHeld(o.pay)*usdCent {
+			if v := x.find(usd, vault); v != nil && v.now().Index >= 0 && v.now().User < x.dollarsHeld(o.pay)*usdCent {
 				o.status = "cancelled"
 				o.note += " There aren't enough dollars free in your vault to put it back in the book."
 				continue

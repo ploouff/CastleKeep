@@ -576,7 +576,7 @@ func (w *bhWorld) checkers(t *bhTry) error {
 		who byte
 		s   bhSig
 		ok  bool
-	}{{'u', t.a, p.userOK(t.tx, t.a.raw)}, {'x', t.b, p.exchOK(t.tx, t.b.raw)}} {
+	}{{'u', t.a, p.okIn(t.tx, 0, nil, p.user, t.a.raw)}, {'x', t.b, p.okIn(t.tx, 0, nil, p.exch, t.b.raw)}} {
 		if want := w.yes(t, x.s, x.who) && !x.s.loose; x.ok != want {
 			return fmt.Errorf("the programs' check of %c's signature for %c by the %v way says %v, the rules %v: %v", x.who, t.c.what, t.way, x.ok, want, x.s)
 		}

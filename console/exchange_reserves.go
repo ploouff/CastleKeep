@@ -409,15 +409,7 @@ func (x *Exchange) reserveChainDefault() string {
 
 // reserveColumns: cash, then every chain the exchange runs.
 func (x *Exchange) reserveColumns() []string {
-	var ids []string
-	for id := range x.chains {
-		ids = append(ids, id)
-	}
-	for id := range x.evm {
-		ids = append(ids, id)
-	}
-	sortChains(ids)
-	return append([]string{"cash"}, ids...)
+	return append([]string{"cash"}, x.coinIDs()...)
 }
 
 // reserveCount is what the exchange owes each account now, and the open

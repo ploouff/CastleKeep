@@ -356,12 +356,12 @@ func TestChangesFile(t *testing.T) {
 func TestSavedFillPlace(t *testing.T) {
 	first, mine := &fillLeg{order: &bookOrder{id: 1}}, &fillLeg{order: &bookOrder{id: 2}}
 	x := &Exchange{books: map[string]*book{"eth": {legs: []*fillLeg{first, mine}}}}
-	v := &xEthVault{id: big.NewInt(1), pend: &xEthPend{kind: "order", leg: mine}}
-	if r := x.ethVaultRecord("eth", v, false); r.Pend.Leg != 2 {
+	v := &xEthVault{id: big.NewInt(1), vaultBase: vaultBase{chain: "eth"}, pend: &xEthPend{deal: deal{kind: "order", leg: mine}}}
+	if r := x.ethVaultRecord(v, false); r.Pend.Leg != 2 {
 		t.Fatalf("the offer's fill is saved as number %d, not 2", r.Pend.Leg)
 	}
 	x.books["eth"].legs = []*fillLeg{mine}
-	if r := x.ethVaultRecord("eth", v, false); r.Pend.Leg != 1 {
+	if r := x.ethVaultRecord(v, false); r.Pend.Leg != 1 {
 		t.Fatalf("a fill before it is gone, and it's still saved as number %d", r.Pend.Leg)
 	}
 }

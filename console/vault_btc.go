@@ -23,7 +23,6 @@ package main
 import (
 	"bytes"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -178,18 +177,6 @@ func (d *vaultDef) split(prev wire.OutPoint, amt, user, exch int64, us, xs []byt
 		return splitPayout(prev, amt, user+exch, 0, us, xs)
 	}
 	return
-}
-
-// tooSmall: the network wouldn't pass tx on, because of an output that small.
-// Only an exchange from before noDust, or one that says it is, offers a state
-// like that: our copy of it could never be published.
-func tooSmall(tx *wire.MsgTx) error {
-	for _, o := range tx.TxOut {
-		if o.Value <= sendDust {
-			return userErr("This would leave the exchange a share that's too little for the network to pass on, so you could never publish your new balance yourself. Buy a little less, or all there is.")
-		}
-	}
-	return nil
 }
 
 func (g *vgen) exitOut() wire.OutPoint { return wire.OutPoint{Hash: g.exitTx.TxHash(), Index: 0} }
@@ -460,9 +447,13 @@ func (p spendPath) okIn(tx *wire.MsgTx, idx int, fetch txscript.PrevOutputFetche
 	return err == nil && s.Verify(h, pk)
 }
 
-// userOK / exchOK check one side's signature on input 0 of tx.
-func (p spendPath) userOK(tx *wire.MsgTx, sig []byte) bool { return p.okIn(tx, 0, nil, p.user, sig) }
-func (p spendPath) exchOK(tx *wire.MsgTx, sig []byte) bool { return p.okIn(tx, 0, nil, p.exch, sig) }
+// keyOf is the key that checks one side's signature on this path.
+func (p spendPath) keyOf(by party) []byte {
+	if by == theUser {
+		return p.user
+	}
+	return p.exch
+}
 
 // bothWitness is the witness when both sides sign.
 func (p spendPath) bothWitness(userSig, exchSig []byte) wire.TxWitness {
@@ -514,6 +505,16 @@ func (d *vaultDef) signedRefund(g *vgen) *wire.MsgTx {
 	return d.refundPath(g).both(g.refundTx, g.refundSigU, g.refundSigX)
 }
 
+// signedState is by's own copy of a state (the other side signed it when it was
+// agreed), signed with by's vault key and ready to send.
+func (d *vaultDef) signedState(by party, g *vgen, s *pstate, k *btcec.PrivateKey) *wire.MsgTx {
+	sp := d.statePath(g)
+	if by == theUser {
+		return sp.both(s.utx, sp.sign(s.utx, k), s.exchSigU)
+	}
+	return sp.both(s.etx, s.userSigE, sp.sign(s.etx, k))
+}
+
 // settleTx is the cooperative close: the vault output pays the latest split directly.
 func (d *vaultDef) settleTx(g *vgen, s *pstate) *wire.MsgTx {
 	tx, _, _, _, _ := d.split(g.vaultOut, g.vaultAmt, s.UserSats, s.ExchSats, d.userPay, d.exchPay)
@@ -563,36 +564,4 @@ var spliceNumber = func() uint32 {
 	var b [4]byte
 	rand.Read(b[:])
 	return 500_000_000 + binary.BigEndian.Uint32(b[:])%1_000_000_000 // 1985 to 2017
-}
-
-// checkSplice is the user's check that a splice the exchange built does
-// what was agreed: input 0 is the vault, output 0 is the next generation's
-// vault script holding exactly sats more, and nothing else of the vault's
-// goes anywhere.
-func (d *vaultDef) checkSplice(g *vgen, tx *wire.MsgTx, sats int64) error {
-	if len(tx.TxIn) < 2 || tx.TxIn[0].PreviousOutPoint != g.vaultOut {
-		return errors.New("the splice doesn't spend the vault as its first input")
-	}
-	for _, in := range tx.TxIn[1:] {
-		if in.PreviousOutPoint == g.vaultOut {
-			return errors.New("the splice spends the vault twice")
-		}
-	}
-	next := d.vaultScript(g.num + 1)
-	if len(tx.TxOut) < 1 || !bytes.Equal(tx.TxOut[0].PkScript, next) || tx.TxOut[0].Value != g.vaultAmt+sats {
-		return fmt.Errorf("the splice's first output isn't the vault with %d more", sats)
-	}
-	for _, o := range tx.TxOut[1:] {
-		if bytes.Equal(o.PkScript, next) {
-			return errors.New("the splice has a second vault output")
-		}
-	}
-	return nil
-}
-
-func hash32(b []byte) []byte { h := sha256.Sum256(b); return h[:] }
-
-// secretMatches checks a revealed secret against the hash agreed earlier.
-func secretMatches(secret, hash []byte) bool {
-	return len(secret) == 32 && bytes.Equal(hash32(secret), hash)
 }

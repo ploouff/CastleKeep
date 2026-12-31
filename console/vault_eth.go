@@ -18,7 +18,6 @@ package main
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -84,16 +83,13 @@ type EthSettleResp struct{ ExchSig []byte }
 // ------------------------------------------------------------------ exchange side
 
 type xEth struct {
-	id, ticker string
-	vaults     map[string]*xEthVault
-	c          *EthEngine // RPC and contract helpers only
-	key        *btcec.PrivateKey
-	addr       string
-	delay      int64
-	price      int64
-	mode       string
-	spare      *int64 // what it can still add to vaults, as last looked up (spareLook)
-	spareAt    time.Time
+	id string
+	xCoin
+	vaults map[string]*xEthVault
+	c      *EthEngine // RPC and contract helpers only
+	key    *btcec.PrivateKey
+	addr   string
+	delay  int64
 
 	q         *EthEngine           // the quantum-resistant contract (vault_eth_quantum.go)
 	pqPending map[string][]*pqBook // by account: books made for vaults not opened yet
@@ -119,47 +115,31 @@ type xEth struct {
 }
 
 type xEthVault struct {
-	id       *big.Int
+	id *big.Int
+	vaultBase
 	pq       *pqSide // nil: a vault on CastleVault
-	account  string
 	user     string
 	states   []*ethState
 	pend     *xEthPend
 	fundTx   string
 	fundAmt  int64
 	fundAsk  []byte // the wallet's signature on that request, to show it to a copy that doesn't remember
-	settling bool
 	exchLast int
 	exchPend string
 	closed   bool
-	exiting  bool // an exit is under way, as the last tick saw it (for the admin page)
 	seen     bool // a tick has looked at it
-	events   []string
 
 	// its record in the file (app_save.go)
-	rec     *xEthVaultRec
-	mark    ethVaultMark
-	touched bool // asked for since the record was made
-
-	putBack bool // as xVault.putBack
+	rec  *xEthVaultRec
+	mark ethVaultMark
 }
 
 type xEthPend struct {
-	leg  *fillLeg // the order book fill it's for, if any: done once the trade is recorded
-	kind string   // "open", "order", "fund" (the exchange's deposit is on its way), "capacity"
-	side string
-	cost int64 // the cash it moves, with the fee in it
-	fee  int64
-	st   *ethState
-	// It comes after this sale, which pays for it (newSale, vault_swap.go); "" once that's signed.
-	after string
-	sale  string // it is that sale
+	deal
+	st *ethState // nil while the exchange's deposit is on its way ("fund")
 }
 
 func (v *xEthVault) latest() *ethState { return v.states[len(v.states)-1] }
-func (v *xEthVault) log(f string, a ...any) {
-	v.events = append(v.events, fmt.Sprintf(f, a...))
-}
 
 // AttachEth connects the exchange to the Ethereum node and contract.
 func (x *Exchange) AttachEth(ep EthEndpoint, price int64) string {
@@ -179,7 +159,7 @@ func (x *Exchange) AttachEVM(chain string, ep EthEndpoint, price int64) string {
 		x.evm = map[string]*xEth{}
 	}
 	c := lightFor(chain, ep)
-	xe := &xEth{id: chain, ticker: ticker, c: c, key: k, addr: c.addrOf(k), delay: ep.ExitDelay, price: price, mode: "honest",
+	xe := &xEth{id: chain, xCoin: xCoin{ticker: ticker, price: price, mode: "honest"}, c: c, key: k, addr: c.addrOf(k), delay: ep.ExitDelay,
 		vaults: map[string]*xEthVault{}}
 	xe.c.signer = func(a string) *btcec.PrivateKey {
 		if strings.EqualFold(a, xe.addr) {
@@ -208,11 +188,7 @@ func evmID(chain string) string {
 func (x *Exchange) evmc(chain string) (*xEth, error) {
 	xe := x.evm[evmID(chain)]
 	if xe == nil {
-		name := evmID(chain)
-		if c, ok := evmByID(name); ok {
-			name = c.Name
-		}
-		return nil, userErr("This exchange has no %s.", name)
+		return nil, noCoin(evmID(chain))
 	}
 	return xe, nil
 }
@@ -287,7 +263,7 @@ func (x *Exchange) ethOpen(r EthOpenReq) (EthStateOffer, error) {
 	if err != nil || cv.amount < 0 || cv.amount == 0 && !(c.dollars && cv.there()) { // (a dollar vault can start empty)
 		return EthStateOffer{}, userErr("That vault isn't on the chain yet.")
 	}
-	if !strings.EqualFold(cv.exchange, xe.addr) || cv.exitDelay != xe.delay || cv.closed || cv.exitStart != 0 {
+	if !ourKind(cv, xe.addr, xe.delay) {
 		return EthStateOffer{}, userErr("That vault isn't set up with this exchange's address and exit delay.")
 	}
 	// The vault's owner must sign for this account, so nobody else can register
@@ -299,10 +275,10 @@ func (x *Exchange) ethOpen(r EthOpenReq) (EthStateOffer, error) {
 	}
 	st := &ethState{Index: 0, Label: "Opening balance", UserSats: cv.amount}
 	if known != nil {
-		known.pend = &xEthPend{kind: "open", st: st}
+		known.pend = &xEthPend{deal: deal{kind: "open"}, st: st}
 		return known.pend.offer(r.VaultID), x.saveNow()
 	}
-	v := &xEthVault{id: id, account: r.Account, user: cv.user, exchLast: -1}
+	v := &xEthVault{id: id, vaultBase: vaultBase{account: r.Account, chain: xe.id}, user: cv.user, exchLast: -1}
 	if pq {
 		// The vault must record one of this exchange's own books, made for
 		// this account; the user's book key is the one the contract checks.
@@ -317,34 +293,91 @@ func (x *Exchange) ethOpen(r EthOpenReq) (EthStateOffer, error) {
 		v.pq = &pqSide{book: b, theirKey: uk, theirMax: -1}
 		v.log("Quantum-resistant vault: both sides sign with one-time hash-based keys")
 	}
-	v.pend = &xEthPend{kind: "open", st: st}
+	v.pend = &xEthPend{deal: deal{kind: "open"}, st: st}
 	xe.vaults[r.VaultID] = v
 	return v.pend.offer(r.VaultID), x.saveNow()
 }
 
-func (x *Exchange) ethTradable(xe *xEth, v *xEthVault) error {
-	if len(v.states) == 0 || v.closed {
-		return userErr("This vault isn't open.")
+// ------------------------------------------------------------------ trading (exchange_trade.go)
+
+func (v *xEthVault) vid() string { return ethVaultKey(v.pq != nil, v.id) }
+func (v *xEthVault) begun() bool { return len(v.states) > 0 }
+func (v *xEthVault) over() bool  { return v.closed }
+func (v *xEthVault) open() bool  { return len(v.states) > 0 && !v.closed }
+func (v *xEthVault) idle() bool  { return v.pend == nil }
+
+func (v *xEthVault) now() split {
+	if len(v.states) == 0 {
+		return split{Index: -1}
 	}
-	if xe.mode == "offline" {
-		return userErr("The exchange is offline and isn't accepting orders.")
+	return v.latest().split()
+}
+
+func (v *xEthVault) pending() (*deal, split) {
+	if v.pend == nil || v.pend.st == nil {
+		return nil, split{}
 	}
-	if v.settling {
-		return userErr("A settlement was signed for this vault, so it can't trade any more.")
+	return &v.pend.deal, v.pend.st.split()
+}
+
+func (v *xEthVault) room() error {
+	if v.pq != nil && (v.pq.book.left() <= 2 || v.pq.theirMax >= pqExitPage-2) {
+		return userErr("This vault's one-time keys are nearly all used. Settle it and open a new one.")
 	}
-	if v.putBack {
-		return userErr(askShow)
+	return nil
+}
+
+func (v *xEthVault) propose(_ *Exchange, next split, _ []byte, label string, d deal) (SwapOfferLeg, func(bool), error) {
+	st := &ethState{Index: next.Index, Label: label, UserSats: next.User, ExchSats: next.Exch}
+	return SwapOfferLeg{Eth: &EthStateOffer{v.vid(), st.Index, label, next.User, next.Exch, 0, ""}}, func(on bool) {
+		if v.pend = nil; on {
+			v.pend = &xEthPend{deal: d, st: st}
+		}
+	}, nil
+}
+
+func (v *xEthVault) answered(index int, sig, _ []byte) bool {
+	return len(v.states) > 0 && index == len(v.states)-1 && len(sig) > 0 && bytes.Equal(sig, v.latest().userSig)
+}
+
+func (v *xEthVault) stillThere(x *Exchange) error {
+	cv, err := x.evm[v.chain].cv(v).readVaultID(v.id)
+	if err == nil && (v.closed || cv.closed || cv.exitStart != 0) {
+		return userErr("An exit started before the trade was finished, so the trade didn't happen.")
 	}
+	return err
+}
+
+func (v *xEthVault) take(x *Exchange, sig, _ []byte) (err error) {
+	xe, st := x.evm[v.chain], v.pend.st
+	// (Kept with the offer: if the next step fails, the wallet sends the same
+	// signature again, and a one-time key is only accepted once.)
+	if !bytes.Equal(st.userSig, sig) {
+		if !xe.signs(v).signed(forState, st.split(), sig) {
+			return userErr("Your signature on the new state doesn't check out.")
+		}
+		st.userSig = sig
+	}
+	st.exchSig, err = x.ethSign(xe, v, forState, st.split())
+	return err
+}
+
+func (v *xEthVault) advance() string {
+	st := v.pend.st
+	v.states, v.pend = append(v.states, st), nil
+	return st.Label
+}
+
+func (v *xEthVault) forget([]byte) { v.pend = nil } // (the exchange hadn't signed it)
+
+func (v *xEthVault) there(x *Exchange) error {
 	if v.pend != nil && v.pend.kind == "fund" {
 		return userErr("The exchange's deposit is waiting for a block.")
 	}
 	if v.pend != nil && v.pend.kind == "capacity" {
 		return userErr("The buying capacity the exchange added is waiting for your wallet's signature. It signs by itself in a moment.")
 	}
-	if v.pq != nil && (v.pq.book.left() <= 2 || v.pq.theirMax >= pqExitPage-2) {
-		return userErr("This vault's one-time keys are nearly all used. Settle it and open a new one.")
-	}
-	cv, err := xe.cv(v).readVaultID(v.id)
+	cv, err := x.evm[v.chain].cv(v).readVaultID(v.id)
 	if err != nil {
 		return err
 	}
@@ -359,123 +392,6 @@ func (x *Exchange) ethTradable(xe *xEth, v *xEthVault) error {
 	return nil
 }
 
-func (x *Exchange) ethOrder(r EthOrderReq) (EthStateOffer, error) {
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	xe, v, err := x.ethVault(r.Chain, r.VaultID)
-	if err != nil {
-		return EthStateOffer{}, err
-	}
-	if err := x.ethTradable(xe, v); err != nil {
-		return EthStateOffer{}, err
-	}
-	if r.Sats <= 0 {
-		return EthStateOffer{}, userErr("Enter an amount above zero.")
-	}
-	l := v.latest()
-	if err := wholeCents(xe.id, r.Sats); err != nil {
-		return EthStateOffer{}, err
-	}
-	if err := x.priceFresh(xe.id, xe.ticker); err != nil {
-		return EthStateOffer{}, err
-	}
-	rate := x.feeOn(xe.id, false)
-	if err := feeAgreed(r.Fee, rate); err != nil {
-		return EthStateOffer{}, err
-	}
-	buy := r.Side == "buy"
-	cost := tradeCost(buy, r.Sats, xe.price)
-	fee := feeOf(cost, rate)
-	cost = withFee(buy, cost, rate)
-	user, exch := l.UserSats-r.Sats, l.ExchSats+r.Sats
-	label := fmt.Sprintf("Sold %s at %s", fmtCoin(r.Sats, xe.ticker), fmtPrice(xe.price))
-	if isUSD(xe.id) {
-		label = "Moved " + fmtCoin(r.Sats, xe.ticker) + " to the exchange"
-	}
-	switch r.Side {
-	case "sell":
-		if r.Sats > l.UserSats {
-			return EthStateOffer{}, userErr("You only have %s in the vault to sell.", fmtCoin(l.UserSats, xe.ticker))
-		}
-		if err := x.freeToTrade(xe.id, r.VaultID, "sell", r.Sats, l.UserSats, xe.ticker); err != nil {
-			return EthStateOffer{}, err
-		}
-	case "buy":
-		if r.Sats > l.ExchSats {
-			return EthStateOffer{}, userErr("The exchange's side of the vault holds %s, so that's the most you can buy. Ask for more buying capacity to buy more.", fmtCoin(l.ExchSats, xe.ticker))
-		}
-		if err := x.freeToTrade(xe.id, r.VaultID, "buy", r.Sats, l.ExchSats, xe.ticker); err != nil {
-			return EthStateOffer{}, err
-		}
-		if err := x.canPay(v.account, vaultKey(xe.id, r.VaultID), cost, false); err != nil {
-			return EthStateOffer{}, err
-		}
-		user, exch = l.UserSats+r.Sats, l.ExchSats-r.Sats
-		label = fmt.Sprintf("Bought %s at %s", fmtCoin(r.Sats, xe.ticker), fmtPrice(xe.price))
-		if isUSD(xe.id) {
-			label = "Moved " + fmtCoin(r.Sats, xe.ticker) + " into the vault"
-		}
-	default:
-		return EthStateOffer{}, userErr("Unknown order side.")
-	}
-	st := &ethState{Index: len(v.states), Label: label, UserSats: user, ExchSats: exch}
-	v.pend = &xEthPend{kind: "order", side: r.Side, cost: cost, fee: fee, st: st}
-	return EthStateOffer{r.VaultID, st.Index, label, user, exch, xe.price, ""}, nil
-}
-
-// ethCommit: the wallet's signature on the proposed state arrives; the
-// exchange checks it, signs, records the coins and the cash together, saves,
-// and answers with its own signature. The same request again (the wallet
-// didn't get the answer) gets the same answer (vault_finish.go).
-func (x *Exchange) ethCommit(r EthCommitReq) (EthCommitResp, error) {
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	xe, v, err := x.ethVault(r.Chain, r.VaultID)
-	if err != nil {
-		return EthCommitResp{}, err
-	}
-	if n := len(v.states); n > 0 && r.Nonce == n-1 && len(r.UserSig) > 0 && bytes.Equal(r.UserSig, v.states[n-1].userSig) {
-		return x.ethCommitted(v) // already recorded: the answer again
-	}
-	p := v.pend
-	if p == nil || p.kind == "fund" || p.st.Index != r.Nonce {
-		return EthCommitResp{}, userErr("There's no matching state waiting for your signature.")
-	}
-	if p.after != "" {
-		return EthCommitResp{}, userErr(saleFirst)
-	}
-	if p.kind == "order" { // the coins must still be able to follow
-		if v.settling {
-			return EthCommitResp{}, userErr("A settlement was signed for this vault before the trade was finished, so the trade didn't happen.")
-		}
-		cv, err := xe.cv(v).readVaultID(v.id)
-		if err != nil {
-			return EthCommitResp{}, err
-		}
-		if v.closed || cv.closed || cv.exitStart != 0 {
-			return EthCommitResp{}, userErr("An exit started before the trade was finished, so the trade didn't happen.")
-		}
-	}
-	// (Kept with the offer: if the next step fails, the wallet sends the same
-	// signature again, and a one-time key is only accepted once.)
-	if !bytes.Equal(p.st.userSig, r.UserSig) {
-		if !xe.userSigOK(v, "castlekeep-state", p.st.Index, p.st.UserSats, r.UserSig) {
-			return EthCommitResp{}, userErr("Your signature on the new state doesn't check out.")
-		}
-		p.st.userSig = r.UserSig
-	}
-	if p.kind == "order" && paysSide(p.side) && x.cash[v.account] < p.cost { // (it was set aside: this never happens)
-		return EthCommitResp{}, userErr("The cash for this isn't there.")
-	}
-	sig, err := x.ethSign(xe, v, "castlekeep-state", p.st.Index, p.st.UserSats)
-	if err != nil {
-		return EthCommitResp{}, err
-	}
-	p.st.exchSig = sig
-	x.ethRecord(xe, r.VaultID, v, p)
-	return x.ethCommitted(v)
-}
-
 // ethCapacity: the exchange locks its own ETH with fund(). The new state is
 // proposed once that deposit has confirmed (ethCapacityOffer). Until then,
 // if an exit happened, the exchange would just get its deposit back.
@@ -486,23 +402,10 @@ func (x *Exchange) ethCapacity(r EthCapacityReq) (empty, error) {
 	if err != nil {
 		return empty{}, err
 	}
-	if err := x.ethTradable(xe, v); err != nil {
-		return empty{}, err
-	}
-	if least, most := addRange(xe.id); r.Sats < least || r.Sats > most {
-		return empty{}, userErr("Ask for between %s and %s.", fmtCoin(least, xe.ticker), fmtCoin(most, xe.ticker))
-	}
-	fee := addFee(xe.id, r.Sats)
-	if fee > v.latest().UserSats {
-		return empty{}, userErr("The fee is more than your share of the vault.")
-	}
-	if x.freeToTrade(xe.id, r.VaultID, "sell", fee, v.latest().UserSats, "") != nil {
-		return empty{}, userErr(feeHeld)
-	}
 	if isUSD(xe.id) && !xe.stocked {
 		return empty{}, userErr("The exchange is getting its test dollars ready. That takes a block or two.")
 	}
-	if err := x.addRoom(v.account, xe.id); err != nil {
+	if _, err := x.mayAdd(v, r.Sats); err != nil {
 		return empty{}, err
 	}
 	value, data := xe.cv(v).fundCall(xe.addr, v.id, r.Sats)
@@ -513,7 +416,7 @@ func (x *Exchange) ethCapacity(r EthCapacityReq) (empty, error) {
 	}
 	tx, amt, asked, pend := v.fundTx, v.fundAmt, v.fundAsk, v.pend
 	info.before = func(hash string) error {
-		v.fundTx, v.fundAmt, v.fundAsk, v.pend = hash, r.Sats, ask, &xEthPend{kind: "fund"}
+		v.fundTx, v.fundAmt, v.fundAsk, v.pend = hash, r.Sats, ask, &xEthPend{deal: deal{kind: "fund"}}
 		return x.saveNow()
 	}
 	if _, err := xe.cv(v).send(xe.addr, value, data, info, "fund sent", "fund refused"); err != nil {
@@ -555,8 +458,9 @@ func (x *Exchange) ethCapacityOffer(r EthOpenReq) (EthStateOffer, error) {
 	if fee == 0 {
 		label = "Exchange locked " + fmtCoin(v.fundAmt, xe.ticker)
 	}
-	st := &ethState{Index: len(v.states), Label: label, UserSats: l.UserSats - fee, ExchSats: l.ExchSats + v.fundAmt + fee}
-	v.pend = &xEthPend{kind: "capacity", st: st}
+	next := l.split().grown(v.fundAmt, fee)
+	st := &ethState{Index: next.Index, Label: label, UserSats: next.User, ExchSats: next.Exch}
+	v.pend = &xEthPend{deal: deal{kind: "capacity"}, st: st}
 	return EthStateOffer{r.VaultID, st.Index, label, st.UserSats, st.ExchSats, 0, hex.EncodeToString(v.fundAsk)}, nil
 }
 
@@ -567,22 +471,14 @@ func (x *Exchange) ethSettle(r EthSettleReq) (EthSettleResp, error) {
 	if err != nil {
 		return EthSettleResp{}, err
 	}
-	switch xe.mode {
-	case "offline":
-		return EthSettleResp{}, userErr("The exchange is offline. Request an exit instead.")
-	case "malicious":
-		return EthSettleResp{}, userErr("The exchange won't co-sign a settlement. Request an exit instead.")
-	}
-	if !v.settling {
-		if err := x.ethTradable(xe, v); err != nil {
-			return EthSettleResp{}, err
-		}
+	if err := x.maySettle(v); err != nil {
+		return EthSettleResp{}, err
 	}
 	l := v.latest()
-	if len(r.UserSig) > 0 && !xe.userSigOK(v, "castlekeep-settle", l.Index, l.UserSats, r.UserSig) {
+	if len(r.UserSig) > 0 && !xe.signs(v).signed(forSettle, l.split(), r.UserSig) {
 		return EthSettleResp{}, userErr("Your settle signature doesn't check out (it must be for the latest state).")
 	}
-	sig, err := x.ethSign(xe, v, "castlekeep-settle", l.Index, l.UserSats)
+	sig, err := x.ethSign(xe, v, forSettle, l.split())
 	if err != nil {
 		return EthSettleResp{}, err
 	}
@@ -955,10 +851,10 @@ func (w *Wallet) ethAgree(we *wEth, v *wEthVault, off EthStateOffer, wantUser, t
 	if v.settling {
 		return errSettling
 	}
-	if off.Nonce != len(v.states) || off.UserSats != wantUser || off.UserSats+off.ExchSats != total {
-		return userErr("The exchange proposed a different split than agreed. Refusing.")
+	if err := off.split().agreed(split{len(v.states), wantUser, total - wantUser}); err != nil {
+		return err
 	}
-	sig, err := w.ethSign(we, v, "castlekeep-state", off.Nonce, off.UserSats)
+	sig, err := w.ethSign(we, v, forState, off.split())
 	if err != nil {
 		return err
 	}
@@ -1047,7 +943,7 @@ func (w *Wallet) ethRegister(we *wEth, v *wEthVault) {
 		v.closed = "finalized"
 		return
 	}
-	if err != nil || !we.ours(cv) {
+	if err != nil || !between(cv, we.addr, we.exchAddr) {
 		v.openWhy = behind
 		return
 	}
@@ -1057,7 +953,7 @@ func (w *Wallet) ethRegister(we *wEth, v *wEthVault) {
 	}
 	if v.pq != nil {
 		uk, ek, err := c.readKeys(v.id)
-		if err != nil || !bytes.Equal(uk, v.pq.book.Key()) || !bytes.Equal(ek, v.pq.theirKey) {
+		if err != nil || !v.pq.sameKeys(uk, ek) {
 			v.openWhy = behind
 			return
 		}
@@ -1104,13 +1000,7 @@ func (w *Wallet) ethRegister(we *wEth, v *wEthVault) {
 // could be an earlier one of ours.)
 func (we *wEth) holds(v *wEthVault) bool {
 	cv, err := we.cv(v).readVaultID(v.id)
-	return err == nil && we.ours(cv) && !cv.closed
-}
-
-// ours: a vault on the chain is this wallet's, with this exchange. (With
-// several exchanges another one of its vaults can have the number it guessed.)
-func (we *wEth) ours(cv ethChainVault) bool {
-	return strings.EqualFold(cv.user, we.addr) && (we.exchAddr == "" || strings.EqualFold(cv.exchange, we.exchAddr))
+	return err == nil && between(cv, we.addr, we.exchAddr) && !cv.closed
 }
 
 // evmMissed looks at the exit request and the closing transaction: one that
@@ -1229,28 +1119,16 @@ func (w *Wallet) EthCapacity(chain string, sats int64) error {
 	return nil
 }
 
-// capDigest is what a wallet signs when it asks for buying capacity: this much
-// for this vault, together with its state number index and no other.
-func capDigest(we *wEth, v *wEthVault, index int, sats int64) []byte {
-	h := sha256.Sum256([]byte(fmt.Sprintf("castlekeep-capacity-v1\n%s\n%s\n%s\n%d\n%d", we.id, strings.ToLower(we.cv(v).contract), v.key(), index, sats)))
-	return h[:]
+func (we *wEth) capDigest(v *wEthVault, index int, sats int64) []byte {
+	return capDigest(we.id, we.cv(v).contract, v.key(), index, sats)
 }
 
 func (w *Wallet) capAsk(we *wEth, v *wEthVault, index int, sats int64) []byte {
-	sig, err := schnorr.Sign(w.acctKey, capDigest(we, v, index, sats))
+	sig, err := schnorr.Sign(w.acctKey, we.capDigest(v, index, sats))
 	if err != nil {
 		return nil
 	}
 	return sig.Serialize()
-}
-
-// didAsk: the exchange can show that this wallet asked for the buying capacity
-// it added, which this copy of it doesn't remember. Without that, anyone who
-// runs an exchange could put coins into a vault and take the fee for it.
-func (w *Wallet) didAsk(we *wEth, v *wEthVault, off EthStateOffer) bool {
-	b, _ := hex.DecodeString(off.Ask)
-	sig, err := schnorr.ParseSignature(b)
-	return err == nil && sig.Verify(capDigest(we, v, off.Nonce, v.capSats), w.acctKey.PubKey())
 }
 
 // ethCapacityAgree: after the exchange's deposit confirms, agree the new
@@ -1289,7 +1167,8 @@ func (w *Wallet) ethCapacityAgree(we *wEth, v *wEthVault) {
 	if err != nil || cv.amount != l.UserSats+l.ExchSats+v.capSats {
 		return
 	}
-	if fee := addFee(we.id, v.capSats); fee > 0 && v.capFor != off.Nonce && !w.didAsk(we, v, off) {
+	ask, _ := hex.DecodeString(off.Ask)
+	if fee := addFee(we.id, v.capSats); fee > 0 && v.capFor != off.Nonce && !didAsk(w.acctKey, we.capDigest(v, off.Nonce, v.capSats), ask) {
 		v.capPending = false
 		v.exchFault = fmt.Sprintf("the exchange added %s you never asked for and wants a fee of %s", fmtCoin(v.capSats, we.ticker), fmtCoin(fee, we.ticker))
 		v.log("Problem: %s. Your wallet didn't agree. Request an exit.", v.exchFault)
@@ -1297,7 +1176,7 @@ func (w *Wallet) ethCapacityAgree(we *wEth, v *wEthVault) {
 		w.save()
 		return
 	}
-	w.ethAgree(we, v, off, l.UserSats-addFee(we.id, v.capSats), cv.amount, tradeNote{Kind: "capacity"}) // (then capPending is off: tradeDone)
+	w.ethAgree(we, v, off, l.split().grown(v.capSats, addFee(we.id, v.capSats)).User, cv.amount, tradeNote{Kind: "capacity"}) // (then capPending is off: tradeDone)
 }
 
 // EthSettle signs the settle message for the latest state, gets the
@@ -1326,11 +1205,11 @@ func (w *Wallet) EthSettle(chain string) error {
 		}
 		return err
 	}
-	if !we.exchSigOK(v, "castlekeep-settle", l.Index, l.UserSats, sr.ExchSig) {
+	if !we.signs(v).signed(forSettle, l.split(), sr.ExchSig) {
 		return userErr("The exchange's settle signature doesn't check out.")
 	}
 	v.settling = true // both signatures exist from here on: this must stay the last split
-	us, err := w.ethSign(we, v, "castlekeep-settle", l.Index, l.UserSats)
+	us, err := w.ethSign(we, v, forSettle, l.split())
 	if err != nil {
 		return err
 	}

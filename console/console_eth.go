@@ -201,12 +201,12 @@ func calldata(sig string, words ...[]byte) string {
 
 // stateDigest matches CastleVault.stateHash plus the "Ethereum Signed Message" prefix.
 func (e *EthEngine) stateDigest(id *big.Int, nonce int64, userUnits int64) []byte {
-	return e.digest("castlekeep-state", id, nonce, userUnits)
+	return e.digest(forState, id, nonce, userUnits)
 }
 
 // settleDigest matches CastleVault.settleHash: both sign it only to settle.
 func (e *EthEngine) settleDigest(id *big.Int, nonce int64, userUnits int64) []byte {
-	return e.digest("castlekeep-settle", id, nonce, userUnits)
+	return e.digest(forSettle, id, nonce, userUnits)
 }
 
 func (e *EthEngine) digest(tag string, id *big.Int, nonce int64, userUnits int64) []byte {

@@ -210,22 +210,22 @@ func TestHiddenKeysAllDifferent(t *testing.T) {
 		add("U owner", st.U.owner)
 		add("U other", st.U.other)
 		// Each side signs with the key the other side expects.
-		if p := st.R.ownPath(d, st.rAmt); !p.exchOK(st.etx, p.sign(st.etx, xk)) {
+		if p := st.R.ownPath(d, st.rAmt); !p.okIn(st.etx, 0, nil, p.exch, p.sign(st.etx, xk)) {
 			t.Fatal("the exchange's R key doesn't match")
 		}
-		if p := st.R.revPath(d, st.rAmt); !p.userOK(st.etx, p.sign(st.etx, uk)) {
+		if p := st.R.revPath(d, st.rAmt); !p.okIn(st.etx, 0, nil, p.user, p.sign(st.etx, uk)) {
 			t.Fatal("the user's R key doesn't match")
 		}
-		if p := st.U.ownPath(d, st.uAmt); !p.userOK(st.utx, p.sign(st.utx, uk)) {
+		if p := st.U.ownPath(d, st.uAmt); !p.okIn(st.utx, 0, nil, p.user, p.sign(st.utx, uk)) {
 			t.Fatal("the user's U key doesn't match")
 		}
-		if p := st.U.revPath(d, st.uAmt); !p.exchOK(st.utx, p.sign(st.utx, xk)) {
+		if p := st.U.revPath(d, st.uAmt); !p.okIn(st.utx, 0, nil, p.exch, p.sign(st.utx, xk)) {
 			t.Fatal("the exchange's U key doesn't match")
 		}
 	}
 	for _, g := range gens {
 		for _, p := range []spendPath{d.vaultPath(g), d.statePath(g), d.refundPath(g)} {
-			if !p.userOK(g.exitTx, p.sign(g.exitTx, uk)) || !p.exchOK(g.exitTx, p.sign(g.exitTx, xk)) {
+			if !p.okIn(g.exitTx, 0, nil, p.user, p.sign(g.exitTx, uk)) || !p.okIn(g.exitTx, 0, nil, p.exch, p.sign(g.exitTx, xk)) {
 				t.Fatalf("generation %d: a side's key doesn't match", g.num)
 			}
 		}
@@ -249,26 +249,26 @@ func TestHiddenSignatureChecks(t *testing.T) {
 	g := d.buildGen(0, wire.OutPoint{}, unit, unit, 0)
 	p := d.vaultPath(g)
 	sig := p.sign(g.exitTx, uk)
-	if !p.userOK(g.exitTx, sig) {
+	if !p.okIn(g.exitTx, 0, nil, p.user, sig) {
 		t.Fatal("a good signature was refused")
 	}
-	if p.exchOK(g.exitTx, sig) {
+	if p.okIn(g.exitTx, 0, nil, p.exch, sig) {
 		t.Fatal("the user's signature passed as the exchange's")
 	}
-	if p.userOK(g.refundTx, sig) {
+	if p.okIn(g.refundTx, 0, nil, p.user, sig) {
 		t.Fatal("a signature passed for another transaction")
 	}
-	if d.refundPath(g).userOK(g.exitTx, sig) {
+	if d.refundPath(g).okIn(g.exitTx, 0, nil, d.refundPath(g).user, sig) {
 		t.Fatal("a signature passed for another output")
 	}
 	other := append(append([]byte(nil), sig[:len(sig)-1]...), byte(txscript.SigHashSingle))
-	if p.userOK(g.exitTx, other) {
+	if p.okIn(g.exitTx, 0, nil, p.user, other) {
 		t.Fatal("a signature with another sighash type passed")
 	}
 	// The same signature with S replaced by N-S is valid ECDSA but not
 	// standard: nodes wouldn't relay a transaction carrying it.
 	high := highS(t, sig[:len(sig)-1])
-	if p.userOK(g.exitTx, append(high, byte(txscript.SigHashAll))) {
+	if p.okIn(g.exitTx, 0, nil, p.user, append(high, byte(txscript.SigHashAll))) {
 		t.Fatal("a high-S signature passed")
 	}
 	_ = xk

@@ -1201,7 +1201,7 @@ func TestTowerTalk(t *testing.T) {
 						n.Marks = [2][]byte{}
 					case "another vault's marks":
 						k, _ := btcec.NewPrivateKey()
-						n.Marks = (&wVault{key: k}).towerMarks(n.Exit, n.Index, n.State, n.Agreed)
+						n.Marks = towerMarks(k, n.Exit, n.Index, n.State, n.Agreed)
 					}
 				}
 				json.NewEncoder(rw).Encode(st)

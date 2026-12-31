@@ -30,18 +30,15 @@ func (x *Exchange) post(xc *xChain, tx *wire.MsgTx, mark func() func()) error {
 // others). what says what it is; note writes it down, and answers how to take
 // that back. (x.mu held.)
 func (x *Exchange) payOut(coin string, script []byte, addr string, sats int64, what string, note func(StarterResp) func()) (p StarterResp, err error) {
-	ticker := ""
 	if xe := x.evm[coin]; xe != nil {
-		ticker = xe.ticker
 		p, err = x.payEVM(xe, addr, sats, what, note)
 	} else {
-		ticker = x.chains[coin].cfg.Info.Ticker
 		p, err = x.payUTXO(x.chains[coin], script, sats, what, note)
 	}
 	if err != nil {
 		return StarterResp{}, err
 	}
-	fmt.Printf("Sent %s to a new wallet as %s (%s).\n", fmtCoin(sats, ticker), what, p.Tx)
+	fmt.Printf("Sent %s to a new wallet as %s (%s).\n", fmtCoin(sats, x.coin(coin).ticker), what, p.Tx)
 	return p, nil
 }
 

@@ -486,7 +486,7 @@ func TestAttackHalfSwap(t *testing.T) {
 		}
 		if isEVM(to) {
 			we := w.evm[to]
-			sig, err := w.ethSign(we, we.vault, "castlekeep-state", r.Buy.Eth.Nonce, r.Buy.Eth.UserSats)
+			sig, err := w.ethSign(we, we.vault, forState, r.Buy.Eth.split())
 			e.ok(err)
 			e.refused(w.call("/v1/eth/commit", EthCommitReq{we.vault.key(), r.Buy.Eth.Nonce, sig, to}, nil), "selling side comes first")
 		} else {
@@ -588,7 +588,7 @@ func TestAttackSmallerSale(t *testing.T) {
 		var err error
 		if isEVM(big) {
 			we := w.evm[big]
-			sig, serr := w.ethSign(we, we.vault, "castlekeep-state", first.Buy.Eth.Nonce, first.Buy.Eth.UserSats)
+			sig, serr := w.ethSign(we, we.vault, forState, first.Buy.Eth.split())
 			e.ok(serr)
 			err = w.call("/v1/eth/commit", EthCommitReq{we.vault.key(), first.Buy.Eth.Nonce, sig, big}, nil)
 		} else {

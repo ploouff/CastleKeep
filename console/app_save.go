@@ -772,7 +772,7 @@ func (x *Exchange) parts(all bool) *xParts {
 		er.Owners, er.OwnersAt = xe.ownersSave()
 		p.EVM[id] = make(map[string]*xEthVaultRec, len(xe.vaults))
 		for _, v := range xe.vaults {
-			r := x.ethVaultRecord(xe.id, v, all)
+			r := x.ethVaultRecord(v, all)
 			p.EVM[id][r.ID] = r
 		}
 		for acct, books := range xe.pqPending {
@@ -880,14 +880,14 @@ type ethVaultMark struct {
 	sigs                      int
 }
 
-func (x *Exchange) ethVaultRecord(chain string, v *xEthVault, all bool) *xEthVaultRec {
+func (x *Exchange) ethVaultRecord(v *xEthVault, all bool) *xEthVaultRec {
 	m := ethVaultMark{states: len(v.states), events: len(v.events), funded: v.fundAmt, settling: v.settling, closed: v.closed,
 		fund: v.fundTx, sent: v.exchPend, last: v.exchLast, pend: v.pend}
 	if v.pq != nil {
 		m.next, m.max = v.pq.book.next, v.pq.theirMax
 	}
 	if v.pend != nil {
-		m.after, m.leg = v.pend.after, x.legNo(chain, v.pend.leg)
+		m.after, m.leg = v.pend.after, x.legNo(v.chain, v.pend.leg)
 	}
 	if len(v.states) > 0 {
 		m.newest = v.latest()
@@ -897,7 +897,7 @@ func (x *Exchange) ethVaultRecord(chain string, v *xEthVault, all bool) *xEthVau
 		return v.rec
 	}
 	r := &xEthVaultRec{ethVaultKey(v.pq != nil, v.id), v.account, v.user, pqSideRecOf(v.pq), ethStateRecs(v.states), v.fundTx, v.fundAmt,
-		v.settling, v.exchLast, v.exchPend, v.closed, v.events, x.ethPendRecord(chain, v), v.fundAsk, v.putBack}
+		v.settling, v.exchLast, v.exchPend, v.closed, v.events, x.ethPendRecord(v), v.fundAsk, v.putBack}
 	if !all {
 		v.rec, v.mark, v.touched = r, m, false
 	}
@@ -989,9 +989,9 @@ func (x *Exchange) Load(path string) (bool, error) {
 		if err != nil {
 			return false, fmt.Errorf("vault %s: %v", vr.ID, err)
 		}
-		v := &xVault{id: vr.ID, account: vr.Account, chain: vr.Chain, key: k, def: def, gens: gens, states: states,
-			opened: vr.Opened, spliceFinished: vr.SpliceFinished, settling: vr.Settling,
-			published: stateAt(states, vr.Published), publishedBy: vr.PublishedBy, closed: vr.Closed, sweepKind: vr.SweepKind, events: vr.Events, regained: vr.Regained, putBack: vr.PutBack}
+		v := &xVault{id: vr.ID, vaultBase: vaultBase{account: vr.Account, chain: vr.Chain, settling: vr.Settling, putBack: vr.PutBack, events: vr.Events},
+			key: k, def: def, gens: gens, states: states, opened: vr.Opened, spliceFinished: vr.SpliceFinished,
+			published: stateAt(states, vr.Published), publishedBy: vr.PublishedBy, closed: vr.Closed, sweepKind: vr.SweepKind, regained: vr.Regained}
 		if v.spliceTx, err = txLoad(vr.SpliceTx); err != nil {
 			return false, err
 		}
@@ -1041,9 +1041,9 @@ func (x *Exchange) Load(path string) (bool, error) {
 				left++
 				continue
 			}
-			v := &xEthVault{id: id, pq: vr.PQ.load(), account: vr.Account, user: vr.User, states: ethStatesLoad(vr.States),
-				fundTx: vr.FundTx, fundAmt: vr.FundAmt, fundAsk: vr.FundAsk, settling: vr.Settling, exchLast: vr.ExchLast, exchPend: vr.ExchPend,
-				closed: vr.Closed, events: vr.Events, pend: vr.Pend.load(), putBack: vr.PutBack}
+			v := &xEthVault{id: id, vaultBase: vaultBase{account: vr.Account, chain: chain, settling: vr.Settling, putBack: vr.PutBack, events: vr.Events},
+				pq: vr.PQ.load(), user: vr.User, states: ethStatesLoad(vr.States), fundTx: vr.FundTx, fundAmt: vr.FundAmt, fundAsk: vr.FundAsk,
+				exchLast: vr.ExchLast, exchPend: vr.ExchPend, closed: vr.Closed, pend: vr.Pend.load()}
 			if vr.Pend != nil && vr.Pend.Leg > 0 {
 				chain, leg := chain, vr.Pend.Leg
 				fills = append(fills, func(legs map[string][]*fillLeg) { v.pend.leg = legAt(legs[chain], leg) })

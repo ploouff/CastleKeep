@@ -215,32 +215,6 @@ func (l *fillLeg) cash() int64 {
 	return l.cost() - l.fee()
 }
 
-// skimMost is how far an order's fills together may be from the exact sum,
-// against the wallet. Signed out of order they can be a few cents off for a
-// while; an exchange that takes a cent too many each time is stopped here.
-const skimMost = 10 * centParts
-
-// agrees checks what the exchange says a fill of this order moves: each sum may
-// only be rounded to a cent next to it. over is what the order's fills then
-// took beyond the exact sum, in parts of a cent.
-func (o *wOrder) agrees(f FillOffer) (cost, fee, over int64, ok bool) {
-	exact, r := divRest(f.Sats, f.Price, centParts)
-	if !f.Priced { // an exchange from before, or a fill from then
-		return exact, mulDiv64(exact, o.Fee, 10_000), o.Over, true
-	}
-	exactFee, fr := divRest(f.Cost, o.Fee, 10_000)
-	c, d := f.Cost-exact, f.Fee-exactFee
-	if c < 0 || c > 1 || d < 0 || d > 1 {
-		return f.Cost, f.Fee, o.Over, false
-	}
-	over = c*centParts - r
-	if o.Side == "sell" {
-		over = -over
-	}
-	over += o.Over + (d*10_000-fr)*(centParts/10_000)
-	return f.Cost, f.Fee, over, over <= skimMost
-}
-
 // XFeesView is the admin page's: the rates, and what they brought in.
 type XFeesView struct {
 	Now, Book   int64

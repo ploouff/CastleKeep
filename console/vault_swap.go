@@ -27,7 +27,6 @@ package main
 import (
 	"fmt"
 	"strings"
-	"time"
 )
 
 type SwapLeg struct {
@@ -77,116 +76,6 @@ const saleFirst = "The selling side comes first: it pays for this."
 
 // ------------------------------------------------------------------ exchange side
 
-func (x *Exchange) priceOf(chain string) (int64, string, error) {
-	if isEVM(chain) {
-		xe, err := x.evmc(chain)
-		if err != nil {
-			return 0, "", err
-		}
-		return xe.price, xe.ticker, nil
-	}
-	xc, ok := x.chains[chain]
-	if !ok {
-		return 0, "", userErr("Unknown chain.")
-	}
-	return xc.price, xc.cfg.Info.Ticker, nil
-}
-
-// swapLeg prepares one side of a swap, or an order book fill, and its pending
-// record (x.mu held). The record is only stored once both sides are ready
-// (set(true); set(false) takes it back). pendSide is how the commit treats
-// cash ("swap-buy", "fill-sell", ...); fill is ticked off with the trade.
-// sale names it if it's the sale that pays for another one (newSale), and
-// after is the sale that has to be signed before it, if any.
-func (x *Exchange) swapLeg(l SwapLeg, account, side string, sats, cost, fee int64, label, pendSide string, fill *fillLeg, sale, after string) (SwapOfferLeg, func(on bool), error) {
-	if isEVM(l.Chain) {
-		xe, v, err := x.ethVault(l.Chain, l.VaultID)
-		if err != nil {
-			return SwapOfferLeg{}, nil, err
-		}
-		if v.account != account {
-			return SwapOfferLeg{}, nil, userErr("That vault belongs to another account.")
-		}
-		if err := x.ethTradable(xe, v); err != nil {
-			return SwapOfferLeg{}, nil, err
-		}
-		last := v.latest()
-		user, exch := last.UserSats-sats, last.ExchSats+sats
-		if side == "buy" {
-			if sats > last.ExchSats {
-				return SwapOfferLeg{}, nil, userErr("The exchange's side of the %s vault holds %s, so that's the most you can get.", xe.ticker, fmtCoin(last.ExchSats, xe.ticker))
-			}
-			user, exch = last.UserSats+sats, last.ExchSats-sats
-		} else if sats > last.UserSats {
-			return SwapOfferLeg{}, nil, userErr("You only have %s in the %s vault.", fmtCoin(last.UserSats, xe.ticker), xe.ticker)
-		}
-		if fill == nil && pendSide != "fill-pay" { // (what a fill needs was set aside with its order)
-			if err := x.freeToTrade(xe.id, l.VaultID, side, sats, map[string]int64{"sell": last.UserSats, "buy": last.ExchSats}[side], xe.ticker); err != nil {
-				return SwapOfferLeg{}, nil, err
-			}
-		}
-		st := &ethState{Index: len(v.states), Label: label, UserSats: user, ExchSats: exch}
-		off := SwapOfferLeg{Eth: &EthStateOffer{l.VaultID, st.Index, label, user, exch, 0, ""}}
-		return off, func(on bool) {
-			if v.pend = nil; on {
-				v.pend = &xEthPend{kind: "order", side: pendSide, cost: cost, fee: fee, st: st, leg: fill, after: after, sale: sale}
-			}
-		}, nil
-	}
-	v, xc, err := x.vault(l.VaultID)
-	if err != nil {
-		return SwapOfferLeg{}, nil, err
-	}
-	if v.account != account || v.chain != l.Chain {
-		return SwapOfferLeg{}, nil, userErr("That vault belongs to another account.")
-	}
-	if v.settling {
-		return SwapOfferLeg{}, nil, userErr("A settlement was signed for that vault, so it can't trade any more.")
-	}
-	if err := x.tradable(v, xc); err != nil {
-		return SwapOfferLeg{}, nil, err
-	}
-	if err := v.freeToOffer(); err != nil {
-		return SwapOfferLeg{}, nil, err
-	}
-	last := v.latest()
-	t := xc.cfg.Info.Ticker
-	user, exch := last.UserSats-sats, last.ExchSats+sats
-	if side == "buy" {
-		if sats > last.ExchSats {
-			return SwapOfferLeg{}, nil, userErr("The exchange's side of the %s vault holds %s, so that's the most you can get.", t, fmtCoin(last.ExchSats, t))
-		}
-		user, exch = last.UserSats+sats, last.ExchSats-sats
-	} else if sats > last.UserSats {
-		return SwapOfferLeg{}, nil, userErr("You only have %s in the %s vault.", fmtCoin(last.UserSats, t), t)
-	}
-	if fill == nil {
-		if err := x.freeToTrade(v.chain, v.id, side, sats, map[string]int64{"sell": last.UserSats, "buy": last.ExchSats}[side], t); err != nil {
-			return SwapOfferLeg{}, nil, err
-		}
-	}
-	g := v.gen()
-	rs, rh := newSecret()
-	st, err := v.def.buildState(g, len(v.states), len(v.gens)-1, label, user, exch, rh, l.UHash)
-	if err != nil {
-		return SwapOfferLeg{}, nil, userErr("%v", err)
-	}
-	st.rSecret = rs
-	st.exchSigU = v.def.statePath(g).sign(st.utx, v.key)
-	sig := st.exchSigU
-	if after != "" {
-		sig = nil // swapBuy
-	} else if side == "buy" {
-		sig = x.maybeTamper(sig)
-	}
-	off := SwapOfferLeg{UTXO: &StateOffer{Index: st.Index, Label: label, UserSats: user, ExchSats: exch, RHash: rh, ExchSigU: sig}}
-	return off, func(on bool) {
-		if v.pend = nil; on {
-			v.pend = &xPending{kind: "order", side: pendSide, sats: sats, cost: cost, fee: fee, at: time.Now(), st: st, leg: fill, after: after, sale: sale}
-		}
-	}, nil
-}
-
 // newSale names an offer that pays for another one: a swap's selling side. Each
 // has its own name. (They used to be called after the vault and the number of
 // the new state. A wallet could then drop the offer and sign a much smaller
@@ -199,26 +88,13 @@ func (x *Exchange) saleSigned(sale string) {
 	if sale == "" {
 		return
 	}
-	paid := func(after *string, leg *fillLeg) {
-		if *after != sale {
-			return
-		}
-		if *after = ""; leg != nil {
-			leg.paid = true
-		}
-	}
-	for _, v := range x.vaults {
-		if p := v.pend; p != nil {
-			paid(&p.after, p.leg)
-		}
-	}
-	for _, xe := range x.evm {
-		for _, v := range xe.vaults {
-			if p := v.pend; p != nil {
-				paid(&p.after, p.leg)
+	x.eachVault(func(v anyVault) {
+		if d := trade(v); d != nil && d.after == sale {
+			if d.after = ""; d.leg != nil {
+				d.leg.paid = true
 			}
 		}
-	}
+	})
 }
 
 // swapBuy hands over the exchange's signature on the buying side of a swap
@@ -324,11 +200,11 @@ func (x *Exchange) swap(r SwapReq) (SwapResp, error) {
 	if x.canPay(r.Account, vaultKey(r.To.Chain, r.To.VaultID), cost, false) != nil {
 		sale = newSale()
 	}
-	buy, setBuy, err := x.swapLeg(r.To, r.Account, "buy", got, cost, feeBuy, buyLabel, "swap-buy", nil, "", sale)
+	buy, setBuy, err := x.offer(r.To, r.Account, "buy", got, buyLabel, deal{side: "swap-buy", cost: cost, fee: feeBuy, after: sale})
 	if err != nil {
 		return SwapResp{}, userErr("Can't buy %s: %s", fmtCoin(got, tt), strings.TrimSuffix(err.Error(), "."))
 	}
-	sell, setSell, err := x.swapLeg(r.From, r.Account, "sell", r.Sats, brings, feeSell, sellLabel, "swap-sell", nil, sale, "")
+	sell, setSell, err := x.offer(r.From, r.Account, "sell", r.Sats, sellLabel, deal{side: "swap-sell", cost: brings, fee: feeSell, sale: sale})
 	if err != nil {
 		return SwapResp{}, err
 	}

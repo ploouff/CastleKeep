@@ -9,7 +9,6 @@ package main
 
 import (
 	"bytes"
-	http "castlekeep-console/nethttp"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -18,18 +17,16 @@ import (
 	"sync/atomic"
 	"time"
 
+	http "castlekeep-console/nethttp"
+
 	"github.com/btcsuite/btcd/btcec/v2"
-	"github.com/btcsuite/btcd/btcec/v2/schnorr/musig2"
 	"github.com/btcsuite/btcd/txscript"
 	"github.com/btcsuite/btcd/wire"
 )
 
 type xChain struct {
-	*purse  // the exchange's own coins
-	price   int64
-	mode    string // honest, offline, malicious
-	spare   *int64 // what it can still add to vaults, as last looked up (spareLook)
-	spareAt time.Time
+	*purse // the exchange's own coins
+	xCoin
 
 	// the round of looking at the vaults (app_look_ahead.go)
 	looked int64           // the block at which every vault was last looked at
@@ -39,27 +36,25 @@ type xChain struct {
 }
 
 type xVault struct {
-	id, account, chain string
-	key                *btcec.PrivateKey // this vault's signing key
-	def                *vaultDef
-	gens               []*vgen
-	states             []*pstate
-	opened             bool // the wallet sent its signatures; the deposit may follow
-	pend               *xPending
-	spliceTx           *wire.MsgTx // the latest splice, if any
-	spliceFinished     bool
-	settleTx           *wire.MsgTx
-	settling           bool // a settlement was signed: no more trades, or the old split could be settled later
+	id string
+	vaultBase
+	key            *btcec.PrivateKey // this vault's signing key
+	def            *vaultDef
+	gens           []*vgen
+	states         []*pstate
+	opened         bool // the wallet sent its signatures; the deposit may follow
+	pend           *xPending
+	spliceTx       *wire.MsgTx // the latest splice, if any
+	spliceFinished bool
+	settleTx       *wire.MsgTx
 
 	// after an exit
 	published   *pstate
 	publishedBy string
 	closed      string // "settled", "claimed", "published"
 	closeSure   bool   // and what closed it is in a block
-	exiting     bool   // an exit request was seen (for the admin page)
 	regained    bool   // what it paid the exchange is among its coins again (regain); saved
 	sweepKind   string
-	events      []string
 
 	// offers the wallet gave up on (vault_finish.go): the exchange had signed
 	// the user's copy, so the wallet handed over its secret for each. Kept
@@ -67,32 +62,15 @@ type xVault struct {
 	dropped []*pstate
 
 	// its record in the file (app_save.go)
-	rec     *xVaultRec
-	mark    vaultMark
-	touched bool // asked for since the record was made
-
-	putBack bool // the exchange's file was an older copy, and the wallet hasn't shown what it has yet (app_put_back.go); saved
+	rec  *xVaultRec
+	mark vaultMark
 }
 
 type xPending struct {
-	leg       *fillLeg // the order book fill it's for, if any: done once the trade is recorded
-	kind      string   // "order" or "splice"
-	side      string
-	sats      int64
-	cost      int64 // the cash it moves, with the fee in it
-	fee       int64
-	after     string // it comes after this sale, which pays for it (newSale, vault_swap.go); "" once that's signed
-	sale      string // it is that sale
-	at        time.Time
-	st        *pstate
-	gen       *vgen
-	splice    *wire.MsgTx
-	fetch     txscript.PrevOutputFetcher
-	spliceSig []byte
-	// MuSig2 vaults: the splice's key-path signing (no secret nonce is kept)
-	ks                   *keySpend
-	xPartial             *musig2.PartialSignature
-	userNonce, exchNonce []byte
+	deal
+	st  *pstate
+	gen *vgen // a splice's
+	spliceHalf
 }
 
 // Exchange is the exchange server's state.
@@ -163,7 +141,7 @@ func NewExchange(cfgs map[string]UTXOConfig, rpc map[string]string) (*Exchange, 
 			return nil, err
 		}
 		k, _ := btcec.NewPrivateKey()
-		x.chains[id] = &xChain{purse: &purse{id: id, cfg: cfg, c: c, key: k, pay: walletScript(k)}, price: cfg.DefaultPrice, mode: "honest"}
+		x.chains[id] = &xChain{purse: &purse{id: id, cfg: cfg, c: c, key: k, pay: walletScript(k)}, xCoin: xCoin{ticker: cfg.Info.Ticker, price: cfg.DefaultPrice, mode: "honest"}}
 	}
 	return x, nil
 }
@@ -263,9 +241,8 @@ func (x *Exchange) cashBalance(r CashReq) (CashResp, error) {
 	return CashResp{CashCents: x.cash[r.Account], Seq: x.cashSeq[r.Account], Hold: x.cashReserved(r.Account) + x.cashHeld(r.Account, "", false)}, nil
 }
 
-func (v *xVault) log(f string, a ...any) { v.events = append(v.events, fmt.Sprintf(f, a...)) }
-func (v *xVault) gen() *vgen             { return v.gens[len(v.gens)-1] }
-func (v *xVault) latest() *pstate        { return v.states[len(v.states)-1] }
+func (v *xVault) gen() *vgen      { return v.gens[len(v.gens)-1] }
+func (v *xVault) latest() *pstate { return v.states[len(v.states)-1] }
 
 func (x *Exchange) vault(id string) (*xVault, *xChain, error) {
 	v, ok := x.vaults[id]
@@ -329,7 +306,7 @@ func (x *Exchange) openKeys(r OpenKeysReq) (OpenKeysResp, error) {
 		resp.ExchPub, resp.MuSig2 = xonly(k), def.musig
 	}
 	def.noDust, resp.NoDust = r.NoDust, r.NoDust
-	v := &xVault{id: newID(), account: r.Account, chain: r.Chain, key: k, def: def}
+	v := &xVault{id: newID(), vaultBase: vaultBase{account: r.Account, chain: r.Chain}, key: k, def: def}
 	x.vaults[v.id] = v
 	resp.VaultID, resp.Delay, resp.D2, resp.Anchors = v.id, def.delay, def.d2, def.anchors
 	return resp, nil
@@ -358,9 +335,8 @@ func (x *Exchange) openStart(r OpenStartReq) (OpenStartResp, error) {
 		return OpenStartResp{}, userErr("%v", err)
 	}
 	st.rSecret = rs
-	g.exitSigX = v.def.vaultPath(g).sign(g.exitTx, v.key)
-	g.refundSigX = v.def.refundPath(g).sign(g.refundTx, v.key)
-	st.exchSigU = v.def.statePath(g).sign(st.utx, v.key)
+	g.exitSigX, g.refundSigX = v.def.signGen(g, v.key)
+	st.exchSigU = v.def.signState(theExchange, g, st, v.key)
 	v.gens, v.states = []*vgen{g}, []*pstate{st}
 	return OpenStartResp{ExitSig: g.exitSigX, RefundSig: g.refundSigX, RHash: rh, ExchSigU: x.maybeTamper(st.exchSigU)}, nil
 }
@@ -372,13 +348,10 @@ func (x *Exchange) openFinish(r OpenFinishReq) (empty, error) {
 	if err != nil || len(v.gens) == 0 {
 		return empty{}, userErr("Unknown vault.")
 	}
-	g, st := v.gen(), v.latest()
-	if !v.def.vaultPath(g).userOK(g.exitTx, r.ExitSig) ||
-		!v.def.refundPath(g).userOK(g.refundTx, r.RefundSig) ||
-		!v.def.statePath(g).userOK(st.etx, r.UserSigE) {
+	g := v.gen()
+	if !v.def.takeGen(theUser, g, v.latest(), r.ExitSig, r.RefundSig, r.UserSigE) {
 		return empty{}, userErr("A signature from the wallet doesn't check out.")
 	}
-	g.exitSigU, g.refundSigU, st.userSigE = r.ExitSig, r.RefundSig, r.UserSigE
 	v.opened = true
 	kind := "Vault"
 	if v.def.hidden {
@@ -388,28 +361,39 @@ func (x *Exchange) openFinish(r OpenFinishReq) (empty, error) {
 	return empty{}, nil
 }
 
-// ------------------------------------------------------------------ trading
+// ------------------------------------------------------------------ trading (exchange_trade.go)
 
-// tradable: the vault's current output is confirmed, no exit has started,
-// nothing is pending and every state but the latest is revoked.
-func (x *Exchange) tradable(v *xVault, xc *xChain) error {
-	if !v.opened || v.closed != "" {
-		return userErr("This vault isn't open.")
+func (v *xVault) vid() string { return v.id }
+func (v *xVault) begun() bool { return v.opened }
+func (v *xVault) over() bool  { return v.closed != "" }
+func (v *xVault) open() bool  { return len(v.states) > 0 && v.closed == "" }
+func (v *xVault) idle() bool  { return v.pend == nil }
+
+func (v *xVault) now() split {
+	if len(v.states) == 0 {
+		return split{Index: -1}
 	}
-	if xc.mode == "offline" {
-		return userErr("The exchange is offline and isn't accepting orders.")
+	return v.latest().split()
+}
+
+func (v *xVault) pending() (*deal, split) {
+	if v.pend == nil {
+		return nil, split{}
 	}
-	if v.putBack {
-		return userErr(askShow)
-	}
-	g := v.gen()
+	return &v.pend.deal, v.pend.st.split()
+}
+
+// there: the vault's current output is confirmed, no exit has started and
+// every state but the latest is revoked.
+func (v *xVault) there(x *Exchange) error {
+	xc, g := x.chains[v.chain], v.gen()
 	if n, _ := xc.c.seen(g.vaultOut.Hash); n == 0 {
 		return userErr("The latest deposit into this vault hasn't confirmed yet: it needs a block first.")
 	}
 	// The wallet says where its deposit is and how much it holds, so look. (A
 	// transaction's number covers its outputs: once is enough.)
 	if !g.there && !xc.c.pays(g.vaultOut, g.vaultAmt, v.def.vaultScript(g.num)) {
-		return userErr("The exchange can't find this vault's deposit: %s paid to the vault's address.", fmtCoin(g.vaultAmt, xc.cfg.Info.Ticker))
+		return userErr("The exchange can't find this vault's deposit: %s paid to the vault's address.", fmtCoin(g.vaultAmt, xc.ticker))
 	}
 	g.there = true
 	for _, gg := range v.gens {
@@ -425,163 +409,83 @@ func (x *Exchange) tradable(v *xVault, xc *xChain) error {
 	return nil
 }
 
-func (x *Exchange) order(r OrderReq) (StateOffer, error) {
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	v, xc, err := x.vault(r.VaultID)
-	if err != nil {
-		return StateOffer{}, err
-	}
-	if v.settling {
-		return StateOffer{}, userErr("A settlement was signed for this vault, so it can't trade any more.")
-	}
-	if err := x.tradable(v, xc); err != nil {
-		return StateOffer{}, err
-	}
-	if err := v.freeToOffer(); err != nil {
-		return StateOffer{}, err
-	}
-	l := v.latest()
-	if r.Sats <= 0 {
-		return StateOffer{}, userErr("Enter an amount above zero.")
-	}
-	if err := x.priceFresh(v.chain, xc.cfg.Info.Ticker); err != nil {
-		return StateOffer{}, err
-	}
-	rate := x.feeOn(v.chain, false)
-	if err := feeAgreed(r.Fee, rate); err != nil {
-		return StateOffer{}, err
-	}
-	buy := r.Side == "buy"
-	cost := tradeCost(buy, r.Sats, xc.price)
-	fee := feeOf(cost, rate)
-	cost = withFee(buy, cost, rate)
-	user, exch := l.UserSats-r.Sats, l.ExchSats+r.Sats
-	label := fmt.Sprintf("Sold %s at %s", fmtCoin(r.Sats, xc.cfg.Info.Ticker), fmtPrice(xc.price))
-	switch r.Side {
-	case "sell":
-		if r.Sats > l.UserSats {
-			return StateOffer{}, userErr("You only have %s in the vault to sell.", fmtCoin(l.UserSats, xc.cfg.Info.Ticker))
-		}
-		if err := x.freeToTrade(v.chain, v.id, "sell", r.Sats, l.UserSats, xc.cfg.Info.Ticker); err != nil {
-			return StateOffer{}, err
-		}
-	case "buy":
-		if r.Sats > l.ExchSats {
-			return StateOffer{}, userErr("The exchange's side of the vault holds %s, so that's the most you can buy. Ask for more buying capacity to buy more.", fmtCoin(l.ExchSats, xc.cfg.Info.Ticker))
-		}
-		if err := x.freeToTrade(v.chain, v.id, "buy", r.Sats, l.ExchSats, xc.cfg.Info.Ticker); err != nil {
-			return StateOffer{}, err
-		}
-		if err := x.canPay(v.account, vaultKey(v.chain, v.id), cost, false); err != nil {
-			return StateOffer{}, err
-		}
-		user, exch = l.UserSats+r.Sats, l.ExchSats-r.Sats
-		label = fmt.Sprintf("Bought %s at %s", fmtCoin(r.Sats, xc.cfg.Info.Ticker), fmtPrice(xc.price))
-	default:
-		return StateOffer{}, userErr("Unknown order side.")
-	}
+func (v *xVault) propose(x *Exchange, next split, uHash []byte, label string, d deal) (SwapOfferLeg, func(bool), error) {
 	g := v.gen()
 	rs, rh := newSecret()
-	st, err := v.def.buildState(g, len(v.states), len(v.gens)-1, label, user, exch, rh, r.UHash)
+	st, err := v.def.buildState(g, next.Index, g.num, label, next.User, next.Exch, rh, uHash)
 	if err != nil {
-		return StateOffer{}, userErr("%v", err)
+		return SwapOfferLeg{}, nil, userErr("%v", err)
 	}
 	st.rSecret = rs
-	st.exchSigU = v.def.statePath(g).sign(st.utx, v.key)
-	v.pend = &xPending{kind: "order", side: r.Side, sats: r.Sats, cost: cost, fee: fee, at: time.Now(), st: st}
-	if err := x.saveNow(); err != nil { // the exchange's signature only leaves once it's on record
-		v.pend = nil
-		return StateOffer{}, err
+	st.exchSigU = v.def.signState(theExchange, g, st, v.key)
+	sig := st.exchSigU
+	if d.after != "" {
+		sig = nil // the sale that pays for it comes first (swapBuy)
+	} else if paysSide(d.side) || d.side == "sell" {
+		sig = x.maybeTamper(sig)
 	}
-	return StateOffer{Index: st.Index, Label: label, UserSats: user, ExchSats: exch, RHash: rh, ExchSigU: x.maybeTamper(st.exchSigU), Price: xc.price}, nil
+	off := SwapOfferLeg{UTXO: &StateOffer{Index: st.Index, Label: label, UserSats: next.User, ExchSats: next.Exch, RHash: rh, ExchSigU: sig}}
+	return off, func(on bool) {
+		if v.pend = nil; on {
+			v.pend = &xPending{deal: d, st: st}
+		}
+	}, nil
 }
 
-// commit finishes a trade: the wallet's signature on the exchange's copy and
-// its secret for the old state arrive, and the exchange answers with its own.
-// Everything that can be refused is checked first; then the coins and the
-// cash change together, and the file is saved before the answer leaves. A
-// wallet that didn't get the answer sends the same commit again and gets the
-// same answer (vault_finish.go).
-func (x *Exchange) commit(r CommitReq) (CommitResp, error) {
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	v, xc, err := x.vault(r.VaultID)
-	if err != nil {
-		return CommitResp{}, err
+func (v *xVault) answered(index int, sig, secret []byte) bool {
+	n := len(v.states)
+	if n < 2 || index != n-1 || v.states[n-2].Gen != v.states[n-1].Gen || !v.states[n-2].end(theUser, secret) {
+		return false
 	}
-	if n := len(v.states); n >= 2 && r.Index == n-1 && v.states[n-2].Gen == v.states[n-1].Gen && secretMatches(r.USecretPrev, v.states[n-2].uHash) {
-		return x.committed(v, v.states[n-2], r) // already recorded: the answer again
+	if last := v.latest(); last.userSigE == nil && v.def.stateSigned(theUser, v.gens[last.Gen], last, sig) {
+		last.userSigE = sig // (the wallet had published it before it answered: watchOffers)
 	}
-	p := v.pend
-	if p == nil || p.kind != "order" || p.st.Index != r.Index {
-		return CommitResp{}, userErr("There's no matching order waiting for your signature.")
+	return true
+}
+
+func (v *xVault) stillThere(x *Exchange) error {
+	if x.watch(v, x.chains[v.chain]); v.closed != "" { // (it looks at the chain now)
+		return userErr("The vault closed before the trade was finished, so the trade didn't happen.")
 	}
-	if p.after != "" {
-		return CommitResp{}, userErr(saleFirst)
+	return nil
+}
+
+func (v *xVault) take(_ *Exchange, sig, secret []byte) error {
+	st, prev := v.pend.st, v.latest()
+	if err := v.def.takeCommit(v.gen(), st, prev, sig, secret); err != nil {
+		return err
 	}
-	g, prev := v.gen(), v.latest()
-	if !v.def.statePath(g).userOK(p.st.etx, r.UserSigE) {
-		return CommitResp{}, userErr("Your signature on the new state doesn't check out.")
-	}
-	if !secretMatches(r.USecretPrev, prev.uHash) {
-		return CommitResp{}, userErr("That isn't your secret for state #%d.", prev.Index)
-	}
-	// The coins must still be able to follow: not on a vault that was settled
-	// or has closed since the offer (watch looks at the chain now).
-	if v.settling {
-		return CommitResp{}, userErr("A settlement was signed for this vault before the trade was finished, so the trade didn't happen.")
-	}
-	if x.watch(v, xc); v.closed != "" {
-		return CommitResp{}, userErr("The vault closed before the trade was finished, so the trade didn't happen.")
-	}
-	// (The cash was set aside when the offer was made: canPay.)
-	x.recordTrade(v, p)
-	return x.committed(v, prev, r)
+	st.userSigE = sig
+	prev.end(theUser, secret)
+	return nil
+}
+
+func (v *xVault) advance() string {
+	st := v.pend.st
+	v.states, v.pend = append(v.states, st), nil
+	return st.Label
 }
 
 func (x *Exchange) settle(r SettleReq) (SettleResp, error) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	v, xc, err := x.vault(r.VaultID)
+	v, _, err := x.vault(r.VaultID)
 	if err != nil {
 		return SettleResp{}, err
 	}
-	switch xc.mode {
-	case "offline":
-		return SettleResp{}, userErr("The exchange is offline. Request an exit instead.")
-	case "malicious":
-		return SettleResp{}, userErr("The exchange won't co-sign a settlement. Request an exit instead.")
-	}
-	if err := x.tradable(v, xc); err != nil {
+	if err := x.maySettle(v); err != nil {
 		return SettleResp{}, err
 	}
-	g := v.gen()
-	tx := v.def.settleTx(g, v.latest())
-	vp := v.def.vaultPath(g)
-	if v.def.musig {
-		fetch := vp.fetch()
-		// Key path: a fresh nonce, our partial signature, and the nonce's
-		// secret half is gone once it has signed (vault_btc_musig.go).
-		ks, err := v.def.vaultSpend(tx, 0, fetch)
-		if err != nil {
-			return SettleResp{}, err
-		}
-		n, err := newMusigNonce(v.key)
-		if err != nil {
-			return SettleResp{}, err
-		}
-		ps, err := ks.sign(v.key, n, r.UserNonce)
-		if err != nil {
-			return SettleResp{}, userErr("Couldn't make the MuSig2 signature: %v", err)
-		}
-		v.settleTx, v.settling = tx, true
-		x.endOrders()
-		return SettleResp{ExchNonce: n.pub(), ExchPartial: x.maybeTamper(encodePartial(ps))}, nil
+	tx, out, err := v.def.signSettle(v.gen(), v.latest(), v.key, r.UserNonce)
+	if err != nil {
+		return SettleResp{}, err
 	}
 	v.settleTx, v.settling = tx, true
 	x.endOrders()
-	return SettleResp{ExchSig: vp.sign(tx, v.key)}, nil
+	if len(out.ExchPartial) > 0 {
+		out.ExchPartial = x.maybeTamper(out.ExchPartial)
+	}
+	return out, nil
 }
 
 func (x *Exchange) addCash(r CashReq) (CashResp, error) {
@@ -603,35 +507,21 @@ func (x *Exchange) admin(r AdminReq) (empty, error) {
 			return empty{}, err
 		}
 	}
-	if xe := x.evm[r.Chain]; xe != nil {
-		switch r.Mode {
-		case "":
-		case "honest", "offline", "malicious":
-			xe.mode = r.Mode
-		default:
-			return empty{}, userErr("Unknown mode.")
-		}
-		if r.Price != 0 {
-			x.setPrice(r.Chain, r.Price)
-		}
-		x.requote(r.Chain) // the exchange's own quotes follow the new price or mode
-		return empty{}, nil
-	}
-	xc, ok := x.chains[r.Chain]
-	if !ok {
+	c := x.coin(r.Chain)
+	if c == nil {
 		return empty{}, userErr("Unknown chain.")
 	}
 	switch r.Mode {
 	case "":
 	case "honest", "offline", "malicious":
-		xc.mode = r.Mode
+		c.mode = r.Mode
 	default:
 		return empty{}, userErr("Unknown mode.")
 	}
 	if r.Price != 0 {
 		x.setPrice(r.Chain, r.Price)
 	}
-	x.requote(r.Chain)
+	x.requote(r.Chain) // the exchange's own quotes follow the new price or mode
 	return empty{}, nil
 }
 
@@ -695,29 +585,11 @@ func (x *Exchange) capacity(r CapacityReq) (CapacityOffer, error) {
 	if r.Proto < safeProto {
 		return CapacityOffer{}, userErr(oldWallet)
 	}
-	if v.settling {
-		return CapacityOffer{}, userErr("A settlement was signed for this vault, so it can't trade any more.")
-	}
-	if err := x.tradable(v, xc); err != nil {
+	fee, err := x.mayAdd(v, r.Sats)
+	if err != nil {
 		return CapacityOffer{}, err
 	}
-	if err := v.freeToOffer(); err != nil {
-		return CapacityOffer{}, err
-	}
-	if r.Sats < 100_000 || r.Sats > 5*unit {
-		return CapacityOffer{}, userErr("Ask for between 0.001 and 5.")
-	}
-	fee := capacityFee(r.Sats)
-	l, g := v.latest(), v.gen()
-	if fee > l.UserSats {
-		return CapacityOffer{}, userErr("The fee is more than your share of the vault.")
-	}
-	if x.freeToTrade(v.chain, v.id, "sell", fee, l.UserSats, "") != nil {
-		return CapacityOffer{}, userErr(feeHeld)
-	}
-	if err := x.addRoom(v.account, v.chain); err != nil {
-		return CapacityOffer{}, err
-	}
+	g := v.gen()
 	var ins []spliceIn
 	var in int64
 	promised := x.promisedCoins(v)
@@ -743,48 +615,31 @@ func (x *Exchange) capacity(r CapacityReq) (CapacityOffer, error) {
 		}
 		tx.TxIn[i].Witness = w
 	}
-	ng := v.def.buildGen(len(v.gens), wire.OutPoint{Hash: tx.TxHash(), Index: 0}, g.vaultAmt+r.Sats, g.userDep, g.exchDep+r.Sats)
+	ng := v.def.buildGen(g.num+1, wire.OutPoint{Hash: tx.TxHash(), Index: 0}, g.vaultAmt+r.Sats, g.userDep, g.exchDep+r.Sats)
 	rs, rh := newSecret()
 	label := fmt.Sprintf("Exchange locked %s (fee %s)", fmtCoin(r.Sats, xc.cfg.Info.Ticker), fmtCoin(fee, xc.cfg.Info.Ticker))
-	st, err := v.def.buildState(ng, len(v.states), len(v.gens), label, l.UserSats-fee, l.ExchSats+r.Sats+fee, rh, r.UHash)
+	next := v.now().grown(r.Sats, fee)
+	st, err := v.def.buildState(ng, next.Index, ng.num, label, next.User, next.Exch, rh, r.UHash)
 	if err != nil {
 		return CapacityOffer{}, userErr("%v", err)
 	}
 	st.rSecret = rs
-	ng.exitSigX = v.def.vaultPath(ng).sign(ng.exitTx, v.key)
-	ng.refundSigX = v.def.refundPath(ng).sign(ng.refundTx, v.key)
-	st.exchSigU = v.def.statePath(ng).sign(st.utx, v.key)
-	p := &xPending{kind: "splice", sats: r.Sats, at: time.Now(), st: st, gen: ng, splice: tx, fetch: fetch}
+	ng.exitSigX, ng.refundSigX = v.def.signGen(ng, v.key)
+	st.exchSigU = v.def.signState(theExchange, ng, st, v.key)
+	half, err := v.def.signSplice(g, tx, fetch, v.key, r.UserNonce)
+	if err != nil {
+		return CapacityOffer{}, err
+	}
 	// The exchange's signatures that would send the splice stay here until the
 	// wallet has signed everything: an offer nobody finishes is worth nothing.
 	bare := tx.Copy()
 	for _, in := range bare.TxIn {
 		in.Witness = nil
 	}
-	off := CapacityOffer{SpliceTx: txHex(bare), ExitSig: ng.exitSigX,
+	off := CapacityOffer{SpliceTx: txHex(bare), ExitSig: ng.exitSigX, SpliceNonce: half.exchNonce,
 		RefundSig: ng.refundSigX, RHash: rh, ExchSigU: x.maybeTamper(st.exchSigU),
 		State: StateOffer{Index: st.Index, Label: label, UserSats: st.UserSats, ExchSats: st.ExchSats, RHash: rh, ExchSigU: st.exchSigU}}
-	if v.def.musig {
-		// Key path: a fresh nonce signs our partial signature once and its
-		// secret half is gone (vault_btc_musig.go). We keep only the public parts.
-		ks, err := v.def.vaultSpend(tx, 0, fetch)
-		if err != nil {
-			return CapacityOffer{}, err
-		}
-		n, err := newMusigNonce(v.key)
-		if err != nil {
-			return CapacityOffer{}, err
-		}
-		ps, err := ks.sign(v.key, n, r.UserNonce)
-		if err != nil {
-			return CapacityOffer{}, userErr("Couldn't make the MuSig2 signature: %v", err)
-		}
-		p.ks, p.xPartial, p.userNonce, p.exchNonce = ks, ps, r.UserNonce, n.pub()
-		off.SpliceNonce = n.pub()
-	} else {
-		p.spliceSig = v.def.vaultPath(g).signIn(tx, 0, fetch, v.key)
-	}
-	v.pend = p
+	v.pend = &xPending{deal: deal{kind: "splice", sats: r.Sats, at: time.Now()}, st: st, gen: ng, spliceHalf: half}
 	off.Prevouts = append([]spliceIn{{g.vaultOut, g.vaultAmt, v.def.vaultScript(g.num)}}, ins...)
 	return off, nil
 }
@@ -804,23 +659,8 @@ func (x *Exchange) capacityCommit(r CapacityCommitReq) (empty, error) {
 		return empty{}, userErr("There's no splice waiting for your signature.")
 	}
 	ng, st := p.gen, p.st
-	vp := v.def.vaultPath(v.gen()) // the generation the splice spends
-	var witness wire.TxWitness
-	spliceOK := false
-	if p.ks != nil {
-		// Key path: check the wallet's partial signature and combine.
-		if theirs, ok := p.ks.verifyPartial(r.SplicePartial, v.def.user, p.userNonce, p.exchNonce); ok {
-			if sig, err := p.ks.combine(p.xPartial, theirs); err == nil {
-				witness, spliceOK = wire.TxWitness{sig}, true
-			}
-		}
-	} else if vp.okIn(p.splice, 0, p.fetch, vp.user, r.SpliceSig) {
-		witness, spliceOK = vp.bothWitness(r.SpliceSig, p.spliceSig), true
-	}
-	if !spliceOK ||
-		!v.def.vaultPath(ng).userOK(ng.exitTx, r.ExitSig) ||
-		!v.def.refundPath(ng).userOK(ng.refundTx, r.RefundSig) ||
-		!v.def.statePath(ng).userOK(st.etx, r.UserSigE) {
+	witness := v.def.takeSpliceSig(v.gen(), &p.spliceHalf, r.SpliceSig, r.SplicePartial)
+	if witness == nil || !v.def.takeGen(theUser, ng, st, r.ExitSig, r.RefundSig, r.UserSigE) {
 		return empty{}, userErr("A signature from the wallet doesn't check out.")
 	}
 	tx := p.splice.Copy()
@@ -830,7 +670,6 @@ func (x *Exchange) capacityCommit(r CapacityCommitReq) (empty, error) {
 	// If it can't be sent, everything is put back.
 	err = x.post(xc, tx, func() func() {
 		gens, states, was, wasDone := v.gens, v.states, v.spliceTx, v.spliceFinished
-		ng.exitSigU, ng.refundSigU, st.userSigE = r.ExitSig, r.RefundSig, r.UserSigE
 		v.gens = append(v.gens, ng)
 		v.states = append(v.states, st)
 		v.spliceTx, v.spliceFinished, v.pend = tx, false, nil
@@ -861,11 +700,11 @@ func (x *Exchange) capacityFinish(r CapacityFinishReq) (CommitResp, error) {
 	if xc.c.confs(v.spliceTx) == 0 {
 		return CommitResp{}, userErr("The splice hasn't confirmed yet.")
 	}
-	if !secretMatches(r.USecretPrev, prev.uHash) {
-		return CommitResp{}, userErr("That isn't your secret for state #%d.", prev.Index)
+	if err := takeSecret(prev, r.USecretPrev); err != nil {
+		return CommitResp{}, err
 	}
 	if !v.spliceFinished { // (else the wallet didn't get the answer: here it is again)
-		prev.uSecret, prev.revoked = r.USecretPrev, true
+		prev.end(theUser, r.USecretPrev)
 		v.spliceFinished = true
 		v.dropped = nil // they spend the exit of the old vault output, which is gone
 	}

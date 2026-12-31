@@ -538,7 +538,7 @@ func TestOldCopyOffer(t *testing.T) {
 					xv := s.x.vaults[v.id]
 					last := xv.latest()
 					xv.states, xv.dropped = xv.states[:len(xv.states)-1], nil
-					xv.pend = &xPending{kind: "order", side: "sell", sats: oneCoin / 10, st: last}
+					xv.pend = &xPending{deal: deal{kind: "order", side: "sell", sats: oneCoin / 10}, st: last}
 				}
 				s.from2(old, nil)
 				s.w.Tick()

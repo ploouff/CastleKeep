@@ -126,7 +126,7 @@ func TestFeeParts(t *testing.T) {
 		}
 		rnd.Shuffle(len(legs)/2, func(a, b int) { legs[2*a], legs[2*a+1] = legs[2*a+1], legs[2*a] })
 		for _, l := range legs {
-			c, f, over, ok := w.agrees(FillOffer{Sats: l.sats, Price: l.price, Priced: true, Cost: l.costs, Fee: l.fees})
+			c, f, over, ok := w.terms().agrees(FillOffer{Sats: l.sats, Price: l.price, Priced: true, Cost: l.costs, Fee: l.fees})
 			if !ok || c != l.costs || f != l.fees {
 				t.Fatalf("the wallet doesn't agree with %+v (%d over)", l, over)
 			}
@@ -138,7 +138,7 @@ func TestFeeParts(t *testing.T) {
 	w, took := &wOrder{Side: "buy", Fee: 10}, 0
 	for ; took < 100; took++ {
 		cost, _ := divRest(100_001, 65_000*perDollar, centParts)
-		_, _, over, ok := w.agrees(FillOffer{Sats: 100_001, Price: 65_000 * perDollar, Priced: true, Cost: cost + 1, Fee: feeOf(cost+1, 10)})
+		_, _, over, ok := w.terms().agrees(FillOffer{Sats: 100_001, Price: 65_000 * perDollar, Priced: true, Cost: cost + 1, Fee: feeOf(cost+1, 10)})
 		if !ok {
 			break
 		}
@@ -149,7 +149,7 @@ func TestFeeParts(t *testing.T) {
 	}
 	for _, f := range []FillOffer{{Cost: 6502, Fee: 7}, {Cost: 6499, Fee: 7}, {Cost: 6500, Fee: 8}, {Cost: 6500, Fee: 5}} {
 		if f.Sats, f.Price, f.Priced = 100_000, 65_000*perDollar, true; true {
-			if _, _, _, ok := (&wOrder{Side: "buy", Fee: 10}).agrees(f); ok {
+			if _, _, _, ok := (orderTerms{Side: "buy", Fee: 10}).agrees(f); ok {
 				t.Fatalf("the wallet agrees with %+v", f)
 			}
 		}

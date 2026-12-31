@@ -200,7 +200,7 @@ func (e *EthEngine) solSaid(tag string, id *big.Int, nonce, user int64) []byte {
 	if opened == 0 || nonce < 0 || user < 0 {
 		return nil
 	}
-	if tag == "castlekeep-settle" {
+	if tag == forSettle {
 		return solSettleMsg(at, opened, uint64(nonce), uint64(user)*e.solPer())
 	}
 	return solStateMsg(at, opened, uint64(nonce), uint64(user)*e.solPer())
@@ -607,7 +607,7 @@ func (e *EthEngine) solAndPay(id *big.Int, user int64, first func(v *solVault) [
 func (e *EthEngine) solSettleData(id *big.Int, nonce, user int64, us, xs []byte) string {
 	at, _ := solVaultOf(id)
 	p, _ := e.solProgram()
-	m := e.solSaid("castlekeep-settle", id, nonce, user)
+	m := e.solSaid(forSettle, id, nonce, user)
 	if m == nil || len(us) != 64 || len(xs) != 64 {
 		return solData()
 	}
@@ -623,7 +623,7 @@ func (e *EthEngine) submitFor(pq bool, id *big.Int, st *ethState) string {
 	}
 	v, _, err := e.solVaultNow(id)
 	p, err2 := e.solProgram()
-	m := e.solSaid("castlekeep-state", id, int64(st.Index), st.UserSats)
+	m := e.solSaid(forState, id, int64(st.Index), st.UserSats)
 	if err != nil || err2 != nil || v == nil || m == nil || len(st.userSig) != 64 || len(st.exchSig) != 64 {
 		return solData()
 	}
