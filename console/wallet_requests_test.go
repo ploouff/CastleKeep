@@ -63,7 +63,7 @@ func (e *friendEnv) gotten(w *Wallet, n int) hEntry {
 	return last
 }
 
-func (w *Wallet) notesWaiting() int {
+func notesWaiting(w *Wallet) int {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return len(w.paid.wait)
@@ -124,7 +124,7 @@ func TestWhoPaidBitcoin(t *testing.T) {
 	e.refused(tell(mal, q.Txid), "on the network already")
 
 	// Until it's in a block, sam only waits.
-	e.wait("sam didn't collect the note", func() bool { sam.Tick(); time.Sleep(20 * time.Millisecond); return sam.notesWaiting() == 1 })
+	e.wait("sam didn't collect the note", func() bool { sam.Tick(); time.Sleep(20 * time.Millisecond); return notesWaiting(sam) == 1 })
 	if l := len(sam.hist); l != 0 {
 		t.Fatalf("sam's history before the block: %+v", sam.hist)
 	}
@@ -151,7 +151,7 @@ func TestWhoPaidBitcoin(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 		return sam.Balance("btc") == unit/10+unit/20
 	})
-	e.wait("the lie wasn't collected", func() bool { sam.Tick(); time.Sleep(20 * time.Millisecond); return sam.notesWaiting() == 1 })
+	e.wait("the lie wasn't collected", func() bool { sam.Tick(); time.Sleep(20 * time.Millisecond); return notesWaiting(sam) == 1 })
 	if len(sam.hist) != 1 {
 		t.Fatalf("sam's history: %+v", sam.hist)
 	}
@@ -171,7 +171,7 @@ func TestWhoPaidBitcoin(t *testing.T) {
 		t.Fatalf("saved: %d %+v", again.paid.got, again.paid.wait)
 	}
 	again.takeNotes([]PayNote{{ID: 99, From: "Mallory", Chain: "btc", Tx: strings.ToUpper(q.Txid)}})
-	if again.notesWaiting() != 1 {
+	if notesWaiting(again) != 1 {
 		t.Fatal("a second note about a payment that's in the history was taken")
 	}
 
@@ -252,11 +252,11 @@ func TestWhoPaidLimits(t *testing.T) {
 		many = append(many, PayNote{ID: int64(i), From: fmt.Sprintf("other%d", i%30), Chain: "eth", Tx: fmt.Sprintf("0xb%063x", i)})
 	}
 	sam.takeNotes(many[:301])
-	if n := sam.notesWaiting(); n != notesFrom+1 || sam.paid.wait[0].ID != 291 {
+	if n := notesWaiting(sam); n != notesFrom+1 || sam.paid.wait[0].ID != 291 {
 		t.Fatalf("%d waiting, from %d", n, sam.paid.wait[0].ID)
 	}
 	sam.takeNotes(many)
-	if n := sam.notesWaiting(); n != noteWaitMost || sam.paid.wait[n-1].ID != 420 || sam.paid.got != 420 {
+	if n := notesWaiting(sam); n != noteWaitMost || sam.paid.wait[n-1].ID != 420 || sam.paid.got != 420 {
 		t.Fatalf("%d waiting, %d the last", n, sam.paid.got)
 	}
 	// Those that don't come are looked for less and less, and then forgotten.

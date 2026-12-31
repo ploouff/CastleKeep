@@ -127,15 +127,15 @@ func (d *vaultDef) takeGen(by party, g *vgen, first *pstate, exit, refund, state
 
 // ------------------------------------------------------------------ a new state
 
-func (s *pstate) split() split    { return split{s.Index, s.UserSats, s.ExchSats} }
-func (o StateOffer) split() split { return split{o.Index, o.UserSats, o.ExchSats} }
+func (s *pstate) split() split   { return split{s.Index, s.UserSats, s.ExchSats} }
+func offered(o StateOffer) split { return split{o.Index, o.UserSats, o.ExchSats} }
 
 // takeOffer is the wallet's check of a state the exchange offers for
 // generation g (the vault's number gen): exactly the split that was asked
 // for, of all the coins in the vault, publishable, and signed by the exchange.
 // secret is the wallet's own for it.
 func (d *vaultDef) takeOffer(g *vgen, gen int, off StateOffer, want split, secret []byte) (*pstate, error) {
-	if err := off.split().agreed(want); err != nil {
+	if err := offered(off).agreed(want); err != nil {
 		return nil, err
 	}
 	if len(secret) != 32 || want.total() != g.vaultAmt {

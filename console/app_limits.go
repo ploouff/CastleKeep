@@ -325,9 +325,7 @@ func (c *readCache) look(path string, req, resp any, send func() error, many fun
 		return send()
 	}
 	key := path + " " + string(rb)
-	if _, ok := pageKinds[path]; ok {
-		c.wants(key, path, rb)
-	}
+	c.wants(key, path, rb)
 	c.mu.Lock()
 	gen := c.gen
 	c.mu.Unlock()
@@ -339,7 +337,7 @@ func (c *readCache) look(path string, req, resp any, send func() error, many fun
 			return nil
 		}
 	}
-	if _, ok := pageKinds[path]; ok && many != nil {
+	if many != nil {
 		if ok, err := c.all(key, path, rb, resp, many); ok {
 			return err
 		}

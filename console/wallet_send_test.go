@@ -233,7 +233,7 @@ func TestLockKeepsFee(t *testing.T) {
 		}
 		s.ok(w.EthOpen("eth", most, pq))
 		s.mine(1)
-		s.ok(s.x.setMode("eth", "offline"))
+		s.ok(setMode(s.x, "eth", "offline"))
 		s.ok(w.Exit("eth"))
 		s.mine(1)
 		s.finish()

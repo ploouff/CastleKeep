@@ -22,23 +22,21 @@ package main
 // Test networks only. Not audited.
 
 import (
-	http "castlekeep-console/nethttp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	http "castlekeep-console/nethttp"
+
 	"github.com/btcsuite/btcd/btcec/v2"
-	"github.com/btcsuite/btcd/btcec/v2/schnorr"
 )
 
 const (
-	cardMost    = 32               // addresses on a card
 	friendsMost = 200              // friends a wallet remembers; the one paid longest ago goes first
 	cardAgain   = time.Hour        // a card that didn't change is sent again after this, in case the server lost it
 	cardRetry   = 30 * time.Second // after no answer
@@ -51,68 +49,6 @@ type PayCard struct {
 	Addrs map[string]string // chain -> address
 	At    int64             // when it was made (Unix seconds)
 	Sig   string
-}
-
-// digest is what a card's signature is on.
-func (c *PayCard) digest() []byte {
-	var b strings.Builder
-	fmt.Fprintf(&b, "castlekeep-pay-card-1\n%s\n%s\n%d\n", strings.ToLower(c.User), c.Key, c.At)
-	ids := make([]string, 0, len(c.Addrs))
-	for id := range c.Addrs {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	for _, id := range ids {
-		fmt.Fprintf(&b, "%s=%s\n", id, c.Addrs[id])
-	}
-	h := sha256.Sum256([]byte(b.String()))
-	return h[:]
-}
-
-func (c *PayCard) sign(k *btcec.PrivateKey) error {
-	c.Key = hex.EncodeToString(xonly(k))
-	sig, err := schnorr.Sign(k, c.digest())
-	if err != nil {
-		return err
-	}
-	c.Sig = hex.EncodeToString(sig.Serialize())
-	return nil
-}
-
-// check: the card is for this username, and signed with the key it names.
-func (c *PayCard) check(user string) error {
-	bad := userErr("That isn't a signed card for %s.", user)
-	key, err := acctUser(user)
-	if err != nil {
-		return err
-	}
-	if of, err := acctUser(c.User); err != nil || of != key || len(c.Addrs) == 0 || len(c.Addrs) > cardMost {
-		return bad
-	}
-	for id, a := range c.Addrs {
-		if !cardWord(id, 16) || !cardWord(a, 100) {
-			return bad
-		}
-	}
-	kb, err1 := hex.DecodeString(c.Key)
-	sb, err2 := hex.DecodeString(c.Sig)
-	if err1 != nil || err2 != nil || c.Key != strings.ToLower(c.Key) {
-		return bad
-	}
-	if !keySigned(kb, c.digest(), sb) {
-		return bad
-	}
-	return nil
-}
-
-// cardWord: letters and digits only, so a line of the digest can't hold two.
-func cardWord(s string, most int) bool {
-	for i := 0; i < len(s); i++ {
-		if !isLetter(s[i]) && !isDigit(s[i]) {
-			return false
-		}
-	}
-	return s != "" && len(s) <= most
 }
 
 // checkCode is a friend's key in short (60 bits), to read out: "K7QM-2XRD-9TFB".
@@ -164,7 +100,7 @@ func (t *Tower) acctCard(r AcctCardReq) (empty, error) {
 		return empty{}, a.elsewhere(r.Session)
 	}
 	if r.Card != nil {
-		if err := r.Card.check(a.User); err != nil {
+		if err := checkCard(r.Card, a.User); err != nil {
 			return empty{}, err
 		}
 	}
@@ -290,7 +226,7 @@ func (w *Wallet) cardAddrs() map[string]string {
 // addrsKey tells two cards' addresses apart.
 func addrsKey(a map[string]string) string {
 	c := PayCard{Addrs: a}
-	return hex.EncodeToString(c.digest())
+	return hex.EncodeToString(cardDigest(&c))
 }
 
 // putCard sends the wallet's card, or takes it off the server (paid.line held).
@@ -312,7 +248,7 @@ func (w *Wallet) putCard(on bool) error {
 		if len(c.Addrs) == 0 {
 			return userErr("Your wallet has no address yet. Try again in a moment.")
 		}
-		if err := c.sign(f.cardKey()); err != nil {
+		if err := signCard(c, f.cardKey()); err != nil {
 			return err
 		}
 		req.Card = c
@@ -407,7 +343,7 @@ func (w *Wallet) find(name string) (*PayCard, error) {
 	if r.Card == nil {
 		return nil, userErr("The server has no address of %s.", name)
 	}
-	if err := r.Card.check(name); err != nil {
+	if err := checkCard(r.Card, name); err != nil {
 		return nil, userErr("The server's answer for %s isn't signed as it should be, so nothing is sent. Ask %s for their address.", name, name)
 	}
 	return r.Card, nil

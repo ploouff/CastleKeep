@@ -518,7 +518,7 @@ func TestAttackForgottenSplice(t *testing.T) {
 				}
 				continue
 			}
-			g.net.throwOut(parent.TxHash())
+			throwOut(g.net, parent.TxHash())
 			g.look()
 			if len(v.splices) != 1 {
 				t.Error("the wallet forgot what it had signed")
@@ -526,7 +526,7 @@ func TestAttackForgottenSplice(t *testing.T) {
 			if err := g.w.Order("btc", "sell", 1000); !isUnfinished(err) {
 				t.Errorf("a trade while the exchange can still use the older signatures: %v", err)
 			}
-			if !g.net.pushIn(parent) {
+			if !pushIn(g.net, parent) {
 				t.Fatal("the payment behind it wasn't taken again")
 			}
 			g.net.mine(1)

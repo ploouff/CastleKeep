@@ -30,12 +30,14 @@ import (
 )
 
 const (
-	starterPerAddress = 3       // wallets one internet connection can get starter coins for in a day
-	starterPerDayDef  = 10      // wallets a day on each network, until the operator changes it
-	starterMost       = unit    // the most the operator can set per wallet (1 coin)
-	starterGasRoom    = 100_000 // EVM: kept back for the exchange's own gas (0.001)
-	starterDayMost    = 1000    // the most wallets a day the operator can set
+	starterPerAddress = 3  // wallets one internet connection can get starter coins for in a day
+	starterPerDayDef  = 10 // wallets a day on each network, until the operator changes it
+
+	starterGasRoom = 100_000 // EVM: kept back for the exchange's own gas (0.001)
+	starterDayMost = 1000    // the most wallets a day the operator can set
 )
+
+const starterMost = unit // the most the operator can set per wallet (1 coin)
 
 // starterSalt scrambles internet addresses (addrHash). It's made anew each time
 // the program starts and never saved.

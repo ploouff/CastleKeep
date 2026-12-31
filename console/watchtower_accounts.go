@@ -58,11 +58,16 @@ import (
 
 const (
 	acctMinPassword = backupMinPassword // characters
-	acctFailsFree   = 5                 // wrong tries in a row before the account waits
-	acctLockMax     = time.Hour
-	acctUserMin     = 3
-	acctUserMax     = 24
+
 )
+
+const acctFailsFree = 5 // wrong tries in a row before the account waits
+
+const acctLockMax = time.Hour
+
+const acctUserMin = 3
+
+const acctUserMax = 24
 
 // acctCheckEvery is how often a signed-in page asks whether it is still the
 // signed-in device (app_browser_js.go). A variable for the tests.

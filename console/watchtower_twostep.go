@@ -36,8 +36,9 @@ import (
 const (
 	twoStepPeriod = 30 // seconds a code lasts
 	twoStepSkew   = 1  // codes this many periods early or late still work (a phone's clock a little off)
-	twoStepKeyLen = 20 // bytes of key (160 bits, as RFC 4226 suggests)
 )
+
+const twoStepKeyLen = 20 // bytes of key (160 bits, as RFC 4226 suggests)
 
 // twoStepAsk is the watchtower's answer when the password was right and a
 // code is needed; the page then asks for the code.

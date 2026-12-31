@@ -267,14 +267,14 @@ func ethStateRecOf(s *ethState) ethStateRec {
 	return ethStateRec{s.Index, s.Label, s.UserSats, s.ExchSats, s.Height, s.userSig, s.exchSig}
 }
 
-func (r ethStateRec) load() *ethState {
+func ethStateLoad(r ethStateRec) *ethState {
 	return &ethState{Index: r.Index, Label: r.Label, UserSats: r.UserSats, ExchSats: r.ExchSats, Height: r.Height, userSig: r.UserSig, exchSig: r.ExchSig}
 }
 
 func ethStatesLoad(rs []ethStateRec) []*ethState {
 	var out []*ethState
 	for _, r := range rs {
-		out = append(out, r.load())
+		out = append(out, ethStateLoad(r))
 	}
 	return out
 }
@@ -630,6 +630,12 @@ func (x *Exchange) SaveAndStop() {
 // xParts is the exchange's record with its long lists by name, so a save
 // finds what changed quickly. The records behind the pointers are never
 // changed: when something changes, they're made again.
+func init() {
+	compareFast(map[string]*xVaultRec(nil))
+	compareFast(map[string]*xEthVaultRec(nil))
+	compareFast(map[int]*orderRec(nil))
+}
+
 type xParts struct {
 	Head   xSave
 	Vaults map[string]*xVaultRec

@@ -422,7 +422,7 @@ func callHeaders(who string, client asker, base, path string, req, resp any, hea
 	}
 	r, err := client.Do(hr)
 	if err != nil {
-		return lostErr{userErr("Couldn't reach %s: %v", who, err)}
+		return unanswered(userErr("Couldn't reach %s: %v", who, err))
 	}
 	defer r.Body.Close()
 	if r.StatusCode != http.StatusOK {
@@ -430,18 +430,18 @@ func callHeaders(who string, client asker, base, path string, req, resp any, hea
 		json.NewDecoder(r.Body).Decode(&e)
 		if e.Error == "" && r.StatusCode >= http.StatusBadGateway && r.StatusCode <= http.StatusGatewayTimeout {
 			// Only the web server in front of it is there (while it's being updated, say).
-			return saidErr{r.StatusCode, userErr("Couldn't reach %s: %s", who, r.Status)}
+			return answered(r.StatusCode, userErr("Couldn't reach %s: %s", who, r.Status))
 		}
 		if e.Error == "" {
 			e.Error = r.Status
 		}
-		return saidErr{r.StatusCode, userErr("%s said: %s", strings.ToUpper(who[:1])+who[1:], e.Error)}
+		return answered(r.StatusCode, userErr("%s said: %s", strings.ToUpper(who[:1])+who[1:], e.Error))
 	}
 	if resp == nil {
 		return nil
 	}
 	if err := json.NewDecoder(r.Body).Decode(resp); err != nil {
-		return lostErr{fmt.Errorf("couldn't read %s's answer: %w", who, err)}
+		return unanswered(fmt.Errorf("couldn't read %s's answer: %w", who, err))
 	}
 	return nil
 }

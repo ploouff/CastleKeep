@@ -29,15 +29,18 @@ import (
 )
 
 const (
-	pagePath     = "/v1/page"
-	pageReadsN   = 40               // reads in one request, at most
-	pageReadsPer = 4                // this many count as one more request (app_limits.go)
-	pagesMost    = 100              // of these requests a second, for the whole exchange
-	pageBig      = 16 << 10         // a bigger answer (a whole chart) isn't asked for again until the page wants it
-	pageSlow     = 15 * time.Second // the longest an answer may be shown
-	pageWanted   = 10 * time.Second // what a page hasn't used for this long isn't asked for
-	pageAlone    = 10 * time.Minute // an older exchange isn't tried again before this
+	pageReadsN = 40 // reads in one request, at most
+
+	pagesMost  = 100              // of these requests a second, for the whole exchange
+	pageBig    = 16 << 10         // a bigger answer (a whole chart) isn't asked for again until the page wants it
+	pageSlow   = 15 * time.Second // the longest an answer may be shown
+	pageWanted = 10 * time.Second // what a page hasn't used for this long isn't asked for
+	pageAlone  = 10 * time.Minute // an older exchange isn't tried again before this
 )
+
+const pagePath = "/v1/page"
+
+const pageReadsPer = 4 // this many count as one more request (app_limits.go)
 
 type PageReq struct {
 	Account string

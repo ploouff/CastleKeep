@@ -7,7 +7,7 @@ package main
 
 import (
 	"bytes"
-	_ "embed"
+	"castlekeep-console/contract"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -26,8 +26,7 @@ import (
 	"golang.org/x/crypto/sha3"
 )
 
-//go:embed contract/CastleVault2.bin
-var castleVaultBin string
+var castleVaultBin = contract.Vault
 
 const weiPerUnit = 10_000_000_000 // 1e10 wei = 0.00000001 ETH
 
@@ -242,6 +241,8 @@ func (e *EthEngine) rpc(method string, params []any) (json.RawMessage, error) {
 
 // nodeErr is a request the node didn't answer, unlike a refusal.
 type nodeErr struct{ error }
+
+func nodeGone(err error) error { return nodeErr{err} }
 
 func (e nodeErr) Unwrap() error { return e.error }
 

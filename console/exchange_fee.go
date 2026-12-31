@@ -24,10 +24,12 @@ import (
 // exchanges have none. Test networks only. Not audited.
 
 const (
-	feeNowDefault  = 50  // 0.5%
-	feeBookDefault = 10  // 0.1%
-	feeMost        = 200 // the most either can be (2%); a wallet refuses more
+	feeNowDefault  = 50 // 0.5%
+	feeBookDefault = 10 // 0.1%
+
 )
+
+const feeMost = 200 // the most either can be (2%); a wallet refuses more
 
 type feeCfg struct {
 	Now, Book int64
@@ -252,7 +254,7 @@ func (w *Wallet) feeRate(chain string, book bool) (int64, error) {
 	if err := w.look("/v1/info", InfoReq{chain}, &i); err != nil {
 		return 0, err
 	}
-	return i.rate(book)
+	return feeRateOf(i, book)
 }
 
 // overFee: the exchange takes more than the user agreed to.
@@ -289,7 +291,7 @@ func (w *Wallet) feeShown(chain string, r ActionReq) error {
 	return err
 }
 
-func (i InfoResp) rate(book bool) (int64, error) {
+func feeRateOf(i InfoResp, book bool) (int64, error) {
 	r := i.Fee
 	if book {
 		r = i.FeeBook

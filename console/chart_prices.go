@@ -53,13 +53,17 @@ var (
 )
 
 const (
-	feedCancel   = 500 // 5%: friends' orders further than this from the first real price are cancelled
-	candlesPath  = "/v1/candles"
-	candlesFile  = "candles.json"
-	candleMax    = 1500 // most candles in one answer
-	wTradesKeep  = 200  // a wallet keeps its last trades for the chart
+	feedCancel = 500 // 5%: friends' orders further than this from the first real price are cancelled
+
+	candlesFile = "candles.json"
+	candleMax   = 1500 // most candles in one answer
+
 	feedSourceUA = "castlekeep-exchange (test networks only)"
 )
+
+const wTradesKeep = 200 // a wallet keeps its last trades for the chart
+
+const candlesPath = "/v1/candles"
 
 // marketSymbol is each chain's coin at a price source. Base's coin is ETH.
 var marketSymbol = map[string]string{"btc": "BTC", "ltc": "LTC", "eth": "ETH", "base": "ETH", "pol": "POL", "bnb": "BNB", "avax": "AVAX", "sol": "SOL"}

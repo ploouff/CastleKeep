@@ -276,7 +276,7 @@ func (w *Wallet) quietErr() error {
 	if !w.many.Load() || w.quiet.Load() == nil {
 		return nil
 	}
-	return lostErr{userErr("Couldn't reach the exchange: %s isn't answering. Your wallet tries again every few seconds.", w.about().Name)}
+	return unanswered(userErr("Couldn't reach the exchange: %s isn't answering. Your wallet tries again every few seconds.", w.about().Name))
 }
 
 // heard notes whether an answer came.
@@ -514,7 +514,7 @@ func (w *Wallet) offer(chain, side string, sats int64, with string) ExchOffer {
 		}
 		return o
 	}
-	rate, err := info.rate(false)
+	rate, err := feeRateOf(info, false)
 	if isUSD(chain) {
 		rate, err = 0, nil
 	}

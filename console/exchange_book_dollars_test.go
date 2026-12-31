@@ -219,7 +219,7 @@ func TestAttackDollarFill(t *testing.T) {
 		t.Fatalf("%+v", f)
 	}
 	we := w.evm[third]
-	sig, err := w.ethSign(we, we.vault, forState, f.Leg.Eth.split())
+	sig, err := w.ethSign(we, we.vault, forState, ethOffered(f.Leg.Eth))
 	e.ok(err)
 	e.refused(w.call("/v1/eth/commit", EthCommitReq{we.vault.key(), f.Leg.Eth.Nonce, sig, third}, nil), "selling side comes first")
 	// The dollars are spoken for, also while the fill waits.

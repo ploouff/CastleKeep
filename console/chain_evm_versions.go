@@ -17,16 +17,14 @@ package main
 // Test networks only. Not audited.
 
 import (
-	_ "embed"
+	"castlekeep-console/contract"
 	"math/big"
 	"strings"
 )
 
-//go:embed contract/CastleVault.bin
-var castleVaultOldBin string
+var castleVaultOldBin = contract.VaultOld
 
-//go:embed contract/CastleVaultPQ.bin
-var castleVaultPQOldBin string
+var castleVaultPQOldBin = contract.VaultPQOld
 
 // firstVault is the first vault's number on the new contracts. (The old ones
 // would need a million vaults to get there.)

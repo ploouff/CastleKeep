@@ -438,7 +438,7 @@ func TestLaunchFiles(t *testing.T) {
 	dir := t.TempDir()
 	x.SaveTo(filepath.Join(dir, "exchange.json"))
 	tw.SaveTo(filepath.Join(dir, "watchtower.json"))
-	x.copyNow(t)
+	copyNow(x, t)
 	for _, f := range []string{".env", ".git/config", "backup.sql", "id_rsa"} {
 		os.MkdirAll(filepath.Dir(filepath.Join(dir, f)), 0o700)
 		if err := os.WriteFile(filepath.Join(dir, f), []byte("SECRET=hunter2"), 0o600); err != nil {
@@ -477,7 +477,7 @@ func TestLaunchFiles(t *testing.T) {
 }
 
 // copyNow makes a daily copy of the exchange's file.
-func (x *Exchange) copyNow(t *testing.T) {
+func copyNow(x *Exchange, t *testing.T) {
 	t.Helper()
 	x.mu.Lock()
 	defer x.mu.Unlock()

@@ -807,7 +807,7 @@ func (x *Exchange) watch(v *xVault, xc *xChain) {
 	if tx := v.closedBy(c); tx != nil && !v.closeSure {
 		if c.confs(tx) > 0 {
 			v.closeSure = true
-		} else if v.sweepKind == "" && c.undone(tx, v.gens, v.closedGen(c)) {
+		} else if v.sweepKind == "" && undone(c, tx, v.gens, v.closedGen(c)) {
 			v.closed, v.published, v.publishedBy = "", nil, ""
 		}
 	}

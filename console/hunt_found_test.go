@@ -126,24 +126,24 @@ func TestStoppedWhileSending(t *testing.T) {
 			// A settlement: the vault is closed.
 			s.from2(s.asSent(func() error { return s.w.Settle("btc") }), nil)
 			s.mine(1)
-			if closed := s.w.vaultClosed("btc"); closed != "settled" {
+			if closed := vaultClosed(s.w, "btc"); closed != "settled" {
 				t.Fatalf("after settling, the vault is %q", closed)
 			}
 			s.balance("after settling", -unit/10, 10000)
 
 			// Taking the deposit back after an exit.
 			s.open()
-			s.ok(s.x.setMode("btc", "offline"))
+			s.ok(setMode(s.x, "btc", "offline"))
 			s.ok(s.w.Exit("btc"))
 			s.ok(s.eng.Mine(1))
 			s.ok(s.eng.Mine(int(s.eng.cfg.ExitDelay)))
 			s.from2(s.asSent(func() error { return s.w.Claim("btc") }), nil)
 			s.mine(1)
-			if closed := s.w.vaultClosed("btc"); closed != "claimed" {
+			if closed := vaultClosed(s.w, "btc"); closed != "claimed" {
 				t.Fatalf("after the claim, the vault is %q", closed)
 			}
 			s.balance("after the claim", -unit/10, 20000)
-			s.ok(s.x.setMode("btc", "honest"))
+			s.ok(setMode(s.x, "btc", "honest"))
 		})
 	}
 	for _, pq := range []bool{false, true} {
@@ -173,7 +173,7 @@ func TestStoppedWhileSending(t *testing.T) {
 	}
 }
 
-func (x *Exchange) setMode(chain, mode string) error {
+func setMode(x *Exchange, chain, mode string) error {
 	_, err := x.admin(AdminReq{Chain: chain, Mode: mode})
 	return err
 }
@@ -378,7 +378,7 @@ func TestTinyShare(t *testing.T) {
 			s := newSplitKind(t, "btc", hidden)
 			s.open()
 			s.ok(s.w.Order("btc", "sell", sats))
-			s.ok(s.x.setMode("btc", "offline"))
+			s.ok(setMode(s.x, "btc", "offline"))
 			v := s.vault()
 			s.ok(s.w.Exit("btc"))
 			s.ok(s.eng.Mine(1))
@@ -388,7 +388,7 @@ func TestTinyShare(t *testing.T) {
 			if s.w.chains["btc"].c.confs(tx) < 1 {
 				t.Fatalf("the state with %d for the exchange wasn't mined", sats)
 			}
-			s.ok(s.x.setMode("btc", "honest"))
+			s.ok(setMode(s.x, "btc", "honest"))
 		}
 	}
 }
@@ -429,7 +429,7 @@ func TestReservesNodeSilent(t *testing.T) {
 			e := newBookEnv(t, chain)
 			e.open(e.alice)
 			e.mine()
-			e.ok(e.x.reservesOn())
+			e.ok(reservesOn(e.x))
 			e.alice.CheckReserves()
 			first, err := e.x.ReservesNow()
 			e.ok(err)
@@ -466,13 +466,13 @@ func TestReservesNodeSilent(t *testing.T) {
 	}
 }
 
-func (w *Wallet) vaultClosed(chain string) string {
+func vaultClosed(w *Wallet, chain string) string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.chains[chain].vault.closed
 }
 
-func (x *Exchange) reservesOn() error {
+func reservesOn(x *Exchange) error {
 	on, chain := true, ""
 	_, err := x.reservesSet(ReservesSetReq{On: &on, Chain: &chain})
 	return err
@@ -624,7 +624,7 @@ func TestNodeNotAnswered(t *testing.T) {
 			lose(wc.c, func() { s.ok(s.w.Settle("btc")) })
 			s.mine(1)
 			s.mine(1)
-			if closed := s.w.vaultClosed("btc"); closed != "settled" || !s.vault().closeSure {
+			if closed := vaultClosed(s.w, "btc"); closed != "settled" || !s.vault().closeSure {
 				t.Fatalf("after settling: %q", closed)
 			}
 			// Exit, with the request lost.

@@ -9,7 +9,7 @@ package main
 // Test networks only. Not audited.
 
 import (
-	_ "embed"
+	"castlekeep-console/contract"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,8 +18,7 @@ import (
 	"strings"
 )
 
-//go:embed contract/CastleVaultPQ2.bin
-var castleVaultPQBin string
+var castleVaultPQBin = contract.VaultPQ
 
 // abiBytes is a `bytes` argument (encoded after the fixed-size ones).
 type abiBytes []byte

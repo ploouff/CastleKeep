@@ -282,7 +282,7 @@ func (w *Wallet) swapFor(from, to string, sats, got, worst, least, agreed int64)
 				return err
 			}
 			if prices[i] = info.Price; c == feeCoin(from, to) {
-				if rate, err = info.rate(false); err != nil {
+				if rate, err = feeRateOf(info, false); err != nil {
 					return err
 				}
 			}

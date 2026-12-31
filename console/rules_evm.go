@@ -112,8 +112,8 @@ func (v ethSigns) sign(k *btcec.PrivateKey, what string, s split, save func() er
 	return b.signPage(page, v.c.message(what, v.id, int64(s.Index), s.User)), nil
 }
 
-func (s *ethState) split() split     { return split{s.Index, s.UserSats, s.ExchSats} }
-func (o EthStateOffer) split() split { return split{o.Nonce, o.UserSats, o.ExchSats} }
+func (s *ethState) split() split        { return split{s.Index, s.UserSats, s.ExchSats} }
+func ethOffered(o *EthStateOffer) split { return split{o.Nonce, o.UserSats, o.ExchSats} }
 
 // ------------------------------------------------------------------ opening
 

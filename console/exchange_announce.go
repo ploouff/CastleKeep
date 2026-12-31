@@ -17,10 +17,11 @@ import (
 )
 
 const (
-	announcePath = "/v1/announce"
 	announceMost = 400 // characters
 	contactMost  = 160
 )
+
+const announcePath = "/v1/announce"
 
 // Announcement is the exchange's message now; ID 0: none.
 type Announcement struct {

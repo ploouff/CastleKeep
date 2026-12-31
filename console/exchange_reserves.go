@@ -35,17 +35,23 @@ import (
 )
 
 const (
-	reservesKeep    = 24                       // snapshots the exchange keeps
-	reservesGasRoom = 100_000                  // units (0.001 of a coin) the exchange needs on the recording chain
-	reservesTag     = "castlekeep-reserves-1:" // in front of the digest in the recording transaction
-	reservesPath    = "/v1/reserves"
-	reservesProof   = "/v1/reserves/proof"
+	reservesKeep    = 24      // snapshots the exchange keeps
+	reservesGasRoom = 100_000 // units (0.001 of a coin) the exchange needs on the recording chain
+
 )
 
+const reservesTag = "castlekeep-reserves-1:" // in front of the digest in the recording transaction
+
+const reservesPath = "/v1/reserves"
+
+const reservesProof = "/v1/reserves/proof"
+
 var (
-	reservesEvery = time.Hour   // how often the exchange looks for changes
-	reservesLook  = time.Minute // how often a wallet looks for a new snapshot
+	reservesEvery = time.Hour // how often the exchange looks for changes
+
 )
+
+var reservesLook = time.Minute // how often a wallet looks for a new snapshot
 
 // ReserveLeaf is one account's entry in a snapshot.
 type ReserveLeaf struct {

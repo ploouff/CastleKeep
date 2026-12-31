@@ -146,7 +146,7 @@ func TestSolanaTooOld(t *testing.T) {
 		ask, quiet := n.via, true
 		n.via = func(method string, params []any) (json.RawMessage, error) {
 			if method == "sendTransaction" && quiet {
-				return nil, nodeErr{errors.New("the node didn't answer")}
+				return nil, nodeGone(errors.New("the node didn't answer"))
 			}
 			return ask(method, params)
 		}

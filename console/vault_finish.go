@@ -82,6 +82,9 @@ func (e saidErr) Unwrap() error { return e.error }
 // lostErr is a request without an answer: it may or may not have been carried out.
 type lostErr struct{ error }
 
+func unanswered(err error) error         { return lostErr{err} }
+func answered(code int, err error) error { return saidErr{code, err} }
+
 func (e lostErr) Unwrap() error { return e.error }
 
 // refused says whether the other program clearly said no, so what was asked
@@ -374,7 +377,7 @@ func (r *xEthPendRec) load() *xEthPend {
 	}
 	p := &xEthPend{deal: deal{kind: r.Kind, side: r.Side, cost: r.Cost, fee: r.Fee, after: r.After, sale: r.Sale}}
 	if r.State != nil {
-		p.st = r.State.load()
+		p.st = ethStateLoad(*r.State)
 	}
 	return p
 }

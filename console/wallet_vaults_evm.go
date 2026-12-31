@@ -86,7 +86,7 @@ func (v evmHeld) ask(side string, sats int64, _ []byte, rate int64) (SwapOfferLe
 }
 
 func (v evmHeld) sign(off SwapOfferLeg, want split, note tradeNote) (func(), error) {
-	if err := off.Eth.split().agreed(want); err != nil {
+	if err := ethOffered(off.Eth).agreed(want); err != nil {
 		return nil, err
 	}
 	sig, err := v.w.ethSign(v.we, v.wEthVault, forState, want)
@@ -110,7 +110,7 @@ func (v evmHeld) commit() error {
 		return unfinishedTrade(err)
 	}
 	v.wait = nil
-	if !v.we.signs(v.wEthVault).signed(forState, off.split(), cr.ExchSig) {
+	if !v.we.signs(v.wEthVault).signed(forState, ethOffered(&off), cr.ExchSig) {
 		// The exchange holds our signature but we don't hold its: our newest
 		// fully signed state is the previous one. Stop and exit.
 		v.exchFault = fmt.Sprintf("the exchange's signature on state #%d doesn't check out", off.Nonce)

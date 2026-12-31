@@ -16,10 +16,10 @@ package main
 
 import (
 	"bytes"
+	"castlekeep-console/contract"
 	http "castlekeep-console/nethttp"
 	"crypto/ed25519"
 	"crypto/sha256"
-	_ "embed"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -34,14 +34,15 @@ import (
 	"github.com/btcsuite/btcd/btcutil/base58"
 )
 
-//go:embed contract/CastleVaultSOL.so
-var castleVaultSOL []byte
+var castleVaultSOL = contract.SOL
 
 const (
-	lamportsPerUnit = 10 // 1e9 lamports and 1e8 units to a SOL
-	solVaultLen     = 156
-	solTxMost       = 1232 // bytes in a transaction, at most
+	solTxMost = 1232 // bytes in a transaction, at most
 )
+
+const lamportsPerUnit = 10 // 1e9 lamports and 1e8 units to a SOL
+
+const solVaultLen = 156
 
 // solAddr is an address: a public key, or a program's or vault's.
 type solAddr [32]byte

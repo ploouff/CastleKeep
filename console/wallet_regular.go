@@ -128,7 +128,7 @@ func (w *Wallet) regularBuy(p *wRegular, now time.Time) {
 		w.regularWait(p, now, err.Error(), true)
 		return
 	}
-	rate, err := info.rate(false)
+	rate, err := feeRateOf(info, false)
 	switch {
 	case err != nil:
 		w.regularOff(p, "the exchange asks for a higher fee than your wallet pays")

@@ -19,7 +19,7 @@ package main
 
 import (
 	"bytes"
-	_ "embed"
+	"castlekeep-console/contract"
 	"errors"
 	"fmt"
 	"math/big"
@@ -29,8 +29,7 @@ import (
 	"github.com/btcsuite/btcd/btcec/v2"
 )
 
-//go:embed contract/CastleVaultUSD.bin
-var castleVaultUSDBin string
+var castleVaultUSDBin = contract.VaultUSD
 
 const (
 	usdID   = "usd"      // dollars on Ethereum

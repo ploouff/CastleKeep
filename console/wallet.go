@@ -620,7 +620,7 @@ func (w *Wallet) watch(wc *wChain, v *wVault) {
 	if v.closed != "" && !v.closeSure {
 		if c.confs(v.closeTx) > 0 {
 			v.closeSure = true
-		} else if v.sweepKind == "" && c.undone(v.closeTx, v.gens, v.closedGen()) {
+		} else if v.sweepKind == "" && undone(c, v.closeTx, v.gens, v.closedGen()) {
 			v.log("What closed your vault didn't make it into a block")
 			v.reopen()
 		}

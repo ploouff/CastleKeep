@@ -52,10 +52,9 @@ import (
 	"golang.org/x/crypto/scrypt"
 )
 
-const (
-	backupMinPassword = 12
-	backupMax         = 2 << 20 // the largest locked copy a watchtower keeps (they're compressed: lock)
-)
+const backupMax = 2 << 20 // the largest locked copy a watchtower keeps (they're compressed: lock)
+
+const backupMinPassword = 12
 
 // How long the wallet waits before sending a copy, between copies, and
 // before trying again (variables so the tests can shorten them).

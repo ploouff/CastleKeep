@@ -151,7 +151,7 @@ func (d *differ) walk(a, b reflect.Value) {
 		}
 	case reflect.Struct:
 		for i := 0; i < t.NumField(); i++ {
-			if f := t.Field(i); f.IsExported() {
+			if f := t.Field(i); f.IsExported() && f.Tag.Get("json") != "-" {
 				d.in(f.Name, func() { d.walk(a.Field(i), b.Field(i)) })
 			}
 		}
@@ -189,25 +189,8 @@ func (d *differ) walkMap(a, b reflect.Value) {
 		return
 	}
 	// The big ones quickly.
-	switch now := b.Interface().(type) {
-	case map[string]int64:
-		if sameMap(a.Interface().(map[string]int64), now) {
-			return
-		}
-	case map[string]string:
-		if sameMap(a.Interface().(map[string]string), now) {
-			return
-		}
-	case map[string]*xVaultRec:
-		if sameMap(a.Interface().(map[string]*xVaultRec), now) {
-			return
-		}
-	case map[string]*xEthVaultRec:
-		if sameMap(a.Interface().(map[string]*xEthVaultRec), now) {
-			return
-		}
-	case map[int]*orderRec:
-		if sameMap(a.Interface().(map[int]*orderRec), now) {
+	for _, same := range sameMaps {
+		if same(a.Interface(), b.Interface()) {
 			return
 		}
 	}
@@ -231,6 +214,19 @@ func (d *differ) walkMap(a, b reflect.Value) {
 		}
 	}
 }
+
+// sameMaps are the kinds of maps that are compared quickly. The exchange adds
+// its big ones (compareFast).
+var sameMaps = []func(a, b any) bool{sameKind[string, int64], sameKind[string, string]}
+
+func sameKind[K, V comparable](a, b any) bool {
+	now, ok := b.(map[K]V)
+	return ok && sameMap(a.(map[K]V), now)
+}
+
+// compareFast: maps like this one are big, and what's in them never changes in
+// place (a new record takes the old one's).
+func compareFast[K, V comparable](map[K]V) { sameMaps = append(sameMaps, sameKind[K, V]) }
 
 func sameMap[K, V comparable](a, b map[K]V) bool {
 	if len(a) != len(b) {

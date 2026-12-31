@@ -39,13 +39,15 @@ import (
 )
 
 const (
-	buyAddMost  = 5 * unit // the most the exchange adds per request
-	buyAddLeast = 100_000  // and the least (0.001)
-	buyKeep     = 100_000  // a new vault's deposit is this much more than the exchange's fee
-	buyAsks     = 5        // how often it asks for the exchange's coins if its deposit keeps failing
-	buyGas      = 400_000  // EVM: gas for opening a vault and, if needed, leaving it alone
-	buyGasPQ    = 900_000  // the same for a quantum-resistant one
+	buyKeep  = 100_000 // a new vault's deposit is this much more than the exchange's fee
+	buyAsks  = 5       // how often it asks for the exchange's coins if its deposit keeps failing
+	buyGas   = 400_000 // EVM: gas for opening a vault and, if needed, leaving it alone
+	buyGasPQ = 900_000 // the same for a quantum-resistant one
 )
+
+const buyAddMost = 5 * unit // the most the exchange adds per request
+
+const buyAddLeast = 100_000 // and the least (0.001)
 
 var (
 	buyFor   = 24 * time.Hour  // how long it keeps trying
@@ -295,7 +297,7 @@ func (w *Wallet) buyPlan(r BuyReq) (BuyQuote, *wBuy, error) {
 	if err := w.look("/v1/cashbalance", CashReq{w.Account}, &cash); err != nil {
 		return q, nil, err
 	}
-	rate, err := info.rate(false)
+	rate, err := feeRateOf(info, false)
 	if isUSD(r.Chain) {
 		rate = 0
 	} else if err != nil {
@@ -315,7 +317,7 @@ func (w *Wallet) buyPlan(r BuyReq) (BuyQuote, *wBuy, error) {
 		if q.Price <= 0 || q.PriceFrom <= 0 {
 			return q, nil, userErr("There's no price for this coin yet.")
 		}
-		if rate, err = from.rate(false); err != nil {
+		if rate, err = feeRateOf(from, false); err != nil {
 			return q, nil, err
 		}
 		r.Give = max(0, r.Give)

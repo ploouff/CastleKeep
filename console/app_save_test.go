@@ -265,7 +265,7 @@ func TestKeptChainRestarts(t *testing.T) {
 	}
 	e := start()
 	c, err := dialChain(e.RPCAddr())
-	e.ok(t, err)
+	fineOn(t, err)
 	tag := c.tag()
 	if _, err := e.Faucet(append([]byte{0x51, 0x20}, xonly(e.miner)...), unit); err != nil { // any address will do
 		t.Fatal(err)
@@ -276,7 +276,7 @@ func TestKeptChainRestarts(t *testing.T) {
 
 	e = start()
 	c, err = dialChain(e.RPCAddr())
-	e.ok(t, err)
+	fineOn(t, err)
 	if got := c.tag(); got != tag {
 		t.Fatalf("a different chain after the restart: %s, want %s", got, tag)
 	}
@@ -288,7 +288,7 @@ func TestKeptChainRestarts(t *testing.T) {
 	}
 }
 
-func (e *UTXOEngine) ok(t *testing.T, err error) {
+func fineOn(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatal(err)

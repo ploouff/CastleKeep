@@ -22,8 +22,8 @@ package main
 // Test networks only. Not audited.
 
 import (
+	"castlekeep-console/contract"
 	"crypto/sha256"
-	_ "embed"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
@@ -33,8 +33,7 @@ import (
 	"time"
 )
 
-//go:embed contract/CastleVaultUSDSOL.so
-var castleVaultUSDSOL []byte
+var castleVaultUSDSOL = contract.USDSOL
 
 const (
 	solTokenLen  = 165

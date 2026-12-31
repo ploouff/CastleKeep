@@ -649,13 +649,13 @@ func TestBookTrailingLinked(t *testing.T) {
 		e.cash(e.bob, orderCost(5_000_000, pct(101)))
 		bid, err := e.bob.PlaceOrder(chain, "buy", pct(101), 5_000_000)
 		e.ok(err)
-		before := e.alice.orderCount()
+		before := orderCount(e.alice)
 		msg, err, _ := e.alice.bookAction(chain, "BTC", ActionReq{Action: "place", Side: "sell", Price: pct(100), Sats: 8_000_000, FillNow: true})
 		e.ok(err)
 		if !strings.Contains(msg, "0.05 BTC matched") || !strings.Contains(msg, "0.03 BTC was cancelled") {
 			t.Fatalf("page message %q", msg)
 		}
-		if e.alice.orderCount() != before+1 {
+		if orderCount(e.alice) != before+1 {
 			t.Fatal("the order wasn't recorded")
 		}
 		ioc := e.alice.Orders()[len(e.alice.Orders())-1]
@@ -731,7 +731,7 @@ func TestBookTrailingLinked(t *testing.T) {
 }
 
 // orderCount is how many orders the wallet knows (for tests).
-func (w *Wallet) orderCount() int {
+func orderCount(w *Wallet) int {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return len(w.orders)

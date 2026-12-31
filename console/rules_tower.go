@@ -89,12 +89,12 @@ func checkTowerEVM(v *TowerEVMVault) error {
 // mergeTowerUTXO adds what's new. A generation's newest state only ever moves
 // forward (an update can never bring back an older state), and penalty sweeps
 // are only ever added.
-func mergeTowerUTXO(tw *towerWallet, in *TowerUTXOVault) {
+func mergeTowerUTXO(all map[string]*TowerUTXOVault, in *TowerUTXOVault) {
 	key := in.Chain + "/" + in.VaultID
-	have := tw.UTXO[key]
+	have := all[key]
 	if have == nil {
 		have = &TowerUTXOVault{Chain: in.Chain, VaultID: in.VaultID}
-		tw.UTXO[key] = have
+		all[key] = have
 	}
 	for _, g := range in.Gens {
 		var old *TowerGen
@@ -139,12 +139,12 @@ func towerEVMKey(v *TowerEVMVault) string {
 	return v.Chain + "/" + v.VaultID
 }
 
-func mergeTowerEVM(tw *towerWallet, in *TowerEVMVault) {
+func mergeTowerEVM(all map[string]*TowerEVMVault, in *TowerEVMVault) {
 	key := towerEVMKey(in)
-	have := tw.EVM[key]
+	have := all[key]
 	if have == nil {
 		have = &TowerEVMVault{Chain: in.Chain, VaultID: in.VaultID, PQ: in.PQ, Index: -1}
-		tw.EVM[key] = have
+		all[key] = have
 	}
 	if have.Contract == "" {
 		have.Contract = in.Contract

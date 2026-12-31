@@ -117,12 +117,12 @@ func TestSecondWatchtower(t *testing.T) {
 	s := x.states[len(x.states)-2]
 	n := x.gens[s.Gen]
 	p := x.def.statePath(n)
-	if !g.net.pushIn(x.def.signedExit(n)) {
+	if !pushIn(g.net, x.def.signedExit(n)) {
 		t.Fatal("no exit")
 	}
 	g.net.mine(1)
 	other.Tick()
-	if !g.net.pushIn(p.both(s.etx, s.userSigE, p.sign(s.etx, x.key))) {
+	if !pushIn(g.net, p.both(s.etx, s.userSigE, p.sign(s.etx, x.key))) {
 		t.Fatal("the old balance wasn't taken")
 	}
 	g.net.mine(1)

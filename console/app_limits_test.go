@@ -365,10 +365,10 @@ func TestWalletPageReads(t *testing.T) {
 		}
 		return
 	}
-	if n := down(lostErr{userErr("Couldn't reach the exchange: refused")}); n != 1 {
+	if n := down(unanswered(userErr("Couldn't reach the exchange: refused"))); n != 1 {
 		t.Fatalf("an exchange that isn't there was asked %d times", n)
 	}
-	if n := down(saidErr{http.StatusTooManyRequests, userErr("The exchange said: Too many requests.")}); n != 3 {
+	if n := down(answered(http.StatusTooManyRequests, userErr("The exchange said: Too many requests."))); n != 3 {
 		t.Fatalf("after a refusal it was asked %d times", n)
 	}
 	c.sent("/v1/order")

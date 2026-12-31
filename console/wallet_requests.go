@@ -35,13 +35,16 @@ import (
 )
 
 const (
-	payTextMost  = 80 // letters in what a payment is for
-	notesMost    = 50 // notes the watchtower keeps for an account until its wallet collects them
-	notesFrom    = 10 // of those, from one payer
 	noteKeep     = 7 * 24 * time.Hour
 	noteWaitMost = 100 // notes a wallet keeps about payments it can't see yet
 	noteLooks    = 10  // payments looked for in one round
 )
+
+const payTextMost = 80 // letters in what a payment is for
+
+const notesMost = 50 // notes the watchtower keeps for an account until its wallet collects them
+
+const notesFrom = 10 // of those, from one payer
 
 var inboxEvery = 30 * time.Second // (tests set it)
 

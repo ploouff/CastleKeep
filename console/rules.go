@@ -14,6 +14,11 @@ package main
 // here and it holds everywhere.
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/btcsuite/btcd/btcec/v2"
@@ -158,4 +163,70 @@ func keySigned(pub, digest, sig []byte) bool {
 // fee for it.
 func didAsk(acct *btcec.PrivateKey, digest, ask []byte) bool {
 	return keySigned(xonly(acct), digest, ask)
+}
+
+// ------------------------------------------------------------------ cards: where a username's friends send coins
+
+const cardMost = 32 // addresses on a card
+
+// cardDigest is what a card's signature is over.
+func cardDigest(c *PayCard) []byte {
+	var b strings.Builder
+	fmt.Fprintf(&b, "castlekeep-pay-card-1\n%s\n%s\n%d\n", strings.ToLower(c.User), c.Key, c.At)
+	ids := make([]string, 0, len(c.Addrs))
+	for id := range c.Addrs {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		fmt.Fprintf(&b, "%s=%s\n", id, c.Addrs[id])
+	}
+	h := sha256.Sum256([]byte(b.String()))
+	return h[:]
+}
+
+func signCard(c *PayCard, k *btcec.PrivateKey) error {
+	c.Key = hex.EncodeToString(xonly(k))
+	sig, err := schnorr.Sign(k, cardDigest(c))
+	if err != nil {
+		return err
+	}
+	c.Sig = hex.EncodeToString(sig.Serialize())
+	return nil
+}
+
+// checkCard: the card is for this username, and signed with the key it names.
+func checkCard(c *PayCard, user string) error {
+	bad := userErr("That isn't a signed card for %s.", user)
+	key, err := acctUser(user)
+	if err != nil {
+		return err
+	}
+	if of, err := acctUser(c.User); err != nil || of != key || len(c.Addrs) == 0 || len(c.Addrs) > cardMost {
+		return bad
+	}
+	for id, a := range c.Addrs {
+		if !cardWord(id, 16) || !cardWord(a, 100) {
+			return bad
+		}
+	}
+	kb, err1 := hex.DecodeString(c.Key)
+	sb, err2 := hex.DecodeString(c.Sig)
+	if err1 != nil || err2 != nil || c.Key != strings.ToLower(c.Key) {
+		return bad
+	}
+	if !keySigned(kb, cardDigest(c), sb) {
+		return bad
+	}
+	return nil
+}
+
+// cardWord: letters and digits only, so a line of the digest can't hold two.
+func cardWord(s string, most int) bool {
+	for i := 0; i < len(s); i++ {
+		if !isLetter(s[i]) && !isDigit(s[i]) {
+			return false
+		}
+	}
+	return s != "" && len(s) <= most
 }

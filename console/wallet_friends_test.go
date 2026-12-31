@@ -33,12 +33,12 @@ func TestFriendCard(t *testing.T) {
 	k, _ := btcec.NewPrivateKey()
 	card := func() *PayCard {
 		c := &PayCard{User: "Plouf", Addrs: map[string]string{"btc": "tb1qabc", "eth": "0x12"}, At: 5}
-		if err := c.sign(k); err != nil {
+		if err := signCard(c, k); err != nil {
 			t.Fatal(err)
 		}
 		return c
 	}
-	if err := card().check("ploUF"); err != nil {
+	if err := checkCard(card(), "ploUF"); err != nil {
 		t.Fatal(err)
 	}
 	for what, change := range map[string]func(c *PayCard){
@@ -48,25 +48,25 @@ func TestFriendCard(t *testing.T) {
 		"an address less":     func(c *PayCard) { delete(c.Addrs, "eth") },
 		"another time":        func(c *PayCard) { c.At++ },
 		"no signature":        func(c *PayCard) { c.Sig = "" },
-		"no addresses":        func(c *PayCard) { c.Addrs = nil; c.sign(k) },
-		"a line in a line":    func(c *PayCard) { c.Addrs["btc"] = "a\neth=b"; c.sign(k) },
-		"a line in a coin":    func(c *PayCard) { c.Addrs["btc=a\neth"] = "b"; c.sign(k) },
-		"too long":            func(c *PayCard) { c.Addrs["btc"] = strings.Repeat("a", 101); c.sign(k) },
-		"the key in capitals": func(c *PayCard) { c.sign(k); c.Key = strings.ToUpper(c.Key) },
+		"no addresses":        func(c *PayCard) { c.Addrs = nil; signCard(c, k) },
+		"a line in a line":    func(c *PayCard) { c.Addrs["btc"] = "a\neth=b"; signCard(c, k) },
+		"a line in a coin":    func(c *PayCard) { c.Addrs["btc=a\neth"] = "b"; signCard(c, k) },
+		"too long":            func(c *PayCard) { c.Addrs["btc"] = strings.Repeat("a", 101); signCard(c, k) },
+		"the key in capitals": func(c *PayCard) { signCard(c, k); c.Key = strings.ToUpper(c.Key) },
 		"another key": func(c *PayCard) {
 			k2, _ := btcec.NewPrivateKey()
 			o := *c
-			o.sign(k2)
+			signCard(&o, k2)
 			c.Key = o.Key
 		},
 	} {
 		c := card()
 		change(c)
-		if c.check("plouf") == nil {
+		if checkCard(c, "plouf") == nil {
 			t.Errorf("a card with %s was taken", what)
 		}
 	}
-	if card().check("mallory") == nil {
+	if checkCard(card(), "mallory") == nil {
 		t.Error("a card for somebody else was taken")
 	}
 	a, b := checkCode(card().Key), checkCode(strings.Repeat("0", 64))
@@ -211,7 +211,7 @@ func TestPayFriendBitcoin(t *testing.T) {
 	e.refused(sendErr(ann.Send(pay("sam", unit/10), false)), "isn't signed")
 	own := func(c *PayCard) *PayCard {
 		o := &PayCard{User: "Sam", Addrs: map[string]string{"btc": mal.Address("btc")}, At: c.At}
-		o.sign(mal.cardKey())
+		signCard(o, mal.cardKey())
 		return o
 	}
 	e.bend = own
@@ -293,7 +293,7 @@ func TestPayFriendEthereum(t *testing.T) {
 	// A coin sam's wallet doesn't have.
 	e.bend = func(c *PayCard) *PayCard {
 		o := &PayCard{User: c.User, Addrs: map[string]string{"btc": "bcrt1q"}, At: c.At}
-		o.sign(sam.cardKey())
+		signCard(o, sam.cardKey())
 		return o
 	}
 	e.refused(sendErr(s.w.Send(SendReq{Chain: "eth", Address: "sam", Sats: unit / 4}, false)), "no address for this coin")

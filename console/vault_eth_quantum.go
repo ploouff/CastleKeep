@@ -31,10 +31,9 @@ import (
 	"sync"
 )
 
-const (
-	pqExitPage = pqPages - 1 // kept for the exit request
-	pqMaxBooks = 3           // books the exchange keeps per account for vaults not opened yet
-)
+const pqMaxBooks = 3 // books the exchange keeps per account for vaults not opened yet
+
+const pqExitPage = pqPages - 1 // kept for the exit request
 
 // pqSide is one side's part of a quantum-resistant vault.
 type pqSide struct {

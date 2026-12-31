@@ -383,10 +383,10 @@ func (t *Tower) updateFrom(from string, u TowerUpdate) (TowerStatus, error) {
 		tw.Print = u.Print
 	}
 	for _, v := range u.UTXO {
-		mergeTowerUTXO(tw, v)
+		mergeTowerUTXO(tw.UTXO, v)
 	}
 	for _, v := range u.EVM {
-		mergeTowerEVM(tw, v)
+		mergeTowerEVM(tw.EVM, v)
 	}
 	t.save()
 	return t.statusFor(tw), nil

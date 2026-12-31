@@ -22,11 +22,14 @@ import (
 )
 
 const (
-	aboutPath     = "/v1/about"
-	firstExchange = "North" // the name of an exchange started without one
-	firstPath     = "/exchange"
-	listedMost    = 12
+	listedMost = 12
 )
+
+const aboutPath = "/v1/about"
+
+const firstExchange = "North" // the name of an exchange started without one
+
+const firstPath = "/exchange"
 
 var announceEvery = 20 * time.Second
 

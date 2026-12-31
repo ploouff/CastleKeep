@@ -160,7 +160,7 @@ func TestDepositStuckBefore(t *testing.T) {
 		s, _ := openReady(t, 3600)
 		s.ok(s.w.EthOpen("eth", 10_000_000, false))
 		off := EthStateOffer{VaultID: s.we.vault.key(), Label: "Opening balance", UserSats: 10_000_000}
-		sig, err := s.w.ethSign(s.we, s.we.vault, forState, off.split())
+		sig, err := s.w.ethSign(s.we, s.we.vault, forState, ethOffered(&off))
 		s.ok(err)
 		s.we.vault.wait = &ethWait{Off: off, Sig: sig, Note: tradeNote{Kind: "open"}}
 		s.tick()
