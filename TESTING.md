@@ -1680,7 +1680,7 @@ running. This part says where Castlekeep stands on each point. It is not an audi
 
 Automatic tests (about two minutes):
 ```
-go test -run "TestLaunch|TestNoSecretsInSources|TestOddLog|TestRefused|TestNewLink|TestTell|TestDailyCopyFails|TestPutBack|TestUpdateScript|TestCopiedOnce|TestNoCopiedCode|TestPagePolicy" -v -timeout 10m
+go test -run "TestLaunch|TestNoSecretsInSources|TestNodeAddress|TestOddLog|TestRefused|TestNewLink|TestTell|TestDailyCopyFails|TestPutBack|TestUpdateScript|TestCopiedOnce|TestNoCopiedCode|TestPagePolicy" -v -timeout 10m
 ```
 
 **Tricks to try on your own site**
@@ -1689,7 +1689,7 @@ go test -run "TestLaunch|TestNoSecretsInSources|TestOddLog|TestRefused|TestNewLi
 | --- | --- | --- |
 | Open the admin page by its address | The page comes without anything in it; every request needs the secret link | `TestLaunchExchange` |
 | Change an id to somebody else's | Refused: each request is signed by the wallet it's about | `TestLaunchExchange` |
-| Look for keys in the page | There are none | `TestLaunchFiles` |
+| Look for keys in the page | There are none, and a server refuses a network node's address with a key in it, since every wallet gets that | `TestLaunchFiles`, `TestNodeAddressWithKey` |
 | Send your own price | The exchange uses its own | `TestLaunchExchange` |
 | Order a negative, huge or odd amount | Refused | `TestLaunchExchange` |
 | Fake a payment | A deposit counts when the chain has it, not when somebody says so | the vault tests |
