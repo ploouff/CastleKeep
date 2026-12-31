@@ -21,6 +21,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"castlekeep-console/door"
+	"castlekeep-console/wallet"
 )
 
 // fakeWallet is a folder with stand-ins for what webBuild makes.
@@ -237,7 +240,7 @@ func TestExtensionFolder(t *testing.T) {
 func TestExtensionMayUse(t *testing.T) {
 	var got http.Header
 	prog := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = r.Header })
-	page, other := ownPagesAnd(extensionOrigin(), prog), ownPages(prog)
+	page, other := ownPagesAnd(extensionOrigin(), prog), door.OwnPages(prog)
 	try := func(h http.Handler, host, origin string) int {
 		r := httptest.NewRequest("POST", "http://"+host+"/chains/chains", strings.NewReader("{}"))
 		r.Header.Set("Origin", origin)
@@ -814,7 +817,7 @@ func TestExtensionAlerts(t *testing.T) {
 		LTC                                                       int64
 		Watch                                                     struct {
 			Waiting, Pin, Off bool
-			Alerts            []wAlert
+			Alerts            []wallet.WAlert
 		}
 		Errors []string
 	}
@@ -852,8 +855,8 @@ func TestExtensionGuards(t *testing.T) {
 		Early                        bool
 		Before, Calm, Keeper, Asleep bool
 		Alarm                        float64
-		Asks                         Probe
-		Going                        []Probe
+		Asks                         wallet.Probe
+		Going                        []wallet.Probe
 		Errors                       []string
 	}
 	inExtension(t, extensionGuardSteps, &out)

@@ -13,7 +13,6 @@ package main
 
 import (
 	"bytes"
-	http "castlekeep-console/nethttp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +22,13 @@ import (
 	"sync"
 	"syscall/js"
 	"time"
+
+	"castlekeep-console/basics"
+	http "castlekeep-console/nethttp"
+	"castlekeep-console/nodes"
+	"castlekeep-console/store"
+	"castlekeep-console/wallet"
+	"castlekeep-console/watchtower"
 )
 
 // storePrefix starts the name of everything the wallet keeps in the
@@ -32,19 +38,19 @@ var storePrefix = "castlekeep:"
 
 type browserWallet struct {
 	mu       sync.Mutex
-	w        *Wallet
+	w        *wallet.Wallet
 	page     http.Handler
 	name     string
 	file     string
 	starting bool
-	locked   bool // the page is locked with the PIN (wallet_pin.go)
+	locked   bool // the page is locked with the PIN (wallet/pin.go)
 }
 
 var bw browserWallet
 
 // browserMain sets the wallet up for the page and waits for its calls.
 func browserMain() bool {
-	readStored, writeStored = readBrowser, writeBrowser
+	store.ReadStored, store.WriteStored = readBrowser, writeBrowser
 	if p := js.Global().Get("castlekeepStore"); p.Type() == js.TypeString {
 		storePrefix = p.String()
 	}
@@ -56,7 +62,7 @@ func browserMain() bool {
 		name, server, progress, pin := argStr(a, 0), argStr(a, 1), argAt(a, 2), argStr(a, 3)
 		return promise(func() (any, error) { return bw.start(name, server, pin, progressOf(progress)) })
 	}))
-	// pin(op, pin, new): the running wallet's PIN (wallet_pin.go). "state"
+	// pin(op, pin, new): the running wallet's PIN (wallet/pin.go). "state"
 	// answers {on, locked}; "set" locks its file with new (pin is the one in
 	// use, if any); "off" takes the PIN off; "lock" locks the page until
 	// "unlock" gets the PIN.
@@ -71,7 +77,7 @@ func browserMain() bool {
 		return promise(func() (any, error) { return bw.serve(method, url, body) })
 	}))
 	// busy(): whether the running wallet has something to do by itself, also
-	// while it's locked (wallet_rest.go).
+	// while it's locked (wallet/rest.go).
 	api.Set("busy", js.FuncOf(func(_ js.Value, _ []js.Value) any {
 		return promise(func() (any, error) {
 			bw.mu.Lock()
@@ -80,7 +86,7 @@ func browserMain() bool {
 			return w != nil && w.Busy(), nil
 		})
 	}))
-	// news(): the number of the newest message for the page (wallet_notices.go),
+	// news(): the number of the newest message for the page (wallet/notices.go),
 	// also while it's locked: {run, id}.
 	api.Set("news", js.FuncOf(func(_ js.Value, _ []js.Value) any {
 		return promise(func() (any, error) {
@@ -110,13 +116,13 @@ func browserMain() bool {
 	}))
 	// restoreServer(name, password, server, replace): fetches the encrypted
 	// backup kept under name and password by server's watchtower
-	// (watchtower_backup.go), keeps it in this browser like restore, and answers
+	// (wallet/backup.go), keeps it in this browser like restore, and answers
 	// {name, saved}.
 	api.Set("restoreServer", js.FuncOf(func(_ js.Value, a []js.Value) any {
 		name, password, server, replace := argStr(a, 0), argStr(a, 1), argStr(a, 2), len(a) > 3 && a[3].Truthy()
 		return promise(func() (any, error) { return bw.restoreServer(name, password, server, replace) })
 	}))
-	// Accounts (watchtower_accounts.go). accountFree(user, server): is the
+	// Accounts (wallet/accounts.go). accountFree(user, server): is the
 	// username free? signUp(user, password, server, device, onProgress):
 	// a new wallet and account, answers {name, code}. signIn(user, password,
 	// server, device, onProgress) and recover(user, code, newPassword,
@@ -131,8 +137,8 @@ func browserMain() bool {
 	api.Set("accountFree", js.FuncOf(func(_ js.Value, a []js.Value) any {
 		user, server := argStr(a, 0), argStr(a, 1)
 		return promise(func() (any, error) {
-			_, _, tower := serverURLs(strings.TrimRight(server, "/"))
-			return AccountNameFree(tower, user)
+			_, _, tower := wallet.ServerURLs(strings.TrimRight(server, "/"))
+			return wallet.AccountNameFree(tower, user)
 		})
 	}))
 	api.Set("signUp", js.FuncOf(func(_ js.Value, a []js.Value) any {
@@ -218,8 +224,8 @@ func progressOf(f js.Value) func(string) {
 
 func (b *browserWallet) start(name, server, pin string, progress func(string)) (any, error) {
 	name = strings.TrimSpace(name)
-	if name == "" || !validName(name) {
-		return nil, userErr("Use only letters, digits, - and _ in your wallet's name (up to 32).")
+	if name == "" || !basics.ValidName(name) {
+		return nil, basics.UserErr("Use only letters, digits, - and _ in your wallet's name (up to 32).")
 	}
 	keys, err := pinKeys(walletFile(name), pin)
 	if err != nil {
@@ -231,15 +237,15 @@ func (b *browserWallet) start(name, server, pin string, progress func(string)) (
 // pinKeys opens the files a wallet may be kept in with its PIN, if they have
 // one, before anything is asked over the network. A wallet on the public test
 // networks is in publicFolder.
-func pinKeys(file, pin string) (map[string]*sealKey, error) {
-	keys := map[string]*sealKey{}
+func pinKeys(file, pin string) (map[string]*store.SealKey, error) {
+	keys := map[string]*store.SealKey{}
 	for _, f := range []string{publicFolder + "/" + file, file} {
-		data, err := readStored(f)
+		data, err := store.ReadStored(f)
 		if err != nil {
 			continue
 		}
-		if sf, sealed := asSealed(data); sealed {
-			if keys[f], err = openPin(sf, pin); err != nil {
+		if sf, sealed := store.AsSealed(data); sealed {
+			if keys[f], err = wallet.OpenPin(sf, pin); err != nil {
 				return nil, err
 			}
 		}
@@ -248,14 +254,14 @@ func pinKeys(file, pin string) (map[string]*sealKey, error) {
 }
 
 // running is the wallet the page may use now.
-func (b *browserWallet) running() (*Wallet, string, error) {
+func (b *browserWallet) running() (*wallet.Wallet, string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	switch {
 	case b.w == nil || b.page == nil:
 		return nil, "", errors.New("the wallet hasn't started yet")
 	case b.locked:
-		return nil, "", errPinAsk
+		return nil, "", wallet.ErrPinAsk
 	}
 	return b.w, b.file, nil
 }
@@ -283,20 +289,20 @@ func (b *browserWallet) pin(op, pin, new string) (any, error) {
 		return out, nil
 	case op == "lock":
 		if !w.HasPin() {
-			return nil, userErr("Set a PIN first.")
+			return nil, basics.UserErr("Set a PIN first.")
 		}
 		setLocked(true)
 		return true, nil
 	case op == "unlock":
-		if err := w.pinIs(pin); err != nil {
+		if err := w.PinIs(pin); err != nil {
 			return nil, err
 		}
 		setLocked(false)
 		return true, nil
 	case locked:
-		return nil, errPinAsk
+		return nil, wallet.ErrPinAsk
 	case op == "set" && new == "":
-		return nil, userErr("Type a PIN.")
+		return nil, basics.UserErr("Type a PIN.")
 	case op == "set":
 		return true, w.SetPin(pin, new)
 	case op == "off":
@@ -309,8 +315,8 @@ func (b *browserWallet) pin(op, pin, new string) (any, error) {
 // the wallet of the account called name. keys open the files that have a PIN.
 // before gets the wallet's file name before it is read; prep runs once it is
 // read, before the wallet starts talking to the exchange.
-func (b *browserWallet) run(name, server string, acct bool, keys map[string]*sealKey, progress func(string), before func(file string) error,
-	prep func(w *Wallet, tower string, loaded bool) error) (any, error) {
+func (b *browserWallet) run(name, server string, acct bool, keys map[string]*store.SealKey, progress func(string), before func(file string) error,
+	prep func(w *wallet.Wallet, tower string, loaded bool) error) (any, error) {
 	b.mu.Lock()
 	switch {
 	case b.page != nil && strings.EqualFold(b.name, name):
@@ -318,7 +324,7 @@ func (b *browserWallet) run(name, server string, acct bool, keys map[string]*sea
 		return b.name, nil
 	case b.page != nil || b.starting:
 		b.mu.Unlock()
-		return nil, userErr("Another wallet is already running in this tab. Reload the page to switch.")
+		return nil, basics.UserErr("Another wallet is already running in this tab. Reload the page to switch.")
 	}
 	b.starting = true
 	b.mu.Unlock()
@@ -329,11 +335,11 @@ func (b *browserWallet) run(name, server string, acct bool, keys map[string]*sea
 	}()
 
 	server = strings.TrimRight(server, "/")
-	chains, exch, tower := serverURLs(server)
+	chains, exch, tower := wallet.ServerURLs(server)
 	var (
-		cfgs map[string]UTXOConfig
+		cfgs map[string]nodes.UTXOConfig
 		rpc  map[string]string
-		eps  map[string]*EthEndpoint
+		eps  map[string]*nodes.EthEndpoint
 	)
 	for {
 		c, r, e, waiting, err := readChains(chains)
@@ -341,7 +347,7 @@ func (b *browserWallet) run(name, server string, acct bool, keys map[string]*sea
 			cfgs, rpc, eps = c, r, e
 			break
 		}
-		if err != nil && (lost(err) || strings.Contains(err.Error(), "Couldn't reach")) {
+		if err != nil && (basics.Lost(err) || strings.Contains(err.Error(), "Couldn't reach")) {
 			progress("Your server isn't answering yet. Trying again…")
 		} else if err != nil {
 			progress("Can't reach the server's test chains yet (" + err.Error() + "). Trying again…")
@@ -363,15 +369,15 @@ func (b *browserWallet) run(name, server string, acct bool, keys map[string]*sea
 		}
 	}
 	progress("Opening your wallet…")
-	w, err := NewWallet(exch, cfgs, rpc)
+	w, err := wallet.NewWallet(exch, cfgs, rpc)
 	if err != nil {
-		return nil, userErr("Couldn't reach the server's test nodes: %v", err)
+		return nil, basics.UserErr("Couldn't reach the server's test nodes: %v", err)
 	}
-	for _, c := range evmAll() {
+	for _, c := range nodes.EVMAll() {
 		if ep := eps[c.ID]; ep != nil {
 			w.AttachEVM(c.ID, *ep)
 			if ep.Public {
-				w.evm[c.ID].lookup = lookupContract(chains, c.ID)
+				w.EVM[c.ID].Lookup = nodes.LookupContract(chains, c.ID)
 			}
 		}
 	}
@@ -387,11 +393,11 @@ func (b *browserWallet) run(name, server string, acct bool, keys map[string]*sea
 			return nil, err
 		}
 	}
-	w.ListExchanges(chains, server) // the other exchanges (wallet_exchanges.go)
-	w.seal = keys[file]             // its PIN (wallet_pin.go)
+	w.ListExchanges(chains, server) // the other exchanges (wallet/exchanges.go)
+	w.Seal = keys[file]             // its PIN (wallet/pin.go)
 	loaded, err := w.Load(file)
 	if err != nil {
-		return nil, userErr("Couldn't open the wallet kept in this browser: %v", err)
+		return nil, basics.UserErr("Couldn't open the wallet kept in this browser: %v", err)
 	}
 	if !loaded {
 		w.SetName(name)
@@ -401,15 +407,15 @@ func (b *browserWallet) run(name, server string, acct bool, keys map[string]*sea
 			return nil, err
 		}
 	}
-	w.goByUser() // (after prep, which may have made the account)
+	w.GoByUser() // (after prep, which may have made the account)
 	w.SaveTo(file)
 	w.SetServer(server)
-	w.BackupAt(tower) // watchtower_backup.go
-	if w.TowerURL() == "" && towerAnswers(tower) {
+	w.BackupAt(tower) // wallet/backup.go
+	if w.TowerURL() == "" && wallet.TowerAnswers(tower) {
 		w.UseTower(tower)
 	}
 	w.FindExchanges()
-	engines := walletEngines(w, cfgs, eps, chains, loaded, func(s string) { fmt.Println(s) })
+	engines := wallet.WalletEngines(w, cfgs, eps, chains, loaded, func(s string) { fmt.Println(s) })
 	page := walletHandler(w, engines)
 	shown := w.Name
 	if shown == "" {
@@ -429,7 +435,7 @@ func (b *browserWallet) serve(method, url, body string) (any, error) {
 		return nil, errors.New("the wallet hasn't started yet")
 	}
 	if locked {
-		return nil, errPinAsk
+		return nil, wallet.ErrPinAsk
 	}
 	req, err := http.NewRequest(method, "http://wallet"+url, strings.NewReader(body))
 	if err != nil {
@@ -474,11 +480,11 @@ func (b *browserWallet) backup() (any, error) {
 		return nil, err
 	}
 	w.Save()
-	w.mu.Lock()
-	data, why := w.lastSaved, w.saveErr
-	w.mu.Unlock()
+	w.Mu.Lock()
+	data, why := w.LastSaved, w.SaveErr
+	w.Mu.Unlock()
 	if data == nil || why != "" {
-		return nil, userErr("The browser wouldn't keep the wallet: %s", why)
+		return nil, basics.UserErr("The browser wouldn't keep the wallet: %s", why)
 	}
 	// Without the PIN, if there is one: a backup is also the way back in
 	// for whoever forgets it.
@@ -493,7 +499,7 @@ func (b *browserWallet) restore(text string, replace bool) (any, error) {
 	locked := b.locked
 	b.mu.Unlock()
 	if locked {
-		return nil, errPinAsk
+		return nil, wallet.ErrPinAsk
 	}
 	var s struct {
 		Version int
@@ -502,36 +508,36 @@ func (b *browserWallet) restore(text string, replace bool) (any, error) {
 		EVM     map[string]json.RawMessage
 	}
 	if err := json.Unmarshal([]byte(text), &s); err != nil || s.Chains == nil {
-		if _, sealed := asSealed([]byte(text)); sealed {
-			return nil, userErr("That file has a password. Start that wallet once with -remove-password to save it plain, then load it here.")
+		if _, sealed := store.AsSealed([]byte(text)); sealed {
+			return nil, basics.UserErr("That file has a password. Start that wallet once with -remove-password to save it plain, then load it here.")
 		}
-		return nil, userErr("That isn't a Castlekeep wallet file.")
+		return nil, basics.UserErr("That isn't a Castlekeep wallet file.")
 	}
-	if s.Version != saveVersion {
-		return nil, userErr("That wallet was saved by a different version of Castlekeep.")
+	if s.Version != store.SaveVersion {
+		return nil, basics.UserErr("That wallet was saved by a different version of Castlekeep.")
 	}
 	name := s.Name
-	if name == "" || !validName(name) {
+	if name == "" || !basics.ValidName(name) {
 		name = "restored"
 	}
 	file := walletFile(name)
-	if s.Chains["btc"].Tag == signetBlock1 || (len(s.Chains) == 0 && len(s.EVM) > 0) {
+	if s.Chains["btc"].Tag == nodes.SignetBlock1 || (len(s.Chains) == 0 && len(s.EVM) > 0) {
 		file = publicFolder + "/" + file
 	}
-	if old, err := readStored(file); err == nil && !bytes.Equal(old, []byte(text)) && !replace {
+	if old, err := store.ReadStored(file); err == nil && !bytes.Equal(old, []byte(text)) && !replace {
 		return nil, errors.New("exists") // the page asks before replacing
 	}
 	b.mu.Lock()
 	if b.w != nil && b.file == file {
 		// The running wallet must not save over the backup before the page reloads.
-		b.w.mu.Lock()
-		b.w.file = ""
-		b.w.mu.Unlock()
+		b.w.Mu.Lock()
+		b.w.File = ""
+		b.w.Mu.Unlock()
 	}
 	b.mu.Unlock()
-	data, err := openedFrom([]byte(text), 0) // (watchtower_backup.go)
+	data, err := wallet.OpenedFrom([]byte(text), 0) // (wallet/backup.go)
 	if err == nil {
-		err = writeStored(file, data)
+		err = store.WriteStored(file, data)
 	}
 	if err != nil {
 		return nil, err
@@ -540,10 +546,10 @@ func (b *browserWallet) restore(text string, replace bool) (any, error) {
 }
 
 // restoreServer restores the backup a server's watchtower keeps under a
-// wallet's name and password (watchtower_backup.go).
+// wallet's name and password (wallet/backup.go).
 func (b *browserWallet) restoreServer(name, password, server string, replace bool) (any, error) {
-	_, _, tower := serverURLs(strings.TrimRight(server, "/"))
-	data, saved, err := FetchBackup(tower, name, password)
+	_, _, tower := wallet.ServerURLs(strings.TrimRight(server, "/"))
+	data, saved, err := wallet.FetchBackup(tower, name, password)
 	if err != nil {
 		return nil, err
 	}
@@ -580,7 +586,7 @@ func browserWallets() []string {
 		}
 		var s struct {
 			Name string
-			Pin  *pinSeal `json:"pin"` // one with a PIN says it there
+			Pin  *store.PinSeal `json:"pin"` // one with a PIN says it there
 		}
 		name := strings.TrimSuffix(strings.TrimPrefix(base, "wallet-"), ".json")
 		if json.Unmarshal([]byte(ls.Call("getItem", k).String()), &s) == nil {
@@ -673,7 +679,7 @@ func argStr(a []js.Value, i int) string {
 
 // ------------------------------------------------------------------ accounts
 
-// accountsFolder holds the wallets of accounts (watchtower_accounts.go), apart
+// accountsFolder holds the wallets of accounts (wallet/accounts.go), apart
 // from the wallets kept only in this browser.
 const accountsFolder = "accounts"
 
@@ -682,32 +688,32 @@ func accountFile(user string) string {
 }
 
 func (b *browserWallet) signUp(user, password, server, device string, progress func(string)) (any, error) {
-	if _, err := acctUser(user); err != nil {
+	if _, err := basics.AcctUser(user); err != nil {
 		return nil, err
 	}
-	if _, err := passwordKeys(user, password); err != nil { // a short password is refused before anything starts
+	if _, err := wallet.PasswordKeys(user, password); err != nil { // a short password is refused before anything starts
 		return nil, err
 	}
-	_, _, tower := serverURLs(strings.TrimRight(server, "/"))
-	if free, err := AccountNameFree(tower, user); err != nil {
+	_, _, tower := wallet.ServerURLs(strings.TrimRight(server, "/"))
+	if free, err := wallet.AccountNameFree(tower, user); err != nil {
 		return nil, err
 	} else if !free {
-		return nil, userErr("The username %s is taken. Pick another.", strings.TrimSpace(user))
+		return nil, basics.UserErr("The username %s is taken. Pick another.", strings.TrimSpace(user))
 	}
 	var code string
 	before := func(file string) error {
 		// A wallet left here from an account this server no longer has is
 		// kept aside, not overwritten.
-		if old, err := readStored(file); err == nil {
+		if old, err := store.ReadStored(file); err == nil {
 			aside := strings.TrimSuffix(file, ".json") + fmt.Sprintf("-old-%d.json", time.Now().UnixMilli())
-			if err := writeStored(aside, old); err != nil {
+			if err := store.WriteStored(aside, old); err != nil {
 				return err
 			}
 			removeStored(file)
 		}
 		return nil
 	}
-	prep := func(w *Wallet, tower string, loaded bool) error {
+	prep := func(w *wallet.Wallet, tower string, loaded bool) error {
 		progress("Locking your wallet with your password and sending it to the server…")
 		var err error
 		code, err = w.AccountSignUp(tower, user, password, device)
@@ -729,10 +735,10 @@ func (b *browserWallet) signUp(user, password, server, device string, progress f
 // the wallet's file moves to the accounts folder here (the old file goes, so
 // "No account" doesn't open a second copy of it).
 func (b *browserWallet) makeAccount(user, password, server, device string) (any, error) {
-	if _, err := acctUser(user); err != nil {
+	if _, err := basics.AcctUser(user); err != nil {
 		return nil, err
 	}
-	if _, err := passwordKeys(user, password); err != nil {
+	if _, err := wallet.PasswordKeys(user, password); err != nil {
 		return nil, err
 	}
 	w, file, err := b.running()
@@ -740,21 +746,21 @@ func (b *browserWallet) makeAccount(user, password, server, device string) (any,
 		return nil, err
 	}
 	if u := w.AccountUser(); u != "" {
-		return nil, userErr("This wallet already belongs to the account %s.", u)
+		return nil, basics.UserErr("This wallet already belongs to the account %s.", u)
 	}
-	_, _, tower := serverURLs(strings.TrimRight(server, "/"))
-	if free, err := AccountNameFree(tower, user); err != nil {
+	_, _, tower := wallet.ServerURLs(strings.TrimRight(server, "/"))
+	if free, err := wallet.AccountNameFree(tower, user); err != nil {
 		return nil, err
 	} else if !free {
-		return nil, userErr("The username %s is taken. Pick another.", strings.TrimSpace(user))
+		return nil, basics.UserErr("The username %s is taken. Pick another.", strings.TrimSpace(user))
 	}
 	moved := accountFile(user)
 	if strings.HasPrefix(file, publicFolder+"/") {
 		moved = publicFolder + "/" + moved
 	}
-	if old, err := readStored(moved); err == nil {
+	if old, err := store.ReadStored(moved); err == nil {
 		// A wallet left here from an account this server no longer has is kept aside.
-		if err := writeStored(strings.TrimSuffix(moved, ".json")+fmt.Sprintf("-old-%d.json", time.Now().UnixMilli()), old); err != nil {
+		if err := store.WriteStored(strings.TrimSuffix(moved, ".json")+fmt.Sprintf("-old-%d.json", time.Now().UnixMilli()), old); err != nil {
 			return nil, err
 		}
 		removeStored(moved)
@@ -763,10 +769,10 @@ func (b *browserWallet) makeAccount(user, password, server, device string) (any,
 	if err != nil {
 		return nil, err
 	}
-	w.goByUser()
+	w.GoByUser()
 	w.SaveTo(moved)
-	if _, err := readStored(moved); err != nil {
-		return nil, userErr("The account is made, but this browser wouldn't keep the wallet under it: %v. Sign in to it.", err)
+	if _, err := store.ReadStored(moved); err != nil {
+		return nil, basics.UserErr("The account is made, but this browser wouldn't keep the wallet under it: %v. Sign in to it.", err)
 	}
 	removeStored(file)
 	b.mu.Lock()
@@ -783,21 +789,21 @@ func (b *browserWallet) makeAccount(user, password, server, device string) (any,
 // with two-step sign-in on), or with the recovery code (code != ""), which
 // then sets password as the new one.
 func (b *browserWallet) signIn(user, password, code, appCode, server, device string, progress func(string)) (any, error) {
-	if _, err := acctUser(user); err != nil {
+	if _, err := basics.AcctUser(user); err != nil {
 		return nil, err
 	}
-	_, _, tower := serverURLs(strings.TrimRight(server, "/"))
+	_, _, tower := wallet.ServerURLs(strings.TrimRight(server, "/"))
 	progress("Checking the password (a few seconds)…")
-	var c *AccountCopy
+	var c *wallet.AccountCopy
 	var err error
 	if code != "" {
-		c, err = AccountRecover(tower, user, code, password, device)
+		c, err = wallet.AccountRecover(tower, user, code, password, device)
 	} else {
-		c, err = AccountSignInCode(tower, user, password, appCode, device)
+		c, err = wallet.AccountSignInCode(tower, user, password, appCode, device)
 	}
 	if err != nil {
-		if strings.Contains(err.Error(), twoStepAsk) {
-			return nil, userErr("twostep:%s", twoStepAsk)
+		if strings.Contains(err.Error(), watchtower.TwoStepAsk) {
+			return nil, basics.UserErr("twostep:%s", watchtower.TwoStepAsk)
 		}
 		return nil, err
 	}
@@ -807,14 +813,14 @@ func (b *browserWallet) signIn(user, password, code, appCode, server, device str
 		// not sent before the page closed). One locked with a PIN is opened with
 		// the account's own key, and the PIN goes: whoever forgot it signs in like this.
 		use := c.File
-		if local, err := readStored(file); err == nil {
-			if sf, sealed := asSealed(local); sealed {
-				if plain, err := openSpare(sf, c.rec.Key); err == nil {
+		if local, err := store.ReadStored(file); err == nil {
+			if sf, sealed := store.AsSealed(local); sealed {
+				if plain, err := wallet.OpenSpare(sf, c.Rec.Key); err == nil {
 					local, pinOff = plain, true
 				}
 			}
 			if !c.Is(local) { // another wallet under the same name: kept aside
-				if err := writeStored(strings.TrimSuffix(file, ".json")+fmt.Sprintf("-old-%d.json", time.Now().UnixMilli()), local); err != nil {
+				if err := store.WriteStored(strings.TrimSuffix(file, ".json")+fmt.Sprintf("-old-%d.json", time.Now().UnixMilli()), local); err != nil {
 					return err
 				}
 			} else if c.Newer(local, storedAt(file)) {
@@ -823,13 +829,13 @@ func (b *browserWallet) signIn(user, password, code, appCode, server, device str
 				}
 			}
 		}
-		return writeStored(file, use)
+		return store.WriteStored(file, use)
 	}
 	name, err := b.run(c.User, server, true, nil, progress, before, nil)
 	if err != nil {
 		return nil, err
 	}
-	pinRight() // (a password beats a PIN)
+	wallet.PinRight() // (a password beats a PIN)
 	b.watch()
 	out := js.Global().Get("Object").New()
 	out.Set("name", name)
@@ -845,7 +851,7 @@ func (b *browserWallet) signIn(user, password, code, appCode, server, device str
 // resume opens the wallet of an account kept in this browser, if this is
 // still the signed-in device.
 func (b *browserWallet) resume(user, server, pin string, progress func(string)) (any, error) {
-	if _, err := acctUser(user); err != nil {
+	if _, err := basics.AcctUser(user); err != nil {
 		return nil, err
 	}
 	keys, err := pinKeys(accountFile(user), pin)
@@ -853,19 +859,19 @@ func (b *browserWallet) resume(user, server, pin string, progress func(string)) 
 		return nil, err
 	}
 	before := func(file string) error {
-		if _, err := readStored(file); err != nil {
-			return userErr("elsewhere:This browser doesn't have the wallet of %s any more. Sign in.", user)
+		if _, err := store.ReadStored(file); err != nil {
+			return basics.UserErr("elsewhere:This browser doesn't have the wallet of %s any more. Sign in.", user)
 		}
 		return nil
 	}
-	prep := func(w *Wallet, tower string, loaded bool) error {
+	prep := func(w *wallet.Wallet, tower string, loaded bool) error {
 		if w.AccountUser() == "" {
-			return userErr("elsewhere:Sign in to %s again.", user)
+			return basics.UserErr("elsewhere:Sign in to %s again.", user)
 		}
 		w.BackupAt(tower)
 		err := w.AccountStillHere()
-		if signedOut(err) || accountGone(err) {
-			return userErr("elsewhere:%s", strings.TrimPrefix(err.Error(), "The watchtower said: "))
+		if wallet.SignedOut(err) || wallet.AccountGone(err) {
+			return basics.UserErr("elsewhere:%s", strings.TrimPrefix(err.Error(), "The watchtower said: "))
 		}
 		return nil // or the server can't say just now: the check runs again soon (watch)
 	}
@@ -877,7 +883,7 @@ func (b *browserWallet) resume(user, server, pin string, progress func(string)) 
 	return name, nil
 }
 
-// watch checks every acctCheckEvery that this is still the signed-in device.
+// watch checks every AcctCheckEvery that this is still the signed-in device.
 // If not, the page is told (castlekeepElsewhere), which reloads it; the
 // wallet stops saving meanwhile.
 func (b *browserWallet) watch() {
@@ -886,18 +892,18 @@ func (b *browserWallet) watch() {
 	b.mu.Unlock()
 	go func() {
 		for {
-			time.Sleep(acctCheckEvery)
+			time.Sleep(wallet.AcctCheckEvery)
 			err := w.AccountStillHere()
-			if !signedOut(err) {
+			if !wallet.SignedOut(err) {
 				continue
 			}
 			msg := err.Error()
 			b.mu.Lock()
 			b.page = nil // no more calls from the page
 			b.mu.Unlock()
-			w.mu.Lock()
-			w.file = "" // and no more saves here: the other device's copy is the one that counts
-			w.mu.Unlock()
+			w.Mu.Lock()
+			w.File = "" // and no more saves here: the other device's copy is the one that counts
+			w.Mu.Unlock()
 			if f := js.Global().Get("castlekeepElsewhere"); f.Type() == js.TypeFunction {
 				f.Invoke(strings.TrimPrefix(msg, "The watchtower said: "))
 			}
@@ -919,13 +925,13 @@ func (b *browserWallet) signOut() error {
 }
 
 // gone stops the wallet and removes it from this browser.
-func (b *browserWallet) gone(w *Wallet, file string) {
+func (b *browserWallet) gone(w *wallet.Wallet, file string) {
 	b.mu.Lock()
 	b.page = nil
 	b.mu.Unlock()
-	w.mu.Lock()
-	w.file = ""
-	w.mu.Unlock()
+	w.Mu.Lock()
+	w.File = ""
+	w.Mu.Unlock()
 	removeStored(file)
 	removeStored(file + ".at")
 }
@@ -938,7 +944,7 @@ func (b *browserWallet) deleteAccount(password, code string, remove bool) (any, 
 		return nil, err
 	}
 	if remove {
-		if err := w.nothingOpen(); err != nil {
+		if err := w.NothingOpen(); err != nil {
 			return nil, err
 		}
 	}
@@ -958,19 +964,19 @@ func (b *browserWallet) deleteAccount(password, code string, remove bool) (any, 
 	}
 	name := user
 	for i := 2; ; i++ { // not over another wallet of that name
-		if _, err := readStored(folder + walletFile(name)); err != nil {
+		if _, err := store.ReadStored(folder + walletFile(name)); err != nil {
 			break
 		}
 		name = fmt.Sprintf("%s-%d", user, i)
 	}
-	w.mu.Lock()
+	w.Mu.Lock()
 	w.Name = name // only the label: SetName would change its id at the exchange too
-	w.mu.Unlock()
+	w.Mu.Unlock()
 	moved := folder + walletFile(name)
 	w.SaveTo(moved)
-	if _, err := readStored(moved); err != nil {
+	if _, err := store.ReadStored(moved); err != nil {
 		w.SaveTo(file)
-		return nil, userErr("The account is deleted, but this browser wouldn't keep the wallet under another name: %v. Download a backup now.", err)
+		return nil, basics.UserErr("The account is deleted, but this browser wouldn't keep the wallet under another name: %v. Download a backup now.", err)
 	}
 	removeStored(file)
 	removeStored(file + ".at")
@@ -983,7 +989,7 @@ func (b *browserWallet) deleteAccount(password, code string, remove bool) (any, 
 
 // storedAt is when this browser last saved a file (accounts only), or zero.
 func storedAt(file string) time.Time {
-	data, err := readStored(file + ".at")
+	data, err := store.ReadStored(file + ".at")
 	if err != nil {
 		return time.Time{}
 	}
@@ -1015,8 +1021,8 @@ func browserAccounts() []string {
 			continue
 		}
 		var s struct {
-			Backup *wBackupRec
-			Pin    *pinSeal `json:"pin"`
+			Backup *wallet.WBackupRec
+			Pin    *store.PinSeal `json:"pin"`
 		}
 		if json.Unmarshal([]byte(ls.Call("getItem", k).String()), &s) != nil {
 			continue

@@ -47,6 +47,9 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"castlekeep-console/door"
+	"castlekeep-console/store"
 )
 
 var (
@@ -125,7 +128,7 @@ func extensionManifest(source string) ([]byte, error) {
 func extensionPage(source string) (page string, scripts map[string]string) {
 	b, _ := webFS.ReadFile("web/index.html")
 	page, scripts = strings.ReplaceAll(string(b), "\r\n", "\n"), map[string]string{}
-	for _, s := range inlineScripts(page) {
+	for _, s := range door.InlineScripts(page) {
 		name := fmt.Sprintf("page-%d.js", len(scripts)+1)
 		scripts[name] = s
 		page = strings.Replace(page, "<script>"+s+"</script>", `<script src="`+name+`"></script>`, 1)
@@ -285,7 +288,7 @@ func extensionIcon(n int) []byte {
 
 func runExtension(args []string) {
 	fl := flag.NewFlagSet("extension", flag.ExitOnError)
-	data := fl.String("data", DataDir(), "folder for saved data; the extension goes in its extension folder")
+	data := fl.String("data", store.DataDir(), "folder for saved data; the extension goes in its extension folder")
 	out := fl.String("out", "", "folder for the extension's files, instead of the one in -data")
 	src := fl.String("src", ".", "the console folder with Castlekeep's source")
 	loader := fl.String("wasm-exec", "", "Go's wasm_exec.js, if it isn't in Go's own folder")
@@ -403,7 +406,7 @@ func (a *webApp) extensionHelp(w http.ResponseWriter, r *http.Request) {
 	if serverName.MatchString(r.Host) { // (it's only shown, to whoever asked)
 		at += " (<code>" + html.EscapeString(r.Host) + "</code>)"
 	}
-	servePage(w, r, strings.NewReplacer("{{GET}}", get, "{{AT}}", at).Replace(extensionHelpPage))
+	door.ServePage(w, r, strings.NewReplacer("{{GET}}", get, "{{AT}}", at).Replace(extensionHelpPage))
 }
 
 var serverName = regexp.MustCompile(`^[a-zA-Z0-9.-]{1,100}(:[0-9]{1,5})?$`)
@@ -439,13 +442,13 @@ h1{font-size:28px;margin:0 0 .3em}h2{font-size:18px;margin:1.6em 0 .4em}li{margi
 
 // ------------------------------------------------------------ on this computer
 
-// ownPagesAnd is ownPages for the web program, which the extension may use as
+// ownPagesAnd is OwnPages for the web program, which the extension may use as
 // well: its requests go on as if from the program's own page, because the
 // programs behind it only know that one.
 func ownPagesAnd(origin string, h http.Handler) http.Handler {
-	own := ownPages(h)
+	own := door.OwnPages(h)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Origin") == origin && thisComputer(r.Host) {
+		if r.Header.Get("Origin") == origin && door.ThisComputer(r.Host) {
 			r.Header.Del("Origin")
 			r.Header.Del("Sec-Fetch-Site")
 		}

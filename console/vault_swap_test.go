@@ -8,48 +8,55 @@ package main
 import (
 	"net/http/httptest"
 	"testing"
+
+	"castlekeep-console/basics"
+	"castlekeep-console/demo"
+	"castlekeep-console/exchange"
+	"castlekeep-console/nodes"
+	"castlekeep-console/rules"
+	"castlekeep-console/wallet"
 )
 
 type splitAll struct {
 	*splitEnv
-	btc, ltc *UTXOEngine
-	ee       *EthEngine
-	more     []*EthEngine // other networks a test attached
+	btc, ltc *demo.UTXOEngine
+	ee       *nodes.EthEngine
+	more     []*nodes.EthEngine // other networks a test attached
 }
 
 func newSplitAll(t *testing.T) *splitAll {
-	btc := engine(t, "btc").(*UTXOEngine)
-	ltc := engine(t, "ltc").(*UTXOEngine)
-	ee := engine(t, third).(*ethDemo).EthEngine
-	cfgs := map[string]UTXOConfig{"btc": btc.cfg, "ltc": ltc.cfg}
+	btc := engine(t, "btc").(*demo.UTXOEngine)
+	ltc := engine(t, "ltc").(*demo.UTXOEngine)
+	ee := engine(t, third).(*demo.EthDemo).EthEngine
+	cfgs := map[string]nodes.UTXOConfig{"btc": btc.Cfg, "ltc": ltc.Cfg}
 	rpc := map[string]string{"btc": btc.RPCAddr(), "ltc": ltc.RPCAddr()}
-	x, err := NewExchange(cfgs, rpc)
+	x, err := exchange.NewExchange(cfgs, rpc)
 	if err != nil {
 		t.Fatal(err)
 	}
-	xa := x.AttachEVM(third, ee.Endpoint(), ee.cfg.DefaultPrice)
+	xa := x.AttachEVM(third, ee.Endpoint(), ee.Cfg.DefaultPrice)
 	srv := httptest.NewServer(x.Handler())
 	t.Cleanup(srv.Close)
-	w, err := NewWallet(srv.URL, cfgs, rpc)
+	w, err := wallet.NewWallet(srv.URL, cfgs, rpc)
 	if err != nil {
 		t.Fatal(err)
 	}
 	wa := w.AttachEVM(third, ee.Endpoint())
-	for id, e := range map[string]*UTXOEngine{"btc": btc, "ltc": ltc} {
-		op, err := e.Faucet(x.WalletScript(id), 10*unit)
+	for id, e := range map[string]*demo.UTXOEngine{"btc": btc, "ltc": ltc} {
+		op, err := e.Faucet(x.WalletScript(id), 10*basics.Unit)
 		if err != nil {
 			t.Fatal(err)
 		}
-		x.AddCoins(id, op, 10*unit)
-		if op, err = e.Faucet(w.WalletScript(id), 2*unit); err != nil {
+		x.AddCoins(id, op, 10*basics.Unit)
+		if op, err = e.Faucet(w.WalletScript(id), 2*basics.Unit); err != nil {
 			t.Fatal(err)
 		}
-		w.AddCoins(id, op, 2*unit)
+		w.AddCoins(id, op, 2*basics.Unit)
 	}
-	if err := ee.FundAddress(xa, 10*unit); err != nil {
+	if err := ee.FundAddress(xa, 10*basics.Unit); err != nil {
 		t.Fatal(err)
 	}
-	if err := ee.FundAddress(wa, 2*unit); err != nil {
+	if err := ee.FundAddress(wa, 2*basics.Unit); err != nil {
 		t.Fatal(err)
 	}
 	s := &splitAll{splitEnv: &splitEnv{t: t, x: x, w: w}, btc: btc, ltc: ltc, ee: ee}
@@ -59,12 +66,12 @@ func newSplitAll(t *testing.T) *splitAll {
 
 func (s *splitAll) mineAll() {
 	s.t.Helper()
-	for _, e := range []*UTXOEngine{s.btc, s.ltc} {
+	for _, e := range []*demo.UTXOEngine{s.btc, s.ltc} {
 		if err := e.Mine(1); err != nil {
 			s.t.Fatal(err)
 		}
 	}
-	for _, ee := range append([]*EthEngine{s.ee}, s.more...) {
+	for _, ee := range append([]*nodes.EthEngine{s.ee}, s.more...) {
 		if err := ee.MineEth(1, 0); err != nil {
 			s.t.Fatal(err)
 		}
@@ -74,7 +81,7 @@ func (s *splitAll) mineAll() {
 }
 
 func (s *splitAll) share(chain string) int64 {
-	if isEVM(chain) {
+	if nodes.IsEVM(chain) {
 		u, _, _, _ := s.w.EthVault(chain)
 		return u
 	}
@@ -83,7 +90,7 @@ func (s *splitAll) share(chain string) int64 {
 }
 
 func (s *splitAll) states(chain string) int {
-	if isEVM(chain) {
+	if nodes.IsEVM(chain) {
 		_, _, n, _ := s.w.EthVault(chain)
 		return n
 	}
@@ -94,7 +101,7 @@ func (s *splitAll) states(chain string) int {
 func (s *splitAll) expectShare(chain string, want int64) {
 	s.t.Helper()
 	if got := s.share(chain); got != want {
-		s.t.Fatalf("%s share %s, want %s", chain, fmtCoin(got, ""), fmtCoin(want, ""))
+		s.t.Fatalf("%s share %s, want %s", chain, basics.FmtCoin(got, ""), basics.FmtCoin(want, ""))
 	}
 }
 
@@ -107,8 +114,8 @@ func TestSplitSwap(t *testing.T) {
 	s.ok(s.w.Capacity("eth", oneCoin))
 	s.ok(s.w.Capacity("ltc", oneCoin))
 	s.mineAll()
-	ethShare := oneCoin - capacityFee(oneCoin)
-	ltcShare := oneCoin - capacityFee(oneCoin)
+	ethShare := oneCoin - rules.CapacityFee(oneCoin)
+	ltcShare := oneCoin - rules.CapacityFee(oneCoin)
 	s.expectShare("eth", ethShare)
 	s.expectShare("ltc", ltcShare)
 	cash0 := s.x.Cash(s.w.Account)
@@ -143,20 +150,20 @@ func TestSplitSwap(t *testing.T) {
 	t.Run("PriceMovesWhileSwapping", func(t *testing.T) {
 		s.t = t
 		moves := 2
-		s.x.mu.Lock()
-		s.x.swapHook = func() { // the price moves between the wallet's look and the swap
+		s.x.Mu.Lock()
+		s.x.SwapHook = func() { // the price moves between the wallet's look and the swap
 			if moves > 0 {
 				moves--
-				p, _, _ := s.x.priceOf("ltc")
-				s.x.setPrice("ltc", p+dollars(1))
+				p, _, _ := s.x.PriceOf("ltc")
+				s.x.SetPrice("ltc", p+basics.Dollars(1))
 			}
 		}
-		s.x.mu.Unlock()
+		s.x.Mu.Unlock()
 		defer func() {
-			s.x.mu.Lock()
-			s.x.swapHook = nil
-			s.x.setPrice("ltc", dollars(100))
-			s.x.mu.Unlock()
+			s.x.Mu.Lock()
+			s.x.SwapHook = nil
+			s.x.SetPrice("ltc", basics.Dollars(100))
+			s.x.Mu.Unlock()
 		}()
 		before := s.share("ltc")
 		s.ok(s.w.Swap("ltc", "btc", 1_000_000)) // asked three times: it moved twice
@@ -186,13 +193,13 @@ func TestSplitSwap(t *testing.T) {
 	t.Run("BadSignatureAfterTheSale", func(t *testing.T) { // (no cash: the selling side goes first)
 		s.t = t
 		eth, btc, cash := s.share("eth"), s.share("btc"), s.x.Cash(s.w.Account)
-		s.x.swapHook = func() { s.x.tamperSwapBuy = true }
+		s.x.SwapHook = func() { s.x.TamperSwapBuy = true }
 		s.refused(s.w.Swap("eth", "btc", 500_000), "Only half of the swap happened")
-		s.x.swapHook = nil
+		s.x.SwapHook = nil
 		s.expectShare("eth", eth-500_000)
 		s.expectShare("btc", btc)
-		if got := s.x.Cash(s.w.Account); got != cash+orderCost(500_000, dollars(3000)) {
-			t.Fatalf("cash %s after %s", fmtUSD(got), fmtUSD(cash))
+		if got := s.x.Cash(s.w.Account); got != cash+basics.OrderCost(500_000, basics.Dollars(3000)) {
+			t.Fatalf("cash %s after %s", basics.FmtUSD(got), basics.FmtUSD(cash))
 		}
 		s.ok(s.w.Order("btc", "sell", 1000)) // it goes on trading
 	})

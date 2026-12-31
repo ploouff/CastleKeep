@@ -3,7 +3,7 @@
 package main
 
 // The second Bitcoin hammer: the real programs against a crook. The wallet
-// (wallet.go), the exchange (exchange.go) and the watchtower run in memory on
+// (wallet/wallet.go), the exchange (exchange/exchange.go) and the watchtower run in memory on
 // the practice chain, as on the robbery page (app_rob.go). One of them is
 // honest: it does what the program does and nothing else. The other side is a
 // crook, who
@@ -28,7 +28,14 @@ import (
 	"testing"
 	"time"
 
+	"castlekeep-console/basics"
+	"castlekeep-console/exchange"
 	http "castlekeep-console/nethttp"
+	"castlekeep-console/nodes"
+	"castlekeep-console/rules"
+	"castlekeep-console/talk"
+	"castlekeep-console/wallet"
+	"castlekeep-console/watchtower"
 
 	"github.com/btcsuite/btcd/chaincfg/chainhash"
 	"github.com/btcsuite/btcd/wire"
@@ -176,7 +183,7 @@ func (l *crookLine) change(path string, b []byte) []byte {
 // signed to match: another split, a signature on something else, a wrong secret.
 func (g *bhnGame) lie(path string, b []byte) []byte {
 	v, x := g.mine(), g.theirs()
-	if v == nil || x == nil || len(v.states) == 0 {
+	if v == nil || x == nil || len(v.States) == 0 {
 		return b
 	}
 	enc := func(a any) []byte { out, _ := json.Marshal(a); return out }
@@ -184,38 +191,38 @@ func (g *bhnGame) lie(path string, b []byte) []byte {
 	g.r.Read(some)
 	switch path {
 	case "/v1/order", "/v1/capacity": // the exchange's offer
-		p := x.pend
-		if p == nil || p.st == nil {
+		p := x.Pend
+		if p == nil || p.St == nil {
 			return b
 		}
-		n, s := x.gen(), p.st
-		if p.gen != nil {
-			n = p.gen
+		n, s := x.Gen(), p.St
+		if p.Gen != nil {
+			n = p.Gen
 		}
-		sig, user := s.exchSigU, s.UserSats
+		sig, user := s.ExchSigU, s.UserSats
 		to := user - 1 - g.r.Int63n(max(user, 1))
 		if g.r.Intn(4) == 0 {
 			to = user + 1 + g.r.Int63n(max(s.ExchSats, 1))
 		}
-		st, err := x.def.buildState(n, s.Index, s.Gen, s.Label, to, user+s.ExchSats-to, s.rHash, s.uHash)
+		st, err := x.Def.BuildState(n, s.Index, s.Gen, s.Label, to, user+s.ExchSats-to, s.RHash, s.UHash)
 		if err != nil {
 			return b
 		}
-		st.rSecret, st.exchSigU = s.rSecret, x.def.statePath(n).sign(st.utx, x.key)
+		st.RSecret, st.ExchSigU = s.RSecret, x.Def.StatePath(n).Sign(st.Utx, x.Key)
 		if g.r.Intn(2) == 0 {
-			sig = st.exchSigU // (the right split, and a signature on another)
+			sig = st.ExchSigU // (the right split, and a signature on another)
 		} else {
-			p.st, sig, user = st, st.exchSigU, to // another split altogether
+			p.St, sig, user = st, st.ExchSigU, to // another split altogether
 		}
 		if path == "/v1/order" {
-			var o StateOffer
+			var o talk.StateOffer
 			if json.Unmarshal(b, &o) != nil {
 				return b
 			}
 			o.UserSats, o.ExchSats, o.ExchSigU = user, s.UserSats+s.ExchSats-user, sig
 			return enc(o)
 		}
-		var o CapacityOffer
+		var o talk.CapacityOffer
 		if json.Unmarshal(b, &o) != nil {
 			return b
 		}
@@ -223,30 +230,30 @@ func (g *bhnGame) lie(path string, b []byte) []byte {
 		return enc(o)
 	case "/v1/order/commit":
 		if g.crook == 'x' {
-			var a CommitResp
+			var a talk.CommitResp
 			if json.Unmarshal(b, &a) != nil {
 				return b
 			}
 			a.RSecretPrev = some
 			return enc(a)
 		}
-		var q CommitReq
+		var q talk.CommitReq
 		if json.Unmarshal(b, &q) != nil {
 			return b
 		}
 		if g.r.Intn(2) == 0 {
 			q.USecretPrev = some
-		} else if s := v.states[g.r.Intn(len(v.states))]; s.Index != q.Index {
-			q.UserSigE = v.def.statePath(v.gens[s.Gen]).sign(s.etx, v.key)
+		} else if s := v.States[g.r.Intn(len(v.States))]; s.Index != q.Index {
+			q.UserSigE = v.Def.StatePath(v.Gens[s.Gen]).Sign(s.Etx, v.Key)
 		}
 		return enc(q)
 	case "/v1/capacity/commit":
-		var q CapacityCommitReq
+		var q talk.CapacityCommitReq
 		if g.crook != 'u' || json.Unmarshal(b, &q) != nil {
 			return b
 		}
-		s := v.latest()
-		sig := v.def.statePath(v.gens[s.Gen]).sign(s.etx, v.key)
+		s := v.Latest()
+		sig := v.Def.StatePath(v.Gens[s.Gen]).Sign(s.Etx, v.Key)
 		switch g.r.Intn(3) {
 		case 0:
 			q.UserSigE = sig
@@ -263,15 +270,15 @@ func (g *bhnGame) lie(path string, b []byte) []byte {
 // bhnGame is one vault, from the deposit to the last coin.
 type bhnGame struct {
 	r      *rand.Rand
-	net    *practiceBTC
-	x      *Exchange
-	w      *Wallet
-	tower  *Tower
+	net    *nodes.PracticeBTC
+	x      *exchange.Exchange
+	w      *wallet.Wallet
+	tower  *watchtower.Tower
 	line   *crookLine
 	crook  byte // 'x' or 'u'
 	hidden bool
-	asleep bool    // the wallet is closed; its watchtower isn't
-	waits  *pstate // the balance of a trade that isn't answered yet (or wasn't when the vault closed)
+	asleep bool          // the wallet is closed; its watchtower isn't
+	waits  *rules.Pstate // the balance of a trade that isn't answered yet (or wasn't when the vault closed)
 	looked int64
 	held   map[chainhash.Hash]int64 // honest payments held back, since when
 	asked  map[int64]bool           // what the user asked to add to its share
@@ -287,36 +294,36 @@ type bhnGame struct {
 }
 
 func (g *bhnGame) say(f string, a ...any) {
-	g.log = append(g.log, fmt.Sprintf("block %d: ", g.net.height())+fmt.Sprintf(f, a...))
+	g.log = append(g.log, fmt.Sprintf("block %d: ", g.net.Height())+fmt.Sprintf(f, a...))
 }
 
 func newBHN(crook byte, seed int64) (*bhnGame, error) {
 	r := rand.New(rand.NewSource(seed))
-	g := &bhnGame{r: r, crook: crook, net: newPracticeBTC(5), hidden: r.Intn(3) == 0, held: map[chainhash.Hash]int64{}, asked: map[int64]bool{}}
-	cfgs, at := map[string]UTXOConfig{"btc": btcConfig("")}, map[string]string{"btc": "practice"}
+	g := &bhnGame{r: r, crook: crook, net: nodes.NewPracticeBTC(5), hidden: r.Intn(3) == 0, held: map[chainhash.Hash]int64{}, asked: map[int64]bool{}}
+	cfgs, at := map[string]nodes.UTXOConfig{"btc": nodes.BTCConfig("")}, map[string]string{"btc": "practice"}
 	var err error
-	if g.x, err = NewExchange(cfgs, at); err != nil {
+	if g.x, err = exchange.NewExchange(cfgs, at); err != nil {
 		return nil, err
 	}
-	if g.w, err = NewWallet("http://exchange", cfgs, at); err != nil {
+	if g.w, err = wallet.NewWallet("http://exchange", cfgs, at); err != nil {
 		return nil, err
 	}
-	if g.tower, err = NewTower(cfgs, at); err != nil {
+	if g.tower, err = watchtower.NewTower(cfgs, at); err != nil {
 		return nil, err
 	}
-	g.x.chains["btc"].c.rpc.here, g.w.chains["btc"].c.rpc.here, g.tower.chains["btc"].c.rpc.here = g.net, g.net, g.net
+	g.x.Chains["btc"].C.RPC.Here, g.w.Chains["btc"].C.RPC.Here, g.tower.Chains["btc"].C.RPC.Here = g.net, g.net, g.net
 	g.line = &crookLine{h: g.x.Handler(), r: r, often: 6 + r.Intn(20), old: map[string][][]byte{}, wish: crook == 'u', lie: g.lie}
-	g.w.exchHere = insideOf{h: g.line}
+	g.w.ExchHere = insideOf{h: g.line}
 	if crook == 'x' && r.Intn(2) == 0 {
-		g.w.towerHere = insideOf{h: g.tower.Handler()}
+		g.w.TowerHere = insideOf{h: g.tower.Handler()}
 		g.w.UseTower("http://watchtower")
 		g.asleep = r.Intn(2) == 0
 	}
 	for i := 0; i < 4; i++ {
-		g.x.AddCoins("btc", g.net.give(g.x.WalletScript("btc"), 5*unit), 5*unit)
+		g.x.AddCoins("btc", g.net.Give(g.x.WalletScript("btc"), 5*basics.Unit), 5*basics.Unit)
 	}
-	sats := int64(1_000_000) + r.Int63n(unit)
-	g.w.AddCoins("btc", g.net.give(g.w.WalletScript("btc"), sats+200_000), sats+200_000)
+	sats := int64(1_000_000) + r.Int63n(basics.Unit)
+	g.w.AddCoins("btc", g.net.Give(g.w.WalletScript("btc"), sats+200_000), sats+200_000)
 	if r.Intn(3) > 0 {
 		if g.added, err = g.w.AddCash(); err != nil {
 			return nil, err
@@ -324,7 +331,7 @@ func newBHN(crook byte, seed int64) (*bhnGame, error) {
 	}
 	g.line.on = r.Intn(4) == 0 // mostly the vault opens without trouble
 	for try := 0; try < 5; try++ {
-		if err = g.w.open("btc", sats, g.hidden); err == nil {
+		if err = g.w.OpenAs("btc", sats, g.hidden); err == nil {
 			break
 		}
 		g.line.on = false
@@ -339,32 +346,32 @@ func newBHN(crook byte, seed int64) (*bhnGame, error) {
 	return g, nil
 }
 
-func (g *bhnGame) mine() *wVault {
-	wc := g.w.chains["btc"]
-	return wc.vault
+func (g *bhnGame) mine() *wallet.WVault {
+	wc := g.w.Chains["btc"]
+	return wc.Vault
 }
 
-func (g *bhnGame) theirs() *xVault {
+func (g *bhnGame) theirs() *exchange.XVault {
 	id := ""
 	if v := g.mine(); v != nil {
-		id = v.id
+		id = v.ID
 	}
-	return g.x.vaults[id]
+	return g.x.Vaults[id]
 }
 
 // look: the honest side's programs look at the chain.
 // tick lets the wallet look.
 func (g *bhnGame) tick() {
-	if v := g.mine(); v != nil && v.wait != nil {
-		g.waits = v.latest()
-	} else if v != nil && v.closed == "" {
+	if v := g.mine(); v != nil && v.Wait != nil {
+		g.waits = v.Latest()
+	} else if v != nil && v.Closed == "" {
 		g.waits = nil
 	}
-	g.w.tick()
+	g.w.TickOne()
 }
 
 func (g *bhnGame) look() {
-	g.looked = g.net.height()
+	g.looked = g.net.Height()
 	if g.crook == 'u' {
 		g.x.Tick()
 		return
@@ -372,7 +379,7 @@ func (g *bhnGame) look() {
 	if !g.asleep {
 		g.tick()
 	}
-	if g.w.tower != "" {
+	if g.w.Tower != "" {
 		g.tower.Tick()
 	}
 }
@@ -384,10 +391,10 @@ func (g *bhnGame) block(first *wire.MsgTx) (took bool) {
 	if first != nil {
 		took = pushIn(p, first)
 	}
-	p.mu.Lock()
-	now := p.tip()
+	p.Mu.Lock()
+	now := p.Tip()
 	hold := map[chainhash.Hash]bool{}
-	for _, tx := range p.pool {
+	for _, tx := range p.Pool {
 		id := tx.TxHash()
 		if first != nil && id == first.TxHash() {
 			continue
@@ -404,84 +411,84 @@ func (g *bhnGame) block(first *wire.MsgTx) (took bool) {
 			hold[id] = true
 		}
 	}
-	p.mu.Unlock()
+	p.Mu.Unlock()
 	mineWithout(p, hold)
 	return took
 }
 
 // pushIn puts tx among what's waiting, and throws out whatever is in its way,
 // if tx is good.
-func pushIn(p *practiceBTC, tx *wire.MsgTx) bool {
-	p.mu.Lock()
+func pushIn(p *nodes.PracticeBTC, tx *wire.MsgTx) bool {
+	p.Mu.Lock()
 	id := tx.TxHash()
-	if p.txs[id] != nil {
-		p.mu.Unlock()
-		return p.txs[id].height == 0
+	if p.Txs[id] != nil {
+		p.Mu.Unlock()
+		return p.Txs[id].Height == 0
 	}
 	out := map[chainhash.Hash]bool{}
 	for _, in := range tx.TxIn {
-		if by, ok := p.spent[in.PreviousOutPoint]; ok {
+		if by, ok := p.Spent[in.PreviousOutPoint]; ok {
 			out[by] = true
 		}
 	}
-	pool, spent := p.pool, p.spent
-	was := map[chainhash.Hash]*practiceTx{}
-	p.pool, p.spent = nil, map[wire.OutPoint]chainhash.Hash{}
+	pool, spent := p.Pool, p.Spent
+	was := map[chainhash.Hash]*nodes.PracticeTx{}
+	p.Pool, p.Spent = nil, map[wire.OutPoint]chainhash.Hash{}
 	for _, t := range pool {
 		h := t.TxHash()
 		for _, in := range t.TxIn {
 			out[h] = out[h] || out[in.PreviousOutPoint.Hash]
 		}
 		if out[h] {
-			was[h] = p.txs[h]
-			delete(p.txs, h)
+			was[h] = p.Txs[h]
+			delete(p.Txs, h)
 			continue
 		}
-		p.pool = append(p.pool, t)
+		p.Pool = append(p.Pool, t)
 		for _, in := range t.TxIn {
-			p.spent[in.PreviousOutPoint] = h
+			p.Spent[in.PreviousOutPoint] = h
 		}
 	}
-	bad := p.check(tx) != nil
+	bad := p.Check(tx) != nil
 	if bad {
-		p.pool, p.spent = pool, spent
+		p.Pool, p.Spent = pool, spent
 		for h, t := range was {
-			p.txs[h] = t
+			p.Txs[h] = t
 		}
 	}
-	p.mu.Unlock()
-	return !bad && p.send(tx) == nil
+	p.Mu.Unlock()
+	return !bad && p.Send(tx) == nil
 }
 
 // throwOut forgets a waiting payment, and what spends it.
-func throwOut(p *practiceBTC, id chainhash.Hash) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
+func throwOut(p *nodes.PracticeBTC, id chainhash.Hash) {
+	p.Mu.Lock()
+	defer p.Mu.Unlock()
 	out := map[chainhash.Hash]bool{id: true}
-	pool := p.pool
-	p.pool, p.spent = nil, map[wire.OutPoint]chainhash.Hash{}
+	pool := p.Pool
+	p.Pool, p.Spent = nil, map[wire.OutPoint]chainhash.Hash{}
 	for _, t := range pool {
 		h := t.TxHash()
 		for _, in := range t.TxIn {
 			out[h] = out[h] || out[in.PreviousOutPoint.Hash]
 		}
 		if out[h] {
-			delete(p.txs, h)
+			delete(p.Txs, h)
 			continue
 		}
-		p.pool = append(p.pool, t)
+		p.Pool = append(p.Pool, t)
 		for _, in := range t.TxIn {
-			p.spent[in.PreviousOutPoint] = h
+			p.Spent[in.PreviousOutPoint] = h
 		}
 	}
 }
 
 // mineWithout mines a block with everything that's waiting but hold.
-func mineWithout(p *practiceBTC, hold map[chainhash.Hash]bool) {
-	p.mu.Lock()
+func mineWithout(p *nodes.PracticeBTC, hold map[chainhash.Hash]bool) {
+	p.Mu.Lock()
 	var back []*wire.MsgTx
-	pool := p.pool
-	p.pool = nil
+	pool := p.Pool
+	p.Pool = nil
 	for _, tx := range pool {
 		id := tx.TxHash()
 		for _, in := range tx.TxIn {
@@ -490,14 +497,14 @@ func mineWithout(p *practiceBTC, hold map[chainhash.Hash]bool) {
 		if hold[id] {
 			back = append(back, tx)
 		} else {
-			p.pool = append(p.pool, tx)
+			p.Pool = append(p.Pool, tx)
 		}
 	}
-	p.mu.Unlock()
-	p.mine(1)
-	p.mu.Lock()
-	p.pool = append(p.pool, back...)
-	p.mu.Unlock()
+	p.Mu.Unlock()
+	p.Mine(1)
+	p.Mu.Lock()
+	p.Pool = append(p.Pool, back...)
+	p.Mu.Unlock()
 }
 
 // ------------------------------------------------------------------ the crook
@@ -508,12 +515,12 @@ func (g *bhnGame) loot() ([]*wire.MsgTx, []string) {
 	if v == nil || x == nil {
 		return nil, nil
 	}
-	now := fmt.Sprint(len(v.gens), len(v.states), len(v.splices), len(x.gens), len(x.states), len(x.dropped), x.pend != nil, x.spliceTx != nil, v.settleTx != nil)
-	for _, s := range v.states {
-		now += fmt.Sprint(s.rSecret != nil, s.exchSigU != nil)
+	now := fmt.Sprint(len(v.Gens), len(v.States), len(v.Splices), len(x.Gens), len(x.States), len(x.Dropped), x.Pend != nil, x.SpliceTx != nil, v.SettleTx != nil)
+	for _, s := range v.States {
+		now += fmt.Sprint(s.RSecret != nil, s.ExchSigU != nil)
 	}
-	for _, s := range x.states {
-		now += fmt.Sprint(s.uSecret != nil, s.userSigE != nil)
+	for _, s := range x.States {
+		now += fmt.Sprint(s.USecret != nil, s.UserSigE != nil)
 	}
 	if now != g.had {
 		g.all, g.names = g.makeLoot(v, x)
@@ -522,69 +529,69 @@ func (g *bhnGame) loot() ([]*wire.MsgTx, []string) {
 	return g.all, g.names
 }
 
-func (g *bhnGame) makeLoot(v *wVault, x *xVault) (all []*wire.MsgTx, names []string) {
+func (g *bhnGame) makeLoot(v *wallet.WVault, x *exchange.XVault) (all []*wire.MsgTx, names []string) {
 	add := func(name string, tx *wire.MsgTx) {
 		if tx != nil && len(tx.TxOut) > 0 && tx.TxOut[0].Value > 0 {
 			all, names = append(all, tx), append(names, name)
 		}
 	}
-	d := x.def
+	d := x.Def
 	if g.crook == 'u' {
-		d = v.def
+		d = v.Def
 	}
-	gens, states := x.gens, append([]*pstate(nil), x.states...)
+	gens, states := x.Gens, append([]*rules.Pstate(nil), x.States...)
 	if g.crook == 'u' {
-		gens, states = v.gens, append([]*pstate(nil), v.states...)
-		for _, c := range v.splices {
-			gens = append(gens[:len(gens):len(gens)], c.gen)
-			states = append(states, c.st)
+		gens, states = v.Gens, append([]*rules.Pstate(nil), v.States...)
+		for _, c := range v.Splices {
+			gens = append(gens[:len(gens):len(gens)], c.Gen)
+			states = append(states, c.St)
 		}
 	} else {
-		if x.pend != nil {
-			states = append(states, x.pend.st)
-			if x.pend.gen != nil {
-				gens = append(gens[:len(gens):len(gens)], x.pend.gen)
+		if x.Pend != nil {
+			states = append(states, x.Pend.St)
+			if x.Pend.Gen != nil {
+				gens = append(gens[:len(gens):len(gens)], x.Pend.Gen)
 			}
 		}
-		states = append(states, x.dropped...)
-		add("the coins it adds", x.spliceTx)
+		states = append(states, x.Dropped...)
+		add("the coins it adds", x.SpliceTx)
 	}
 	if g.crook == 'u' {
-		add("the settlement", v.settleTx)
+		add("the settlement", v.SettleTx)
 	}
 	for i, n := range gens {
-		if n.exitSigU != nil && n.exitSigX != nil {
-			add(fmt.Sprintf("the exit request (%d)", i), d.signedExit(n))
+		if n.ExitSigU != nil && n.ExitSigX != nil {
+			add(fmt.Sprintf("the exit request (%d)", i), d.SignedExit(n))
 		}
-		if n.refundSigU != nil && n.refundSigX != nil {
-			add(fmt.Sprintf("the pay-back (%d)", i), d.signedRefund(n))
+		if n.RefundSigU != nil && n.RefundSigX != nil {
+			add(fmt.Sprintf("the pay-back (%d)", i), d.SignedRefund(n))
 		}
 	}
 	for _, s := range states {
 		if s.Gen >= len(gens) {
 			continue
 		}
-		p := d.statePath(gens[s.Gen])
+		p := d.StatePath(gens[s.Gen])
 		if g.crook == 'x' {
-			if s.userSigE != nil {
-				add(fmt.Sprintf("balance #%d (%d for it)", s.Index, s.ExchSats), p.both(s.etx, s.userSigE, p.sign(s.etx, x.key)))
-				if s.rIdx >= 0 {
-					add(fmt.Sprintf("its share of #%d", s.Index), s.R.ownPath(d, s.rAmt).sweepTx(s.rOut(), d.d2, x.key, d.exchPay))
+			if s.UserSigE != nil {
+				add(fmt.Sprintf("balance #%d (%d for it)", s.Index, s.ExchSats), p.Both(s.Etx, s.UserSigE, p.Sign(s.Etx, x.Key)))
+				if s.RIdx >= 0 {
+					add(fmt.Sprintf("its share of #%d", s.Index), s.R.OwnPath(d, s.RAmt).SweepTx(s.ROut(), d.D2, x.Key, d.ExchPay))
 				}
 			}
-			if s.uSecret != nil && s.uIdx >= 0 {
-				add(fmt.Sprintf("the user's share of #%d, with its secret", s.Index), s.U.revPath(d, s.uAmt).sweepTx(s.uOut(), 0, x.key, d.exchPay, s.uSecret))
+			if s.USecret != nil && s.UIdx >= 0 {
+				add(fmt.Sprintf("the user's share of #%d, with its secret", s.Index), s.U.RevPath(d, s.UAmt).SweepTx(s.UOut(), 0, x.Key, d.ExchPay, s.USecret))
 			}
 			continue
 		}
-		if s.exchSigU != nil {
-			add(fmt.Sprintf("balance #%d (%d for it)", s.Index, s.UserSats), p.both(s.utx, p.sign(s.utx, v.key), s.exchSigU))
-			if s.uIdx >= 0 {
-				add(fmt.Sprintf("its share of #%d", s.Index), s.U.ownPath(d, s.uAmt).sweepTx(s.uOut(), d.d2, v.key, d.userPay))
+		if s.ExchSigU != nil {
+			add(fmt.Sprintf("balance #%d (%d for it)", s.Index, s.UserSats), p.Both(s.Utx, p.Sign(s.Utx, v.Key), s.ExchSigU))
+			if s.UIdx >= 0 {
+				add(fmt.Sprintf("its share of #%d", s.Index), s.U.OwnPath(d, s.UAmt).SweepTx(s.UOut(), d.D2, v.Key, d.UserPay))
 			}
 		}
-		if s.rSecret != nil && s.rIdx >= 0 {
-			add(fmt.Sprintf("the exchange's share of #%d, with its secret", s.Index), s.R.revPath(d, s.rAmt).sweepTx(s.rOut(), 0, v.key, d.userPay, s.rSecret))
+		if s.RSecret != nil && s.RIdx >= 0 {
+			add(fmt.Sprintf("the exchange's share of #%d, with its secret", s.Index), s.R.RevPath(d, s.RAmt).SweepTx(s.ROut(), 0, v.Key, d.UserPay, s.RSecret))
 		}
 	}
 	return
@@ -600,7 +607,7 @@ func (g *bhnGame) kindOf(name string) string {
 	return kind
 }
 
-func (g *bhnGame) newest() int { return g.mine().latest().Index }
+func (g *bhnGame) newest() int { return g.mine().Latest().Index }
 
 // pick is one of the crook's payments whose name starts like this.
 func (g *bhnGame) pick(start string) (*wire.MsgTx, string) {
@@ -622,7 +629,7 @@ func (g *bhnGame) pick(start string) (*wire.MsgTx, string) {
 // other side see that, and then from the one before it, which throws all of
 // that out again.
 func (g *bhnGame) inAndOut() {
-	n := len(g.mine().gens) - 1
+	n := len(g.mine().Gens) - 1
 	for _, start := range []string{fmt.Sprintf("the exit request (%d)", n), "balance #"} {
 		if tx, name := g.pick(start); tx != nil && pushIn(g.net, tx) {
 			g.say("the crook sent %s", name)
@@ -631,7 +638,7 @@ func (g *bhnGame) inAndOut() {
 			g.look()
 		}
 	}
-	if s := g.theirs().spliceTx; s != nil && g.r.Intn(2) == 0 {
+	if s := g.theirs().SpliceTx; s != nil && g.r.Intn(2) == 0 {
 		throwOut(g.net, s.TxHash())
 	}
 	for _, start := range []string{fmt.Sprintf("the exit request (%d)", n-1), "balance #"} {
@@ -650,7 +657,7 @@ func (g *bhnGame) showAndSwap() {
 	if tx, name := g.pick("the exit request"); tx != nil && g.block(tx) {
 		g.say("the crook got in %s", name)
 	}
-	g.net.mine(bhnHeld)
+	g.net.Mine(bhnHeld)
 	tx, name := g.pick("balance #")
 	if tx == nil || !pushIn(g.net, tx) {
 		return
@@ -685,16 +692,16 @@ func (g *bhnGame) steal() (*wire.MsgTx, string) {
 
 // wouldTake is whether the network would take tx if nothing were waiting that
 // is in its way.
-func wouldTake(p *practiceBTC, tx *wire.MsgTx) bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.txs[tx.TxHash()] != nil {
+func wouldTake(p *nodes.PracticeBTC, tx *wire.MsgTx) bool {
+	p.Mu.Lock()
+	defer p.Mu.Unlock()
+	if p.Txs[tx.TxHash()] != nil {
 		return false
 	}
-	spent := p.spent
-	p.spent = nil
-	err := p.check(tx)
-	p.spent = spent
+	spent := p.Spent
+	p.Spent = nil
+	err := p.Check(tx)
+	p.Spent = spent
 	return err == nil
 }
 
@@ -758,7 +765,7 @@ func (g *bhnGame) play() error {
 		}
 	}
 	g.line.on = true
-	g.w.exchHere = insideOf{h: g.line, gone: func() bool { return g.crook == 'x' || g.r.Intn(2) == 0 }}
+	g.w.ExchHere = insideOf{h: g.line, gone: func() bool { return g.crook == 'x' || g.r.Intn(2) == 0 }}
 	for n := 20 + g.r.Intn(300); n > 0; n-- {
 		g.turn()
 	}
@@ -773,7 +780,7 @@ func (g *bhnGame) turn() {
 	if g.r.Intn(4) > 0 {
 		tx, name = g.steal()
 	}
-	if s := g.theirs().spliceTx; s != nil && g.crook == 'x' && g.r.Intn(6) == 0 {
+	if s := g.theirs().SpliceTx; s != nil && g.crook == 'x' && g.r.Intn(6) == 0 {
 		throwOut(g.net, s.TxHash()) // it kept that to itself, or a miner forgot it
 	}
 	if tx != nil && g.r.Intn(4) == 0 {
@@ -795,7 +802,7 @@ func (g *bhnGame) turn() {
 	} else {
 		g.block(nil)
 	}
-	if g.net.height()-g.looked >= bhnSlow || g.r.Intn(2) == 0 {
+	if g.net.Height()-g.looked >= bhnSlow || g.r.Intn(2) == 0 {
 		g.look()
 	}
 }
@@ -803,12 +810,12 @@ func (g *bhnGame) turn() {
 // buy buys some, usually no more than the cash is enough for.
 func (g *bhnGame) buy() {
 	v := g.mine()
-	if v == nil || v.closed != "" {
+	if v == nil || v.Closed != "" {
 		return
 	}
-	most := v.latest().ExchSats
+	most := v.Latest().ExchSats
 	if g.r.Intn(4) > 0 {
-		most = min(most, coinsFor(g.x.Cash(g.w.Account), g.x.chains["btc"].price)*99/100)
+		most = min(most, basics.CoinsFor(g.x.Cash(g.w.Account), g.x.Chains["btc"].Price)*99/100)
 	}
 	sats := 1000 + g.r.Int63n(max(most, 1))
 	g.asked[sats] = true
@@ -818,21 +825,21 @@ func (g *bhnGame) buy() {
 
 func (g *bhnGame) sell() {
 	v := g.mine()
-	if v == nil || v.closed != "" {
+	if v == nil || v.Closed != "" {
 		return
 	}
-	sats := 1000 + g.r.Int63n(max(v.latest().UserSats, 1))
+	sats := 1000 + g.r.Int63n(max(v.Latest().UserSats, 1))
 	g.asked[-sats] = true
 	err := g.w.Order("btc", "sell", sats)
 	g.say("sold %d: %v", sats, err)
 }
 
 func (g *bhnGame) room() {
-	if v := g.mine(); v == nil || v.closed != "" {
+	if v := g.mine(); v == nil || v.Closed != "" {
 		return
 	}
-	sats := 100_000 + g.r.Int63n(unit/2)
-	g.asked[-capacityFee(sats)] = true
+	sats := 100_000 + g.r.Int63n(basics.Unit/2)
+	g.asked[-rules.CapacityFee(sats)] = true
 	err := g.w.Capacity("btc", sats)
 	g.say("room for %d: %v", sats, err)
 }
@@ -840,7 +847,7 @@ func (g *bhnGame) room() {
 // step is one thing the user does with the vault, or a block.
 func (g *bhnGame) step() error {
 	v := g.mine()
-	if v == nil || v.closed != "" {
+	if v == nil || v.Closed != "" {
 		return nil
 	}
 	switch g.r.Intn(8) {
@@ -873,24 +880,24 @@ func (g *bhnGame) step() error {
 // end waits until nothing is left to happen, then counts.
 func (g *bhnGame) end() error {
 	v, x := g.mine(), g.theirs()
-	delay := int(v.def.delay)
+	delay := int(v.Def.Delay)
 	if g.crook == 'x' {
 		g.asleep = false // the user opens the wallet again
 	}
 	for round := 0; round < 4; round++ {
 		if g.crook == 'x' {
 			g.tick()
-			if v = g.mine(); v.closed == "" {
+			if v = g.mine(); v.Closed == "" {
 				g.w.Exit("btc")
 				for i := 0; i < 4; i++ {
 					g.block(nil)
 					g.tick()
 				}
-				if v.closed == "" {
-					g.net.mine(delay)
+				if v.Closed == "" {
+					g.net.Mine(delay)
 					g.tick()
 				}
-				if v.closed == "" {
+				if v.Closed == "" {
 					if err := g.w.Claim("btc"); err != nil {
 						g.say("claiming: %v", err)
 					}
@@ -903,15 +910,15 @@ func (g *bhnGame) end() error {
 			}
 			g.x.Tick()
 			if round == 1 {
-				g.net.mine(delay)
+				g.net.Mine(delay)
 			}
 		}
-		for i := 0; i < 2*int(v.def.d2); i++ {
+		for i := 0; i < 2*int(v.Def.D2); i++ {
 			g.block(nil)
 			g.look()
 		}
 	}
-	g.net.mine(1)
+	g.net.Mine(1)
 	g.look()
 	if g.crook == 'x' {
 		return g.userHas(v)
@@ -920,11 +927,11 @@ func (g *bhnGame) end() error {
 }
 
 // started is the vault output that was left, if any: its number.
-func (g *bhnGame) started(gens []*vgen) int {
-	g.net.mu.Lock()
-	defer g.net.mu.Unlock()
+func (g *bhnGame) started(gens []*rules.Vgen) int {
+	g.net.Mu.Lock()
+	defer g.net.Mu.Unlock()
 	for i, n := range gens {
-		if t := g.net.txs[n.exitTx.TxHash()]; t != nil && t.height > 0 {
+		if t := g.net.Txs[n.ExitTx.TxHash()]; t != nil && t.Height > 0 {
 			return i
 		}
 	}
@@ -932,11 +939,11 @@ func (g *bhnGame) started(gens []*vgen) int {
 }
 
 // settled is whether a block has a payment both sides made to end the vault.
-func (g *bhnGame) settled(d *vaultDef, gens []*vgen, states []*pstate) *pstate {
-	g.net.mu.Lock()
-	defer g.net.mu.Unlock()
+func (g *bhnGame) settled(d *rules.VaultDef, gens []*rules.Vgen, states []*rules.Pstate) *rules.Pstate {
+	g.net.Mu.Lock()
+	defer g.net.Mu.Unlock()
 	for _, s := range states {
-		if t := g.net.txs[d.settleTx(gens[s.Gen], s).TxHash()]; t != nil && t.height > 0 {
+		if t := g.net.Txs[d.SettleTx(gens[s.Gen], s).TxHash()]; t != nil && t.Height > 0 {
 			return s
 		}
 	}
@@ -947,27 +954,27 @@ func (g *bhnGame) settled(d *vaultDef, gens []*vgen, states []*pstate) *pstate {
 // that the exchange can still publish without being punished. (Usually that's
 // the newest one. If the exchange kept its secret for the one before, the
 // wallet can't know which of the two it will be, and trades no more.)
-func (g *bhnGame) userHas(v *wVault) error {
-	for i := 1; i < len(v.states); i++ {
-		a, b := v.states[i-1], v.states[i]
+func (g *bhnGame) userHas(v *wallet.WVault) error {
+	for i := 1; i < len(v.States); i++ {
+		a, b := v.States[i-1], v.States[i]
 		if !g.asked[b.UserSats-a.UserSats] {
 			return fmt.Errorf("balance #%d has %d for the user after %d, and nobody asked for that", b.Index, b.UserSats, a.UserSats)
 		}
 	}
-	if s := g.settled(v.def, v.gens, v.states); s != nil {
-		if got := g.net.holds(g.w.chains["btc"].ours) - g.leftOver(); s != v.latest() || got < s.UserSats-bhnFees {
-			return fmt.Errorf("settled with balance #%d of %d: the user has %d, not %d", s.Index, v.latest().Index, got, s.UserSats)
+	if s := g.settled(v.Def, v.Gens, v.States); s != nil {
+		if got := g.net.Holds(g.w.Chains["btc"].Ours) - g.leftOver(); s != v.Latest() || got < s.UserSats-bhnFees {
+			return fmt.Errorf("settled with balance #%d of %d: the user has %d, not %d", s.Index, v.Latest().Index, got, s.UserSats)
 		}
 		return nil
 	}
-	gen := g.started(v.gens)
+	gen := g.started(v.Gens)
 	if gen < 0 {
-		return fmt.Errorf("the vault is still closed to its owner (%q)", v.closed)
+		return fmt.Errorf("the vault is still closed to its owner (%q)", v.Closed)
 	}
-	n := v.gens[gen]
+	n := v.Gens[gen]
 	least, which := int64(-1), 0
-	for _, s := range v.states {
-		if s.Gen == gen && !s.revoked && (least < 0 || s.UserSats < least) {
+	for _, s := range v.States {
+		if s.Gen == gen && !s.Revoked && (least < 0 || s.UserSats < least) {
 			least, which = s.UserSats, s.Index
 		}
 	}
@@ -980,12 +987,12 @@ func (g *bhnGame) userHas(v *wVault) error {
 	if s := g.waits; s != nil && s.Gen == gen && s.UserSats < least {
 		least, which = s.UserSats, s.Index
 	}
-	if n.userDep < least && v.closed == "claimed" {
-		return fmt.Errorf("the deposit came back (%d), but balance #%d was better (%d)", n.userDep, which, least)
+	if n.UserDep < least && v.Closed == "claimed" {
+		return fmt.Errorf("the deposit came back (%d), but balance #%d was better (%d)", n.UserDep, which, least)
 	}
-	got := g.net.holds(g.w.chains["btc"].ours) - g.leftOver()
+	got := g.net.Holds(g.w.Chains["btc"].Ours) - g.leftOver()
 	if got < least-bhnFees {
-		return fmt.Errorf("the user has %d from the vault, but balance #%d gives them %d (closed %q by %q, sweep %q)", got, which, least, v.closed, v.publishedBy, v.sweepKind)
+		return fmt.Errorf("the user has %d from the vault, but balance #%d gives them %d (closed %q by %q, sweep %q)", got, which, least, v.Closed, v.PublishedBy, v.SweepKind)
 	}
 	return nil
 }
@@ -995,19 +1002,19 @@ func (g *bhnGame) leftOver() int64 { return 200_000 - bhnFees/2 }
 
 // exchangeHas checks what the exchange has: at the one price of the game, its
 // coins and the cash it doesn't owe are worth no less than before.
-func (g *bhnGame) exchangeHas(x *xVault) error {
+func (g *bhnGame) exchangeHas(x *exchange.XVault) error {
 	pay := g.x.WalletScript("btc")
-	coins := g.net.holds(func(s []byte) bool { return bytes.Equal(s, pay) })
-	if g.started(x.gens) < 0 && g.settled(x.def, x.gens, x.states) == nil {
-		coins += x.latest().ExchSats // it's all still there
+	coins := g.net.Holds(func(s []byte) bool { return bytes.Equal(s, pay) })
+	if g.started(x.Gens) < 0 && g.settled(x.Def, x.Gens, x.States) == nil {
+		coins += x.Latest().ExchSats // it's all still there
 	}
-	price := g.x.chains["btc"].price
-	owed := g.x.Cash(x.account)
-	worth := func(sats, cents int64) float64 { return float64(sats) - float64(cents)*1e4*unit/float64(price) }
-	was, is := worth(20*unit, g.added), worth(coins, owed)
+	price := g.x.Chains["btc"].Price
+	owed := g.x.Cash(x.Account)
+	worth := func(sats, cents int64) float64 { return float64(sats) - float64(cents)*1e4*basics.Unit/float64(price) }
+	was, is := worth(20*basics.Unit, g.added), worth(coins, owed)
 	if is < was-2*bhnFees {
 		return fmt.Errorf("the exchange had %d sats and owed %d cents; now it has %d and owes %d: %.0f sats less (closed %q by %q, sweep %q)",
-			int64(20*unit), g.added, coins, owed, was-is, x.closed, x.publishedBy, x.sweepKind)
+			int64(20*basics.Unit), g.added, coins, owed, was-is, x.Closed, x.PublishedBy, x.SweepKind)
 	}
 	return nil
 }
@@ -1019,26 +1026,26 @@ func bhHonest(crook byte) func(int64) (int64, int64, error) {
 			return 0, 0, err
 		}
 		if err = g.play(); err != nil {
-			g.w.mu.Lock()
+			g.w.Mu.Lock()
 			for _, e := range g.mine().Events {
 				g.log = append(g.log, "wallet: "+e)
 			}
-			g.w.mu.Unlock()
+			g.w.Mu.Unlock()
 			if x := g.theirs(); x != nil {
-				for _, e := range x.events {
+				for _, e := range x.Events {
 					g.log = append(g.log, "exchange: "+e)
 				}
 			}
-			err = fmt.Errorf("%w\nhidden keys: %v, asleep: %v, watchtower: %v; before that:\n %s", err, g.hidden, g.asleep, g.w.tower != "", strings.Join(g.log[max(0, len(g.log)-60):], "\n "))
+			err = fmt.Errorf("%w\nhidden keys: %v, asleep: %v, watchtower: %v; before that:\n %s", err, g.hidden, g.asleep, g.w.Tower != "", strings.Join(g.log[max(0, len(g.log)-60):], "\n "))
 		}
 		return g.acts, g.took, err
 	}
 }
 
 func bhnQuick(t *testing.T) {
-	a, l, s := askAgain, lookAgain, sendAgainEvery
-	askAgain, lookAgain, sendAgainEvery = time.Millisecond, 0, 0
-	t.Cleanup(func() { askAgain, lookAgain, sendAgainEvery = a, l, s })
+	a, l, s := wallet.AskAgain, wallet.LookAgain, nodes.SendAgainEvery
+	wallet.AskAgain, wallet.LookAgain, nodes.SendAgainEvery = time.Millisecond, 0, 0
+	t.Cleanup(func() { wallet.AskAgain, wallet.LookAgain, nodes.SendAgainEvery = a, l, s })
 }
 
 func TestBitcoinHammerHonest(t *testing.T) {
@@ -1070,11 +1077,11 @@ func quietGame(t *testing.T, crook byte, hidden bool) *bhnGame {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if g.hidden != hidden || g.w.tower != "" || g.added == 0 || g.mine().latest().UserSats > unit {
+		if g.hidden != hidden || g.w.Tower != "" || g.added == 0 || g.mine().Latest().UserSats > basics.Unit {
 			continue
 		}
 		g.line.on = false
-		g.net.mine(2) // (the deposit may have been held back)
+		g.net.Mine(2) // (the deposit may have been held back)
 		return g
 	}
 }
@@ -1095,37 +1102,37 @@ func TestUnfinishedTradeGetsIn(t *testing.T) {
 		g := quietGame(t, 'u', hidden)
 		g.mustOrder(t, "sell", 500_000)
 		had := g.x.Cash(g.w.Account)
-		answers := g.w.exchHere
-		g.w.exchHere = insideOf{h: http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		answers := g.w.ExchHere
+		g.w.ExchHere = insideOf{h: http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 			if q.URL.Path == "/v1/order/commit" {
 				w.WriteHeader(http.StatusBadGateway)
 				return
 			}
 			g.line.ServeHTTP(w, q)
 		})}
-		if err := g.w.Order("btc", "buy", 400_000); !isUnfinished(err) {
+		if err := g.w.Order("btc", "buy", 400_000); !wallet.IsUnfinished(err) {
 			t.Fatalf("the trade was to stay unfinished: %v", err)
 		}
-		g.w.exchHere = answers
+		g.w.ExchHere = answers
 		v, x := g.mine(), g.theirs()
-		n, l := v.gen(), v.latest()
-		if !pushIn(g.net, v.def.signedExit(n)) {
+		n, l := v.Gen(), v.Latest()
+		if !pushIn(g.net, v.Def.SignedExit(n)) {
 			t.Fatal("no exit")
 		}
-		g.net.mine(1)
+		g.net.Mine(1)
 		g.x.Tick()
-		if x.publishedBy != "exchange" || x.published.Index != 1 {
-			t.Fatalf("the exchange was to answer with #1: %q %v", x.publishedBy, x.published)
+		if x.PublishedBy != "exchange" || x.Published.Index != 1 {
+			t.Fatalf("the exchange was to answer with #1: %q %v", x.PublishedBy, x.Published)
 		}
-		p := v.def.statePath(n)
-		if !pushIn(g.net, p.both(l.utx, p.sign(l.utx, v.key), l.exchSigU)) {
+		p := v.Def.StatePath(n)
+		if !pushIn(g.net, p.Both(l.Utx, p.Sign(l.Utx, v.Key), l.ExchSigU)) {
 			t.Fatal("no balance #2")
 		}
 		g.x.Tick()
-		g.net.mine(1)
+		g.net.Mine(1)
 		g.x.Tick()
-		if got := g.x.Cash(g.w.Account); got >= had || x.latest().Index != 2 || x.publishedBy != "user" {
-			t.Fatalf("the coins went out for nothing: %d cents before, %d after, newest balance #%d, published by %q", had, got, x.latest().Index, x.publishedBy)
+		if got := g.x.Cash(g.w.Account); got >= had || x.Latest().Index != 2 || x.PublishedBy != "user" {
+			t.Fatalf("the coins went out for nothing: %d cents before, %d after, newest balance #%d, published by %q", had, got, x.Latest().Index, x.PublishedBy)
 		}
 		if err := g.exchangeHas(x); err != nil {
 			t.Fatal(err)
@@ -1152,44 +1159,44 @@ func TestWaitingExitThrownOut(t *testing.T) {
 				t.Fatal(err)
 			}
 			v, x := g.mine(), g.theirs()
-			d, key := v.def, v.key
+			d, key := v.Def, v.Key
 			if crook == 'x' {
-				d, key = x.def, x.key
+				d, key = x.Def, x.Key
 			}
 			balance := func(i int) *wire.MsgTx {
 				if crook == 'u' {
-					s := v.states[i]
-					p := d.statePath(v.gens[s.Gen])
-					return p.both(s.utx, p.sign(s.utx, key), s.exchSigU)
+					s := v.States[i]
+					p := d.StatePath(v.Gens[s.Gen])
+					return p.Both(s.Utx, p.Sign(s.Utx, key), s.ExchSigU)
 				}
-				s := x.states[i]
-				p := d.statePath(x.gens[s.Gen])
-				return p.both(s.etx, s.userSigE, p.sign(s.etx, key))
+				s := x.States[i]
+				p := d.StatePath(x.Gens[s.Gen])
+				return p.Both(s.Etx, s.UserSigE, p.Sign(s.Etx, key))
 			}
 			old := map[byte]int{'u': 0, 'x': 1}[crook]
-			for i, tx := range []*wire.MsgTx{v.def.signedExit(v.gens[1]), balance(len(v.states) - 1)} {
+			for i, tx := range []*wire.MsgTx{v.Def.SignedExit(v.Gens[1]), balance(len(v.States) - 1)} {
 				if !pushIn(g.net, tx) {
 					t.Fatalf("payment %d wasn't taken", i)
 				}
 			}
 			g.look()
-			if crook == 'x' && v.closed != "published" || crook == 'u' && x.closed != "published" {
-				t.Fatalf("nobody saw the vault close: %q %q", v.closed, x.closed)
+			if crook == 'x' && v.Closed != "published" || crook == 'u' && x.Closed != "published" {
+				t.Fatalf("nobody saw the vault close: %q %q", v.Closed, x.Closed)
 			}
-			throwOut(g.net, x.spliceTx.TxHash())
-			if !pushIn(g.net, v.def.signedExit(v.gens[0])) {
+			throwOut(g.net, x.SpliceTx.TxHash())
+			if !pushIn(g.net, v.Def.SignedExit(v.Gens[0])) {
 				t.Fatal("the older exit request wasn't taken")
 			}
-			g.net.mine(1)
+			g.net.Mine(1)
 			if !pushIn(g.net, balance(old)) {
 				t.Fatal("the old balance wasn't taken")
 			}
-			g.net.mine(1)
+			g.net.Mine(1)
 			g.look()
-			g.net.mine(1)
+			g.net.Mine(1)
 			g.look()
-			if crook == 'u' && x.sweepKind != "exchange-penalty" || crook == 'x' && v.sweepKind != "penalty" {
-				t.Fatalf("crook %c, hidden %v: the old balance wasn't punished (%q %q)", crook, hidden, x.sweepKind, v.sweepKind)
+			if crook == 'u' && x.SweepKind != "exchange-penalty" || crook == 'x' && v.SweepKind != "penalty" {
+				t.Fatalf("crook %c, hidden %v: the old balance wasn't punished (%q %q)", crook, hidden, x.SweepKind, v.SweepKind)
 			}
 		}
 	}
@@ -1198,8 +1205,8 @@ func TestWaitingExitThrownOut(t *testing.T) {
 // unheard: the exchange gets the wallet's commits (or not), and its answers are
 // lost either way.
 func (g *bhnGame) unheard(arrive bool) (back func()) {
-	was := g.w.exchHere
-	g.w.exchHere = insideOf{h: http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+	was := g.w.ExchHere
+	g.w.ExchHere = insideOf{h: http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		if q.URL.Path == "/v1/order/commit" {
 			if arrive {
 				g.line.ServeHTTP(&insideAnswer{h: http.Header{}}, q)
@@ -1209,7 +1216,7 @@ func (g *bhnGame) unheard(arrive bool) (back func()) {
 		}
 		g.line.ServeHTTP(w, q)
 	})}
-	return func() { g.w.exchHere = was }
+	return func() { g.w.ExchHere = was }
 }
 
 // A wallet sells, gets the exchange's signature on the new balance and never
@@ -1221,34 +1228,34 @@ func TestSaleThatOnlyWaited(t *testing.T) {
 		g := quietGame(t, 'u', hidden)
 		had := g.x.Cash(g.w.Account)
 		back := g.unheard(false)
-		if err := g.w.Order("btc", "sell", 600_000); !isUnfinished(err) {
+		if err := g.w.Order("btc", "sell", 600_000); !wallet.IsUnfinished(err) {
 			t.Fatalf("the trade was to stay unfinished: %v", err)
 		}
 		back()
 		v, x := g.mine(), g.theirs()
-		p := v.def.statePath(v.gen())
+		p := v.Def.StatePath(v.Gen())
 		publish := func(i int) {
 			t.Helper()
-			if s := v.states[i]; !pushIn(g.net, p.both(s.utx, p.sign(s.utx, v.key), s.exchSigU)) {
+			if s := v.States[i]; !pushIn(g.net, p.Both(s.Utx, p.Sign(s.Utx, v.Key), s.ExchSigU)) {
 				t.Fatalf("balance #%d wasn't taken", i)
 			}
 		}
-		if !pushIn(g.net, v.def.signedExit(v.gen())) {
+		if !pushIn(g.net, v.Def.SignedExit(v.Gen())) {
 			t.Fatal("no exit")
 		}
-		g.net.mine(1)
+		g.net.Mine(1)
 		publish(1)
 		g.x.Tick()
 		if got := g.x.Cash(g.w.Account); got != had {
 			t.Fatalf("%d cents were paid out for a payment that's only waiting", got-had)
 		}
 		publish(0)
-		g.net.mine(1)
+		g.net.Mine(1)
 		g.x.Tick()
-		g.net.mine(int(v.def.d2))
+		g.net.Mine(int(v.Def.D2))
 		g.x.Tick()
-		if got := g.x.Cash(g.w.Account); got != had || x.latest().Index != 0 {
-			t.Fatalf("cash %d, not %d; newest balance #%d", got, had, x.latest().Index)
+		if got := g.x.Cash(g.w.Account); got != had || x.Latest().Index != 0 {
+			t.Fatalf("cash %d, not %d; newest balance #%d", got, had, x.Latest().Index)
 		}
 		if err := g.exchangeHas(x); err != nil {
 			t.Fatal(err)
@@ -1266,49 +1273,49 @@ func TestOldBalanceOnlyShown(t *testing.T) {
 		if err := g.w.Capacity("btc", 30_000_000); err != nil {
 			t.Fatal(err)
 		}
-		g.net.mine(1)
+		g.net.Mine(1)
 		g.look()
 		g.mustOrder(t, "buy", 5_000_000)
 		back := g.unheard(true)
 		g.asked[4_000_000] = true
-		if err := g.w.Order("btc", "buy", 4_000_000); !isUnfinished(err) {
+		if err := g.w.Order("btc", "buy", 4_000_000); !wallet.IsUnfinished(err) {
 			t.Fatalf("the trade was to stay unfinished: %v", err)
 		}
 		v, x := g.mine(), g.theirs()
-		n, count := v.gen(), len(v.states)
-		old := x.states[count-2]
-		if old.uSecret == nil {
+		n, count := v.Gen(), len(v.States)
+		old := x.States[count-2]
+		if old.USecret == nil {
 			t.Fatal("the exchange was to have the secret of the balance before")
 		}
-		if !pushIn(g.net, x.def.signedExit(x.gen())) {
+		if !pushIn(g.net, x.Def.SignedExit(x.Gen())) {
 			t.Fatal("no exit")
 		}
-		g.w.tick()
-		p := x.def.statePath(x.gen())
-		tx := p.both(old.etx, old.userSigE, p.sign(old.etx, x.key))
-		g.net.mine(1)
+		g.w.TickOne()
+		p := x.Def.StatePath(x.Gen())
+		tx := p.Both(old.Etx, old.UserSigE, p.Sign(old.Etx, x.Key))
+		g.net.Mine(1)
 		if !pushIn(g.net, tx) {
 			t.Fatal("the old balance wasn't taken")
 		}
-		g.w.tick()
-		if len(v.states) != count {
+		g.w.TickOne()
+		if len(v.States) != count {
 			t.Fatal("the wallet forgot its newest balance, and no block has the older one")
 		}
 		throwOut(g.net, tx.TxHash())
-		g.w.tick()
-		g.w.tick()
-		if v.publishedBy != "user" || v.published != v.states[count-1] {
-			t.Fatalf("published by %q: %v", v.publishedBy, v.published)
+		g.w.TickOne()
+		g.w.TickOne()
+		if v.PublishedBy != "user" || v.Published != v.States[count-1] {
+			t.Fatalf("published by %q: %v", v.PublishedBy, v.Published)
 		}
-		g.net.mine(int(v.def.d2) + 1)
-		g.w.tick()
-		g.net.mine(1)
-		g.w.tick()
+		g.net.Mine(int(v.Def.D2) + 1)
+		g.w.TickOne()
+		g.net.Mine(1)
+		g.w.TickOne()
 		back()
-		if g.started(v.gens) != n.num {
+		if g.started(v.Gens) != n.Num {
 			t.Fatal("another output was left")
 		}
-		if g.net.holds(g.w.chains["btc"].ours)-g.leftOver() < v.latest().UserSats-bhnFees {
+		if g.net.Holds(g.w.Chains["btc"].Ours)-g.leftOver() < v.Latest().UserSats-bhnFees {
 			t.Fatal("the user didn't get the newest balance")
 		}
 	}
@@ -1319,27 +1326,27 @@ func TestOldBalanceOnlyShown(t *testing.T) {
 func TestExitThatVanished(t *testing.T) {
 	for _, hidden := range []bool{false, true} {
 		g := quietGame(t, 'x', hidden)
-		g.asked[-600_000], g.asked[-capacityFee(700_000)] = true, true
+		g.asked[-600_000], g.asked[-rules.CapacityFee(700_000)] = true, true
 		g.mustOrder(t, "sell", 600_000)
 		if err := g.w.Capacity("btc", 700_000); err != nil {
 			t.Fatal(err)
 		}
 		v, x := g.mine(), g.theirs()
-		s := x.latest()
-		p := x.def.statePath(x.gen())
-		for _, tx := range []*wire.MsgTx{x.def.signedExit(x.gen()), p.both(s.etx, s.userSigE, p.sign(s.etx, x.key))} {
+		s := x.Latest()
+		p := x.Def.StatePath(x.Gen())
+		for _, tx := range []*wire.MsgTx{x.Def.SignedExit(x.Gen()), p.Both(s.Etx, s.UserSigE, p.Sign(s.Etx, x.Key))} {
 			if !pushIn(g.net, tx) {
 				t.Fatal("not taken")
 			}
 		}
-		g.w.tick()
-		if v.closed != "published" {
-			t.Fatalf("closed %q", v.closed)
+		g.w.TickOne()
+		if v.Closed != "published" {
+			t.Fatalf("closed %q", v.Closed)
 		}
-		throwOut(g.net, x.spliceTx.TxHash())
-		g.w.tick()
-		if v.closed != "" {
-			t.Fatalf("still closed (%q), though nothing of that is left", v.closed)
+		throwOut(g.net, x.SpliceTx.TxHash())
+		g.w.TickOne()
+		if v.Closed != "" {
+			t.Fatalf("still closed (%q), though nothing of that is left", v.Closed)
 		}
 		if err := g.end(); err != nil {
 			t.Fatal(err)
@@ -1359,31 +1366,31 @@ func TestSettlementThatOnlyWaited(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if done[g.hidden] || g.w.tower == "" || g.added == 0 || g.mine().latest().UserSats > unit {
+		if done[g.hidden] || g.w.Tower == "" || g.added == 0 || g.mine().Latest().UserSats > basics.Unit {
 			continue
 		}
 		done[g.hidden] = true
 		g.line.on = false
-		g.net.mine(2)
-		g.w.tick()
+		g.net.Mine(2)
+		g.w.TickOne()
 		g.asked[-600_000], g.asked[500_000] = true, true
 		g.mustOrder(t, "sell", 600_000)
 		g.mustOrder(t, "buy", 500_000)
 		if err := g.w.Settle("btc"); err != nil {
 			t.Fatal(err)
 		}
-		g.w.tick() // (it tells the watchtower)
+		g.w.TickOne() // (it tells the watchtower)
 		g.asleep = true
 		x := g.theirs()
-		p, old := x.def.statePath(x.gen()), x.states[1]
-		for _, tx := range []*wire.MsgTx{x.def.signedExit(x.gen()), p.both(old.etx, old.userSigE, p.sign(old.etx, x.key))} {
+		p, old := x.Def.StatePath(x.Gen()), x.States[1]
+		for _, tx := range []*wire.MsgTx{x.Def.SignedExit(x.Gen()), p.Both(old.Etx, old.UserSigE, p.Sign(old.Etx, x.Key))} {
 			if !pushIn(g.net, tx) {
 				t.Fatal("not taken")
 			}
-			g.net.mine(1)
+			g.net.Mine(1)
 		}
 		g.tower.Tick()
-		if v := g.mine(); !g.w.chains["btc"].c.isSeen(v.penaltySweep(v.states[1])) {
+		if v := g.mine(); !g.w.Chains["btc"].C.IsSeen(v.PenaltySweep(v.States[1])) {
 			t.Fatalf("hidden keys %v: the watchtower let the exchange have old balance #1", g.hidden)
 		}
 		if err := g.end(); err != nil {

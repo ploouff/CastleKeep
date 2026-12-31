@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"castlekeep-console/door"
 )
 
 // TestPageSentOnce: the page and the wallet travel compressed, the page only
@@ -90,12 +92,12 @@ func TestPageSentOnce(t *testing.T) {
 		t.Fatalf("the page before that: %d %v", res.StatusCode, res.Header)
 	}
 
-	var f fewTexts
+	var f door.FewTexts
 	n := 0
 	for i := 0; i < 100; i++ {
-		f.get(time.Unix(int64(i), 0).String(), func() []byte { n++; return nil })
+		f.Get(time.Unix(int64(i), 0).String(), func() []byte { n++; return nil })
 	}
-	if n != 100 || len(f.m) > 20 {
-		t.Fatalf("it keeps %d texts", len(f.m))
+	if n != 100 || len(f.M) > 20 {
+		t.Fatalf("it keeps %d texts", len(f.M))
 	}
 }

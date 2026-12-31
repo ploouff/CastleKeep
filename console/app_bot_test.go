@@ -5,7 +5,6 @@ package main
 // Bots (bot/, BOTS.md) use the wallet program's own address, like its page.
 
 import (
-	http "castlekeep-console/nethttp"
 	"math"
 	"net/http/httptest"
 	"os/exec"
@@ -13,13 +12,20 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"castlekeep-console/basics"
+	"castlekeep-console/door"
+	http "castlekeep-console/nethttp"
+	"castlekeep-console/nodes"
+	"castlekeep-console/talk"
+	"castlekeep-console/wallet"
 )
 
 // page is what the wallet program serves for this wallet.
 func (e *finishEnv) page() http.Handler {
 	cfgs, _ := e.conns()
 	ep := e.ee.Endpoint()
-	engines := walletEngines(e.w, cfgs, map[string]*EthEndpoint{third: &ep}, "http://127.0.0.1:1", true, func(string) {})
+	engines := wallet.WalletEngines(e.w, cfgs, map[string]*nodes.EthEndpoint{third: &ep}, "http://127.0.0.1:1", true, func(string) {})
 	return &exchangePages{w: e.w, engines: engines, pages: map[string]http.Handler{}}
 }
 
@@ -36,7 +42,7 @@ func TestBotExample(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		e.cash()
 	}
-	srv := httptest.NewServer(ownPages(e.page()))
+	srv := httptest.NewServer(door.OwnPages(e.page()))
 	t.Cleanup(srv.Close)
 	run := func(want string, args ...string) string {
 		t.Helper()
@@ -87,7 +93,7 @@ func TestWorstPrice(t *testing.T) {
 	act := func(chain, side string, sats, price int64, to string) string {
 		t.Helper()
 		var out struct{ Error string }
-		ask(t, h, "POST", "/api/action", ActionReq{Chain: chain, Action: "order", Side: side, Sats: sats, Price: price, To: to}, &out)
+		ask(t, h, "POST", "/api/action", talk.ActionReq{Chain: chain, Action: "order", Side: side, Sats: sats, Price: price, To: to}, &out)
 		return out.Error
 	}
 	for _, chain := range []string{"btc", third} {
@@ -99,7 +105,7 @@ func TestWorstPrice(t *testing.T) {
 		}{{"sell", p + 1, false}, {"buy", p - 1, false}, {"sell", p, true}, {"buy", p, true}, {"sell", 0, true}} {
 			said := act(chain, c.side, 1_000_000, c.price, "")
 			if c.ok != (said == "") || !c.ok && !strings.Contains(said, "Nothing happened") {
-				t.Fatalf("%s: %s at %s or better, with the price at %s: %q", chain, c.side, fmtPrice(c.price), fmtPrice(p), said)
+				t.Fatalf("%s: %s at %s or better, with the price at %s: %q", chain, c.side, basics.FmtPrice(c.price), basics.FmtPrice(p), said)
 			}
 			if !c.ok && (e.agree(chain) != was || e.x.Cash(e.w.Account) != cash) {
 				t.Fatalf("%s: a trade that was turned down changed something", chain)

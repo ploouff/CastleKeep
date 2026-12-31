@@ -13,6 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"castlekeep-console/door"
+	"castlekeep-console/nodes"
+
 	"github.com/btcsuite/btcd/chaincfg/chainhash"
 )
 
@@ -29,15 +32,15 @@ func (n *fakeNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	body, _ := io.ReadAll(r.Body)
-	answer := func(c btcAsk) string {
+	answer := func(c nodes.BTCAsk) string {
 		res := fmt.Sprint(n.height)
 		if c.Method == "gettxout" {
 			res = "null"
 		}
 		return fmt.Sprintf(`{"result":%s,"error":null,"id":%d}`, res, c.ID)
 	}
-	var one btcAsk
-	var all []btcAsk
+	var one nodes.BTCAsk
+	var all []nodes.BTCAsk
 	if json.Unmarshal(body, &one) == nil {
 		n.asked = append(n.asked, one.Method)
 		io.WriteString(w, answer(one))
@@ -71,12 +74,12 @@ func (n *fakeNode) grow() {
 }
 
 func TestNodeKept(t *testing.T) {
-	defer func(d, e time.Duration) { btcKeepFor, btcTryAgain = d, e }(btcKeepFor, btcTryAgain)
-	btcTryAgain = time.Millisecond
+	defer func(d, e time.Duration) { nodes.BTCKeepFor, nodes.BTCTryAgain = d, e }(nodes.BTCKeepFor, nodes.BTCTryAgain)
+	nodes.BTCTryAgain = time.Millisecond
 	n := &fakeNode{height: 7}
 	srv := httptest.NewServer(n)
-	c := newBTCRPC(strings.TrimPrefix(srv.URL, "http://"), true)
-	c.kept = &btcKept{}
+	c := nodes.NewBTCRPC(strings.TrimPrefix(srv.URL, "http://"), true)
+	c.Kept = &nodes.BTCKept{}
 	height := func() int64 {
 		t.Helper()
 		h, err := c.GetBlockCount()
@@ -103,7 +106,7 @@ func TestNodeKept(t *testing.T) {
 	if s := n.took(); s != "" {
 		t.Fatalf("asked again at once: %s", s)
 	}
-	c.forget()
+	c.Forget()
 	if out(1); height() != 8 {
 		t.Fatal("an old height")
 	}
@@ -119,22 +122,22 @@ func TestNodeKept(t *testing.T) {
 	}
 	n.took()
 	// What's coming along, once.
-	c.forget()
-	c.expect("searchrawtransactions", "a", 0, 0, 1000)
+	c.Forget()
+	c.Expect("searchrawtransactions", "a", 0, 0, 1000)
 	height()
 	if s := n.took(); !strings.Contains(s, "searchrawtransactions") {
 		t.Fatalf("what was expected didn't come along: %s", s)
 	}
-	c.forget()
+	c.Forget()
 	height()
 	height()
-	c.kept.mu.Lock()
-	for _, w := range c.kept.want {
-		w.used = time.Now()
+	c.Kept.Mu.Lock()
+	for _, w := range c.Kept.Want {
+		w.Used = time.Now()
 	}
-	c.kept.mu.Unlock()
+	c.Kept.Mu.Unlock()
 	// Too old.
-	btcKeepFor = 20 * time.Millisecond
+	nodes.BTCKeepFor = 20 * time.Millisecond
 	n.grow()
 	time.Sleep(30 * time.Millisecond)
 	if height() != 10 {
@@ -156,9 +159,9 @@ func TestNodeKept(t *testing.T) {
 	}
 	// Nobody there: a page's questions fail together, not one after another.
 	srv.Close()
-	btcKeepFor = 8 * time.Second
-	c.kept = &btcKept{}
-	btcTryAgain = 50 * time.Millisecond
+	nodes.BTCKeepFor = 8 * time.Second
+	c.Kept = &nodes.BTCKept{}
+	nodes.BTCTryAgain = 50 * time.Millisecond
 	first := time.Now()
 	for i := uint32(0); i < 20; i++ {
 		if _, err := c.GetTxOut(&chainhash.Hash{}, i, true); err == nil {
@@ -176,20 +179,20 @@ func TestGatewayBatches(t *testing.T) {
 	n := &fakeNode{height: 7}
 	node := httptest.NewServer(n)
 	defer node.Close()
-	g := newGuard(DefaultLimits())
-	gw := httptest.NewServer(rpcGateway(func() string { return strings.TrimPrefix(node.URL, "http://") }, g))
+	g := door.NewGuard(door.DefaultLimits())
+	gw := httptest.NewServer(nodes.RPCGateway(func() string { return strings.TrimPrefix(node.URL, "http://") }, g))
 	defer gw.Close()
 	hdr := map[string]string{"X-Forwarded-For": "203.0.113.7"}
 	ask := func(methods ...string) (int, string) {
-		var all []btcAsk
+		var all []nodes.BTCAsk
 		for i, m := range methods {
-			all = append(all, btcAsk{"1.0", m, nil, uint64(10 + i)})
+			all = append(all, nodes.BTCAsk{JSONRPC: "1.0", Method: m, Params: nil, ID: uint64(10 + i)})
 		}
 		b, _ := json.Marshal(all)
 		return rawPost(t, gw.URL, b, hdr)
 	}
 	code, out := ask("getblockcount", "gettxout", "getrawtransaction", "getblockcount")
-	var got []btcAnswer
+	var got []nodes.BTCAnswer
 	if err := json.Unmarshal([]byte(out), &got); code != http.StatusOK || err != nil || len(got) != 4 {
 		t.Fatal(code, out)
 	}
@@ -219,11 +222,11 @@ func TestGatewayBatches(t *testing.T) {
 	if code, _ := rawPost(t, gw.URL, []byte(`[]`), hdr); code != http.StatusBadRequest {
 		t.Errorf("an empty batch: %d", code)
 	}
-	if code, _ := ask(strings.Fields(strings.Repeat("gettxout ", btcManyMost+1))...); code != http.StatusBadRequest {
+	if code, _ := ask(strings.Fields(strings.Repeat("gettxout ", nodes.BTCManyMost+1))...); code != http.StatusBadRequest {
 		t.Errorf("too many at once: %d", code)
 	}
 	// A request full of questions counts as several.
-	full := strings.Fields(strings.Repeat("gettxout ", btcManyMost))
+	full := strings.Fields(strings.Repeat("gettxout ", nodes.BTCManyMost))
 	refused := 0
 	for i := 0; i < 60; i++ {
 		if code, _ := ask(full...); code == http.StatusTooManyRequests {

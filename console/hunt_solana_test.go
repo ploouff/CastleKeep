@@ -7,21 +7,24 @@ package main
 import (
 	"math/big"
 	"testing"
+
+	"castlekeep-console/basics"
+	"castlekeep-console/nodes"
 )
 
 // third is the third chain of the tests that use three: "eth", or "sol".
 var third = "eth"
 
 // usdThird is the dollars there.
-var usdThird = usdID
+var usdThird = basics.USDID
 
 func onSolana(t *testing.T) {
-	thirdIs(t, solID)
+	thirdIs(t, basics.SolID)
 }
 
 func thirdIs(t *testing.T, net string) {
-	third, usdThird, huntChains = net, usdOn(net), []string{"btc", "ltc", net}
-	t.Cleanup(func() { third, usdThird, huntChains = "eth", usdID, []string{"btc", "ltc", "eth"} })
+	third, usdThird, huntChains = net, nodes.USDOn(net), []string{"btc", "ltc", net}
+	t.Cleanup(func() { third, usdThird, huntChains = "eth", basics.USDID, []string{"btc", "ltc", "eth"} })
 }
 
 func TestHuntSolana(t *testing.T) {
@@ -36,29 +39,29 @@ func TestFinishCapacitySolana(t *testing.T) { onSolana(t); TestFinishCapacity(t)
 func TestFinishDepositSolana(t *testing.T)  { onSolana(t); TestFinishDeposit(t) }
 
 // solHuntKind is the kind of program (huntKinds) a vault is on.
-func solHuntKind(v *solVault) string { return map[bool]string{true: usdThird}[v.USD] }
+func solHuntKind(v *nodes.SolVault) string { return map[bool]string{true: usdThird}[v.USD] }
 
 // watchSolana writes down what each vault pays: its account goes away later.
 func (h *hunt) watchSolana() {
-	sim := h.ee.sol.sim
+	sim := h.ee.Sol.Sim
 	h.solPaid, h.solOld = map[string]huntPaid{}, map[string]bool{}
-	see := func(accts map[string]*simAcct, each func(key string, v *solVault)) {
+	see := func(accts map[string]*nodes.SimAcct, each func(key string, v *nodes.SolVault)) {
 		for k, a := range accts {
-			if a.Owner != solSimProgram && a.Owner != solSimDollars {
+			if a.Owner != nodes.SolSimProgram && a.Owner != nodes.SolSimDollars {
 				continue
 			}
-			if v, err := parseSolVault(a.Data); err == nil {
-				each(solHuntKind(v)+" "+solVaultID(mustSolAddr(k), v.Opened).String(), v)
+			if v, err := nodes.ParseSolVault(a.Data); err == nil {
+				each(solHuntKind(v)+" "+nodes.SolVaultID(nodes.MustSolAddr(k), v.Opened).String(), v)
 			}
 		}
 	}
-	sim.mu.Lock()
-	defer sim.mu.Unlock()
-	see(sim.Accts, func(key string, v *solVault) { h.solOld[key] = true })
-	sim.saw = func(accts map[string]*simAcct) {
-		see(accts, func(key string, v *solVault) {
+	sim.Mu.Lock()
+	defer sim.Mu.Unlock()
+	see(sim.Accts, func(key string, v *nodes.SolVault) { h.solOld[key] = true })
+	sim.Saw = func(accts map[string]*nodes.SimAcct) {
+		see(accts, func(key string, v *nodes.SolVault) {
 			if v.Status != 0 && v.UserPaid && v.ExchPaid && !h.solOld[key] {
-				units := solUnits
+				units := nodes.SolUnits
 				if v.USD {
 					units = func(n uint64) int64 { return int64(n) }
 				}
@@ -67,24 +70,24 @@ func (h *hunt) watchSolana() {
 			}
 		})
 	}
-	h.t.Cleanup(func() { sim.saw = nil })
+	h.t.Cleanup(func() { sim.Saw = nil })
 }
 
 // vaultIDs are the vaults opened since the test started.
 func (h *hunt) vaultIDs(kind string) (ids []*big.Int) {
-	if third != solID {
+	if third != basics.SolID {
 		for id := h.ledger.evm[h.contract(kind)]; id < h.nextID(kind); id++ {
 			ids = append(ids, big.NewInt(id))
 		}
 		return ids
 	}
-	program := map[string]solAddr{"": solSimProgram, usdThird: solSimDollars}[kind] // (there's no "q")
-	sim := h.ee.sol.sim
-	sim.mu.Lock()
-	defer sim.mu.Unlock()
+	program := map[string]nodes.SolAddr{"": nodes.SolSimProgram, usdThird: nodes.SolSimDollars}[kind] // (there's no "q")
+	sim := h.ee.Sol.Sim
+	sim.Mu.Lock()
+	defer sim.Mu.Unlock()
 	for k, a := range sim.Accts {
-		if v, err := parseSolVault(a.Data); err == nil && a.Owner == program {
-			if id := solVaultID(mustSolAddr(k), v.Opened); !h.solOld[kind+" "+id.String()] {
+		if v, err := nodes.ParseSolVault(a.Data); err == nil && a.Owner == program {
+			if id := nodes.SolVaultID(nodes.MustSolAddr(k), v.Opened); !h.solOld[kind+" "+id.String()] {
 				ids = append(ids, id)
 			}
 		}

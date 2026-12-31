@@ -1,65 +1,30 @@
 package main
 
-// The three separate programs (Bitcoin and Litecoin for now):
-//
-//	go run . chains     starts the local test nodes, with a faucet and a mine button
-//	go run . exchange   the exchange server: only the exchange's keys
-//	go run . wallet     your wallet with the usual page: only your keys
-//
-// Start them in that order, each in its own Command Prompt window.
-// Test networks only. Not audited.
-
 import (
-	http "castlekeep-console/nethttp"
-	"encoding/hex"
+	"bytes"
+	"encoding/json"
 	"fmt"
-	"runtime"
-	"runtime/debug"
-	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
-	"github.com/btcsuite/btcd/wire"
+	"castlekeep-console/basics"
+	"castlekeep-console/door"
+	http "castlekeep-console/nethttp"
+	"castlekeep-console/nodes"
+	"castlekeep-console/talk"
+	"castlekeep-console/wallet"
 )
 
 // splitConfigs are the chains the separate programs support so far.
-func splitConfigs() map[string]UTXOConfig {
-	return map[string]UTXOConfig{"btc": btcConfig(goBin("btcd")), "ltc": ltcConfig(goBin("ltcd"))}
-}
-
-// ------------------------------------------------------------------ chains
-
-type ChainStatus struct {
-	ID, RPC, Progress string
-	Ready             bool
-	Network           string       // "" (private regtest) or "signet"
-	Eth               *EthEndpoint // Ethereum only: node, contract and exit window
-	Gateway           string       `json:",omitempty"` // Bitcoin/Litecoin: the node through the chains program (app_shared.go), e.g. /rpc/btc
-	Shared            bool         `json:",omitempty"` // the chains program is on a shared server: use the gateway
-	Index             bool         `json:",omitempty"` // the node has an address index, so a wallet finds coins sent to it
-}
-type FaucetReq struct {
-	Chain  string
-	Script []byte
-	Addr   string // Ethereum address
-	Sats   int64
-}
-type FaucetResp struct {
-	Op  wire.OutPoint
-	Amt int64
-}
-type MineReq struct {
-	Chain string
-	N     int
-	Secs  int64 // Ethereum: skip the clock ahead instead
+func splitConfigs() map[string]nodes.UTXOConfig {
+	return map[string]nodes.UTXOConfig{"btc": nodes.BTCConfig(goBin("btcd")), "ltc": nodes.LtcConfig(goBin("ltcd"))}
 }
 
 // waitChains waits until the chains service reports every chain ready. It
 // returns the Bitcoin and Litecoin settings and RPC addresses, and each EVM
 // chain's endpoint (eth, pol, base, bnb, avax) that the chains service runs.
-func waitChains(url string) (map[string]UTXOConfig, map[string]string, map[string]*EthEndpoint) {
+func waitChains(url string) (map[string]nodes.UTXOConfig, map[string]string, map[string]*nodes.EthEndpoint) {
 	fmt.Println("Waiting for the test chains at", url, "…")
 	started, hinted := time.Now(), false
 	for {
@@ -78,31 +43,31 @@ func waitChains(url string) (map[string]UTXOConfig, map[string]string, map[strin
 // readChains asks the chains service once what waitChains waits for.
 // waiting is "" once every chain is ready; until then it says which chain
 // isn't, and how far it got.
-func readChains(url string) (cfgs map[string]UTXOConfig, rpc map[string]string, eps map[string]*EthEndpoint, waiting string, err error) {
-	var st []ChainStatus
-	if err = call(url, "/chains", empty{}, &st); err != nil {
+func readChains(url string) (cfgs map[string]nodes.UTXOConfig, rpc map[string]string, eps map[string]*nodes.EthEndpoint, waiting string, err error) {
+	var st []nodes.ChainStatus
+	if err = door.Call(url, "/chains", talk.Empty{}, &st); err != nil {
 		return nil, nil, nil, "", err
 	}
 	if len(st) == 0 {
 		return nil, nil, nil, "The chains service has no chains yet.", nil
 	}
-	rpc, cfgs, eps = map[string]string{}, map[string]UTXOConfig{}, map[string]*EthEndpoint{}
+	rpc, cfgs, eps = map[string]string{}, map[string]nodes.UTXOConfig{}, map[string]*nodes.EthEndpoint{}
 	for _, c := range st {
 		if strings.HasPrefix(c.Progress, "Failed") {
 			continue // a chain that couldn't start is left out
 		}
-		if isEVM(c.ID) {
+		if nodes.IsEVM(c.ID) {
 			if c.Eth != nil { // (the chains program checks its node; this is in case it isn't ours)
-				if id, err := strconv.ParseInt(c.Eth.ChainID, 10, 64); err == nil && mainNets[id] != "" {
-					return nil, nil, nil, "", fmt.Errorf("%s is on %s's MAIN network, where coins are real. Castlekeep only runs on test networks", url, mainNets[id])
+				if id, err := strconv.ParseInt(c.Eth.ChainID, 10, 64); err == nil && nodes.MainNets[id] != "" {
+					return nil, nil, nil, "", fmt.Errorf("%s is on %s's MAIN network, where coins are real. Castlekeep only runs on test networks", url, nodes.MainNets[id])
 				}
 			}
 			eps[c.ID] = c.Eth
 		} else {
-			rpc[c.ID] = gatewayURL(url, c)
+			rpc[c.ID] = nodes.GatewayURL(url, c)
 			cfgs[c.ID] = splitConfigs()[c.ID]
 			if c.Network == "signet" {
-				cfgs[c.ID] = signetConfig(goBin("btcd"))
+				cfgs[c.ID] = nodes.SignetConfig(goBin("btcd"))
 			} else if c.Index {
 				cfg := cfgs[c.ID]
 				cfg.AddrIndex = true
@@ -116,459 +81,61 @@ func readChains(url string) (cfgs map[string]UTXOConfig, rpc map[string]string, 
 	return cfgs, rpc, eps, waiting, nil
 }
 
-// ------------------------------------------------------------------ exchange
-
-type InfoReq struct{ Chain string }
-type InfoResp struct {
-	Price int64
-	Mode  string
-	Live  bool   `json:",omitempty"` // the price follows the real market (chart_prices.go)
-	Note  string `json:",omitempty"` // what the price is
-	Spare *int64 `json:",omitempty"` // how much of the coin it can still lock in vaults (nil: it doesn't say)
-	// The fee on trades at this price, and on orders in the order book, in
-	// hundredths of a percent (exchange_fee.go).
-	Fee, FeeBook int64 `json:",omitempty"`
-}
-
-// lastOf is the end of a list: a page that asks every few seconds needn't get
-// all of it.
-func lastOf[T any](list []T, n int) []T { return list[max(0, len(list)-n):] }
-
-type XVaultView struct {
-	ID, Account, Chain, Status string
-	UserSats, ExchSats         int64
-	States                     int
-	Events                     []string
-}
-type XChainView struct {
-	ID, Ticker, Mode string
-	Price, Wallet    int64
-	Address          string // public test networks: where to send coins to the exchange's wallet
-	Name, Color      string // for the admin page's coin icons
-	Badge            string
-	Note             string // public test networks: setting up the contract
-	Explorer         string // public test networks: the block explorer, for a link to Address
-	Faucet           string // public test networks: a faucet to get more (faucetFor), if there is one
-}
-
-// faucetFor is a faucet for each public test network that, when checked on
-// 2026-12-07, could pay the exchange's address without the address holding
-// any real coins. Base's needs a free Coinbase sign-in (not checked past
-// that), and Avalanche's a free Builder Hub sign-in; it pays the console's
-// own wallet, so the coins then have to be sent on. Every Amoy and BNB Chain
-// testnet faucet tried wanted a balance on the real network, so those have
-// none. Faucets change: the admin page only links to them.
-var faucetFor = map[string]string{
-	"btc":  "https://bitcoinsignetfaucet.com/",
-	"eth":  "https://sepolia-faucet.pk910.de/",
-	"base": "https://portal.cdp.coinbase.com/products/faucet",
-	"avax": "https://build.avax.network/console/primary-network/faucet",
-	"sol":  "https://faucet.solana.com/",
-}
-
-// signetExplorer is a block explorer for Bitcoin's public signet.
-const signetExplorer = "https://mempool.space/signet"
-
-type XStateResp struct {
-	Name     string // the exchange's own (exchange_list.go)
-	Chains   []XChainView
-	Vaults   []XVaultView
-	Books    []XBookView
-	Starter  *XStarterView  `json:",omitempty"` // public test networks: starter coins (exchange_starter.go)
-	Maker    *XMakerView    `json:",omitempty"` // the exchange's own quotes and moving prices (exchange_maker.go)
-	Fees     *XFeesView     // what it takes on a trade (exchange_fee.go)
-	Reserves *XReservesView `json:",omitempty"` // proof of reserves (exchange_reserves.go)
-	Prices   *XPricesView   `json:",omitempty"` // real-world or test prices (chart_prices.go)
-	Daily    string         `json:",omitempty"` // its daily copies (app_save_daily.go)
-	Announce *Announcement  `json:",omitempty"` // its message to the wallets (exchange_announce.go)
-	Contact  string         `json:",omitempty"` // who runs the server, for the privacy page and the terms
-}
-
-func (x *Exchange) info(r InfoReq) (InfoResp, error) {
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	note := x.priceNote(r.Chain, time.Now())
-	if xe := x.evm[r.Chain]; xe != nil {
-		xe.wanted = true
-	}
-	c := x.coin(r.Chain)
-	if c == nil {
-		return InfoResp{}, userErr("Unknown chain.")
-	}
-	return InfoResp{c.price, c.mode, x.feedLive(r.Chain), note, c.spare, x.feeOn(r.Chain, false), x.feeOn(r.Chain, true)}, nil
-}
-
-func (x *Exchange) state(empty) (XStateResp, error) {
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	out := XStateResp{Name: x.name}
-	for id, xc := range x.chains {
-		var bal int64
-		for _, u := range xc.coins {
-			if a, ok := xc.c.unspent(u.op); ok {
-				bal += a
-			}
-		}
-		cv := XChainView{ID: id, Ticker: xc.cfg.Info.Ticker, Mode: xc.mode, Price: xc.price, Wallet: bal,
-			Name: xc.cfg.Info.Name, Color: xc.cfg.Info.Color, Badge: xc.cfg.Info.Badge}
-		if xc.cfg.Network == "signet" {
-			cv.Address, cv.Explorer, cv.Faucet = address(xc.pay, &xc.cfg.Params), signetExplorer, faucetFor[id]
-		}
-		out.Chains = append(out.Chains, cv)
-	}
-	sort.Slice(out.Chains, func(i, j int) bool { return out.Chains[i].ID < out.Chains[j].ID })
-	for _, v := range x.vaults {
-		if len(v.states) == 0 {
-			continue
-		}
-		st := "open"
-		if v.closed != "" {
-			st = v.closed
-		} else if v.exiting {
-			st = "exiting"
-		}
-		l := v.latest()
-		out.Vaults = append(out.Vaults, XVaultView{v.id, v.account, v.chain, st, l.UserSats, l.ExchSats, len(v.states), lastOf(v.events, 3)})
-	}
-	x.ethAdminView(&out)
-	sort.SliceStable(out.Chains, func(i, j int) bool { return chainOrder(out.Chains[i].ID) < chainOrder(out.Chains[j].ID) })
-	x.bookAdminView(&out)
-	x.starterAdminView(&out)
-	out.Maker = x.makerView()
-	out.Fees = x.feesView(time.Now())
-	rv := x.reservesAdmin()
-	out.Reserves = &rv
-	out.Prices = x.pricesView(time.Now())
-	out.Daily = strings.TrimSpace(x.putBackNote() + " " + x.daily.view(x.file))
-	out.Announce, out.Contact = x.notice, x.contact
-	sort.Slice(out.Vaults, func(i, j int) bool { return out.Vaults[i].ID < out.Vaults[j].ID })
-	return out, nil
-}
-
-// ------------------------------------------------------------------ watchtower
-
-// carryOn runs one regular look (f). If the program trips over something in
-// it, that look ends there, it's printed once, and the next one comes as
-// usual: a mistake at one vault mustn't stop the program that guards them all.
-func carryOn(what string, f func()) {
-	defer func() {
-		p := recover()
-		if p == nil {
-			return
-		}
-		if _, ours := p.(runtime.Error); !ours {
-			panic(p)
-		}
-		tripped.Lock()
-		defer tripped.Unlock()
-		if text := fmt.Sprint(p); tripped.last[what] != text {
-			tripped.last[what] = text
-			fmt.Printf("A mistake in the program (%s): %v. It carries on.\n%s\n", what, p, debug.Stack())
-		}
-	}()
-	f()
-}
-
-var tripped = struct {
-	sync.Mutex
-	last map[string]string
-}{last: map[string]string{}}
-
-// ------------------------------------------------------------------ wallet
-
-// walletEngines makes the page's engines for each chain the wallet uses. On
-// a private test chain a new wallet first gets test coins from the faucet;
-// on a public test network say passes on where to send faucet coins.
-func walletEngines(w *Wallet, cfgs map[string]UTXOConfig, eps map[string]*EthEndpoint, chains string, loaded bool, say func(string)) []Engine {
-	var engines []Engine
-	for _, id := range []string{"btc", "ltc"} {
-		if _, ok := cfgs[id]; !ok {
-			continue
-		}
-		we := newWalletEngine(w, id, cfgs[id].Info, chains)
-		we.info.Model = "Separate programs: your wallet holds only your keys and checks every signature from the exchange server. " + we.info.Model
-		we.info.DualFund, we.info.TestCash = true, true
-		if cfgs[id].Network == "signet" {
-			say(fmt.Sprintf("Signet: send coins to your wallet at %s (from a public signet faucet). Once coins arrive the page shows a new address; this one keeps working.", w.Address(id)))
-		} else if loaded {
-			// its coins are in the saved file
-		} else if err := we.Do(ActionReq{Action: "faucet"}); err == nil {
-			we.Do(ActionReq{Action: "faucet"})
-			we.Do(ActionReq{Action: "mine", N: 1})
-		}
-		engines = append(engines, we)
-	}
-	for _, c := range evmAll() {
-		if eps[c.ID] == nil {
-			continue
-		}
-		ee := newWalletEngine(w, c.ID, evmConfig(c, "", "", "").Info, chains)
-		if eps[c.ID].Public {
-			ee.info = publicInfo(c, eps[c.ID].ExitDelay)
-		}
-		ee.info.Model = "Separate programs: your wallet holds only your " + c.Name + " key and checks the exchange's signature on every state. " + ee.info.Model
-		if ee.info.Public {
-			say(fmt.Sprintf("%s: send test %s to your wallet at %s (from a faucet for %s).", ee.info.Name, c.Ticker, w.EthAddress(c.ID), c.Network))
-		} else if loaded && w.EthBalance(c.ID) >= unit {
-			// funded on an earlier run
-		} else if ee.Do(ActionReq{Action: "faucet"}) == nil {
-			ee.Do(ActionReq{Action: "faucet"})
-		}
-		engines = append(engines, ee)
-	}
-	for _, e := range engines {
-		if usd := usdOn(e.Info().ID); w.evm[usd] != nil {
-			engines = append(engines, newWalletEngine(w, usd, usdInfo(e.Info()), chains)) // vault_dollars.go
-		}
-	}
-	return engines
-}
-
 // walletHandler is the wallet's page and the API behind it, for these
 // engines. It also starts the wallet's clock: its watchtower, order fills
 // and the separate watchtower's updates run on every tick.
-func walletHandler(w *Wallet, engines []Engine) http.Handler {
+func walletHandler(w *wallet.Wallet, engines []talk.Engine) http.Handler {
 	go func() {
 		for range time.Tick(2 * time.Second) {
-			carryOn("the wallet", w.Tick)
+			basics.CarryOn("the wallet", w.Tick)
 		}
 	}()
-	return &exchangePages{w: w, engines: engines, pages: map[string]http.Handler{}} // wallet_exchanges.go
+	return &exchangePages{w: w, engines: engines, pages: map[string]http.Handler{}} // wallet/exchanges.go
 }
 
 // pageMux is the page and its API for one exchange. What isn't about one
 // exchange (the backup, history, alerts...) is the first one's.
-func pageMux(w *Wallet, engines []Engine) http.Handler {
-	f := w.first()
-	account := func() AccountView {
-		v := w.accountAt(engines)
-		f.noteValue(v) // the value chart (wallet_history.go); not without a price or while an amount isn't known
+func pageMux(w *wallet.Wallet, engines []talk.Engine) http.Handler {
+	f := w.First()
+	account := func() talk.AccountView {
+		v := w.AccountAt(engines)
+		f.NoteValue(v) // the value chart (wallet/history.go); not without a price or while an amount isn't known
 		return v
 	}
-	swapFn := func(from, to Engine, sats int64) error {
+	swapFn := func(from, to talk.Engine, sats int64) error {
 		if to == nil {
-			return userErr("Unknown chain.")
+			return basics.UserErr("Unknown chain.")
 		}
 		return w.Swap(from.Info().ID, to.Info().ID, sats)
 	}
 	mux := consoleMux(engines, account, swapFn)
-	mux.HandleFunc("/api/exchanges", exchangesAPI(w))      // wallet_exchanges.go
-	mux.HandleFunc("/api/backup", backupAPI(f))            // watchtower_backup.go
-	mux.HandleFunc("/api/reserves", reservesAPI(w))        // exchange_reserves.go
-	mux.HandleFunc("/api/candles", candlesAPI(w))          // chart_prices.go
-	mux.HandleFunc("/api/markets", marketsAPI(w))          // chart_markets.go
-	mux.HandleFunc("/api/alerts", alertsAPI(f))            // wallet_alerts.go
-	mux.HandleFunc("/api/history", historyAPI(f, account)) // wallet_history.go
-	mux.HandleFunc("/api/notices", noticesAPI(f))          // wallet_notices.go
-	mux.HandleFunc("/api/orders", myOrdersAPI(w))          // wallet_orders.go
-	mux.HandleFunc("/api/favourites", favouritesAPI(f))    // chart_markets.go
-	mux.HandleFunc("/api/user", userAPI(f))                // watchtower_accounts.go
-	mux.HandleFunc("/api/send", sendAPI(w))                // wallet_send.go
-	mux.HandleFunc("/api/friends", friendsAPI(f))          // wallet_friends.go
-	mux.HandleFunc("/api/watchers", watchersAPI(f))        // wallet_watchers.go
-	mux.HandleFunc("/api/lookout", func(rw http.ResponseWriter, _ *http.Request) { writeJSON(rw, f.Lookout()) })
-	mux.HandleFunc("/api/buy", buyAPI(w))           // wallet_buy.go
-	mux.HandleFunc("/api/regular", regularAPI(w))   // wallet_regular.go
-	mux.HandleFunc("/api/announce", announceAPI(w)) // exchange_announce.go
-	mux.HandleFunc("/api/qr", qrAPI)                // watchtower_twostep_qr.go
+	mux.HandleFunc("/api/exchanges", wallet.ExchangesAPI(w))      // wallet/exchanges.go
+	mux.HandleFunc("/api/backup", wallet.BackupAPI(f))            // wallet/backup.go
+	mux.HandleFunc("/api/reserves", wallet.ReservesAPI(w))        // exchange/reserves.go
+	mux.HandleFunc("/api/candles", wallet.CandlesAPI(w))          // exchange/chart_prices.go
+	mux.HandleFunc("/api/markets", wallet.MarketsAPI(w))          // wallet/chart_markets.go
+	mux.HandleFunc("/api/alerts", wallet.AlertsAPI(f))            // wallet/alerts.go
+	mux.HandleFunc("/api/history", wallet.HistoryAPI(f, account)) // wallet/history.go
+	mux.HandleFunc("/api/notices", wallet.NoticesAPI(f))          // wallet/notices.go
+	mux.HandleFunc("/api/orders", wallet.MyOrdersAPI(w))          // wallet/orders.go
+	mux.HandleFunc("/api/favourites", wallet.FavouritesAPI(f))    // wallet/chart_markets.go
+	mux.HandleFunc("/api/user", wallet.UserAPI(f))                // wallet/accounts.go
+	mux.HandleFunc("/api/send", wallet.SendAPI(w))                // wallet/send.go
+	mux.HandleFunc("/api/friends", wallet.FriendsAPI(f))          // wallet/friends.go
+	mux.HandleFunc("/api/watchers", wallet.WatchersAPI(f))        // wallet/watchers.go
+	mux.HandleFunc("/api/lookout", func(rw http.ResponseWriter, _ *http.Request) { door.WriteJSON(rw, f.Lookout()) })
+	mux.HandleFunc("/api/buy", wallet.BuyAPI(w))           // wallet/buy.go
+	mux.HandleFunc("/api/regular", wallet.RegularAPI(w))   // wallet/regular.go
+	mux.HandleFunc("/api/announce", wallet.AnnounceAPI(w)) // exchange/announce.go
+	mux.HandleFunc("/api/qr", wallet.QRAPI)                // wallet/twostep_qr.go
 	return mux
-}
-
-// btcPage is the page's view of Bitcoin and Litecoin (app_page_engine.go).
-type btcPage struct {
-	*walletEngine
-	good   Snapshot // the last one the node answered everything for
-	goodAt time.Time
-}
-
-func (e *btcPage) public() bool { return e.info.Signet }
-
-func (e *btcPage) soon() string {
-	return map[bool]string{true: "It confirms in the next block (about 10 minutes)", false: "Mine a block to confirm it"}[e.info.Signet]
-}
-
-func (e *btcPage) starters() string {
-	return "They can be locked once they're in a block" + map[bool]string{true: " (about 10 minutes)"}[e.info.Signet]
-}
-
-func (e *btcPage) faucet() (string, error) {
-	if e.info.Signet {
-		got, err := e.w.CheckCoins(e.id)
-		if err == nil && got == 0 {
-			err = userErr("Nothing new has arrived at %s yet. Coins from a faucet show up within a few seconds; they confirm in the next block (about 10 minutes).", e.w.Address(e.id))
-		}
-		return "Found " + e.coins(got) + " sent to your address", err
-	}
-	var f FaucetResp
-	err := call(e.chains, "/faucet", FaucetReq{Chain: e.id, Script: e.w.WalletScript(e.id), Sats: unit}, &f)
-	if err == nil {
-		e.w.AddCoins(e.id, f.Op, f.Amt)
-	}
-	return "Received 1 test " + e.info.Ticker, err
-}
-
-func (e *btcPage) mine(r ActionReq) (string, error) {
-	return fmt.Sprintf("Mined %d block(s)", r.N), call(e.chains, "/mine", MineReq{Chain: e.id, N: r.N}, nil)
-}
-
-func (e *btcPage) lock(r ActionReq) (string, error) {
-	into, open := "", e.w.Open
-	if r.Hidden {
-		into, open = " into a hidden-key vault", e.w.OpenHidden
-	}
-	return "Locked " + e.coins(r.Sats) + into + ". The exchange signed the exit request and pay-back before the deposit was sent", open(e.id, r.Sats)
-}
-
-func (e *btcPage) own(r ActionReq) (string, error, bool) {
-	switch r.Action {
-	case "speedup":
-		ok, err := e.w.SpeedUp(e.id)
-		return ok, err, true
-	case "cheat":
-		return "You published an older state", e.w.Cheat(e.id), true
-	}
-	return "", nil, false
-}
-
-func (e *btcPage) height() int64 {
-	e.w.mu.Lock()
-	defer e.w.mu.Unlock()
-	return e.w.chains[e.id].c.height()
-}
-
-func (e *btcPage) look() Snapshot {
-	s := e.w.bothSnapshot(e.id, e.info, e.info.Signet) // wallet_both.go
-	s.HiddenReady = true
-	if e.info.Signet || e.w.findsCoins(e.id) {
-		s.ReceiveAddr = e.w.Address(e.id)
-	}
-	e.w.mu.Lock()
-	defer e.w.mu.Unlock()
-	e.w.bothLocked(&s, e.id)
-	wc := e.w.chains[e.id]
-	s.Height = wc.c.height()
-	s.Bumpable, s.FeeNote = len(wc.bumpable()), wc.c.feeNote()
-	lockVB := int64(childOverheadB + childOutputVB)
-	silent := s.Height == 0 // the node didn't answer
-	if mp, err := wc.c.rpc.GetRawMempool(); err == nil {
-		s.Mempool = len(mp)
-	}
-	for _, u := range wc.coins {
-		if wc.spent[u.op] {
-			continue // spent by a transaction still waiting for a block
-		}
-		r, err := wc.c.rpc.GetTxOut(&u.op.Hash, u.op.Index, true)
-		silent = silent || err != nil
-		if err != nil || r == nil {
-			continue
-		}
-		if r.Confirmations > 0 {
-			s.WalletSats += u.amt
-			lockVB += inputVB(wc.scriptOf(u))
-		} else {
-			s.WalletPend += u.amt
-		}
-		if string(wc.scriptOf(u)) == string(wc.pay) {
-			s.TaprootSats += u.amt
-		}
-	}
-	// The most one deposit can lock: every confirmed coin, less the fee for
-	// spending them all (chain_btc_fees.go). The page's Max button uses it.
-	if s.WalletSats > 0 {
-		s.MaxLock = max(0, s.WalletSats-wc.c.feeFor(lockVB))
-	}
-	s.Earlier = e.w.oldNote(wc)
-	if v := wc.vault; v != nil {
-		e.news(s.Height, v.held())
-		s.Vault = e.vaultView(wc, v, s.Height)
-	}
-	s.Events = e.shown()
-	if silent { // keep showing your coins as they were, not as zero
-		g := e.good
-		if g.Height > 0 {
-			s.Height, s.Mempool, s.WalletSats, s.WalletPend, s.TaprootSats, s.MaxLock = g.Height, g.Mempool, g.WalletSats, g.WalletPend, g.TaprootSats, g.MaxLock
-			if s.Vault != nil && g.Vault != nil {
-				s.Vault = g.Vault
-			}
-		}
-		if e.goodAt.IsZero() {
-			e.goodAt = time.Now()
-		}
-		s.NodeDown = nodeDown(e.info.Name, time.Since(e.goodAt))
-		return s
-	}
-	e.good, e.goodAt = s, time.Now()
-	return s
-}
-
-func (e *btcPage) vaultView(wc *wChain, v *wVault, height int64) *VaultView {
-	c, g, l := wc.c, v.gen(), v.latest()
-	var exitG *vgen // which vault output an exit was requested from
-	for i, gg := range v.gens {
-		if c.isSeen(gg.exitTx) {
-			exitG = gg
-			if s := lastOfGen(v.states, i); s != nil {
-				g, l = gg, s // (an earlier one, if the last buying capacity never got to the chain: sendExit)
-			}
-		}
-	}
-	vv := &VaultView{Locked: g.vaultAmt, UserSats: l.UserSats, ExchSats: l.ExchSats, BestState: -1,
-		ClockTotal: v.def.delay, Revocation: true, PenaltyDelay: v.def.d2, PublishedState: -1,
-		PublishedBy: v.publishedBy, SweepKind: v.sweepKind, CloseKind: v.closed,
-		UserDeposit: g.userDep, ExchDeposit: g.exchDep, ExitSent: v.exitSent,
-		FundPending: v.spliceTx != nil && g == v.gen() && c.confs(v.spliceTx) == 0,
-		Scripts:     v.def.scriptsView(g), Hidden: v.def.hidden}
-	if v.published != nil {
-		vv.PublishedState = v.published.Index
-	}
-	vv.Address = address(v.def.vaultScript(g.num), &wc.cfg.Params)
-	for _, st := range v.states {
-		sv := StateView{Index: st.Index, Label: st.Label, UserSats: st.UserSats, ExchSats: st.ExchSats, RevHash: hex.EncodeToString(st.rHash)}
-		if st.revoked && st.rSecret != nil {
-			sv.Secret = hex.EncodeToString(st.rSecret)
-		}
-		vv.States = append(vv.States, sv)
-	}
-	// Status, from the chain as this wallet sees it.
-	exitConfs := int64(0)
-	if exitG != nil {
-		vv.ExitSent = true
-		if exitConfs = c.confs(exitG.exitTx); exitConfs > 0 {
-			left := v.def.delay - exitConfs
-			if left < 0 {
-				left = 0
-			}
-			vv.ClockStarted, vv.ClockDone, vv.ClockReady = true, v.def.delay-left, left == 0
-		}
-	}
-	if v.closeTx != nil {
-		vv.CloseTxid = v.closeTx.TxHash().String()
-	}
-	fundConfs, _ := c.seen(g.vaultOut.Hash)
-	switch {
-	case v.closed != "" && v.closeTx != nil && c.confs(v.closeTx) > 0:
-		vv.Status = "closed"
-	case v.closed != "":
-		vv.Status = "closing"
-	case fundConfs == 0 || vv.FundPending:
-		vv.Status = "funding"
-	case exitG != nil && exitConfs == 0:
-		vv.Status = "exit_pending"
-	case exitG != nil && vv.ClockReady:
-		vv.Status = "ready"
-	case exitG != nil:
-		vv.Status = "exit_window"
-	default:
-		vv.Status = "open"
-	}
-	return vv
 }
 
 // rememberContract saves the contract address once the engine is ready, so
 // the next run uses the same contract.
-func rememberContract(ee *EthEngine, file string) {
+func rememberContract(ee *nodes.EthEngine, file string) {
 	for {
-		_, failed, ready := ee.where()
+		_, failed, ready := ee.Where()
 		if failed != "" {
 			return
 		} else if ready {
@@ -577,7 +144,19 @@ func rememberContract(ee *EthEngine, file string) {
 		time.Sleep(time.Second)
 	}
 	ep := ee.Endpoint()
-	if err := saveContract(file, evmContracts{ep.Contract, ep.PQContract, ep.USDContract, ep.OldContract, ep.OldPQ}); err != nil {
+	if err := nodes.SaveContract(file, nodes.EVMContracts{Main: ep.Contract, PQ: ep.PQContract, USD: ep.USDContract, Old: ep.OldContract, OldPQ: ep.OldPQ}); err != nil {
 		fmt.Println("Couldn't save the contract address:", err)
 	}
+}
+
+// ethNodeUp reports whether an Ethereum node answers at url.
+func ethNodeUp(url string) bool {
+	c := http.Client{Timeout: 3 * time.Second}
+	r, err := c.Post(url, "application/json", bytes.NewReader([]byte(`{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}`)))
+	if err != nil {
+		return false
+	}
+	defer r.Body.Close()
+	var out struct{ Result string }
+	return json.NewDecoder(r.Body).Decode(&out) == nil && out.Result != ""
 }

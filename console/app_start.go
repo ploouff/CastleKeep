@@ -10,7 +10,6 @@ package main
 
 import (
 	"bufio"
-	http "castlekeep-console/nethttp"
 	"flag"
 	"fmt"
 	"io"
@@ -23,6 +22,14 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"castlekeep-console/basics"
+	"castlekeep-console/door"
+	"castlekeep-console/exchange"
+	http "castlekeep-console/nethttp"
+	"castlekeep-console/nodes"
+	"castlekeep-console/store"
+	"castlekeep-console/talk"
 )
 
 // child is one of the programs start runs.
@@ -46,7 +53,7 @@ func runStart(args []string) {
 	coins := fs.String("coins", "", "with -network testnets: which networks to use, e.g. btc,eth (see go run . chains -h)")
 	exitWindow := fs.String("exit-window", "", "exit window for new EVM vaults, e.g. 1h (see go run . chains -h)")
 	name := fs.String("name", "", "your wallet's name, e.g. alice (its file is wallet-<name>.json)")
-	data := fs.String("data", DataDir(), "folder for the saved data")
+	data := fs.String("data", store.DataDir(), "folder for the saved data")
 	fresh := fs.Bool("fresh", false, "start everything new (old files are renamed, not deleted)")
 	noTower := fs.Bool("no-watchtower", false, "don't run the separate watchtower")
 	noBrowser := fs.Bool("no-browser", false, "don't open your wallet's page")
@@ -87,12 +94,12 @@ func runStart(args []string) {
 	if os.Getenv("CASTLEKEEP_PASSWORD") == "" {
 		files := []string{"exchange.json", walletFile(*name)}
 		for _, n := range more {
-			files = append(files, exchangeFile(n))
+			files = append(files, exchange.ExchangeFile(n))
 		}
 		for _, f := range files {
 			for _, dir := range []string{*data, filepath.Join(*data, publicFolder)} {
 				if b, err := os.ReadFile(filepath.Join(dir, f)); err == nil {
-					if _, sealed := asSealed(b); sealed {
+					if _, sealed := store.AsSealed(b); sealed {
 						fmt.Printf("%s has a password, and go run . start can't ask for it.\n", filepath.Join(dir, f))
 						fmt.Println("Start the programs one by one instead (go run . chains, then exchange, watchtower, wallet),")
 						fmt.Println("each in its own window, so they can ask.")
@@ -195,7 +202,7 @@ func runStart(args []string) {
 	if len(more) == 0 {
 		fmt.Println("  Exchange (admin)  ", exchURL)
 	} else {
-		fmt.Printf("  %-18s %s\n", firstExchange+" (admin)", exchURL)
+		fmt.Printf("  %-18s %s\n", exchange.FirstExchange+" (admin)", exchURL)
 	}
 	for i, n := range more {
 		fmt.Printf("  %-18s http://127.0.0.1:%d\n", n+" (admin)", exchPort+1+i)
@@ -266,7 +273,7 @@ func exchangesToRun(data string, private bool) int {
 	}
 	n := 1
 	for _, name := range moreExchanges {
-		if _, err := os.Stat(filepath.Join(data, publicFolder, exchangeFile(name))); err != nil {
+		if _, err := os.Stat(filepath.Join(data, publicFolder, exchange.ExchangeFile(name))); err != nil {
 			break
 		}
 		n++
@@ -391,8 +398,8 @@ func portFree(port int) bool {
 
 // chainsReady: every chain the chains program runs is ready (or failed).
 func chainsReady(url string) bool {
-	var st []ChainStatus
-	if err := callAs("the chains", &http.Client{Timeout: 5 * time.Second}, url, "/chains", empty{}, &st); err != nil || len(st) == 0 {
+	var st []nodes.ChainStatus
+	if err := door.CallAs("the chains", &http.Client{Timeout: 5 * time.Second}, url, "/chains", talk.Empty{}, &st); err != nil || len(st) == 0 {
 		return false
 	}
 	for _, c := range st {
@@ -421,7 +428,7 @@ func lastWallet(dir string) string {
 			continue
 		}
 		name := strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(n, "wallet"), "-"), ".json")
-		if n != "wallet.json" && (name == "" || !validName(name)) {
+		if n != "wallet.json" && (name == "" || !basics.ValidName(name)) {
 			continue
 		}
 		best, when = name, info.ModTime()

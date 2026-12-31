@@ -7,6 +7,8 @@ package main
 
 import (
 	"testing"
+
+	"castlekeep-console/basics"
 )
 
 func TestDollarVaultSolana(t *testing.T)             { onSolana(t); TestDollarVault(t) }
@@ -25,4 +27,4 @@ func TestSendDollarsSolana(t *testing.T)             { onSolana(t); TestSendDoll
 func TestFeeDollarsSolana(t *testing.T)              { onSolana(t); TestFeeDollars(t) }
 func TestFirstCoinsDollarsSolana(t *testing.T)       { onSolana(t); TestFirstCoinsDollars(t) }
 
-func TestDollarsTwoNetworksSolana(t *testing.T) { dollarsTwoNetworks(t, solID) }
+func TestDollarsTwoNetworksSolana(t *testing.T) { dollarsTwoNetworks(t, basics.SolID) }

@@ -8,6 +8,8 @@ import (
 	_ "embed"
 	"net/http"
 	"strings"
+
+	"castlekeep-console/door"
 )
 
 //go:embed web/rob.html
@@ -31,5 +33,5 @@ func (a *webApp) rob(w http.ResponseWriter, r *http.Request) {
 	}
 	v := a.version()
 	page := withVersion(robHTML, v, a.preload(v))
-	servePage(w, r, strings.Replace(page, "<title>", strings.TrimPrefix(robHead, "\n")+linkPicture(r, "rob", "rob-link.png", "Rob this vault: you run the exchange, Ann's bitcoin is inside. Practice coins only.")+"\n<title>", 1))
+	door.ServePage(w, r, strings.Replace(page, "<title>", strings.TrimPrefix(robHead, "\n")+linkPicture(r, "rob", "rob-link.png", "Rob this vault: you run the exchange, Ann's bitcoin is inside. Practice coins only.")+"\n<title>", 1))
 }

@@ -9,11 +9,16 @@ package main
 import (
 	"strings"
 	"testing"
+
+	"castlekeep-console/basics"
+	"castlekeep-console/demo"
+	"castlekeep-console/rules"
+	"castlekeep-console/talk"
 )
 
 // swapTo runs a swap selling sats of h's coin for the other harness's coin.
 func (h *harness) swapTo(to *harness, sats int64) error {
-	return swap(testAcct, h.e, to.e, sats)
+	return demo.Swap(testAcct, h.e, to.e, sats)
 }
 
 func (h *harness) states() int { return len(h.vault().States) }
@@ -21,7 +26,7 @@ func (h *harness) states() int { return len(h.vault().States) }
 func (h *harness) userShare(want int64) {
 	h.t.Helper()
 	if got := h.vault().UserSats; got != want {
-		h.t.Fatalf("%s vault: your share is %s, want %s", h.chain, fmtCoin(got, h.e.Info().Ticker), fmtCoin(want, h.e.Info().Ticker))
+		h.t.Fatalf("%s vault: your share is %s, want %s", h.chain, basics.FmtCoin(got, h.e.Info().Ticker), basics.FmtCoin(want, h.e.Info().Ticker))
 	}
 }
 
@@ -39,7 +44,7 @@ func TestSwap(t *testing.T) {
 	utxoLock(btc)
 	utxoLock(ltc)
 	ethFund(eth) // ETH vault with 1 ETH of the exchange's buying capacity
-	ethShare := int64(oneCoin) - capacityFee(oneCoin)
+	ethShare := int64(oneCoin) - rules.CapacityFee(oneCoin)
 	eth.userShare(ethShare)
 
 	t.Run("BTCForETH", func(t *testing.T) {
@@ -53,7 +58,7 @@ func TestSwap(t *testing.T) {
 		btc.expectEvent("Swapped 0.04 BTC for 0.86666666 ETH")
 		eth.expectEvent("Swapped 0.04 BTC for 0.86666666 ETH")
 		if c := testAcct.Cash(); c > 1 {
-			t.Fatalf("a swap shouldn't use cash; balance is %s", fmtUSD(c))
+			t.Fatalf("a swap shouldn't use cash; balance is %s", basics.FmtUSD(c))
 		}
 	})
 
@@ -65,11 +70,11 @@ func TestSwap(t *testing.T) {
 			t.Fatalf("too-big swap: %v", err)
 		}
 		// The exchange is offline on the buying side.
-		eth.do(ActionReq{Action: "mode", Mode: "offline"})
+		eth.do(talk.ActionReq{Action: "mode", Mode: "offline"})
 		if err := btc.swapTo(eth, 1_000_000); err == nil || !strings.Contains(err.Error(), "offline") {
 			t.Fatalf("swap with ETH offline: %v", err)
 		}
-		eth.do(ActionReq{Action: "mode", Mode: "honest"})
+		eth.do(talk.ActionReq{Action: "mode", Mode: "honest"})
 		// More BTC than you hold in the vault.
 		if err := btc.swapTo(eth, 2*oneCoin); err == nil || !strings.Contains(err.Error(), "only have") {
 			t.Fatalf("selling more than the vault holds: %v", err)
@@ -83,7 +88,7 @@ func TestSwap(t *testing.T) {
 		btc.t, ltc.t = t, t
 		// Bitcoin's vault only holds your coins, so you can buy back the
 		// 0.04 BTC sold above, but no more.
-		ltc.do(ActionReq{Action: "price", Price: dollars(6500)})
+		ltc.do(talk.ActionReq{Action: "price", Price: basics.Dollars(6500)})
 		if err := ltc.swapTo(btc, 50_000_000); err == nil || !strings.Contains(err.Error(), "buy back") {
 			t.Fatalf("buying more BTC than was sold: %v", err)
 		}
@@ -97,28 +102,28 @@ func TestSwap(t *testing.T) {
 
 	t.Run("CashFromOneCoinBuysAnother", func(t *testing.T) {
 		btc.t, eth.t = t, t
-		testAcct.set(0)
+		testAcct.Set(0)
 		// Sell 0.005 BTC for $325 on Bitcoin, then spend it on ETH.
 		btc.order("sell", 500_000)
 		if c := testAcct.Cash(); c != 32_500 {
-			t.Fatalf("cash after selling 0.005 BTC: %s, want $325", fmtUSD(c))
+			t.Fatalf("cash after selling 0.005 BTC: %s, want $325", basics.FmtUSD(c))
 		}
 		before := eth.vault().UserSats
 		eth.order("buy", 10_000_000) // 0.1 ETH = $300
 		eth.userShare(before + 10_000_000)
 		if c := testAcct.Cash(); c != 2_500 {
-			t.Fatalf("cash after buying 0.1 ETH: %s, want $25", fmtUSD(c))
+			t.Fatalf("cash after buying 0.1 ETH: %s, want $25", basics.FmtUSD(c))
 		}
-		eth.doUserErr(ActionReq{Action: "order", Side: "buy", Sats: 3_000_000}, "you have $25 in cash")
+		eth.doUserErr(talk.ActionReq{Action: "order", Side: "buy", Sats: 3_000_000}, "you have $25 in cash")
 	})
 
 	t.Run("SwapIntoNewLTC", func(t *testing.T) {
 		btc.t, ltc.t = t, t
 		// The exchange adds 1 LTC to the Litecoin vault, so you can now buy
 		// LTC you never sold. 0.05 BTC at $65,000 = $3,250 = 0.5 LTC at $6,500.
-		ltc.do(ActionReq{Action: "capacity", Sats: oneCoin})
+		ltc.do(talk.ActionReq{Action: "capacity", Sats: oneCoin})
 		ltc.mine(1)
-		ltcShare := int64(80_000_000) - capacityFee(oneCoin)
+		ltcShare := int64(80_000_000) - rules.CapacityFee(oneCoin)
 		ltc.userShare(ltcShare)
 		bShare := btc.vault().UserSats
 		if err := btc.swapTo(ltc, 5_000_000); err != nil {
@@ -130,9 +135,9 @@ func TestSwap(t *testing.T) {
 
 	t.Run("AccountOverview", func(t *testing.T) {
 		btc.t = t
-		v := accountView(testAcct, []Engine{btc.e, ltc.e, eth.e})
+		v := talk.ShowAccount(testAcct, []talk.Engine{btc.e, ltc.e, eth.e})
 		if len(v.Holdings) != 3 || v.CashCents != 2_500 {
-			t.Fatalf("overview: %d holdings, cash %s", len(v.Holdings), fmtUSD(v.CashCents))
+			t.Fatalf("overview: %d holdings, cash %s", len(v.Holdings), basics.FmtUSD(v.CashCents))
 		}
 		var sum int64 = v.CashCents
 		for _, h := range v.Holdings {
@@ -140,17 +145,17 @@ func TestSwap(t *testing.T) {
 				t.Fatalf("%s: vault share missing from the overview", h.Ticker)
 			}
 			sum += h.ValueCents
-			t.Logf("%s: wallet %s, vault %s, worth %s", h.Ticker, fmtCoin(h.WalletSats, h.Ticker), fmtCoin(h.VaultSats, h.Ticker), fmtUSD(h.ValueCents))
+			t.Logf("%s: wallet %s, vault %s, worth %s", h.Ticker, basics.FmtCoin(h.WalletSats, h.Ticker), basics.FmtCoin(h.VaultSats, h.Ticker), basics.FmtUSD(h.ValueCents))
 		}
 		if sum != v.TotalCents {
-			t.Fatalf("total %s doesn't add up (%s)", fmtUSD(v.TotalCents), fmtUSD(sum))
+			t.Fatalf("total %s doesn't add up (%s)", basics.FmtUSD(v.TotalCents), basics.FmtUSD(sum))
 		}
 	})
 
 	t.Run("SettleAll", func(t *testing.T) {
 		for _, h := range []*harness{btc, ltc, eth} {
 			h.t = t
-			h.do(ActionReq{Action: "settle"})
+			h.do(talk.ActionReq{Action: "settle"})
 			h.expectAccepted(h.chain + " settlement")
 			h.mine(1)
 			h.expectStatus("closed")
@@ -162,7 +167,7 @@ func TestSwap(t *testing.T) {
 func ethFund(h *harness) {
 	h.t.Helper()
 	ethLock(h)
-	h.do(ActionReq{Action: "capacity", Sats: oneCoin})
+	h.do(talk.ActionReq{Action: "capacity", Sats: oneCoin})
 	h.expectAccepted("exchange deposit")
 	h.mine(1)
 	if v := h.vault(); v.ExchDeposit != oneCoin {

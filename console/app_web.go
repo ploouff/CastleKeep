@@ -33,10 +33,18 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	"castlekeep-console/basics"
+	"castlekeep-console/door"
+	"castlekeep-console/exchange"
+	"castlekeep-console/nodes"
+	"castlekeep-console/store"
+	"castlekeep-console/talk"
 )
 
 //go:embed web/boot.js
@@ -63,7 +71,7 @@ func runWeb(args []string) {
 	chains := fl.String("chains", "http://127.0.0.1:9100", "without -shared: the chains service, passed on at /chains")
 	exch := fl.String("exchange", "http://127.0.0.1:9200", "without -shared: the exchange, passed on at /exchange")
 	tower := fl.String("watchtower", "http://127.0.0.1:9400", "without -shared: the watchtower, passed on at /tower")
-	data := fl.String("data", DataDir(), "folder for saved data; the built wallet goes in its web folder")
+	data := fl.String("data", store.DataDir(), "folder for saved data; the built wallet goes in its web folder")
 	src := fl.String("src", ".", "the console folder with Castlekeep's source, to build the browser wallet from")
 	loader := fl.String("wasm-exec", "", "Go's wasm_exec.js, if it isn't in Go's own folder")
 	noBrowser := fl.Bool("no-browser", false, "don't open the page in the browser")
@@ -129,14 +137,14 @@ func (a *webApp) handler(pass map[string]string) (http.Handler, error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", a.page)
 	mux.HandleFunc("/boot.js", func(w http.ResponseWriter, r *http.Request) {
-		serveText(w, r, "text/javascript; charset=utf-8", bootJS) // app_own_pages.go
+		door.ServeText(w, r, "text/javascript; charset=utf-8", bootJS) // door/pages.go
 	})
 	mux.HandleFunc("/version", versionHandler(a.version, a.sourceName)) // app_version.go
 	frontRoutes(mux)
 	paperRoutes(mux)              // app_papers.go
 	mux.HandleFunc("/rob", a.rob) // app_rob_page.go
 	mux.HandleFunc("/rob.js", func(w http.ResponseWriter, r *http.Request) {
-		serveText(w, r, "text/javascript; charset=utf-8", robJS)
+		door.ServeText(w, r, "text/javascript; charset=utf-8", robJS)
 	})
 	mux.HandleFunc("/extension", a.extensionHelp)
 	mux.HandleFunc("/extension.zip", a.extensionZip)
@@ -164,24 +172,24 @@ func (a *webApp) handler(pass map[string]string) (http.Handler, error) {
 func evmPass(chains string) http.Handler {
 	var (
 		mu    sync.Mutex
-		nodes map[string]string
+		addrs map[string]string
 		asked time.Time
 	)
 	node := func(id string) string {
 		mu.Lock()
 		defer mu.Unlock()
 		if time.Since(asked) > 5*time.Second {
-			var st []ChainStatus
-			if callAs("the chains", httpClient, chains, "/chains", empty{}, &st) == nil {
-				nodes, asked = map[string]string{}, time.Now()
+			var st []nodes.ChainStatus
+			if door.CallAs("the chains", door.HttpClient, chains, "/chains", talk.Empty{}, &st) == nil {
+				addrs, asked = map[string]string{}, time.Now()
 				for _, c := range st {
 					if c.Eth != nil && !c.Eth.Public {
-						nodes[c.ID] = c.Eth.URL
+						addrs[c.ID] = c.Eth.URL
 					}
 				}
 			}
 		}
-		return nodes[id]
+		return addrs[id]
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		to := node(strings.TrimPrefix(r.URL.Path, "/evm/"))
@@ -192,7 +200,7 @@ func evmPass(chains string) http.Handler {
 		}
 		p := &httputil.ReverseProxy{Director: func(q *http.Request) {
 			q.URL.Scheme, q.URL.Host, q.URL.Path, q.URL.RawPath, q.Host = u.Scheme, u.Host, u.Path, u.RawPath, u.Host
-			q.Header.Del("Origin") // this program checked where it came from (app_own_pages.go)
+			q.Header.Del("Origin") // this program checked where it came from (door/pages.go)
 			q.Header.Del("Sec-Fetch-Site")
 		}}
 		p.ServeHTTP(w, r)
@@ -200,24 +208,24 @@ func evmPass(chains string) http.Handler {
 }
 
 // exchangePass passes /x/<name>/... on to the exchange of that name on this
-// computer (exchange_list.go). The chains service says where it is.
+// computer (exchange/list.go). The chains service says where it is.
 func exchangePass(chains string) http.Handler {
 	var (
 		mu    sync.Mutex
-		list  []ExchangeEntry
+		list  []talk.ExchangeEntry
 		asked time.Time
 	)
 	find := func(path string) string {
 		mu.Lock()
 		defer mu.Unlock()
 		if time.Since(asked) > 5*time.Second {
-			var l []ExchangeEntry
-			if callAs("the chains", httpClient, chains, "/exchanges", empty{}, &l) == nil {
+			var l []talk.ExchangeEntry
+			if door.CallAs("the chains", door.HttpClient, chains, "/exchanges", talk.Empty{}, &l) == nil {
 				list, asked = l, time.Now()
 			}
 		}
 		for _, e := range list {
-			if e.Path != firstPath && strings.HasPrefix(path, e.Path+"/") {
+			if e.Path != exchange.FirstPath && strings.HasPrefix(path, e.Path+"/") {
 				return e.Path + " " + e.URL
 			}
 		}
@@ -227,7 +235,7 @@ func exchangePass(chains string) http.Handler {
 		prefix, to, _ := strings.Cut(find(r.URL.Path), " ")
 		u, err := url.Parse(to)
 		if err != nil || u.Host == "" {
-			writeErr(w, http.StatusBadGateway, "That exchange isn't running.")
+			door.WriteErr(w, http.StatusBadGateway, "That exchange isn't running.")
 			return
 		}
 		http.StripPrefix(prefix, passOn(u)).ServeHTTP(w, r)
@@ -270,7 +278,7 @@ func (a *webApp) page(w http.ResponseWriter, r *http.Request) {
 	}
 	b, _ := webFS.ReadFile("web/index.html")
 	v := a.version()
-	servePage(w, r, withFront(withVersion(string(b), v, a.preload(v)+"\n<script src=\"boot.js\"></script>"), r)) // app_own_pages.go, app_front.go, app_version.go
+	door.ServePage(w, r, withFront(withVersion(string(b), v, a.preload(v)+"\n<script src=\"boot.js\"></script>"), r)) // door/pages.go, app_front.go, app_version.go
 }
 
 // preload has the browser start getting the wallet's program along with a page.
@@ -343,7 +351,7 @@ func passOn(u *url.URL) http.Handler {
 	p := httputil.NewSingleHostReverseProxy(u)
 	p.ModifyResponse = func(r *http.Response) error {
 		twice := http.Header{}
-		pageHeaders(twice, r.Request)
+		door.PageHeaders(twice, r.Request)
 		for k := range twice {
 			r.Header.Del(k)
 		}
@@ -356,7 +364,7 @@ func passOn(u *url.URL) http.Handler {
 // site or sniffed as another type.
 func securityHeaders(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		pageHeaders(w.Header(), r)
+		door.PageHeaders(w.Header(), r)
 		h.ServeHTTP(w, r)
 	})
 }
@@ -492,7 +500,7 @@ func webSources(src string) (list, mod string, clean func(), err error) {
 }
 
 // leaveOut has the build use a copy of the signing library without its big
-// table: the wallet works that out itself (chain_btc_points.go). The copy is in
+// table: the wallet works that out itself (nodes/btc_points.go). The copy is in
 // dir, and for the build (use, its -overlay) it's a folder in src, so that it
 // has the same name everywhere. It answers the go.mod to build with; "" if
 // the library can't be found or looks different (then the table stays in).
@@ -565,7 +573,7 @@ func leaveOut(src, dir string, use map[string]string) (string, error) {
 // goTool is the go command: the one this program was built with (a server can
 // have a newer Go beside the usual one, update.sh), or the one on the PATH.
 func goTool() string {
-	if p := filepath.Join(runtime.GOROOT(), "bin", exe("go")); runtime.GOROOT() != "" && allExist(filepath.Dir(p), filepath.Base(p)) {
+	if p := filepath.Join(runtime.GOROOT(), "bin", basics.Exe("go")); runtime.GOROOT() != "" && allExist(filepath.Dir(p), filepath.Base(p)) {
 		return p
 	}
 	if p, err := exec.LookPath("go"); err == nil {
@@ -603,6 +611,10 @@ func findLoader(goCmd string) (string, error) {
 	return "", fmt.Errorf("couldn't find Go's wasm_exec.js (looked at %s). Point -wasm-exec at it, or install Go from go.dev/dl", strings.Join(tried, ", "))
 }
 
+// sourceFolders are the folders with what the programs are made of, next to the
+// main one (MAP.md says what's in each).
+var sourceFolders = []string{"basics", "talk", "store", "door", "nodes", "rules", "demo", "health", "watchtower", "exchange", "wallet", "contract", "nethttp", "web"}
+
 // sourceStamp names the sources the wallet is built from (every file the
 // build reads: Go files, go.mod and go.sum, and the embedded web pages and
 // contract) and the Go that builds it.
@@ -615,7 +627,7 @@ func sourceStamp(src, goVersion string) (string, error) {
 		rel, _ := filepath.Rel(src, p)
 		rel = filepath.ToSlash(rel)
 		if d.IsDir() {
-			if rel != "." && rel != "web" && rel != "contract" && rel != "nethttp" {
+			if rel != "." && !slices.Contains(sourceFolders, rel) {
 				return filepath.SkipDir
 			}
 			return nil

@@ -3,20 +3,23 @@
 package main
 
 // The public test networks keep their files apart from the private test
-// chains' (netFile, app_save.go). Test networks only.
+// chains' (netFile, exchange/save.go). Test networks only.
 
 import (
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"castlekeep-console/nodes"
+	"castlekeep-console/store"
 )
 
 func TestFilesPerNetwork(t *testing.T) {
 	data := t.TempDir()
 	write := func(name, tag string) {
 		t.Helper()
-		if err := writeFile(filepath.Join(data, name), []byte(`{"Version":1,"Chains":{"btc":{"Tag":"`+tag+`"}}}`)); err != nil {
+		if err := store.WriteFile(filepath.Join(data, name), []byte(`{"Version":1,"Chains":{"btc":{"Tag":"`+tag+`"}}}`)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -25,7 +28,7 @@ func TestFilesPerNetwork(t *testing.T) {
 	pub := func(name string) string { return filepath.Join(data, publicFolder, name) }
 
 	// Alice's wallet was made on signet back when everything shared one folder.
-	write("wallet-alice.json", signetBlock1)
+	write("wallet-alice.json", nodes.SignetBlock1)
 	// Bob's on the private test chains.
 	write("wallet-bob.json", strings.Repeat("ab", 32))
 
@@ -52,8 +55,8 @@ func TestFilesPerNetwork(t *testing.T) {
 
 	// If both places have a file, nothing is moved: the program says why it
 	// can't use the one it found.
-	write("exchange.json", signetBlock1)
-	if err := writeFile(pub("exchange.json"), []byte(`{}`)); err != nil {
+	write("exchange.json", nodes.SignetBlock1)
+	if err := store.WriteFile(pub("exchange.json"), []byte(`{}`)); err != nil {
 		t.Fatal(err)
 	}
 	netFile(data, "exchange.json", false)
@@ -62,26 +65,11 @@ func TestFilesPerNetwork(t *testing.T) {
 	}
 
 	// A file with a password can't be read, so it stays put.
-	if err := writeFile(root("wallet-carol.json"), []byte(`{"castlekeep":"sealed"}`)); err != nil {
+	if err := store.WriteFile(root("wallet-carol.json"), []byte(`{"castlekeep":"sealed"}`)); err != nil {
 		t.Fatal(err)
 	}
 	netFile(data, "wallet-carol.json", false)
 	if !exists(root("wallet-carol.json")) {
 		t.Fatal("a file with a password was moved")
-	}
-}
-
-func TestOtherNetworkMessage(t *testing.T) {
-	err := sameChain("wallet-alice.json", "btc", signetBlock1, &chainConn{tagged: strings.Repeat("ab", 32)})
-	if err == nil || !strings.Contains(err.Error(), "-network testnets") {
-		t.Fatalf("a signet file on the private chains: %v", err)
-	}
-	err = sameChain("wallet-alice.json", "btc", strings.Repeat("ab", 32), &chainConn{tagged: signetBlock1})
-	if err == nil || !strings.Contains(err.Error(), "without -network") {
-		t.Fatalf("a private-chains file on signet: %v", err)
-	}
-	err = sameChain("wallet-alice.json", "btc", strings.Repeat("ab", 32), &chainConn{tagged: strings.Repeat("cd", 32)})
-	if err == nil || !strings.Contains(err.Error(), "started fresh") {
-		t.Fatalf("a file from before the chains were started fresh: %v", err)
 	}
 }

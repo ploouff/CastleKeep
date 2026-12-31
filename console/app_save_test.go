@@ -13,6 +13,12 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"castlekeep-console/basics"
+	"castlekeep-console/demo"
+	"castlekeep-console/exchange"
+	"castlekeep-console/nodes"
+	"castlekeep-console/wallet"
 )
 
 func TestSaveBitcoin(t *testing.T)  { runSave(t, "btc") }
@@ -31,32 +37,32 @@ func TestSaveEthereumQuantum(t *testing.T) {
 func (e *bookEnv) restart(dir string, owner *testing.T) {
 	t := e.t
 	t.Helper()
-	cfgs, rpc := map[string]UTXOConfig{}, map[string]string{}
-	var ee *EthEngine
-	if isEVM(e.chain) {
-		ee = engine(t, e.chain).(*ethDemo).EthEngine
+	cfgs, rpc := map[string]nodes.UTXOConfig{}, map[string]string{}
+	var ee *nodes.EthEngine
+	if nodes.IsEVM(e.chain) {
+		ee = engine(t, e.chain).(*demo.EthDemo).EthEngine
 	} else {
-		ue := engine(t, e.chain).(*UTXOEngine)
-		cfgs[e.chain], rpc[e.chain] = ue.cfg, ue.RPCAddr()
+		ue := engine(t, e.chain).(*demo.UTXOEngine)
+		cfgs[e.chain], rpc[e.chain] = ue.Cfg, ue.RPCAddr()
 	}
-	x, err := NewExchange(cfgs, rpc)
+	x, err := exchange.NewExchange(cfgs, rpc)
 	e.ok(err)
 	if ee != nil {
-		x.AttachEVM(e.chain, ee.Endpoint(), ee.cfg.DefaultPrice)
+		x.AttachEVM(e.chain, ee.Endpoint(), ee.Cfg.DefaultPrice)
 	}
 	loaded, err := x.Load(filepath.Join(dir, "exchange.json"))
 	e.ok(err)
 	if !loaded {
 		t.Fatal("the exchange's file wasn't there")
 	}
-	sameRecord(t, "exchange", e.x.record(), x.record())
+	sameRecord(t, "exchange", e.x.Record(), x.Record())
 	srv := httptest.NewServer(x.Handler())
 	owner.Cleanup(srv.Close) // lives as long as the whole test, not just a sub-test
 	for _, p := range []struct {
 		name string
-		w    **Wallet
+		w    **wallet.Wallet
 	}{{"alice", &e.alice}, {"bob", &e.bob}} {
-		nw, err := NewWallet(srv.URL, cfgs, rpc)
+		nw, err := wallet.NewWallet(srv.URL, cfgs, rpc)
 		e.ok(err)
 		if ee != nil {
 			nw.AttachEVM(e.chain, ee.Endpoint())
@@ -66,7 +72,7 @@ func (e *bookEnv) restart(dir string, owner *testing.T) {
 		if !loaded {
 			t.Fatalf("%s's file wasn't there", p.name)
 		}
-		sameRecord(t, p.name, (*p.w).record(), nw.record())
+		sameRecord(t, p.name, (*p.w).Record(), nw.Record())
 		nw.SaveTo(filepath.Join(dir, p.name+".json"))
 		*p.w = nw
 	}
@@ -81,16 +87,16 @@ func (e *bookEnv) restart(dir string, owner *testing.T) {
 func (e *bookEnv) keptWhileAway(dir string) {
 	t := e.t
 	t.Helper()
-	cfgs, rpc := map[string]UTXOConfig{}, map[string]string{}
-	var ee *EthEngine
-	if isEVM(e.chain) {
-		ee = engine(t, e.chain).(*ethDemo).EthEngine
+	cfgs, rpc := map[string]nodes.UTXOConfig{}, map[string]string{}
+	var ee *nodes.EthEngine
+	if nodes.IsEVM(e.chain) {
+		ee = engine(t, e.chain).(*demo.EthDemo).EthEngine
 	} else {
-		ue := engine(t, e.chain).(*UTXOEngine)
-		cfgs[e.chain], rpc[e.chain] = ue.cfg, ue.RPCAddr()
+		ue := engine(t, e.chain).(*demo.UTXOEngine)
+		cfgs[e.chain], rpc[e.chain] = ue.Cfg, ue.RPCAddr()
 	}
 	away := t.TempDir()
-	load := func(x *Exchange, path string) *Exchange {
+	load := func(x *exchange.Exchange, path string) *exchange.Exchange {
 		loaded, err := x.Load(path)
 		e.ok(err)
 		if !loaded {
@@ -98,22 +104,22 @@ func (e *bookEnv) keptWhileAway(dir string) {
 		}
 		return x
 	}
-	full := func() *Exchange {
-		x, err := NewExchange(cfgs, rpc)
+	full := func() *exchange.Exchange {
+		x, err := exchange.NewExchange(cfgs, rpc)
 		e.ok(err)
 		if ee != nil {
-			x.AttachEVM(e.chain, ee.Endpoint(), ee.cfg.DefaultPrice)
+			x.AttachEVM(e.chain, ee.Endpoint(), ee.Cfg.DefaultPrice)
 		}
 		return x
 	}
-	bare, err := NewExchange(nil, nil)
+	bare, err := exchange.NewExchange(nil, nil)
 	e.ok(err)
 	load(bare, filepath.Join(dir, "exchange.json")).SaveTo(filepath.Join(away, "exchange.json"))
-	sameRecord(t, "exchange", load(full(), filepath.Join(dir, "exchange.json")).record(),
-		load(full(), filepath.Join(away, "exchange.json")).record())
+	sameRecord(t, "exchange", load(full(), filepath.Join(dir, "exchange.json")).Record(),
+		load(full(), filepath.Join(away, "exchange.json")).Record())
 
 	for _, name := range []string{"alice", "bob"} {
-		loadW := func(w *Wallet, path string) *Wallet {
+		loadW := func(w *wallet.Wallet, path string) *wallet.Wallet {
 			loaded, err := w.Load(path)
 			e.ok(err)
 			if !loaded {
@@ -121,19 +127,19 @@ func (e *bookEnv) keptWhileAway(dir string) {
 			}
 			return w
 		}
-		fullW := func() *Wallet {
-			w, err := NewWallet("http://127.0.0.1:1", cfgs, rpc)
+		fullW := func() *wallet.Wallet {
+			w, err := wallet.NewWallet("http://127.0.0.1:1", cfgs, rpc)
 			e.ok(err)
 			if ee != nil {
 				w.AttachEVM(e.chain, ee.Endpoint())
 			}
 			return w
 		}
-		bareW, err := NewWallet("http://127.0.0.1:1", nil, nil)
+		bareW, err := wallet.NewWallet("http://127.0.0.1:1", nil, nil)
 		e.ok(err)
 		loadW(bareW, filepath.Join(dir, name+".json")).SaveTo(filepath.Join(away, name+".json"))
-		sameRecord(t, name, loadW(fullW(), filepath.Join(dir, name+".json")).record(),
-			loadW(fullW(), filepath.Join(away, name+".json")).record())
+		sameRecord(t, name, loadW(fullW(), filepath.Join(dir, name+".json")).Record(),
+			loadW(fullW(), filepath.Join(away, name+".json")).Record())
 	}
 }
 
@@ -164,14 +170,14 @@ func runSave(t *testing.T, chain string) {
 
 	// Before the restart: Alice sells some straight to the exchange, then
 	// puts a sell order in the book that nobody has matched yet.
-	if isEVM(chain) {
+	if nodes.IsEVM(chain) {
 		e.ok(e.alice.Order(e.chain, "sell", 10_000_000))
 	} else {
 		e.ok(e.alice.Order(chain, "sell", 10_000_000))
 	}
 	_, err := e.alice.PlaceOrder(chain, "sell", p, 30_000_000)
 	e.ok(err)
-	e.cash(e.bob, orderCost(20_000_000, p))
+	e.cash(e.bob, basics.OrderCost(20_000_000, p))
 	e.mine()
 	aliceShare := e.share(e.alice)
 
@@ -187,7 +193,7 @@ func runSave(t *testing.T, chain string) {
 		before := e.share(e.bob)
 		_, err = e.bob.PlaceOrder(chain, "buy", p, 20_000_000)
 		e.ok(err)
-		e.expectShare("Bob", e.bob, before) // her price is under the coin's, so she signs first (exchange_book_pairs.go)
+		e.expectShare("Bob", e.bob, before) // her price is under the coin's, so she signs first (exchange/book_pairs.go)
 		e.restart(dir, root)
 		e.bob.Tick() // his side still waits
 		e.expectShare("Bob", e.bob, before)
@@ -208,7 +214,7 @@ func runSave(t *testing.T, chain string) {
 		e.keptWhileAway(dir)
 	})
 
-	if isEVM(chain) {
+	if nodes.IsEVM(chain) {
 		t.Run("SettleAfterRestart", func(t *testing.T) {
 			e.t = t
 			e.ok(e.alice.Settle(e.chain))
@@ -229,9 +235,9 @@ func runSave(t *testing.T, chain string) {
 		e.mine()
 		e.mine()
 		var kind string
-		for _, v := range e.x.vaults {
-			if v.account == e.alice.Account {
-				kind = v.sweepKind
+		for _, v := range e.x.Vaults {
+			if v.Account == e.alice.Account {
+				kind = v.SweepKind
 			}
 		}
 		if kind != "exchange-penalty" {
@@ -243,11 +249,11 @@ func runSave(t *testing.T, chain string) {
 // A kept test chain starts again where it was: same blocks, same faucet key,
 // and the faucet doesn't try to spend a coinbase it already spent.
 func TestKeptChainRestarts(t *testing.T) {
-	cfg := btcConfig(goBin("btcd"))
+	cfg := nodes.BTCConfig(goBin("btcd"))
 	keepChain(&cfg, filepath.Join(t.TempDir(), "btc"), 0)
-	start := func() *UTXOEngine {
-		e := NewUTXOEngine(cfg)
-		if !e.available {
+	start := func() *demo.UTXOEngine {
+		e := demo.NewUTXOEngine(cfg)
+		if !e.Available {
 			t.Skip("btcd isn't installed")
 		}
 		e.Start()
@@ -264,10 +270,10 @@ func TestKeptChainRestarts(t *testing.T) {
 		}
 	}
 	e := start()
-	c, err := dialChain(e.RPCAddr())
+	c, err := nodes.DialChain(e.RPCAddr())
 	fineOn(t, err)
-	tag := c.tag()
-	if _, err := e.Faucet(append([]byte{0x51, 0x20}, xonly(e.miner)...), unit); err != nil { // any address will do
+	tag := c.Tag()
+	if _, err := e.Faucet(append([]byte{0x51, 0x20}, basics.Xonly(e.Miner)...), basics.Unit); err != nil { // any address will do
 		t.Fatal(err)
 	}
 	e.Mine(1)
@@ -275,15 +281,15 @@ func TestKeptChainRestarts(t *testing.T) {
 	e.Stop()
 
 	e = start()
-	c, err = dialChain(e.RPCAddr())
+	c, err = nodes.DialChain(e.RPCAddr())
 	fineOn(t, err)
-	if got := c.tag(); got != tag {
+	if got := c.Tag(); got != tag {
 		t.Fatalf("a different chain after the restart: %s, want %s", got, tag)
 	}
 	if got := e.Snapshot().Height; got != h {
 		t.Fatalf("height %d after the restart, want %d", got, h)
 	}
-	if _, err := e.Faucet(append([]byte{0x51, 0x20}, xonly(e.miner)...), unit); err != nil {
+	if _, err := e.Faucet(append([]byte{0x51, 0x20}, basics.Xonly(e.Miner)...), basics.Unit); err != nil {
 		t.Fatalf("the faucet after a restart: %v", err)
 	}
 }

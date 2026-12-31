@@ -1,7 +1,7 @@
 // Package contract holds the vaults' compiled contracts, exactly as they are on
 // the networks: never change these files, make new ones (the .sol sources are
 // next to them, compile.js compiles them; the Solana programs come from
-// ../solana). Which one is for what: chain_evm_versions.go.
+// ../solana). Which one is for what: nodes/evm_versions.go.
 package contract
 
 import _ "embed"

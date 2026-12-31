@@ -9,6 +9,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"castlekeep-console/basics"
+	"castlekeep-console/nodes"
 )
 
 // robWant is what has to come of each try: how much more than its own share
@@ -36,7 +39,7 @@ func hundredths(sats int64) int64 { // fees left out
 	if sats < 0 {
 		return -hundredths(-sats)
 	}
-	return (sats + unit/200) / (unit / 100)
+	return (sats + basics.Unit/200) / (basics.Unit / 100)
 }
 
 func tryToRob(t *testing.T, r *robbery, move string) *RobResult {
@@ -146,7 +149,7 @@ func TestRobAgain(t *testing.T) {
 func TestRobOnBitcoin(t *testing.T) {
 	for _, moves := range [][]string{{"take", "redirect", "trade", "old"}, {"asleep"}, {"unseen"}, {"vanish"}} {
 		node := newNodeChain(t)
-		r, err := newRobberyOn(node, node.e.cfg, node.e.RPCAddr(), func(*chainConn) {})
+		r, err := newRobberyOn(node, node.e.Cfg, node.e.RPCAddr(), func(*nodes.ChainConn) {})
 		if err != nil {
 			t.Fatal(err)
 		}

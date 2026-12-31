@@ -13,7 +13,7 @@
   const SERVER = EXT ? EXT.server : location.origin, HOST = EXT ? EXT.host : location.host;
   const AT = EXT ? "@" + HOST : ""; // the extension keeps each server's apart
   const LAST = "ck-wallet" + AT; // the wallet opened last in this browser (without an account)
-  const ACCT = "ck-account" + AT; // the account signed in on this browser (watchtower_accounts.go)
+  const ACCT = "ck-account" + AT; // the account signed in on this browser (wallet/accounts.go)
   const OUT = "ck-signed-out"; // why the page was stopped: another device signed in
   const realFetch = window.fetch.bind(window);
   let started, dead = false;
@@ -354,7 +354,7 @@
     page.focus();
   }
   // askedFor says which payment the link in the address asks for
-  // (wallet_requests.go): it waits there until a wallet is open.
+  // (wallet/requests.go): it waits there until a wallet is open.
   function askedFor(p, then) {
     const l = p && window.ckPayLink && ckPayLink(location.hash);
     if (!l) return;
@@ -490,7 +490,7 @@
     location.reload();
   };
 
-  // ------------------------------------------------------------ the PIN (wallet_pin.go)
+  // ------------------------------------------------------------ the PIN (wallet/pin.go)
   // A wallet with a PIN asks for it when the page opens it (pinOpen: what to do
   // with the PIN), and after "Lock now" or a while unused (the wallet in this
   // page then goes on running behind the lock).
@@ -663,7 +663,7 @@
     const user = $("bwUser").value.trim(), pass = $("bwPass").value;
     if (!validUser(user)) { say("Type your username: 3 to 24 letters, digits, - and _.", "bad"); $("bwUser").focus(); return; }
     if (!pass) { say("Type your password.", "bad"); $("bwPass").focus(); return; }
-    // Two-step sign-in (watchtower_twostep.go): the box shows once the server asks for a code.
+    // Two-step sign-in (watchtower/twostep.go): the box shows once the server asks for a code.
     const code = $("bwTwoBox").hidden ? "" : $("bwTwo").value.replace(/[\s-]/g, "");
     if (!$("bwTwoBox").hidden && !/^\d{6}$/.test(code)) { say("Type the 6-digit code your authenticator app shows for Castlekeep.", "bad"); $("bwTwo").focus(); return; }
     await accountGo(user, "Signing in…", () => window.castlekeepWallet.signIn(user, pass, SERVER, device(), t => say(t, "busy"), code));
@@ -859,7 +859,7 @@
   }
 
   // restoreServer gets the backup the server's watchtower keeps under a
-  // wallet's name and password (watchtower_backup.go) and opens it.
+  // wallet's name and password (wallet/backup.go) and opens it.
   async function restoreServer(name, password) {
     if (!valid(name)) { say("Type the wallet's name: letters, digits, - and _.", "bad"); $("bwRName").focus(); return; }
     if (!password) { say("Type the backup's password.", "bad"); $("bwRPass").focus(); return; }

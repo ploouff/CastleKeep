@@ -42,6 +42,10 @@ import (
 	"testing"
 	"time"
 
+	"castlekeep-console/demo"
+	"castlekeep-console/nodes"
+	"castlekeep-console/rules"
+
 	"github.com/btcsuite/btcd/btcec/v2"
 	secpecdsa "github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
 )
@@ -55,9 +59,9 @@ type hamKind struct {
 
 func hamKinds() []hamKind {
 	return []hamKind{
-		{name: "Ethereum", file: "CastleVault2", bin: castleVaultBin},
-		{name: "Quantum", file: "CastleVaultPQ2", bin: castleVaultPQBin, pq: true},
-		{name: "Dollars", file: "CastleVaultUSD", bin: castleVaultUSDBin, usd: true},
+		{name: "Ethereum", file: "CastleVault2", bin: nodes.CastleVaultBin},
+		{name: "Quantum", file: "CastleVaultPQ2", bin: nodes.CastleVaultPQBin, pq: true},
+		{name: "Dollars", file: "CastleVaultUSD", bin: nodes.CastleVaultUSDBin, usd: true},
 	}
 }
 
@@ -413,14 +417,14 @@ type hamKnown struct {
 }
 
 // The quantum contract's books take a while to make: every test shares a few.
-var hamBooks = sync.OnceValue(func() (out [hamAll]*pqBook) {
+var hamBooks = sync.OnceValue(func() (out [hamAll]*rules.PQBook) {
 	var wg sync.WaitGroup
 	for i := range out {
 		i := i
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			out[i] = pqBookFrom(keccak([]byte("hammer"), []byte{byte(i)}), 0)
+			out[i] = rules.PQBookFrom(nodes.Keccak([]byte("hammer"), []byte{byte(i)}), 0)
 			out[i].Key()
 		}()
 	}
@@ -439,7 +443,7 @@ func unhex(s string) []byte {
 func newHamWorld(kind hamKind, seed int64) *hamWorld {
 	w := &hamWorld{kind: kind, rnd: rand.New(rand.NewSource(seed)), m: newEVM(), known: map[u256]hamKnown{}, moves: new(atomic.Int64), done: new(atomic.Int64)}
 	for i := 0; i < hamPeople; i++ {
-		copy(w.who[i][:], keccak([]byte("hammer person"), []byte{byte(i)}))
+		copy(w.who[i][:], nodes.Keccak([]byte("hammer person"), []byte{byte(i)}))
 	}
 	w.m.recover = w.recover
 	out, err := w.m.tx(w.who[0], nil, u256{}, unhex(kind.bin))
@@ -486,7 +490,7 @@ func hamSelector(sig string) []byte {
 	if b, ok := hamSelectors.Load(sig); ok {
 		return b.([]byte)
 	}
-	b := selector(sig)
+	b := nodes.Selector(sig)
 	hamSelectors.Store(sig, b)
 	return b
 }
@@ -507,24 +511,24 @@ func (w *hamWorld) sign(s hamSig) hamSig {
 	nonce := binary.BigEndian.AppendUint64(nil, s.nonce)
 	switch s.what {
 	case 's':
-		msg = keccak([]byte("castlekeep-state"), chain[:], at[:], id[:], nonce, amount[:])
+		msg = nodes.Keccak([]byte("castlekeep-state"), chain[:], at[:], id[:], nonce, amount[:])
 	case 't':
-		msg = keccak([]byte("castlekeep-settle"), chain[:], at[:], id[:], nonce, amount[:])
+		msg = nodes.Keccak([]byte("castlekeep-settle"), chain[:], at[:], id[:], nonce, amount[:])
 	case 'e':
-		msg = keccak([]byte("castlekeep-exit"), chain[:], at[:], id[:])
+		msg = nodes.Keccak([]byte("castlekeep-exit"), chain[:], at[:], id[:])
 	case 'p':
-		name, one := keccak([]byte("Castlekeep Test Dollar")), keccak([]byte("1"))
+		name, one := nodes.Keccak([]byte("Castlekeep Test Dollar")), nodes.Keccak([]byte("1"))
 		tok, me, it := w.token.word().bytes(), w.who[s.who].word().bytes(), at.word().bytes()
 		n, until := num(s.nonce).bytes(), num(s.until).bytes()
-		dom := keccak(keccak([]byte("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)")), name, one, chain[:], tok[:])
-		what := keccak(keccak([]byte("Permit(address owner,address spender,uint256 value,uint256 nonce,uint256 deadline)")), me[:], it[:], amount[:], n[:], until[:])
-		msg = keccak([]byte("\x19\x01"), dom, what)
+		dom := nodes.Keccak(nodes.Keccak([]byte("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)")), name, one, chain[:], tok[:])
+		what := nodes.Keccak(nodes.Keccak([]byte("Permit(address owner,address spender,uint256 value,uint256 nonce,uint256 deadline)")), me[:], it[:], amount[:], n[:], until[:])
+		msg = nodes.Keccak([]byte("\x19\x01"), dom, what)
 	}
 	if w.kind.pq {
-		s.raw = hamBooks()[s.who].signPage(w.rnd.Intn(pqPages), msg)
+		s.raw = hamBooks()[s.who].SignPage(w.rnd.Intn(rules.PQPages), msg)
 	} else {
 		if s.what != 'p' {
-			msg = keccak([]byte("\x19Ethereum Signed Message:\n32"), msg)
+			msg = nodes.Keccak([]byte("\x19Ethereum Signed Message:\n32"), msg)
 		}
 		if w.real != nil && s.who >= hamPeople { // (nobody has the contract's key)
 			s.who, s.bad = 0, true
@@ -559,7 +563,7 @@ func (w *hamWorld) recover(hash [32]byte, v, r, s u256) (addr20, bool) {
 	if n, ok := v.small(); !ok || n != 27 && n != 28 || hash[0]&1 == 1 {
 		return addr20{}, false
 	}
-	h := keccak(hash[:], []byte{byte(v[0])})
+	h := nodes.Keccak(hash[:], []byte{byte(v[0])})
 	return wordOf(h).addr(), true
 }
 
@@ -573,7 +577,7 @@ func realRecover(hash [32]byte, v, r, s u256) (addr20, bool) {
 	if err != nil {
 		return addr20{}, false
 	}
-	return wordOf(keccak(pk.SerializeUncompressed()[1:])[12:]).addr(), true
+	return wordOf(nodes.Keccak(pk.SerializeUncompressed()[1:])[12:]).addr(), true
 }
 
 // calldata is what a move sends.
@@ -603,13 +607,13 @@ func (w *hamWorld) calldata(o hamOp) []byte {
 	case "settle", "submit":
 		name := map[string]string{"settle": "settle", "submit": "submitState"}[o.what]
 		if w.kind.pq {
-			return unhex(calldataArgs(name+"(uint256,uint64,uint256,bytes,bytes)", wordU(int64(o.id)), wordInt(num(o.nonce).big()), wordInt(amount.big()), abiBytes(o.us.raw), abiBytes(o.es.raw)))
+			return unhex(nodes.CalldataArgs(name+"(uint256,uint64,uint256,bytes,bytes)", nodes.WordU(int64(o.id)), nodes.WordInt(num(o.nonce).big()), nodes.WordInt(amount.big()), nodes.AbiBytes(o.us.raw), nodes.AbiBytes(o.es.raw)))
 		}
 		b := hamCall(name+"(uint256,uint64,uint256,(uint8,bytes32,bytes32),(uint8,bytes32,bytes32))", id, num(o.nonce), amount)
 		return append(append(b, three(o.us)...), three(o.es)...)
 	case "exit":
 		if w.kind.pq {
-			return unhex(pqExitCall(new(big.Int).SetUint64(o.id), o.exch, o.us.raw))
+			return unhex(nodes.PQExitCall(new(big.Int).SetUint64(o.id), o.exch, o.us.raw))
 		}
 		return hamCall("requestExit(uint256)", id)
 	case "finalize":
@@ -1203,7 +1207,7 @@ func (h *honest) vault() hamVault { return h.w.vaultOf(h.id) }
 
 // trade: a new state, which this side signs only if the vault can pay it. The
 // other side may keep its own signature back; then this side signs nothing
-// more until it has it (as the wallet does: vault_finish.go).
+// more until it has it (as the wallet does: wallet/finish.go).
 func (h *honest) trade() {
 	v := h.vault()
 	if h.closed || v.closed || v.exitFrom != 0 {
@@ -1600,17 +1604,17 @@ func TestHammerWords(t *testing.T) {
 
 // The same moves on Hardhat's Ethereum and on the small machine.
 func TestHammerMachine(t *testing.T) {
-	ee := engine(t, "eth").(*ethDemo).EthEngine
+	ee := engine(t, "eth").(*demo.EthDemo).EthEngine
 	for _, k := range hamKinds() {
 		k := k
 		t.Run(k.name, func(t *testing.T) { hamCompare(t, ee, k) })
 	}
 }
 
-func hamCompare(t *testing.T, ee *EthEngine, k hamKind) {
+func hamCompare(t *testing.T, ee *nodes.EthEngine, k hamKind) {
 	call := func(method string, params ...any) json.RawMessage {
 		t.Helper()
-		out, err := ee.call(method, params...)
+		out, err := ee.Call(method, params...)
 		if err != nil {
 			t.Fatalf("%s: %v", method, err)
 		}
@@ -1631,17 +1635,17 @@ func hamCompare(t *testing.T, ee *EthEngine, k hamKind) {
 	// Real keys (new ones each time, so their addresses are clean).
 	keys := make([]*btcec.PrivateKey, hamPeople)
 	for i := range keys {
-		keys[i], _ = btcec.PrivKeyFromBytes(keccak([]byte("hammer key"), num(uint64(seed)).bytesOf(), []byte{byte(i)}))
-		copy(w.who[i][:], unhex(ethAddress(keys[i])))
+		keys[i], _ = btcec.PrivKeyFromBytes(nodes.Keccak([]byte("hammer key"), num(uint64(seed)).bytesOf(), []byte{byte(i)}))
+		copy(w.who[i][:], unhex(nodes.EthAddress(keys[i])))
 	}
 	// The same contract on both, at the address Hardhat gives it.
 	from := w.who[0].String()
 	for i := 0; i < hamPeople; i++ {
-		call(ee.client+"_setBalance", w.who[i].String(), quant(wordBig(new(big.Int).Lsh(big.NewInt(1), 90))))
-		call(ee.client+"_impersonateAccount", w.who[i].String())
+		call(ee.Client+"_setBalance", w.who[i].String(), quant(wordBig(new(big.Int).Lsh(big.NewInt(1), 90))))
+		call(ee.Client+"_impersonateAccount", w.who[i].String())
 		w.setCoins(i, wordBig(new(big.Int).Lsh(big.NewInt(1), 90)))
 	}
-	call(ee.client+"_setBalance", w.who[hamNobody].String(), "0x0") // (the last contract's may have been sent there)
+	call(ee.Client+"_setBalance", w.who[hamNobody].String(), "0x0") // (the last contract's may have been sent there)
 	type receipt struct {
 		Status, ContractAddress string
 		Logs                    []json.RawMessage
@@ -1667,7 +1671,7 @@ func hamCompare(t *testing.T, ee *EthEngine, k hamKind) {
 	}
 	w.m.now, _ = wordOf(unhex(evenHex(head.Timestamp))).small()
 	w.m.now += 10
-	call(ee.client+"_setNextBlockBaseFeePerGas", "0x0")
+	call(ee.Client+"_setNextBlockBaseFeePerGas", "0x0")
 	r := send(w.who[0], nil, u256{}, unhex(k.bin))
 	if r.Status != "0x1" {
 		t.Fatal("the contract couldn't be put up")
@@ -1695,7 +1699,7 @@ func hamCompare(t *testing.T, ee *EthEngine, k hamKind) {
 		}
 	}
 	w.real = func(who int, hash []byte) []byte {
-		s := signDigest(keys[who], hash)
+		s := nodes.SignDigest(keys[who], hash)
 		v := num(uint64(s[64])).bytes()
 		return joined(v[:], s[:64])
 	}
@@ -1713,7 +1717,7 @@ func hamCompare(t *testing.T, ee *EthEngine, k hamKind) {
 		if !k.usd && w.rnd.Intn(12) == 0 {
 			i, does := hamCoded+w.rnd.Intn(2), w.rnd.Intn(3)
 			w.setCode(i, does, hamOp{})
-			call(ee.client+"_setCode", w.who[i].String(), hexOf(w.m.at(w.who[i]).code))
+			call(ee.Client+"_setCode", w.who[i].String(), hexOf(w.m.at(w.who[i]).code))
 		}
 		w.r.now = w.m.now
 		o := w.next()
@@ -1728,7 +1732,7 @@ func hamCompare(t *testing.T, ee *EthEngine, k hamKind) {
 		r := send(w.who[o.from], &at, o.value, d)
 		w.r.now, w.m.logs = w.m.now, 0
 		if w.r.do(o) != (r.Status == "0x1") {
-			_, err := ee.call("eth_call", map[string]string{"from": w.who[o.from].String(), "to": at.String(), "data": hexOf(d), "value": quant(o.value), "gas": "0x7a1200"}, "latest")
+			_, err := ee.Call("eth_call", map[string]string{"from": w.who[o.from].String(), "to": at.String(), "data": hexOf(d), "value": quant(o.value), "gas": "0x7a1200"}, "latest")
 			t.Fatalf("seed %d: Hardhat and the rules don't agree (%s, asked again: %v)\n%s", seed, r.Status, err, w.story(1000))
 		}
 		if _, err := w.m.tx(w.who[o.from], &at, o.value, d); (err == nil) != (r.Status == "0x1") {

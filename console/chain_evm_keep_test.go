@@ -11,21 +11,26 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"castlekeep-console/basics"
+	"castlekeep-console/demo"
+	"castlekeep-console/nodes"
+	"castlekeep-console/talk"
 )
 
 func TestKeptEVMChainRestarts(t *testing.T) {
-	if !hardhatInstalled(defaultHardhatDir()) {
-		t.Skipf("Hardhat isn't installed in %s", defaultHardhatDir())
+	if !nodes.HardhatInstalled(nodes.DefaultHardhatDir()) {
+		t.Skipf("Hardhat isn't installed in %s", nodes.DefaultHardhatDir())
 	}
-	c, _ := evmByID("pol")
+	c, _ := nodes.EVMByID("pol")
 	file := filepath.Join(t.TempDir(), "evm-pol.jsonl")
-	port := freePort()
-	k, err := startKeptEVM(c, defaultHardhatDir(), file, port)
+	port := basics.FreePort()
+	k, err := nodes.StartKeptEVM(c, nodes.DefaultHardhatDir(), file, port)
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := newEthDemo(evmConfig(c, "", "", k.URL))
-	e.UseAccount(NewAccount())
+	e := demo.NewEthDemo(nodes.EVMConfig(c, "", "", k.URL))
+	e.UseAccount(talk.NewAccount())
 	e.Start()
 	for !e.Snapshot().Ready {
 		if s := e.Snapshot(); s.InitErr != "" {
@@ -34,62 +39,62 @@ func TestKeptEVMChainRestarts(t *testing.T) {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	do := func(r ActionReq) {
+	do := func(r talk.ActionReq) {
 		t.Helper()
 		if err := e.Do(r); err != nil {
 			k.Stop()
 			t.Fatalf("%s: %v", r.Action, err)
 		}
 	}
-	do(ActionReq{Action: "lock", Sats: oneCoin})
-	do(ActionReq{Action: "mine", N: 1})
-	do(ActionReq{Action: "order", Side: "sell", Sats: 30_000_000})
-	do(ActionReq{Action: "exit"})
-	do(ActionReq{Action: "mine", Secs: 3600})
+	do(talk.ActionReq{Action: "lock", Sats: oneCoin})
+	do(talk.ActionReq{Action: "mine", N: 1})
+	do(talk.ActionReq{Action: "order", Side: "sell", Sats: 30_000_000})
+	do(talk.ActionReq{Action: "exit"})
+	do(talk.ActionReq{Action: "mine", Secs: 3600})
 
 	type look struct {
 		Height   int64
 		Hash     string
 		Contract string
-		Vault    ethChainVault
+		Vault    nodes.EthChainVault
 		Amount   int64
 		Receipt  int
 		Time     int64
 	}
-	lookAt := func(ec *EthEngine, id string, openTx string) look {
+	lookAt := func(ec *nodes.EthEngine, id string, openTx string) look {
 		var l look
-		l.Height, l.Contract, l.Time = ec.height(), ec.contract, ec.chainTime()
-		raw, _ := ec.call("eth_getBlockByNumber", "latest", false)
+		l.Height, l.Contract, l.Time = ec.Height(), ec.Contract, ec.ChainTime()
+		raw, _ := ec.Call("eth_getBlockByNumber", "latest", false)
 		var b struct{ Hash string }
 		json.Unmarshal(raw, &b)
 		l.Hash = b.Hash
-		e.mu.Lock()
-		vid := e.vault.id
-		e.mu.Unlock()
-		cv, err := ec.readVaultID(vid)
+		e.Mu.Lock()
+		vid := e.Vault.ID
+		e.Mu.Unlock()
+		cv, err := ec.ReadVaultID(vid)
 		if err != nil {
 			t.Fatal(err)
 		}
 		l.Vault = cv
-		l.Amount = cv.amount
-		l.Receipt = ec.receipt(openTx)
+		l.Amount = cv.Amount
+		l.Receipt = ec.Receipt(openTx)
 		return l
 	}
-	e.mu.Lock()
-	openTx := e.vault.openTx
-	e.mu.Unlock()
+	e.Mu.Lock()
+	openTx := e.Vault.OpenTx
+	e.Mu.Unlock()
 	before := lookAt(e.EthEngine, "", openTx)
 	ep := e.Endpoint()
 	e.Stop()
 	k.Stop()
 
-	k2, err := startKeptEVM(c, defaultHardhatDir(), file, port)
+	k2, err := nodes.StartKeptEVM(c, nodes.DefaultHardhatDir(), file, port)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer k2.Stop()
 	t.Log("on restart:", k2.Note)
-	after := lookAt(newEthLight(ep), "", openTx)
+	after := lookAt(nodes.NewEthLight(ep), "", openTx)
 	if before.Height != after.Height || before.Hash != after.Hash || before.Contract != after.Contract ||
 		before.Vault != after.Vault || before.Amount != after.Amount || after.Receipt != 1 {
 		t.Fatalf("the chain didn't come back the same:\nbefore %+v\nafter  %+v", before, after)
@@ -97,5 +102,5 @@ func TestKeptEVMChainRestarts(t *testing.T) {
 	if after.Time < before.Time {
 		t.Fatalf("the clock went back: %d before, %d after", before.Time, after.Time)
 	}
-	t.Logf("same block #%d (%s), same vault (exit started at %d), contract %s", after.Height, after.Hash[:10], after.Vault.exitStart, after.Contract)
+	t.Logf("same block #%d (%s), same vault (exit started at %d), contract %s", after.Height, after.Hash[:10], after.Vault.ExitStart, after.Contract)
 }

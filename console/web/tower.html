@@ -229,7 +229,7 @@ async function post(path, body) {
   return v;
 }
 // Refused lately, messages to the operator, and this page's link
-// (app_odd.go, app_tell.go): the same code in exchange.html and tower.html.
+// (door/odd.go, health/tell.go): the same code in exchange.html and tower.html.
 let oddAll = false, linkSure = 0;
 function renderOperator(v) {
   const at = s => new Date(s * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"});

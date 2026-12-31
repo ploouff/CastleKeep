@@ -10,7 +10,7 @@
   const $ = id => document.getElementById(id), main = $("main");
   const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, m => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[m]));
   const sleep = ms => new Promise(r => setTimeout(r, ms));
-  const PD = 1e6; // prices are millionths of a dollar (base_price.go), amounts 1e-8 coins
+  const PD = 1e6; // prices are millionths of a dollar (basics/price.go), amounts 1e-8 coins
 
   // ------------------------------------------------------------- numbers
   const group = (n, dp) => n.toLocaleString("en-US", {minimumFractionDigits: dp, maximumFractionDigits: dp});
@@ -60,7 +60,7 @@
   // ------------------------------------------------------------- what's known
   let host = null;       // where the wallet runs: {who, state, text, name, pinOn}
   let alerts = null;     // the wallet's price alerts
-  let pals = null;       // friends paid by username (wallet_friends.go)
+  let pals = null;       // friends paid by username (wallet/friends.go)
   let chains = [], acct = null, mkt = {}, hist = null, orders = null, exs = null, old = false;
   let snap = null;       // the coin that's shown: /api/state
   let view = {name: "home"}, busy = false;
@@ -513,7 +513,7 @@
   // Everything a buy costs, with the fee and the coins the exchange sends first to open the vault.
   const totalOf = q => { const now = q.Cost + (q.TradeFee || 0) + (q.First ? q.FirstCents : 0), most = q.CostMost + (q.TradeFeeMost || 0) + (q.First ? q.FirstMost : 0);
     return dollars(now) + (most > now ? ` <span class="muted">(at most ${dollars(most)})</span>` : ""); };
-  // The exchange's fee on the trade, in the total (exchange_fee.go).
+  // The exchange's fee on the trade, in the total (exchange/fee.go).
   const feeRow = (rate, cents) => rate > 0 && [`Fee (${+(rate / 100).toFixed(2)}%)`, dollars(cents || 0)];
   function drawDeal(c, side) {
     const sats = typed(c), buy = side === "buy", o = form.offer && form.offerFor === askFor(c, side) ? form.offer : null, q = form.quote && form.offerFor === askFor(c, side) ? form.quote : null;
@@ -542,7 +542,7 @@
     b.disabled = busy || !sats || !!err || !(buy ? q : o);
   }
   // Swapping gives a coin from its vault for another one. The wallet gets the
-  // other coin's vault ready by itself (wallet_buy.go, "convert").
+  // other coin's vault ready by itself (wallet/buy.go, "convert").
   let into = "";
   try { into = localStorage.getItem("ck-into") || ""; } catch (e) {}
   const intoList = c => (acct && acct.holdings || []).filter(h => !isUSD(h.chain) && h.chain !== c.id && h.ready).map(h => h.chain);
@@ -647,7 +647,7 @@
     draw(); askSoon();
   }
 
-  // Payment links (wallet_requests.go), as on the full page: one pasted in the
+  // Payment links (wallet/requests.go), as on the full page: one pasted in the
   // To box fills in the rest and checks it; Send stays with the user.
   function payLink(t) {
     const m = String(t).match(/#\/pay\?([^#\s]+)/);

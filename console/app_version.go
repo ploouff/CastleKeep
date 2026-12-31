@@ -16,11 +16,13 @@ package main
 //     after a restart; only the page open in the browser is old.
 
 import (
-	http "castlekeep-console/nethttp"
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
 	"sync"
+
+	"castlekeep-console/door"
+	http "castlekeep-console/nethttp"
 )
 
 // VersionResp is /version's answer.
@@ -65,6 +67,6 @@ func versionHandler(v, source func() string) http.HandlerFunc {
 		if source != nil {
 			r.Source = source()
 		}
-		writeJSON(w, r)
+		door.WriteJSON(w, r)
 	}
 }

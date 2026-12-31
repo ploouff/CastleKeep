@@ -6,7 +6,7 @@ package main
 // /terms and /licences (other people's code inside Castlekeep, whose licences
 // want their text to go along: web/licences.txt, which is also in the browser
 // extension). Who runs the server is typed on the exchange's admin page
-// (exchange_announce.go).
+// (exchange/announce.go).
 //
 // The privacy page says what the programs do. When one of them starts to keep
 // something new about people, or for longer, change the page too, with its
@@ -17,6 +17,8 @@ import (
 	"html"
 	"net/http"
 	"strings"
+
+	"castlekeep-console/door"
 )
 
 //go:embed web/paper.html web/privacy.html web/terms.html web/licences.txt
@@ -57,7 +59,7 @@ func paperRoutes(mux *http.ServeMux) {
 		page := page
 		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-cache")
-			servePage(w, r, page)
+			door.ServePage(w, r, page)
 		})
 	}
 }

@@ -15,11 +15,8 @@ import (
 
 var webFS, exchangeFS embed.FS // empty: the page is loaded already
 
-func main() { browserMain() }
-
-func exe(name string) string   { return name }
+func main()                    { browserMain() }
 func goBin(name string) string { return name }
-func freePort() int            { return 0 }
 func underStart() bool         { return false }
 func openBrowser(string)       {}
 func extensionOrigin() string  { return "" }

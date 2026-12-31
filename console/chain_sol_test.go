@@ -16,47 +16,9 @@ import (
 	"strings"
 	"testing"
 	"time"
-)
 
-func TestSolanaAddresses(t *testing.T) {
-	for i := 0; i < 200; i++ {
-		pub, _, _ := ed25519.GenerateKey(rand.Reader)
-		if !solOnCurve([32]byte(pub)) {
-			t.Fatalf("%x is a real key", pub)
-		}
-	}
-	on := 0
-	for i := 0; i < 400; i++ {
-		var a [32]byte
-		rand.Read(a[:])
-		if solOnCurve(a) {
-			on++
-		}
-	}
-	if on < 140 || on > 260 {
-		t.Fatalf("%d of 400 random addresses are on the curve, about half should be", on)
-	}
-	for _, bad := range []string{"", "0x1234", "abc", "0OIl", solSystem.String() + "1", "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq"} {
-		if _, err := parseSolAddr(bad); err == nil {
-			t.Errorf("%q was taken as an address", bad)
-		}
-	}
-	// (these answers are from Solana's own tool: solana find-program-derived-address)
-	p := mustSolAddr("BPFLoaderUpgradeab1e11111111111111111111111")
-	u, x := mustSolAddr("Vote111111111111111111111111111111111111111"), solIxList
-	for i, want := range []string{
-		"HDLkseQoSVcsVYXVdfitSeTgNEsmUV3VXiGwbb8gBDVc",
-		"ELHxYt5fSsdGAZhho6mwis46JvJwJF7iZ7M7FSD3QShH",
-		"3MkFJEXbjnLCraWL1HELH4aumrhbzcvvdhNRfNdEFUmR",
-		"2eCJFp1cLnMdfnzvjdNiq1RkpaqQBroQAF3HGz1eZk3E",
-		"6FnEeM9L4M5HoEZ1L8XppwD55xwboErwnNy3WL2rTqch",
-		"9kArL5uYXaPbY7v8x3D2kSmP1GMXcjQLUEz3fDrsKyJ4",
-	} {
-		if a := solVaultAddr(p, u, x, uint64(i+1)*1000003); a.String() != want || solOnCurve(a) {
-			t.Fatalf("vault %d: %s, Solana's tool says %s", i, a, want)
-		}
-	}
-}
+	"castlekeep-console/nodes"
+)
 
 // solTools runs Solana's own programs: straight on Linux, in WSL on Windows.
 func solTools(args ...string) *exec.Cmd {
@@ -92,7 +54,7 @@ func solPorts(t *testing.T) int {
 
 // startSolana runs a private Solana chain with the vault program on it, and
 // the one for dollars where the stand-in has it.
-func startSolana(t *testing.T, program solAddr, more ...string) *solNode {
+func startSolana(t *testing.T, program nodes.SolAddr, more ...string) *nodes.SolNode {
 	if solTools("solana-test-validator", "--version").Run() != nil {
 		t.Skip("Solana's tools aren't installed (solana/README.md)")
 	}
@@ -109,7 +71,7 @@ func startSolana(t *testing.T, program solAddr, more ...string) *solNode {
 	}
 	dir := fmt.Sprintf("/tmp/castlekeep-solana-%d", port)
 	cmd := solTools(append([]string{"solana-test-validator", "--reset", "--quiet", "--ledger", dir, "--rpc-port", fmt.Sprint(port),
-		"--faucet-port", fmt.Sprint(port + 2), "--gossip-port", fmt.Sprint(port + 3), "--bpf-program", program.String(), built("CastleVaultSOL"), "--bpf-program", solSimDollars.String(), built("CastleVaultUSDSOL")}, more...)...)
+		"--faucet-port", fmt.Sprint(port + 2), "--gossip-port", fmt.Sprint(port + 3), "--bpf-program", program.String(), built("CastleVaultSOL"), "--bpf-program", nodes.SolSimDollars.String(), built("CastleVaultUSDSOL")}, more...)...)
 	if net := os.Getenv("CASTLEKEEP_SOLANA_LIKE"); net != "" { // e.g. devnet: with the rules that network has now
 		cmd.Args = append(cmd.Args, "--url", net, "--clone-feature-set")
 	}
@@ -125,12 +87,12 @@ func startSolana(t *testing.T, program solAddr, more ...string) *solNode {
 		out.Close()
 		solTools("rm", "-rf", dir).Run()
 	})
-	n := newSolNode(fmt.Sprintf("http://127.0.0.1:%d", port))
+	n := nodes.NewSolNode(fmt.Sprintf("http://127.0.0.1:%d", port))
 	for i := 0; i < 90; i++ {
 		var slot uint64
-		if n.ask("getSlot", &slot) == nil && slot > 2 {
+		if n.Ask("getSlot", &slot) == nil && slot > 2 {
 			var rent uint64
-			n.ask("getMinimumBalanceForRentExemption", &rent, 0)
+			n.Ask("getMinimumBalanceForRentExemption", &rent, 0)
 			t.Logf("an empty address needs %d lamports here", rent)
 			return n
 		}
@@ -144,25 +106,25 @@ func startSolana(t *testing.T, program solAddr, more ...string) *solNode {
 // TestSolanaVault takes vaults through their lives on a private Solana chain,
 // with this package's own addresses, transactions and signatures.
 func TestSolanaVault(t *testing.T) {
-	p := solProgram{addr: solAddr{7, 7, 7}}
-	n := startSolana(t, p.addr)
-	key := func() (ed25519.PrivateKey, solAddr) {
+	p := nodes.SolProgram{Addr: nodes.SolAddr{7, 7, 7}}
+	n := startSolana(t, p.Addr)
+	key := func() (ed25519.PrivateKey, nodes.SolAddr) {
 		_, k, _ := ed25519.GenerateKey(rand.Reader)
-		return k, solAddrOf(k)
+		return k, nodes.SolAddrOf(k)
 	}
 	uk, u := key()
 	xk, x := key()
 	tk, tower := key() // pays the fees, so the sums below are exact
 	const sol = 1_000_000_000
-	ok := func(what string, steps ...solStep) {
+	ok := func(what string, steps ...nodes.SolStep) {
 		t.Helper()
 		at := time.Now()
-		id, err := n.send(steps, tk, uk, xk)
+		id, err := n.Send(steps, tk, uk, xk)
 		if err != nil {
 			t.Fatalf("%s: %v", what, err)
 		}
 		for {
-			if done, err := n.done(id); err != nil {
+			if done, err := n.Done(id); err != nil {
 				t.Fatalf("%s: %v", what, err)
 			} else if done {
 				break
@@ -174,24 +136,24 @@ func TestSolanaVault(t *testing.T) {
 		}
 		t.Logf("%-34s confirmed in %.1f s", what, time.Since(at).Seconds())
 	}
-	no := func(what string, code int, steps ...solStep) {
+	no := func(what string, code int, steps ...nodes.SolStep) {
 		t.Helper()
-		_, err := n.send(steps, tk, uk, xk)
-		var r *solRefused
-		if !errors.As(err, &r) || r.code != code {
-			t.Fatalf("%s: got %v, wanted %q", what, err, solRefusals[code])
+		_, err := n.Send(steps, tk, uk, xk)
+		var r *nodes.SolRefused
+		if !errors.As(err, &r) || r.Code != code {
+			t.Fatalf("%s: got %v, wanted %q", what, err, nodes.SolRefusals[code])
 		}
 	}
-	has := func(a solAddr) uint64 {
+	has := func(a nodes.SolAddr) uint64 {
 		t.Helper()
-		b, err := n.balance(a)
+		b, err := n.Balance(a)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return b
 	}
-	for _, a := range []solAddr{u, x, tower} {
-		if err := n.ask("requestAirdrop", nil, a.String(), 100*sol); err != nil {
+	for _, a := range []nodes.SolAddr{u, x, tower} {
+		if err := n.Ask("requestAirdrop", nil, a.String(), 100*sol); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -201,59 +163,59 @@ func TestSolanaVault(t *testing.T) {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	read := func(at solAddr) *solVault {
+	read := func(at nodes.SolAddr) *nodes.SolVault {
 		t.Helper()
-		v, err := n.vault(p.addr, at)
+		v, err := n.Vault(p.Addr, at)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return v
 	}
-	split := func(settle bool, at solAddr, nonce, user uint64) []solStep {
+	split := func(settle bool, at nodes.SolAddr, nonce, user uint64) []nodes.SolStep {
 		v := read(at)
-		msg, step := solStateMsg(at, v.Opened, nonce, user), p.submit(at, nonce, user)
+		msg, step := nodes.SolStateMsg(at, v.Opened, nonce, user), p.Submit(at, nonce, user)
 		if settle {
-			msg, step = solSettleMsg(at, v.Opened, nonce, user), p.settle(at, nonce, user)
+			msg, step = nodes.SolSettleMsg(at, v.Opened, nonce, user), p.Settle(at, nonce, user)
 		}
-		return []solStep{solBothSigned(v.User, v.Exchange, ed25519.Sign(uk, msg), ed25519.Sign(xk, msg), msg), step}
+		return []nodes.SolStep{nodes.SolBothSigned(v.User, v.Exchange, ed25519.Sign(uk, msg), ed25519.Sign(xk, msg), msg), step}
 	}
 
 	// One that's settled, one that's left with the exchange's help, one without.
-	a, b, c := solVaultAddr(p.addr, u, x, 1), solVaultAddr(p.addr, u, x, 2), solVaultAddr(p.addr, u, x, 1<<63+5)
+	a, b, c := nodes.SolVaultAddr(p.Addr, u, x, 1), nodes.SolVaultAddr(p.Addr, u, x, 2), nodes.SolVaultAddr(p.Addr, u, x, 1<<63+5)
 	if read(a) != nil {
 		t.Fatal("a vault before there is one")
 	}
-	ok("open three vaults", p.open(u, x, 1, time.Hour, 5*sol), p.open(u, x, 2, time.Minute, 7*sol), p.open(u, x, 1<<63+5, time.Minute, 2*sol))
+	ok("open three vaults", p.Open(u, x, 1, time.Hour, 5*sol), p.Open(u, x, 2, time.Minute, 7*sol), p.Open(u, x, 1<<63+5, time.Minute, 2*sol))
 	deposit := has(a) - 5*sol
-	no("open one again", 6, p.open(u, x, 1, time.Hour, 5*sol))
-	ok("the exchange adds coins to two", p.fund(x, a, 3*sol), p.fund(x, b, sol))
+	no("open one again", 6, p.Open(u, x, 1, time.Hour, 5*sol))
+	ok("the exchange adds coins to two", p.Fund(x, a, 3*sol), p.Fund(x, b, sol))
 	if v := read(a); v == nil || v.User != u || v.Exchange != x || v.ID != 1 || v.Amount != 8*sol || v.UserDep != 5*sol ||
 		v.ExchDep != 3*sol || v.ExitDelay != 3600 || v.ExitStart != 0 || v.Status != 0 || v.Opened == 0 {
 		t.Fatalf("the vault: %+v", v)
 	}
 
 	bad := split(true, a, 1, 6*sol)
-	bad[1] = p.settle(a, 1, 7*sol)
+	bad[1] = p.Settle(a, 1, 7*sol)
 	no("settle with another split", 17, bad...)
-	no("settle with a state's signatures", 17, split(false, a, 1, 6*sol)[0], p.settle(a, 1, 6*sol))
-	ok("settle and pay both", append(split(true, a, 1, 6*sol), p.pay(a, u), p.pay(a, x))...)
+	no("settle with a state's signatures", 17, split(false, a, 1, 6*sol)[0], p.Settle(a, 1, 6*sol))
+	ok("settle and pay both", append(split(true, a, 1, 6*sol), p.Pay(a, u), p.Pay(a, x))...)
 	if v := read(a); v.Status != 1 || v.UserAmount != 6*sol || !v.UserPaid || !v.ExchPaid {
 		t.Fatalf("after settling: %+v", v)
 	}
 
-	ok("leave the other two", p.exit(u, b), p.exit(x, c))
+	ok("leave the other two", p.Exit(u, b), p.Exit(x, c))
 	started := time.Now()
 	ok("submit state 1", split(false, b, 1, 3*sol)...)
 	ok("submit state 4, which beats it", split(false, b, 4, 6*sol)...)
 	no("state 1 again", 15, split(false, b, 1, 3*sol)...)
-	no("finalize too early", 14, p.finalize(b))
+	no("finalize too early", 14, p.Finalize(b))
 	for {
 		if v := read(b); time.Since(started) > 58*time.Second {
-			_, err := n.send([]solStep{p.finalize(b), p.pay(b, u), p.pay(b, x), p.finalize(c), p.pay(c, u), p.pay(c, x)}, tk)
-			var r *solRefused
+			_, err := n.Send([]nodes.SolStep{p.Finalize(b), p.Pay(b, u), p.Pay(b, x), p.Finalize(c), p.Pay(c, u), p.Pay(c, x)}, tk)
+			var r *nodes.SolRefused
 			if err == nil {
 				break
-			} else if !errors.As(err, &r) || r.code != 14 || time.Since(started) > 100*time.Second {
+			} else if !errors.As(err, &r) || r.Code != 14 || time.Since(started) > 100*time.Second {
 				t.Fatalf("finalize: %v (%+v)", err, v)
 			}
 		}
@@ -266,7 +228,7 @@ func TestSolanaVault(t *testing.T) {
 		time.Sleep(200 * time.Millisecond)
 	}
 	t.Logf("left after %.0f s", time.Since(started).Seconds())
-	no("remove too early", 21, p.remove(b, u))
+	no("remove too early", 21, p.Remove(b, u))
 	// The user put in 5, 7 and 2 and gets 6, 6 and 2.
 	if got, want := has(u), 100*sol-3*deposit; got != want {
 		t.Fatalf("the user has %d lamports, wanted %d", got, want)

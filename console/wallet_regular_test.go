@@ -2,46 +2,35 @@
 
 package main
 
-// Buying regularly (wallet_regular.go).
+// Buying regularly (wallet/regular.go).
 
 import (
 	"strings"
 	"testing"
 	"time"
-)
 
-func TestRegularDates(t *testing.T) {
-	from := time.Date(2027, 1, 31, 9, 30, 0, 0, time.UTC).Unix()
-	for _, c := range []struct {
-		every string
-		n     int
-		want  string
-	}{
-		{"day", 0, "2027-01-31 09:30"}, {"day", 1, "2027-02-01 09:30"}, {"week", 3, "2027-02-21 09:30"}, {"2weeks", 2, "2027-02-28 09:30"},
-		{"month", 0, "2027-01-31 09:30"}, {"month", 1, "2027-02-28 09:30"}, {"month", 2, "2027-03-31 09:30"}, {"month", 13, "2028-02-29 09:30"}, {"month", 12, "2028-01-31 09:30"},
-	} {
-		if got := regularAt(from, c.every, c.n).Format("2006-01-02 15:04"); got != c.want {
-			t.Errorf("%s, %d later: %s, want %s", c.every, c.n, got, c.want)
-		}
-	}
-}
+	"castlekeep-console/basics"
+	"castlekeep-console/nodes"
+	"castlekeep-console/rules"
+	"castlekeep-console/wallet"
+)
 
 func TestRegularBuys(t *testing.T) {
 	buyAtOnce(t)
-	was := regularRetry
-	regularRetry = 0
-	t.Cleanup(func() { regularRetry = was })
+	was := wallet.RegularRetry
+	wallet.RegularRetry = 0
+	t.Cleanup(func() { wallet.RegularRetry = was })
 	e := newFinish(t)
 	fee := int64(50)
 	e.fees(50, 10)
 	for i := 0; i < 6; i++ {
 		e.cash()
 	}
-	at := func(chain string) *wRegular {
+	at := func(chain string) *wallet.WRegular {
 		t.Helper()
-		e.w.mu.Lock()
-		defer e.w.mu.Unlock()
-		for _, p := range e.w.regular {
+		e.w.Mu.Lock()
+		defer e.w.Mu.Unlock()
+		for _, p := range e.w.Regular {
 			if p.Chain == chain {
 				return p
 			}
@@ -52,32 +41,32 @@ func TestRegularBuys(t *testing.T) {
 	// on is the moment the nth one after the first is due, and a minute.
 	on := func(chain string, n int) time.Time {
 		p := at(chain)
-		return regularAt(p.From, p.Every, n).Add(time.Minute)
+		return wallet.RegularAt(p.From, p.Every, n).Add(time.Minute)
 	}
 	// run lets the wallet look at a moment, and finish what it starts.
 	run := func(chain string, now time.Time) {
 		t.Helper()
 		for i := 0; i < 5; i++ {
-			e.w.reads.sent("")
-			e.w.regularTick(now)
+			e.w.Reads.Sent("")
+			e.w.RegularTick(now)
 			if b := e.buyNow(chain); b == nil || b.End != "" {
 				break
 			}
 			e.mineAll()
-			e.w.reads.sent("")
+			e.w.Reads.Sent("")
 			e.w.Tick()
 		}
 	}
 	has := func(chain string, buys, n int) {
 		t.Helper()
 		if p := at(chain); p.Buys != buys || p.N != n || p.Off != "" {
-			t.Fatalf("%s: %d buys, %d due so far (%q, %q; %q), want %d and %d; messages %+v", chain, p.Buys, p.N, p.Off, p.why, p.Last, buys, n, e.w.notices)
+			t.Fatalf("%s: %d buys, %d due so far (%q, %q; %q), want %d and %d; messages %+v", chain, p.Buys, p.N, p.Off, p.Why, p.Last, buys, n, e.w.NoticeList)
 		}
 	}
-	add := func(r regularReq) error { r.Op = "add"; return e.w.regularDo(r) }
+	add := func(r wallet.RegularReq) error { r.Op = "add"; return e.w.RegularDo(r) }
 
 	// What it doesn't take.
-	for why, r := range map[string]regularReq{
+	for why, r := range map[string]wallet.RegularReq{
 		"Pick a coin":         {Chain: "usd", Cents: 5000, Every: "week", Fee: &fee},
 		"how often":           {Chain: "btc", Cents: 5000, Every: "hour", Fee: &fee},
 		"how many dollars":    {Chain: "btc", Cents: 99, Every: "week", Fee: &fee},
@@ -94,20 +83,20 @@ func TestRegularBuys(t *testing.T) {
 
 	for _, chain := range []string{"btc", third} {
 		// The first one is due at once, and opens a vault.
-		e.w.notices = nil
+		e.w.NoticeList = nil
 		cash := e.x.Cash(e.w.Account)
-		e.ok(add(regularReq{Chain: chain, Cents: 40_000, Every: "week", Fee: &fee}))
+		e.ok(add(wallet.RegularReq{Chain: chain, Cents: 40_000, Every: "week", Fee: &fee}))
 		if !e.w.Busy() || e.w.NextRegular() == 0 {
 			t.Fatal("one is due, and the wallet has nothing to do")
 		}
 		run(chain, time.Now().Add(time.Second))
 		has(chain, 1, 1)
 		p, paid := at(chain), cash-e.x.Cash(e.w.Account)
-		if p.Spent != paid || paid > 40_000 || paid < 39_990 || p.Got != e.agree(chain)-buyDeposit(capacityFee(p.Got))+capacityFee(p.Got) {
+		if p.Spent != paid || paid > 40_000 || paid < 39_990 || p.Got != e.agree(chain)-wallet.BuyDeposit(rules.CapacityFee(p.Got))+rules.CapacityFee(p.Got) {
 			t.Fatalf("%s: it says it paid %d for %d; the cash went down by %d, the vault has %d", chain, p.Spent, p.Got, paid, e.agree(chain))
 		}
 		if !p.LastOK || !strings.HasPrefix(p.Last, "Bought ") || e.said("Regular buy: Bought ") != 1 {
-			t.Fatalf("%s: it says %q; messages %+v", chain, p.Last, e.w.notices)
+			t.Fatalf("%s: it says %q; messages %+v", chain, p.Last, e.w.NoticeList)
 		}
 		// Not before the next one is due; and then once.
 		run(chain, on(chain, 1).Add(-2*time.Minute))
@@ -121,17 +110,17 @@ func TestRegularBuys(t *testing.T) {
 		has(chain, 3, 5)
 
 		// Above the user's limit it waits, and says so once.
-		p.Most, e.w.notices = roundPrice(e.price(chain)*9/10), nil
+		p.Most, e.w.NoticeList = basics.RoundPrice(e.price(chain)*9/10), nil
 		run(chain, on(chain, 5))
 		run(chain, on(chain, 5).Add(time.Hour))
-		if has(chain, 3, 5); e.said("above your limit") != 1 || !strings.Contains(p.why, "above your limit") {
-			t.Fatalf("%s: above the limit it says %q, %+v", chain, p.why, e.w.notices)
+		if has(chain, 3, 5); e.said("above your limit") != 1 || !strings.Contains(p.Why, "above your limit") {
+			t.Fatalf("%s: above the limit it says %q, %+v", chain, p.Why, e.w.NoticeList)
 		}
-		if v := e.w.Regulars(); len(v.List) == 0 || v.List[len(v.List)-1].Why != p.why {
+		if v := e.w.Regulars(); len(v.List) == 0 || v.List[len(v.List)-1].Why != p.Why {
 			t.Fatalf("the page isn't told: %+v", v)
 		}
 		was := e.price(chain)
-		e.ok(e.w.Admin(chain, "", roundPrice(was*8/10)))
+		e.ok(e.w.Admin(chain, "", basics.RoundPrice(was*8/10)))
 		run(chain, on(chain, 5).Add(2*time.Hour))
 		has(chain, 4, 6)
 		p.Most = 0
@@ -146,12 +135,12 @@ func TestRegularBuys(t *testing.T) {
 
 		// The program stops while the exchange's answer is on its way: the wallet
 		// that starts again finishes that buy, and doesn't do another.
-		e.line.lose(map[bool]string{true: "/v1/eth/commit", false: "/v1/order/commit"}[isEVM(chain)], 1000, false)
-		e.w.reads.sent("")
-		e.w.regularTick(on(chain, 7))
+		e.line.lose(map[bool]string{true: "/v1/eth/commit", false: "/v1/order/commit"}[nodes.IsEVM(chain)], 1000, false)
+		e.w.Reads.Sent("")
+		e.w.RegularTick(on(chain, 7))
 		for i := 0; i < 5 && e.line.lost == 0; i++ { // (the exchange's coins come first)
 			e.mineAll()
-			e.w.reads.sent("")
+			e.w.Reads.Sent("")
 			e.w.Tick()
 		}
 		if e.line.lost == 0 {
@@ -168,22 +157,22 @@ func TestRegularBuys(t *testing.T) {
 
 		// A higher fee: it stops until the user agrees.
 		e.fees(80, 10)
-		e.w.notices = nil
+		e.w.NoticeList = nil
 		run(chain, on(chain, 8))
 		if p = at(chain); p.Off != "the exchange's fee is 0.8% now, and it was 0.5% when you agreed" || p.Buys != 6 || e.said("is paused: the exchange's fee is 0.8%") != 1 {
-			t.Fatalf("%s: a higher fee: %+v, %+v", chain, p, e.w.notices)
+			t.Fatalf("%s: a higher fee: %+v, %+v", chain, p, e.w.NoticeList)
 		}
-		if err := e.w.regularDo(regularReq{Op: "resume", ID: p.ID, Fee: &fee}); err == nil || p.Off == "" {
+		if err := e.w.RegularDo(wallet.RegularReq{Op: "resume", ID: p.ID, Fee: &fee}); err == nil || p.Off == "" {
 			t.Fatalf("%s: it went on for a fee nobody agreed to", chain)
 		}
 		now := int64(80)
-		e.ok(e.w.regularDo(regularReq{Op: "resume", ID: p.ID, Fee: &now}))
+		e.ok(e.w.RegularDo(wallet.RegularReq{Op: "resume", ID: p.ID, Fee: &now}))
 		run(chain, on(chain, 8))
 		has(chain, 7, 9)
 		e.fees(50, 10)
 
 		// The user settles: it doesn't open a new vault by itself.
-		if isEVM(chain) {
+		if nodes.IsEVM(chain) {
 			e.ok(e.w.Settle(chain))
 		} else {
 			e.ok(e.w.Settle(chain))
@@ -195,14 +184,14 @@ func TestRegularBuys(t *testing.T) {
 			t.Fatalf("%s: with the vault closed: %+v", chain, p)
 		}
 		// Paused by the user, and taken off.
-		e.ok(e.w.regularDo(regularReq{Op: "resume", ID: p.ID, Fee: &now}))
-		e.ok(e.w.regularDo(regularReq{Op: "pause", ID: p.ID}))
+		e.ok(e.w.RegularDo(wallet.RegularReq{Op: "resume", ID: p.ID, Fee: &now}))
+		e.ok(e.w.RegularDo(wallet.RegularReq{Op: "pause", ID: p.ID}))
 		run(chain, on(chain, 12))
-		if p.Off != youPaused || p.Buys != 7 {
+		if p.Off != wallet.YouPaused || p.Buys != 7 {
 			t.Fatalf("%s: paused: %+v", chain, p)
 		}
-		e.ok(e.w.regularDo(regularReq{Op: "remove", ID: p.ID}))
-		if err := e.w.regularDo(regularReq{Op: "pause", ID: p.ID}); err == nil || len(e.w.Regulars().List) != 0 {
+		e.ok(e.w.RegularDo(wallet.RegularReq{Op: "remove", ID: p.ID}))
+		if err := e.w.RegularDo(wallet.RegularReq{Op: "pause", ID: p.ID}); err == nil || len(e.w.Regulars().List) != 0 {
 			t.Fatalf("%s: it's still there", chain)
 		}
 	}

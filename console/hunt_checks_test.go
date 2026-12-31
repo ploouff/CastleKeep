@@ -26,6 +26,13 @@ import (
 	"strings"
 	"time"
 
+	"castlekeep-console/basics"
+	"castlekeep-console/exchange"
+	"castlekeep-console/nodes"
+	"castlekeep-console/rules"
+	"castlekeep-console/talk"
+	"castlekeep-console/wallet"
+
 	"github.com/btcsuite/btcd/wire"
 )
 
@@ -44,11 +51,11 @@ func newLedger(h *hunt) *huntLedger {
 	l := &huntLedger{h: h, next: map[string]int64{}, outs: map[string]map[wire.OutPoint]*wire.TxOut{}, spent: map[string]map[wire.OutPoint]*wire.MsgTx{},
 		evm: map[string]int64{}, paid: map[string]bool{}}
 	for _, c := range []string{"btc", "ltc"} {
-		n, err := h.utxoEngine(c).rpc.GetBlockCount()
+		n, err := h.utxoEngine(c).RPC.GetBlockCount()
 		h.ok(err)
 		l.next[c], l.outs[c], l.spent[c] = n+1, map[wire.OutPoint]*wire.TxOut{}, map[wire.OutPoint]*wire.MsgTx{}
 	}
-	if third == solID {
+	if third == basics.SolID {
 		h.watchSolana()
 		return l
 	}
@@ -61,7 +68,7 @@ func newLedger(h *hunt) *huntLedger {
 // huntKinds are the contracts: "" and "q" for the third chain's vaults, and
 // usdThird for dollars.
 func huntKinds() []string {
-	if usdOn(third) == "" {
+	if nodes.USDOn(third) == "" {
 		return []string{"", "q"}
 	}
 	return []string{"", "q", usdThird}
@@ -95,18 +102,18 @@ func (h *hunt) contract(kind string) string {
 }
 
 // light reads the vault contract straight from the node.
-func (h *hunt) light(kind string) *EthEngine {
+func (h *hunt) light(kind string) *nodes.EthEngine {
 	ep := h.ee.Endpoint()
 	ep.Contract = h.contract(kind)
-	e := lightFor(third, ep)
+	e := nodes.LightFor(third, ep)
 	if kind == usdThird {
-		return usdLight(e, ep.Contract)
+		return nodes.USDLight(e, ep.Contract)
 	}
 	return e
 }
 
 func (h *hunt) nextID(kind string) int64 {
-	b, err := h.light(kind).ethCall(calldata("nextId()"))
+	b, err := h.light(kind).EthCall(nodes.Calldata("nextId()"))
 	h.ok(err)
 	return new(big.Int).SetBytes(b).Int64()
 }
@@ -116,7 +123,7 @@ func (l *huntLedger) given(chain string, op wire.OutPoint, amt int64) {
 }
 
 func (l *huntLedger) read(chain string) {
-	h, rpc := l.h, l.h.utxoEngine(chain).rpc
+	h, rpc := l.h, l.h.utxoEngine(chain).RPC
 	tip, err := rpc.GetBlockCount()
 	h.ok(err)
 	for ; l.next[chain] <= tip; l.next[chain]++ {
@@ -164,7 +171,7 @@ func (h *hunt) rest(why string) {
 	h.startAll()
 	for _, x := range h.xs {
 		for _, c := range huntCoins() {
-			x.x.admin(AdminReq{Chain: c, Mode: "honest"})
+			x.x.Admin(talk.AdminReq{Chain: c, Mode: "honest"})
 		}
 	}
 	for _, p := range h.progs() {
@@ -173,22 +180,22 @@ func (h *hunt) rest(why string) {
 	left := ""
 	for i := 0; i < 16; i++ {
 		for _, w := range h.ws {
-			for _, e := range w.w.everywhere() {
-				e.mu.Lock()
-				if e.intoNext = (time.Time{}); i > 9 { // (a move that starts now needs a few rounds too)
-					e.intoNext = time.Now().Add(time.Hour)
+			for _, e := range w.w.Everywhere() {
+				e.Mu.Lock()
+				if e.IntoNext = (time.Time{}); i > 9 { // (a move that starts now needs a few rounds too)
+					e.IntoNext = time.Now().Add(time.Hour)
 				}
-				for k := range e.asked {
-					e.asked[k].At -= askedFor + 1
+				for k := range e.Asked {
+					e.Asked[k].At -= wallet.AskedFor + 1
 				}
-				for c, b := range e.buys {
+				for c, b := range e.Buys {
 					if b.End == "" && i > 5 {
 						b.Until = 1
 					}
-					b.next = time.Time{}
+					b.Next = time.Time{}
 					_ = c
 				}
-				e.mu.Unlock()
+				e.Mu.Unlock()
 			}
 		}
 		h.pressAgain()
@@ -226,14 +233,14 @@ func (h *hunt) rest(why string) {
 // exchange lost its half of an unfinished one when it stopped.
 func (h *hunt) pressAgain() {
 	for _, w := range h.ws {
-		for at, e := range w.w.everywhere() {
+		for at, e := range w.w.Everywhere() {
 			for _, c := range []string{"btc", "ltc"} {
 				var sats int64
-				if v := e.chains[c].vault; v != nil && v.closed == "" && len(v.splices) > 0 && v.splices[len(v.splices)-1].no {
-					sats = v.splices[len(v.splices)-1].sats
+				if v := e.Chains[c].Vault; v != nil && v.Closed == "" && len(v.Splices) > 0 && v.Splices[len(v.Splices)-1].No {
+					sats = v.Splices[len(v.Splices)-1].Sats
 				}
 				if sats > 0 {
-					h.do(w, at, ActionReq{Chain: c, Action: "capacity", Sats: sats})
+					h.do(w, at, talk.ActionReq{Chain: c, Action: "capacity", Sats: sats})
 				}
 			}
 		}
@@ -243,83 +250,83 @@ func (h *hunt) pressAgain() {
 // exiting: an exit is under way on this EVM vault. Which split it pays shows
 // at its end, and with that whether an unfinished trade happened.
 func (h *hunt) exiting(c, key string) bool {
-	pq, id, _ := parseEthVault(c, key)
-	cv, err := h.light(huntKind(c, pq)).readVaultID(id)
-	return err == nil && cv.exitStart != 0
+	pq, id, _ := rules.ParseEthVault(c, key)
+	cv, err := h.light(huntKind(c, pq)).ReadVaultID(id)
+	return err == nil && cv.ExitStart != 0
 }
 
 func (h *hunt) leftOver() string {
 	var out []string
 	add := func(f string, a ...any) { out = append(out, fmt.Sprintf(f, a...)) }
 	for _, w := range h.ws {
-		for at, e := range w.w.everywhere() {
+		for at, e := range w.w.Everywhere() {
 			who := w.name + " at " + h.xs[at].name
-			e.mu.Lock()
-			if e.swap != nil {
-				add("%s: a swap (%+v)", who, *e.swap)
+			e.Mu.Lock()
+			if e.SwapOpen != nil {
+				add("%s: a swap (%+v)", who, *e.SwapOpen)
 			}
-			if len(e.intoVault) != 0 {
-				add("%s: %v cents on their way to the dollar vault", who, e.intoVault)
+			if len(e.IntoVault) != 0 {
+				add("%s: %v cents on their way to the dollar vault", who, e.IntoVault)
 			}
-			if len(e.asked) > 0 {
-				add("%s: %d orders asked for", who, len(e.asked))
+			if len(e.Asked) > 0 {
+				add("%s: %d orders asked for", who, len(e.Asked))
 			}
-			for c, b := range e.buys {
+			for c, b := range e.Buys {
 				if b.End == "" {
 					add("%s: a one-step buy on %s at step %q (%s)", who, c, b.At, b.Why)
 				}
 			}
-			for c, wc := range e.chains {
-				if v := wc.vault; v != nil && v.closed == "" {
-					if v.wait != nil {
-						add("%s: a trade on %s (%s)", who, c, v.waitWhy)
+			for c, wc := range e.Chains {
+				if v := wc.Vault; v != nil && v.Closed == "" {
+					if v.Wait != nil {
+						add("%s: a trade on %s (%s)", who, c, v.WaitWhy)
 					}
-					if len(v.splices) > 0 {
-						add("%s: %d splices on %s", who, len(v.splices), c)
+					if len(v.Splices) > 0 {
+						add("%s: %d splices on %s", who, len(v.Splices), c)
 					}
-					if v.exchFault != "" {
-						add("%s: the exchange broke the rules on %s: %s", who, c, v.exchFault)
+					if v.ExchFault != "" {
+						add("%s: the exchange broke the rules on %s: %s", who, c, v.ExchFault)
 					}
 				}
 			}
-			for c, we := range e.evm {
-				if v := we.vault; v != nil && v.closed == "" {
-					if v.wait != nil && !h.exiting(c, v.key()) {
-						add("%s: a trade on %s (%s)", who, c, v.wait.why)
+			for c, we := range e.EVM {
+				if v := we.Vault; v != nil && v.Closed == "" {
+					if v.Wait != nil && !h.exiting(c, v.Key()) {
+						add("%s: a trade on %s (%s)", who, c, v.Wait.Why)
 					}
-					if v.capPending || v.capUnsure {
+					if v.CapPending || v.CapUnsure {
 						add("%s: capacity on %s", who, c)
 					}
 					leaving := false // an older copy doesn't know of its own exit request
-					if cv, err := we.cv(v).readVaultID(v.id); err == nil && v.sure {
-						leaving = cv.exitStart != 0
+					if cv, err := we.Cv(v).ReadVaultID(v.ID); err == nil && v.Sure {
+						leaving = cv.ExitStart != 0
 					}
-					if len(v.states) == 0 && v.exitTx == "" && !leaving {
-						add("%s: the vault on %s isn't registered: %s", who, c, v.openWhy)
+					if len(v.States) == 0 && v.ExitTx == "" && !leaving {
+						add("%s: the vault on %s isn't registered: %s", who, c, v.OpenWhy)
 					}
-					if v.exchFault != "" {
-						add("%s: the exchange broke the rules on %s: %s", who, c, v.exchFault)
+					if v.ExchFault != "" {
+						add("%s: the exchange broke the rules on %s: %s", who, c, v.ExchFault)
 					}
 				}
 			}
-			e.mu.Unlock()
+			e.Mu.Unlock()
 		}
 	}
 	for _, x := range h.xs {
-		x.x.mu.Lock()
-		for id, v := range x.x.vaults {
-			if v.closed == "" && v.opened && v.pend != nil && v.pend.kind == "order" && !h.blocked(id) {
-				add("%s: an offer on %s vault %s", x.name, v.chain, id)
+		x.x.Mu.Lock()
+		for id, v := range x.x.Vaults {
+			if v.Closed == "" && v.Opened && v.Pend != nil && v.Pend.Kind == "order" && !h.blocked(id) {
+				add("%s: an offer on %s vault %s", x.name, v.Chain, id)
 			}
 		}
-		for c, xe := range x.x.evm {
-			for id, v := range xe.vaults {
-				if !v.closed && v.pend != nil && v.pend.kind != "open" && !h.exiting(c, id) {
-					add("%s: an offer (%s) on %s vault %s", x.name, v.pend.kind, c, id)
+		for c, xe := range x.x.EVM {
+			for id, v := range xe.Vaults {
+				if !v.Closed && v.Pend != nil && v.Pend.Kind != "open" && !h.exiting(c, id) {
+					add("%s: an offer (%s) on %s vault %s", x.name, v.Pend.Kind, c, id)
 				}
 			}
 		}
-		x.x.mu.Unlock()
+		x.x.Mu.Unlock()
 	}
 	return strings.Join(out, "; ")
 }
@@ -338,8 +345,8 @@ func moved(label []string, user []int64) (n int64) {
 
 // kept checks that every buy and one-step swap that says it's done kept what
 // the button promised: at most that price and fee, or at least so many coins.
-func (h *hunt) kept(who string, e *Wallet, at string, hist []hEntry) {
-	for chain, b := range e.buys {
+func (h *hunt) kept(who string, e *wallet.Wallet, at string, hist []wallet.HEntry) {
+	for chain, b := range e.Buys {
 		if !b.OK || chain == usdThird {
 			continue
 		}
@@ -351,15 +358,15 @@ func (h *hunt) kept(who string, e *Wallet, at string, hist []hEntry) {
 			if b.Give > 0 {
 				done = done || n.Note == "swap" && n.With == b.With && n.Sats >= b.Least
 			} else {
-				done = done || n.Sats == b.Sats && n.Price <= b.Most && n.Fee <= feeOf(tradeCost(true, b.Sats, b.Most), b.Rate)
+				done = done || n.Sats == b.Sats && n.Price <= b.Most && n.Fee <= rules.FeeOf(basics.TradeCost(true, b.Sats, b.Most), b.Rate)
 			}
 		}
-		if !done && len(hist) < histKeep {
+		if !done && len(hist) < wallet.HistKeep {
 			h.wrong("%s: says it bought %s (%+v), and no trade in its history is like that", who, chain, *b)
 		}
 	}
 	for _, n := range hist {
-		if n.At == at && (n.Fee < 0 || n.Fee > feeOf(n.Cents+n.Fee, feeMost)+1) {
+		if n.At == at && (n.Fee < 0 || n.Fee > rules.FeeOf(n.Cents+n.Fee, rules.FeeMost)+1) {
 			h.wrong("%s: a fee of %d cents on a trade of %d", who, n.Fee, n.Cents)
 		}
 	}
@@ -370,11 +377,11 @@ func (h *hunt) check() {
 		h.ledger.read(c)
 	}
 	for _, w := range h.ws {
-		hist := w.w.hist
-		for at, e := range w.w.everywhere() {
+		hist := w.w.Hist
+		for at, e := range w.w.Everywhere() {
 			x := h.xs[at].x
 			who := w.name + " at " + h.xs[at].name
-			key := map[bool]string{true: "", false: e.key}[at == 0]
+			key := map[bool]string{true: "", false: e.Key}[at == 0]
 			cash, coins := int64(0), map[string]int64{}
 			swaps := int64(0)
 			for _, n := range hist {
@@ -390,7 +397,7 @@ func (h *hunt) check() {
 						continue
 					}
 					if coins[n.Chain] += n.Sats; n.With == usdThird {
-						coins[usdThird] -= n.Cents * usdCent
+						coins[usdThird] -= n.Cents * basics.USDCent
 						if n.Note == "swap" {
 							swaps++
 						}
@@ -399,7 +406,7 @@ func (h *hunt) check() {
 					}
 				case "sell":
 					if coins[n.Chain] -= n.Sats; n.With == usdThird {
-						coins[usdThird] += n.Cents * usdCent
+						coins[usdThird] += n.Cents * basics.USDCent
 					} else {
 						cash += n.Cents
 					}
@@ -414,32 +421,32 @@ func (h *hunt) check() {
 			h.kept(who, e, key, hist)
 			// A swap of dollars for as many coins as they buy can leave a cent,
 			// which is cash then. The history only has what the coins cost.
-			if over := x.cash[e.Account] - cash; over > 0 && over <= swaps {
+			if over := x.CashOf[e.Account] - cash; over > 0 && over <= swaps {
 				cash += over
-				coins[usdThird] -= over * usdCent
+				coins[usdThird] -= over * basics.USDCent
 			}
-			if got := x.cash[e.Account]; got != cash && !w.old {
+			if got := x.CashOf[e.Account]; got != cash && !w.old {
 				h.wrong("%s: the exchange says %d cents, the wallet's history adds up to %d", who, got, cash)
 			}
-			if x.cash[e.Account] < 0 {
-				h.wrong("%s: cash below zero: %d", who, x.cash[e.Account])
+			if x.CashOf[e.Account] < 0 {
+				h.wrong("%s: cash below zero: %d", who, x.CashOf[e.Account])
 			}
 			for _, c := range huntCoins() {
 				var got int64
 				if huntEVM(c) {
-					for _, v := range x.evm[c].vaults {
-						if v.account == e.Account {
+					for _, v := range x.EVM[c].Vaults {
+						if v.Account == e.Account {
 							var l []string
 							var u []int64
-							for _, s := range v.states {
+							for _, s := range v.States {
 								l, u = append(l, s.Label), append(u, s.UserSats)
 							}
 							got += moved(l, u)
 						}
 					}
 				} else {
-					for _, v := range x.vaults {
-						if v.account == e.Account && v.chain == c {
+					for _, v := range x.Vaults {
+						if v.Account == e.Account && v.Chain == c {
 							var l []string
 							var u []int64
 							for _, s := range huntStates(v) {
@@ -467,13 +474,13 @@ func (h *hunt) check() {
 
 // blocked: the wallet was opened from an older copy, and an offer on this
 // vault can neither be finished nor dropped: it waits for the vault to close
-// (letGo in wallet_catchup.go).
+// (letGo in wallet/catchup.go).
 func (h *hunt) blocked(id string) bool {
 	for _, w := range h.ws {
-		for _, e := range w.w.everywhere() {
-			for _, wc := range e.chains {
-				for _, v := range wc.vaults() {
-					if v.id == id && v.blocked {
+		for _, e := range w.w.Everywhere() {
+			for _, wc := range e.Chains {
+				for _, v := range wc.Vaults() {
+					if v.ID == id && v.Blocked {
 						return true
 					}
 				}
@@ -483,18 +490,18 @@ func (h *hunt) blocked(id string) bool {
 	return false
 }
 
-func huntBehind(e *Wallet, c string) bool {
-	if we := e.evm[c]; we != nil {
-		return we.vault != nil && we.vault.behind
+func huntBehind(e *wallet.Wallet, c string) bool {
+	if we := e.EVM[c]; we != nil {
+		return we.Vault != nil && we.Vault.Behind
 	}
-	wc := e.chains[c]
-	return wc.vault != nil && wc.vault.behind
+	wc := e.Chains[c]
+	return wc.Vault != nil && wc.Vault.Behind
 }
 
 // huntStates are a vault's states in order, without offers that were dropped
 // and published after all.
-func huntStates(v *xVault) (out []*pstate) {
-	for _, s := range v.states {
+func huntStates(v *exchange.XVault) (out []*rules.Pstate) {
+	for _, s := range v.States {
 		if s.Index == len(out) {
 			out = append(out, s)
 		}
@@ -503,110 +510,110 @@ func huntStates(v *xVault) (out []*pstate) {
 }
 
 // same checks that both sides hold the same newest state of an open vault.
-func (h *hunt) same(who string, e *Wallet, x *Exchange, c string) {
+func (h *hunt) same(who string, e *wallet.Wallet, x *exchange.Exchange, c string) {
 	if huntEVM(c) {
-		v := e.evm[c].vault
-		if v == nil || v.closed != "" {
+		v := e.EVM[c].Vault
+		if v == nil || v.Closed != "" {
 			return
 		}
-		xv := x.evm[c].vaults[v.key()]
-		if xv == nil && len(v.states) == 0 && (v.exitTx != "" || h.exiting(c, v.key())) { // (an older copy of its file doesn't know of the exit itself)
+		xv := x.EVM[c].Vaults[v.Key()]
+		if xv == nil && len(v.States) == 0 && (v.ExitTx != "" || h.exiting(c, v.Key())) { // (an older copy of its file doesn't know of the exit itself)
 			return // its owner left before the exchange had registered it, which needs nobody
 		}
-		if xv != nil && len(v.states) == 0 && len(xv.states) == 0 && h.exiting(c, v.key()) {
+		if xv != nil && len(v.States) == 0 && len(xv.States) == 0 && h.exiting(c, v.Key()) {
 			return // the same, with only the exchange's half of that done
 		}
 		if xv == nil {
-			h.wrong("%s: the exchange doesn't know %s vault %s", who, c, v.key())
+			h.wrong("%s: the exchange doesn't know %s vault %s", who, c, v.Key())
 			return
 		}
-		if len(v.states) == 0 || len(xv.states) == 0 {
-			h.wrong("%s: %s vault %s has %d states for the wallet and %d for the exchange", who, c, v.key(), len(v.states), len(xv.states))
+		if len(v.States) == 0 || len(xv.States) == 0 {
+			h.wrong("%s: %s vault %s has %d states for the wallet and %d for the exchange", who, c, v.Key(), len(v.States), len(xv.States))
 			return
 		}
-		a, b := v.latest(), xv.latest()
-		if len(v.states) != len(xv.states) || a.UserSats != b.UserSats || a.ExchSats != b.ExchSats {
-			h.wrong("%s: %s vault %s is at state #%d (%d/%d) for the wallet, #%d (%d/%d) for the exchange", who, c, v.key(), len(v.states)-1, a.UserSats, a.ExchSats, len(xv.states)-1, b.UserSats, b.ExchSats)
+		a, b := v.Latest(), xv.Latest()
+		if len(v.States) != len(xv.States) || a.UserSats != b.UserSats || a.ExchSats != b.ExchSats {
+			h.wrong("%s: %s vault %s is at state #%d (%d/%d) for the wallet, #%d (%d/%d) for the exchange", who, c, v.Key(), len(v.States)-1, a.UserSats, a.ExchSats, len(xv.States)-1, b.UserSats, b.ExchSats)
 		}
-		cv, err := h.light(huntKind(c, v.pq != nil)).readVaultID(v.id)
+		cv, err := h.light(huntKind(c, v.PQ != nil)).ReadVaultID(v.ID)
 		h.ok(err)
-		if cv.amount != a.UserSats+a.ExchSats {
-			h.wrong("%s: %s vault %s holds %d, its newest state splits %d", who, c, v.key(), cv.amount, a.UserSats+a.ExchSats)
+		if cv.Amount != a.UserSats+a.ExchSats {
+			h.wrong("%s: %s vault %s holds %d, its newest state splits %d", who, c, v.Key(), cv.Amount, a.UserSats+a.ExchSats)
 		}
 		return
 	}
-	v := e.chains[c].vault
-	if v == nil || v.closed != "" {
+	v := e.Chains[c].Vault
+	if v == nil || v.Closed != "" {
 		return
 	}
-	xv := x.vaults[v.id]
+	xv := x.Vaults[v.ID]
 	if xv == nil {
-		h.wrong("%s: the exchange doesn't know %s vault %s", who, c, v.id)
+		h.wrong("%s: the exchange doesn't know %s vault %s", who, c, v.ID)
 		return
 	}
-	a, b := v.latest(), xv.latest()
-	if len(v.states) != len(xv.states) || a.UserSats != b.UserSats || a.ExchSats != b.ExchSats || a.Gen != b.Gen || len(v.gens) != len(xv.gens) {
-		h.wrong("%s: %s vault %s is at state #%d (%d/%d, output %d) for the wallet, #%d (%d/%d, output %d) for the exchange", who, c, v.id, len(v.states)-1, a.UserSats, a.ExchSats, a.Gen,
-			len(xv.states)-1, b.UserSats, b.ExchSats, b.Gen)
+	a, b := v.Latest(), xv.Latest()
+	if len(v.States) != len(xv.States) || a.UserSats != b.UserSats || a.ExchSats != b.ExchSats || a.Gen != b.Gen || len(v.Gens) != len(xv.Gens) {
+		h.wrong("%s: %s vault %s is at state #%d (%d/%d, output %d) for the wallet, #%d (%d/%d, output %d) for the exchange", who, c, v.ID, len(v.States)-1, a.UserSats, a.ExchSats, a.Gen,
+			len(xv.States)-1, b.UserSats, b.ExchSats, b.Gen)
 		return
 	}
-	for i := 0; i < len(v.states)-1; i++ {
-		if s, t := v.states[i], xv.states[i]; !s.revoked || s.rSecret == nil || !t.revoked || t.uSecret == nil {
-			h.wrong("%s: %s vault %s: state #%d isn't given up on both sides", who, c, v.id, i)
+	for i := 0; i < len(v.States)-1; i++ {
+		if s, t := v.States[i], xv.States[i]; !s.Revoked || s.RSecret == nil || !t.Revoked || t.USecret == nil {
+			h.wrong("%s: %s vault %s: state #%d isn't given up on both sides", who, c, v.ID, i)
 			return
 		}
 	}
-	if o := h.ledger.outs[c][v.gen().vaultOut]; o == nil || o.Value != v.gen().vaultAmt {
-		h.wrong("%s: %s vault %s isn't on the chain", who, c, v.id)
-	} else if tx := h.ledger.spent[c][v.gen().vaultOut]; tx != nil && tx.TxHash() != v.gen().exitTx.TxHash() {
-		h.wrong("%s: %s vault %s is spent by %s, but the wallet thinks it's open", who, c, v.id, tx.TxHash())
+	if o := h.ledger.outs[c][v.Gen().VaultOut]; o == nil || o.Value != v.Gen().VaultAmt {
+		h.wrong("%s: %s vault %s isn't on the chain", who, c, v.ID)
+	} else if tx := h.ledger.spent[c][v.Gen().VaultOut]; tx != nil && tx.TxHash() != v.Gen().ExitTx.TxHash() {
+		h.wrong("%s: %s vault %s is spent by %s, but the wallet thinks it's open", who, c, v.ID, tx.TxHash())
 	}
 }
 
-func (h *hunt) orders(who string, e *Wallet, x *Exchange, old bool) {
+func (h *hunt) orders(who string, e *wallet.Wallet, x *exchange.Exchange, old bool) {
 	for _, c := range huntChains {
-		b := x.books[c]
+		b := x.Books[c]
 		if b == nil {
 			continue
 		}
-		open := func(o *bookOrder) bool {
-			id, err := e.vaultID(c)
-			return err == nil && id == o.vault
+		open := func(o *exchange.BookOrder) bool {
+			id, err := e.VaultID(c)
+			return err == nil && id == o.Vault
 		}
-		filled := map[*bookOrder]int64{}
-		waits := map[*bookOrder]int64{}
-		for _, l := range b.legs {
-			filled[l.order] += l.sats
-			if !l.done {
-				waits[l.order] += l.sats
+		filled := map[*exchange.BookOrder]int64{}
+		waits := map[*exchange.BookOrder]int64{}
+		for _, l := range b.Legs {
+			filled[l.Order] += l.Sats
+			if !l.Done {
+				waits[l.Order] += l.Sats
 			}
 		}
-		for _, o := range b.orders {
-			if o.house || o.account != e.Account {
+		for _, o := range b.Orders {
+			if o.House || o.Account != e.Account {
 				continue
 			}
-			if o.left < 0 || o.left > o.sats {
-				h.wrong("%s: order #%d has %d left of %d", who, o.id, o.left, o.sats)
+			if o.Left < 0 || o.Left > o.Sats {
+				h.wrong("%s: order #%d has %d left of %d", who, o.ID, o.Left, o.Sats)
 			}
-			if n := filled[o]; n != 0 && n != o.sats-o.left {
-				h.wrong("%s: order #%d filled %d, but its fills add up to %d", who, o.id, o.sats-o.left, n)
+			if n := filled[o]; n != 0 && n != o.Sats-o.Left {
+				h.wrong("%s: order #%d filled %d, but its fills add up to %d", who, o.ID, o.Sats-o.Left, n)
 			}
-			if o.live() && !open(o) {
-				h.wrong("%s: order #%d on %s is %s, but its vault is closed", who, o.id, c, o.status)
+			if o.Live() && !open(o) {
+				h.wrong("%s: order #%d on %s is %s, but its vault is closed", who, o.ID, c, o.Status)
 			}
-			if id, err := e.vaultID(usdThird); o.pay != "" && (o.live() || waits[o] > 0) && (err != nil || payKey(usdThird, id) != o.pay) {
-				h.wrong("%s: order #%d on %s is %s, but the dollar vault that pays for it is closed", who, o.id, c, o.status)
+			if id, err := e.VaultID(usdThird); o.Pay != "" && (o.Live() || waits[o] > 0) && (err != nil || nodes.PayKey(usdThird, id) != o.Pay) {
+				h.wrong("%s: order #%d on %s is %s, but the dollar vault that pays for it is closed", who, o.ID, c, o.Status)
 			}
 			if waits[o] > 0 && open(o) {
-				h.wrong("%s: order #%d on %s has a fill of %d that isn't signed", who, o.id, c, waits[o])
+				h.wrong("%s: order #%d on %s has a fill of %d that isn't signed", who, o.ID, c, waits[o])
 			}
 			if old {
 				continue
 			}
-			if w := e.orders[o.id]; w == nil && o.live() {
-				h.wrong("%s: the wallet doesn't know its order #%d on %s", who, o.id, c)
-			} else if w != nil && o.live() && w.Left != o.left {
-				h.wrong("%s: order #%d on %s has %d left for the wallet, %d for the exchange", who, o.id, c, w.Left, o.left)
+			if w := e.Placed[o.ID]; w == nil && o.Live() {
+				h.wrong("%s: the wallet doesn't know its order #%d on %s", who, o.ID, c)
+			} else if w != nil && o.Live() && w.Left != o.Left {
+				h.wrong("%s: order #%d on %s has %d left for the wallet, %d for the exchange", who, o.ID, c, w.Left, o.Left)
 			}
 		}
 	}
@@ -619,40 +626,40 @@ const huntFees = 8000 // what a closing vault's own transactions may cost
 func (h *hunt) payouts(last bool) {
 	l := h.ledger
 	for _, x := range h.xs {
-		for id, v := range x.x.vaults {
-			key := x.name + "/" + v.chain + "/" + id
-			if len(v.gens) == 0 || l.paid[key] || l.outs[v.chain][v.gens[0].vaultOut] == nil {
+		for id, v := range x.x.Vaults {
+			key := x.name + "/" + v.Chain + "/" + id
+			if len(v.Gens) == 0 || l.paid[key] || l.outs[v.Chain][v.Gens[0].VaultOut] == nil {
 				continue
 			}
 			user, exch, waits, open := l.follow(v)
 			if open {
 				if last {
-					h.wrong("%s is still open at the end (closed: %q)", key, v.closed)
+					h.wrong("%s is still open at the end (closed: %q)", key, v.Closed)
 				}
 				continue
 			}
 			if waits != "" {
 				if last {
-					h.wrong("%s: %s was never collected (user %d, exchange %d; published by %q, sweep %q)", key, waits, user, exch, v.publishedBy, v.sweepKind)
+					h.wrong("%s: %s was never collected (user %d, exchange %d; published by %q, sweep %q)", key, waits, user, exch, v.PublishedBy, v.SweepKind)
 				}
 				continue
 			}
 			l.paid[key] = true
 			states := huntStates(v)
 			s := states[len(states)-1]
-			h.paidOut(key, user, exch, s.UserSats, s.ExchSats, v.closed+" "+v.sweepKind)
+			h.paidOut(key, user, exch, s.UserSats, s.ExchSats, v.Closed+" "+v.SweepKind)
 		}
 	}
 	for _, kind := range huntKinds() {
 		for id, p := range h.evmPaid(kind) {
 			for _, x := range h.xs {
-				v := x.x.evm[huntCoin(kind)].vaults[id]
+				v := x.x.EVM[huntCoin(kind)].Vaults[id]
 				key := x.name + "/" + huntCoin(kind) + "/" + id
-				if v == nil || l.paid[key] || len(v.states) == 0 || !strings.EqualFold(p.exch, x.x.evm[third].addr) {
+				if v == nil || l.paid[key] || len(v.States) == 0 || !strings.EqualFold(p.exch, x.x.EVM[third].Addr) {
 					continue
 				}
 				l.paid[key] = true
-				h.paidOut(key, p.userGot, p.exchGot, v.latest().UserSats, v.latest().ExchSats, p.how)
+				h.paidOut(key, p.userGot, p.exchGot, v.Latest().UserSats, v.Latest().ExchSats, p.how)
 			}
 		}
 	}
@@ -684,38 +691,38 @@ func (h *hunt) anyFar() bool {
 
 // follow finds what a Bitcoin or Litecoin vault paid, from its deposit through
 // every transaction until the coins are at one side's own address.
-func (l *huntLedger) follow(v *xVault) (user, exch int64, waits string, open bool) {
-	d := v.def
+func (l *huntLedger) follow(v *exchange.XVault) (user, exch int64, waits string, open bool) {
+	d := v.Def
 	at := 0
-	op := v.gens[0].vaultOut
+	op := v.Gens[0].VaultOut
 	for { // splices
-		tx := l.spent[v.chain][op]
+		tx := l.spent[v.Chain][op]
 		if tx == nil {
 			return 0, 0, "", true
 		}
-		if at+1 < len(v.gens) && tx.TxHash() == v.gens[at+1].vaultOut.Hash {
+		if at+1 < len(v.Gens) && tx.TxHash() == v.Gens[at+1].VaultOut.Hash {
 			at++
-			op = v.gens[at].vaultOut
+			op = v.Gens[at].VaultOut
 			continue
 		}
 		break
 	}
 	var walk func(op wire.OutPoint)
 	walk = func(op wire.OutPoint) {
-		tx := l.spent[v.chain][op]
-		if tx == nil && l.outs[v.chain][op].Value <= 2*txFee {
+		tx := l.spent[v.Chain][op]
+		if tx == nil && l.outs[v.Chain][op].Value <= 2*nodes.TxFee {
 			return // collecting it would cost more
 		}
 		if tx == nil {
-			waits += fmt.Sprintf("%d at %s ", l.outs[v.chain][op].Value, op)
+			waits += fmt.Sprintf("%d at %s ", l.outs[v.Chain][op].Value, op)
 			return
 		}
 		id := tx.TxHash()
 		for i, o := range tx.TxOut {
 			switch {
-			case bytes.Equal(o.PkScript, d.userPay), bytes.Equal(o.PkScript, d.userAnchor), bytes.Equal(o.PkScript, d.userSweep):
+			case bytes.Equal(o.PkScript, d.UserPay), bytes.Equal(o.PkScript, d.UserAnchor), bytes.Equal(o.PkScript, d.UserSweep):
 				user += o.Value
-			case bytes.Equal(o.PkScript, d.exchPay):
+			case bytes.Equal(o.PkScript, d.ExchPay):
 				exch += o.Value
 			default:
 				walk(wire.OutPoint{Hash: id, Index: uint32(i)})
@@ -735,7 +742,7 @@ type huntPaid struct {
 // evmPaid reads what the contract paid out, from its events.
 func (h *hunt) evmPaid(kind string) map[string]huntPaid {
 	out := map[string]huntPaid{}
-	if third == solID {
+	if third == basics.SolID {
 		for key, p := range h.solPaid {
 			if k, id, _ := strings.Cut(key, " "); k == kind {
 				out[id] = p
@@ -748,7 +755,7 @@ func (h *hunt) evmPaid(kind string) map[string]huntPaid {
 		name string
 		at   int // the word with the user's amount
 	}{{"Settled(uint256,uint64,uint256,uint256)", 1}, {"Finalized(uint256,uint256,uint256)", 0}} {
-		r, err := c.call("eth_getLogs", map[string]any{"fromBlock": "0x0", "toBlock": "latest", "address": h.contract(kind), "topics": []string{"0x" + fmt.Sprintf("%x", keccak([]byte(ev.name)))}})
+		r, err := c.Call("eth_getLogs", map[string]any{"fromBlock": "0x0", "toBlock": "latest", "address": h.contract(kind), "topics": []string{"0x" + fmt.Sprintf("%x", nodes.Keccak([]byte(ev.name)))}})
 		h.ok(err)
 		var logs []struct {
 			Topics []string
@@ -762,11 +769,11 @@ func (h *hunt) evmPaid(kind string) map[string]huntPaid {
 			}
 			word := func(i int) int64 {
 				n, _ := new(big.Int).SetString(strings.TrimPrefix(g.Data, "0x")[i*64:(i+1)*64], 16)
-				return fromWei(n)
+				return nodes.FromWei(n)
 			}
-			cv, err := c.readVaultID(id)
+			cv, err := c.ReadVaultID(id)
 			h.ok(err)
-			out[ethVaultKey(kind == "q", id)] = huntPaid{cv.user, cv.exchange, word(ev.at), word(ev.at + 1), ev.name[:strings.IndexByte(ev.name, '(')]}
+			out[rules.EthVaultKey(kind == "q", id)] = huntPaid{cv.User, cv.Exchange, word(ev.at), word(ev.at + 1), ev.name[:strings.IndexByte(ev.name, '(')]}
 		}
 	}
 	return out
@@ -793,24 +800,24 @@ func (h *hunt) unowned(tell, last bool) (missing int) {
 				continue
 			}
 			for _, w := range h.ws {
-				if w.w.chains[c].ours(o.PkScript) {
+				if w.w.Chains[c].Ours(o.PkScript) {
 					known[op] = w.name
 				}
 			}
 			for _, x := range h.xs {
-				if bytes.Equal(o.PkScript, x.x.chains[c].pay) {
+				if bytes.Equal(o.PkScript, x.x.Chains[c].Pay) {
 					known[op] = x.name
 				}
 			}
 		}
 		for _, w := range h.ws {
-			for _, u := range w.w.chains[c].coins {
-				has[u.op] = true
+			for _, u := range w.w.Chains[c].Coins {
+				has[u.Op] = true
 			}
 		}
 		for _, x := range h.xs {
-			for _, u := range x.x.chains[c].coins {
-				has[u.op] = true
+			for _, u := range x.x.Chains[c].Coins {
+				has[u.Op] = true
 			}
 		}
 		var ops []wire.OutPoint
@@ -819,7 +826,7 @@ func (h *hunt) unowned(tell, last bool) (missing int) {
 		}
 		sort.Slice(ops, func(i, j int) bool { return ops[i].String() < ops[j].String() })
 		for _, op := range ops {
-			if v := h.ledger.outs[c][op].Value; !has[op] && v > sendDust { // (an exit request's small outputs are only there to speed it up)
+			if v := h.ledger.outs[c][op].Value; !has[op] && v > rules.SendDust { // (an exit request's small outputs are only there to speed it up)
 				if missing++; tell {
 					h.wrong("%s doesn't know about its %s coin %s of %d", known[op], c, op, h.ledger.outs[c][op].Value)
 				}
@@ -827,7 +834,7 @@ func (h *hunt) unowned(tell, last bool) (missing int) {
 		}
 		if last && tell {
 			for op, o := range h.ledger.outs[c] {
-				if h.ledger.spent[c][op] == nil && o.PkScript != nil && known[op] == "" && o.Value > 2*txFee {
+				if h.ledger.spent[c][op] == nil && o.PkScript != nil && known[op] == "" && o.Value > 2*nodes.TxFee {
 					h.wrong("%s coin %s of %d belongs to nobody at the end", c, op, o.Value)
 				}
 			}
@@ -842,30 +849,30 @@ func (h *hunt) contracts(last bool) {
 	for _, kind := range huntKinds() {
 		c := h.light(kind)
 		for _, id := range h.vaultIDs(kind) {
-			cv, err := c.readVaultID(id)
+			cv, err := c.ReadVaultID(id)
 			h.ok(err)
-			if cv.closed {
+			if cv.Closed {
 				continue
 			}
-			key, coin := ethVaultKey(kind == "q", id), huntCoin(kind)
+			key, coin := rules.EthVaultKey(kind == "q", id), huntCoin(kind)
 			who, lost := "nobody", false
 			for _, w := range h.ws {
-				if !strings.EqualFold(w.w.EthAddress(coin), cv.user) {
+				if !strings.EqualFold(w.w.EthAddress(coin), cv.User) {
 					continue
 				}
 				who = w.name
 				found := false
-				for _, e := range w.w.everywhere() {
-					if v := e.evm[coin].vault; v != nil && v.key() == key && v.closed == "" {
+				for _, e := range w.w.Everywhere() {
+					if v := e.EVM[coin].Vault; v != nil && v.Key() == key && v.Closed == "" {
 						found = true
 					}
 				}
 				reg := false // an exchange that knows it can tell the wallet about it
 				for _, x := range h.xs {
-					reg = reg || x.x.evm[coin].vaults[key] != nil
+					reg = reg || x.x.EVM[coin].Vaults[key] != nil
 				}
 				if !found && (reg || !w.far) {
-					h.wrong("%s has forgotten its open vault %s of %d on %s", w.name, key, cv.amount, coin)
+					h.wrong("%s has forgotten its open vault %s of %d on %s", w.name, key, cv.Amount, coin)
 				}
 				// Put back from a copy older than the vault, which no exchange
 				// heard of either: nobody is left to close it.
@@ -883,12 +890,12 @@ func (h *hunt) contracts(last bool) {
 func (h *hunt) reserves() {
 	on := true
 	eth := third
-	if third == solID {
+	if third == basics.SolID {
 		eth = ""
 	}
 	time.Sleep(time.Second)
 	for _, x := range h.xs {
-		if _, err := x.x.reservesSet(ReservesSetReq{On: &on, Chain: &eth, Now: true}); err != nil {
+		if _, err := x.x.ReservesSet(exchange.ReservesSetReq{On: &on, Chain: &eth, Now: true}); err != nil {
 			h.say("no snapshot at %s: %v", x.name, err)
 		}
 	}
@@ -901,16 +908,16 @@ func (h *hunt) proof(w *huntW) {
 	if w.dead {
 		return
 	}
-	for at, e := range w.w.everywhere() {
-		e.mu.Lock()
-		if e.res != nil && e.res.check != nil {
-			for _, it := range e.res.check.Items {
+	for at, e := range w.w.Everywhere() {
+		e.Mu.Lock()
+		if e.Res != nil && e.Res.Check != nil {
+			for _, it := range e.Res.Check.Items {
 				if it.Result == "bad" {
 					h.wrong("%s at %s: the proof of reserves doesn't hold: %s: %s", w.name, h.xs[at].name, it.What, it.Note)
 				}
 			}
 		}
-		e.mu.Unlock()
+		e.Mu.Unlock()
 	}
 }
 
@@ -931,7 +938,7 @@ func (h *hunt) finish() {
 				}
 				how := huntPick(h, "settle", "settle", "exit")
 				h.noteExit(w, at, c, key, how)
-				h.do(w, at, ActionReq{Chain: c, Action: how})
+				h.do(w, at, talk.ActionReq{Chain: c, Action: how})
 			}
 		}
 	}
@@ -943,8 +950,8 @@ func (h *hunt) finish() {
 			for at := range h.xs {
 				for _, c := range huntCoins() {
 					if key := h.vaultKey(w, at, c); key != "" {
-						if out := h.do(w, at, ActionReq{Chain: c, Action: "claim"}); round > 0 && out != "" {
-							h.do(w, at, ActionReq{Chain: c, Action: "exit"})
+						if out := h.do(w, at, talk.ActionReq{Chain: c, Action: "claim"}); round > 0 && out != "" {
+							h.do(w, at, talk.ActionReq{Chain: c, Action: "exit"})
 						}
 					}
 				}
@@ -989,7 +996,7 @@ func (h *hunt) finish() {
 			if sum < 50_000 {
 				continue
 			}
-			q, err := w.w.Send(SendReq{Chain: c, Address: to.w.Address(c), All: true}, true)
+			q, err := w.w.Send(wallet.SendReq{Chain: c, Address: to.w.Address(c), All: true}, true)
 			if err != nil {
 				h.wrong("%s can't send its last %d on %s: %v", w.name, sum, c, err)
 				continue

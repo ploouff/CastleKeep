@@ -27,6 +27,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"castlekeep-console/exchange"
 )
 
 // accessCheck is the part that runs in the page: castlekeepAccess(narrow)
@@ -358,10 +360,10 @@ func everyone(t *testing.T, pages string) (out accessFound) {
 		t.Skip("needs Node, and Edge or Chrome")
 	}
 	s := newBrowserSite(t)
-	if _, err := s.x.contactSet(ContactSetReq{testContact}); err != nil {
+	if _, err := s.x.ContactSet(exchange.ContactSetReq{Text: testContact}); err != nil {
 		t.Fatal(err)
 	}
-	pages = strings.NewReplacer("ADMIN", s.x.adminToken, "TOWER", s.tw.Shared()).Replace(pages)
+	pages = strings.NewReplacer("ADMIN", s.x.AdminToken, "TOWER", s.tw.Shared()).Replace(pages)
 	driveBrowser(t, browserFolder(t), accessSteps(pages), &out, 5*time.Minute, node, browser, "", s.site.URL)
 	out.tell(t)
 	return out

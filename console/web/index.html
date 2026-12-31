@@ -527,7 +527,7 @@ body:not(.tools) .charthead h2,body:not(.tools) .vault h2,body:not(.tools) .drop
 body:not(.tools) .steps{margin-top:12px}
 body:not(.tools) .lower{grid-template-columns:minmax(0,1fr)}
 .hint:empty,.sub:empty,.small:empty{display:none}
-/* dollars (vault_dollars.go) have no price, swaps or most of a coin's buttons; .usdonly is theirs */
+/* dollars (wallet/dollars.go) have no price, swaps or most of a coin's buttons; .usdonly is theirs */
 body.usd .nousd,body:not(.usd) .usdonly{display:none!important}
 
 .usdnets{display:flex;align-items:center;gap:10px;padding:10px 28px 0;flex-wrap:wrap}
@@ -682,7 +682,7 @@ select{max-width:100%;font:inherit;color:inherit;border:1px solid var(--field);b
 <script>
 // Which page the address asks for (#/trade), before anything shows.
 document.body.dataset.page = (location.hash.replace(/^#\/pay\?.*/, "#/wallet").match(/^#\/(trade|vault|wallet|history|account)\b/) || [0, "home"])[1];
-// A payment link (wallet_requests.go): #/pay?to=plouf&coin=eth&amount=0.01&for=Pizza&code=...
+// A payment link (wallet/requests.go): #/pay?to=plouf&coin=eth&amount=0.01&for=Pizza&code=...
 window.ckPayLink = t => {
   const m = String(t).match(/#\/pay\?([^#\s]+)/);
   if (!m) return null;
@@ -1291,7 +1291,7 @@ const T = () => (S && S.chain.ticker) || "";
 const coin = (u, dp = 8) => coinOf(u, T(), dp);
 // Dollars: whole ones, or with cents under $100.
 const usd = n => "$" + (Math.abs(n) < 100 ? n.toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2}) : Math.round(n).toLocaleString("en-US"));
-// Prices are millionths of a dollar per coin (base_price.go). money() writes one
+// Prices are millionths of a dollar per coin (basics/price.go). money() writes one
 // with as many decimals as it has, at least two ("$47,589.02", "$0.06091").
 const PD = 1e6;
 const money = p => {
@@ -1303,7 +1303,7 @@ const money = p => {
 // A price as dollars for an input box ("47589.02"), and what's typed in one as a price.
 const priceIn = p => (p / PD).toFixed(6).replace(/0+$/, "").replace(/\.$/, "");
 const priceFrom = id => Math.round((parseFloat($(id).value) || 0) * PD);
-// roundPrice as in base_price.go: about five significant digits, at most a cent.
+// roundPrice as in basics/price.go: about five significant digits, at most a cent.
 const roundPrice = p => { let t = 1; for (let q = p; q >= 100000; q = Math.floor(q / 10)) t *= 10; t = Math.min(t, PD / 100); return Math.max(t, Math.round(p / t) * t); };
 const coinOf = (u, t, dp = 8) => {
   if (t === "USD") return (u < 0 ? "−$" : "$") + (Math.abs(u) / 1e8).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2}); // dollars in a vault
@@ -1330,7 +1330,7 @@ const oddPrice = t => /haven't answered|asking the price source again/.test(t ||
 // Public networks (Bitcoin signet, the EVM test networks): blocks come by themselves.
 const isPublic = c => !!(c.signet || c.public);
 const isSol = c => c.id === "sol" || c.id === "usdsol";
-// Dollars (vault_dollars.go) are a coin of their own on each network that has
+// Dollars (wallet/dollars.go) are a coin of their own on each network that has
 // them: "usd" on Ethereum, "usdbase" on Base... One tab shows them, with the network picked in it.
 const isUSD = id => /^usd/.test(id || "");
 const usdReady = () => chains.filter(c => isUSD(c.id) && c.ready);
@@ -1590,7 +1590,7 @@ function toast(msg, isErr, ms) {
 }
 
 // ------------------------------------------------------------------ exchanges
-// A wallet can use several exchanges (wallet_exchanges.go): the same coins, but
+// A wallet can use several exchanges (wallet/exchanges.go): the same coins, but
 // at each one its own vault, cash, prices and orders. The page shows one at a
 // time (exs.key, sent as ?ex= with every question about it). On Trade, asking
 // /api/exchanges gives what the amount typed comes to at each of them.
@@ -1833,7 +1833,7 @@ async function pollAccount() {
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { poll(); pollAccount(); pollChart(); pollHistory(); pollMarkets(); pollOrders(); } });
 
-// The browser wallet's backup on the server's watchtower (watchtower_backup.go).
+// The browser wallet's backup on the server's watchtower (wallet/backup.go).
 let bk = null, bkTimer = null, bkMode = "on"; // bkMode: what the password form does ("on" or "change")
 async function backupCall(body) {
   const r = await fetch("/api/backup", body ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : undefined);
@@ -1889,7 +1889,7 @@ if (window.castlekeepBrowser) {
   for (const a of $("setPapers").querySelectorAll("a")) { a.href = (ext ? ext.server + "/" : "") + a.getAttribute("href"); a.target = "_blank"; a.rel = "noopener"; }
 }
 
-// The account a browser wallet belongs to (watchtower_accounts.go): its state from
+// The account a browser wallet belongs to (wallet/accounts.go): its state from
 // /api/user, changing the password, a new recovery code. Signing out is
 // boot.js's (askOut: an account's wallet is removed from this browser, one
 // without an account stays in it).
@@ -1925,7 +1925,7 @@ function renderUser() {
   renderTwo();
   renderNames();
 }
-// Paying by username (wallet_friends.go): friends pay "plouf" instead of an
+// Paying by username (wallet/friends.go): friends pay "plouf" instead of an
 // address once plouf has turned it on; the wallet checks who it pays.
 let pals = null; // /api/friends
 async function friendsCall(body) {
@@ -1967,7 +1967,7 @@ $("sendPals").addEventListener("click", e => {
   if (!b) return;
   $("sendAddr").value = b.dataset.pal; sendReset(true); $("sendAmt").focus();
 });
-// Two-step sign-in (watchtower_twostep.go): set up with a QR code, turned on once
+// Two-step sign-in (watchtower/twostep.go): set up with a QR code, turned on once
 // a code from the app checks out; turned off with the password.
 let twoMode = ""; // "", "setup" or "off"
 function renderTwo() {
@@ -2092,7 +2092,7 @@ $("acctMakeForm").onsubmit = async e => {
 if (window.castlekeepBrowser) pollUser();
 
 // Proof of reserves: the wallet's own check of the exchange's latest snapshot
-// (exchange_reserves.go). Only the separate wallet programs answer /api/reserves.
+// (exchange/reserves.go). Only the separate wallet programs answer /api/reserves.
 let res = null, resTimer = null, resAsked = false;
 async function reservesCall(post) {
   const at = exs.key, r = await fetch(api("/api/reserves"), post ? {method: "POST"} : undefined);
@@ -2133,7 +2133,7 @@ $("resCheck").onclick = async () => {
 };
 pollReserves();
 
-// The watchtowers this wallet has (wallet_watchers.go). A web page may only
+// The watchtowers this wallet has (wallet/watchers.go). A web page may only
 // talk to the server it came from, so more of them can be added in the
 // extension and in the wallet program.
 let wts = null, watchTimer = null;
@@ -2309,7 +2309,7 @@ function tradeWhy() {
 // What your orders in the order book set aside (separate programs).
 const onHold = () => (S.book && S.book.Hold) || {Sell: 0, Buy: 0, Cash: 0};
 const buyable = (exchSats, cashCents) => Math.min(exchSats, S.price > 0 ? Math.max(0, cashCents) / (1 + (S.fee || 0) / 1e4) / 100 / (S.price / PD) * 1e8 : 0);
-// The exchange's fee on trades (exchange_fee.go; S.fee, and S.feeBook for the
+// The exchange's fee on trades (exchange/fee.go; S.fee, and S.feeBook for the
 // order book, in hundredths of a percent). The same sums as the wallet's, in whole cents:
 // a buyer pays the next whole cent, a seller gets the last one, and a fee is rounded up.
 const costOf = (buy, sats, price) => sats > 0 && price > 0 ? Number((BigInt(Math.round(sats)) * BigInt(Math.round(price)) + (buy ? 999999999999n : 0n)) / 1000000000000n) : 0;
@@ -2335,7 +2335,7 @@ function renderSwap() {
   $("swapPlan").hidden = true;
   if (!S.canBuy) return;
   // The separate wallet does it in one step, also with no vault for the other
-  // coin yet (wallet_buy.go): this is what that takes.
+  // coin yet (wallet/buy.go): this is what that takes.
   const key = swapKey(), q = swp.q && swp.key === key ? swp.q : null;
   if (swp.q && swp.from === c.id && swp.q.Chain === (to && to.chain) && swp.q.Can > 0) capInput("swapAmt", swp.q.Can);
   if (!to || tradeWhy()) return;
@@ -2673,7 +2673,7 @@ function exposure(c, v) {
       ? "The contract holds the coins and pays out only with signatures from your key and the exchange's, or by its own rules after the exit window."
       : "No coins are in a vault on this chain right now.");
   } else if (S.hiddenReady) {
-    // The separate wallet: a new SegWit address for every use (wallet_addresses.go).
+    // The separate wallet: a new SegWit address for every use (nodes/addresses.go).
     const tap = S.taprootSats || 0;
     if (tap > 0) item("Your wallet's first address", "Key visible", "seen", `${esc(coin(tap))} sit at the Taproot address this wallet started with. A Taproot address holds a public key, not a hash of one. Locking or spending them moves them behind a hash.`);
     item(tap > 0 ? "Your other wallet addresses" : "Your wallet addresses", "Key hidden", "hid", "The wallet uses a new address each time it receives coins or gets change. Such an address is a hash of its key: the key appears only when coins are spent from it, and the wallet spends every coin at that address together, so none stays behind.");
@@ -2842,7 +2842,7 @@ function render() {
   $("starterNote").hidden = !(sv && !sv.got && sv.note);
   $("starterNote").textContent = sv && !sv.got && sv.note ? sv.note : "";
   $("price").textContent = S.exchangeDown ? "–" : money(S.price);
-  // Real-world or test prices (separate programs, chart_prices.go).
+  // Real-world or test prices (separate programs, exchange/chart_prices.go).
   $("tradeCash").textContent = usd(S.cashCents / 100);
   $("cashLine").hidden = side !== "buy" && !isUSD(c.id);
   renderPay();
@@ -2907,7 +2907,7 @@ function render() {
   renderPages();
 }
 
-// ---- Buying in one step (separate wallet, wallet_buy.go). When the vault
+// ---- Buying in one step (separate wallet, wallet/buy.go). When the vault
 // doesn't hold enough of the exchange's coins (or there's no vault), the plan
 // under the amount says what the wallet will do and what it costs (/api/buy),
 // and the button starts it. S.buy is one that's going on, or how it ended.
@@ -2918,7 +2918,7 @@ function setSide(s) {
   document.querySelectorAll("[data-side]").forEach(x => x.setAttribute("aria-pressed", String(x.dataset.side === s)));
 }
 const orderSats = () => Math.round((parseFloat($("orderAmt").value) || 0) * (S && isUSD(S.chain.id) ? 100 : 1e8)) * (S && isUSD(S.chain.id) ? 1e6 : 1); // (dollars: whole cents)
-// Dollars in a vault (vault_dollars.go) can pay for coins and take what a sale
+// Dollars in a vault (wallet/dollars.go) can pay for coins and take what a sale
 // brings in: "Pay with" and "Get paid in", remembered in this browser (ck-pay).
 // payWith is "" for cash, or the dollars: "usd", "usdbase"...
 let payWith = (() => { try { const p = localStorage.getItem("ck-pay"); return isUSD(p) ? p : ""; } catch (e) { return ""; } })();
@@ -3041,7 +3041,7 @@ document.addEventListener("click", e => {
 });
 $("buyMost").addEventListener("input", () => { if (S && S.ready) render(); });
 
-// ---- Buying regularly (wallet_regular.go): the wallet starts these by itself.
+// ---- Buying regularly (wallet/regular.go): the wallet starts these by itself.
 let regs = null, regAt = "";
 async function regCall(body) {
   const at = exs.key, r = await fetch(api("/api/regular"), body ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : undefined);
@@ -3750,7 +3750,7 @@ $("setDel").onclick = async () => {
   acctMode = ""; try { await userCall(); } catch (e) {}
   $("bwKeptTitle").textContent = "Kept in this browser";
 };
-// The exchanges' announcements (exchange_announce.go), until closed here.
+// The exchanges' announcements (exchange/announce.go), until closed here.
 const annSeen = k => { try { return +localStorage.getItem("ck-ann-" + k) || 0; } catch (e) { return 0; } };
 let annTimer = null;
 async function pollAnnounce() {
@@ -3879,7 +3879,7 @@ $("depth").addEventListener("pointerleave", e => { if (e.pointerType === "mouse"
 
 // ------------------------------------------------------------------ history
 // The wallet's history, trading result and value over time from /api/history
-// (wallet_history.go; separate programs only: the one-program console has
+// (wallet/history.go; separate programs only: the one-program console has
 // none, and the panel stays hidden). Asked for every 10 seconds and after
 // each action.
 const hist = {
@@ -4039,10 +4039,10 @@ function renderNews() {
 }
 renderNews();
 
-// Markets: every coin's last 24 hours (/api/markets, chart_markets.go), for
+// Markets: every coin's last 24 hours (/api/markets, wallet/chart_markets.go), for
 // the markets list and the 24-hour change in the account bar. Not in the
 // one-program console, which has no price history.
-// Favourite coins (kept in the wallet: /api/favourites, chart_markets.go) come
+// Favourite coins (kept in the wallet: /api/favourites, wallet/chart_markets.go) come
 // first; a column's name sorts by it (remembered in this browser, ck-mkt-sort).
 const mkt = {data: null, timer: 0, favs: []};
 let mktSort = (() => { try { return JSON.parse(localStorage.getItem("ck-mkt-sort")) || null; } catch (e) { return null; } })() || {by: "", desc: false};
@@ -4159,7 +4159,7 @@ $("mktTable").addEventListener("click", e => {
 });
 
 // All your orders: the open and waiting ones on every coin (/api/orders,
-// wallet_orders.go). Cancel works from here; Edit opens the order's edit row
+// wallet/orders.go). Cancel works from here; Edit opens the order's edit row
 // in its coin's order book. Not in the one-program console (no order book).
 const ords = {data: null, timer: 0};
 async function pollOrders() {
@@ -4383,7 +4383,7 @@ $("histCsv").onclick = () => {
 window.addEventListener("resize", () => drawValues());
 
 // ------------------------------------------------------------------ price alerts
-// Kept in the wallet's own file (/api/alerts, wallet_alerts.go), so they go
+// Kept in the wallet's own file (/api/alerts, wallet/alerts.go), so they go
 // with it to another device or a backup; in the one-program console, which
 // has no such file, in this browser (localStorage "ck-alerts", the last few
 // that went off in "ck-alerts-done"). Alerts an older page kept in the
@@ -4622,7 +4622,7 @@ $("tradeCashAdd").onclick = $("topAdd").onclick = addFunds;
 $("setPrice").onclick = () => { const v = priceFrom("priceInput"); if (v > 0) act({action: "price", price: v}); };
 $("priceInput").onkeydown = e => { if (e.key === "Enter") $("setPrice").click(); };
 $("faucet").onclick = () => act({action: "faucet"});
-// Sending coins out (separate wallet, wallet_send.go): Check asks /api/send
+// Sending coins out (separate wallet, wallet/send.go): Check asks /api/send
 // what it would cost, then Send sends it. Max asks for everything the wallet
 // can send; the exact amount is then worked out when it goes.
 const snd = {chain: "", all: false, quote: null};
@@ -4643,7 +4643,7 @@ function renderSend(c) {
   renderNames();
   fillPayLink();
 }
-// Payment links (wallet_requests.go). One only fills in the box below and
+// Payment links (wallet/requests.go). One only fills in the box below and
 // presses Check: Send stays with whoever opened it.
 let payAsk = null; // a link waiting for its coin's tab
 function sendCode(code, link) { snd.code = code; $("sendLink").hidden = !link; }

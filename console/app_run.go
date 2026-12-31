@@ -6,7 +6,6 @@ package main
 // wallet.
 
 import (
-	http "castlekeep-console/nethttp"
 	"embed"
 	"flag"
 	"fmt"
@@ -19,6 +18,18 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"castlekeep-console/basics"
+	"castlekeep-console/demo"
+	"castlekeep-console/door"
+	"castlekeep-console/exchange"
+	"castlekeep-console/health"
+	http "castlekeep-console/nethttp"
+	"castlekeep-console/nodes"
+	"castlekeep-console/store"
+	"castlekeep-console/talk"
+	"castlekeep-console/wallet"
+	"castlekeep-console/watchtower"
 )
 
 //go:embed web/exchange.html web/reserves.html
@@ -39,7 +50,7 @@ func runChains(args []string) {
 	btcd := fs.String("btcd", goBin("btcd"), "path to btcd")
 	ltcd := fs.String("ltcd", goBin("ltcd"), "path to ltcd")
 	ethRPC := fs.String("eth-rpc", "", "use this Ethereum node (e.g. Hardhat at http://127.0.0.1:8545) instead of starting one")
-	hardhat := fs.String("hardhat", defaultHardhatDir(), "folder with Hardhat installed, used to start the EVM test chains")
+	hardhat := fs.String("hardhat", nodes.DefaultHardhatDir(), "folder with Hardhat installed, used to start the EVM test chains")
 	data := fs.String("data", "", "folder that keeps the test chains between runs (default: castlekeep-data/chains, or chains-signet)")
 	network := fs.String("network", "regtest", "regtest (private test chains), signet (Bitcoin's public test network, Bitcoin only) or testnets (signet plus the public test networks of Solana and the EVM chains)")
 	fresh := fs.Bool("fresh", false, "start new test chains (the old folder is renamed, not deleted)")
@@ -61,7 +72,7 @@ func runChains(args []string) {
 		fmt.Println("-shared is for the public test networks: add -network testnets (or -network signet).")
 		os.Exit(1)
 	}
-	delay, err := parseExitWindow(*exitWindow)
+	delay, err := nodes.ParseExitWindow(*exitWindow)
 	if err != nil {
 		fmt.Println(err)
 		os.Exit(1)
@@ -81,41 +92,41 @@ func runChains(args []string) {
 		os.Exit(1)
 	}
 	if *data == "" {
-		*data = filepath.Join(DataDir(), map[bool]string{false: "chains", true: "chains-signet"}[signet])
+		*data = filepath.Join(store.DataDir(), map[bool]string{false: "chains", true: "chains-signet"}[signet])
 	}
 	if *fresh && signet {
 		fmt.Println("Signet is a public network, so there's nothing to start fresh. (Use -fresh on the exchange and wallets instead.)")
 		os.Exit(1)
 	}
 	if *fresh {
-		if old, err := setAside(*data); err != nil {
+		if old, err := store.SetAside(*data); err != nil {
 			fmt.Println("Couldn't move the old chains folder aside:", err)
 			os.Exit(1)
 		} else if old != "" {
 			fmt.Println("Started fresh. The old chains are in", old)
 		}
 	}
-	bc, lc := btcConfig(*btcd), ltcConfig(*ltcd)
+	bc, lc := nodes.BTCConfig(*btcd), nodes.LtcConfig(*ltcd)
 	// Kept between runs, on fixed ports, so the exchange and wallets can
 	// reconnect after the chains restart.
 	keepChain(&bc, filepath.Join(*data, "btc"), *port+1)
 	keepChain(&lc, filepath.Join(*data, "ltc"), *port+2)
 	bc.AddrIndex, lc.AddrIndex = true, true // so a wallet finds what another one sends it
-	engines := map[string]*UTXOEngine{"btc": NewUTXOEngine(bc), "ltc": NewUTXOEngine(lc)}
+	engines := map[string]*demo.UTXOEngine{"btc": demo.NewUTXOEngine(bc), "ltc": demo.NewUTXOEngine(lc)}
 	if signet {
 		// Bitcoin on signet. Litecoin has no signet. With -network testnets
-		// the EVM chains use their public test networks (chain_evm_public.go).
-		sc := signetConfig(*btcd)
+		// the EVM chains use their public test networks (nodes/evm_public.go).
+		sc := nodes.SignetConfig(*btcd)
 		sc.DataDir, sc.RPCPort = filepath.Join(*data, "btc"), *port+1
-		engines = map[string]*UTXOEngine{"btc": NewUTXOEngine(sc)}
+		engines = map[string]*demo.UTXOEngine{"btc": demo.NewUTXOEngine(sc)}
 		if testnets && !use["btc"] {
-			engines = map[string]*UTXOEngine{}
+			engines = map[string]*demo.UTXOEngine{}
 		}
 		*ethRPC = ""
 	}
-	publics := map[string]*publicEVM{}
+	publics := map[string]*nodes.PublicEVM{}
 	if testnets {
-		for _, c := range evmAll() {
+		for _, c := range nodes.EVMAll() {
 			if !use[c.ID] {
 				continue
 			}
@@ -123,40 +134,40 @@ func runChains(args []string) {
 			if u := nodeURL[c.ID]; u != "" {
 				url = u
 			}
-			publics[c.ID] = startPublicEVM(c, url, delay, filepath.Join(*data, "evm-public-"+c.ID+".json"))
+			publics[c.ID] = nodes.StartPublicEVM(c, url, delay, filepath.Join(*data, "evm-public-"+c.ID+".json"))
 		}
 	}
 	for _, e := range engines {
 		e.Start()
 	}
 	// EVM chains: each its own Hardhat node behind a recorder, kept between
-	// runs (chain_evm_keep.go). With -eth-rpc, Ethereum uses that node instead,
+	// runs (nodes/evm_keep.go). With -eth-rpc, Ethereum uses that node instead,
 	// keeping only the contract address as before.
-	evms := map[string]*EthEngine{}
-	var kept []*keptEVM
+	evms := map[string]*nodes.EthEngine{}
+	var kept []*nodes.KeptEVM
 	if !signet {
-		for i, c := range evmChains {
+		for i, c := range nodes.EVMChains {
 			if c.ID == "eth" && *ethRPC != "" {
 				if !ethNodeUp(*ethRPC) {
 					fmt.Println("No Ethereum node at", *ethRPC, "- leaving Ethereum out.")
 					continue
 				}
-				ec := evmConfig(c, "", "", *ethRPC)
+				ec := nodes.EVMConfig(c, "", "", *ethRPC)
 				ec.ExitDelay = delay
 				ethFile := filepath.Join(*data, "eth.json")
-				ec.Contract, ec.PQ, ec.PQContract, ec.USDContract = keptContract(ethFile), true, keptPQContract(ethFile), keptUSDContract(ethFile)
-				ec.OldContract, ec.OldPQ = keptOld(ethFile) // chain_evm_versions.go
-				ee := NewEthEngine(ec)
+				ec.Contract, ec.PQ, ec.PQContract, ec.USDContract = nodes.KeptContract(ethFile), true, nodes.KeptPQContract(ethFile), nodes.KeptUSDContract(ethFile)
+				ec.OldContract, ec.OldPQ = nodes.KeptOld(ethFile) // nodes/evm_versions.go
+				ee := nodes.NewEthEngine(ec)
 				ee.Start()
 				go rememberContract(ee, ethFile)
 				evms[c.ID] = ee
 				continue
 			}
-			if !hardhatInstalled(*hardhat) {
+			if !nodes.HardhatInstalled(*hardhat) {
 				fmt.Println("Hardhat isn't installed in", *hardhat, "- running without the EVM chains (see the README).")
 				break
 			}
-			k, err := startKeptEVM(c, *hardhat, filepath.Join(*data, "evm-"+c.ID+".jsonl"), *port+10+i)
+			k, err := nodes.StartKeptEVM(c, *hardhat, filepath.Join(*data, "evm-"+c.ID+".jsonl"), *port+10+i)
 			if err != nil {
 				fmt.Printf("Couldn't start %s: %v\n", c.Name, err)
 				continue
@@ -164,21 +175,21 @@ func runChains(args []string) {
 			if k.Note != "" {
 				fmt.Printf("%s: %s\n", c.Name, k.Note)
 			}
-			ec := evmConfig(c, "", "", k.URL)
+			ec := nodes.EVMConfig(c, "", "", k.URL)
 			ec.ExitDelay = delay
 			cf := filepath.Join(*data, "evm-"+c.ID+".json")
-			ec.Contract, ec.PQ, ec.PQContract, ec.USDContract = keptContract(cf), true, keptPQContract(cf), keptUSDContract(cf)
-			ec.OldContract, ec.OldPQ = keptOld(cf) // chain_evm_versions.go
-			k.Eng = NewEthEngine(ec)
+			ec.Contract, ec.PQ, ec.PQContract, ec.USDContract = nodes.KeptContract(cf), true, nodes.KeptPQContract(cf), nodes.KeptUSDContract(cf)
+			ec.OldContract, ec.OldPQ = nodes.KeptOld(cf) // nodes/evm_versions.go
+			k.Eng = nodes.NewEthEngine(ec)
 			k.Eng.Start()
 			go rememberContract(k.Eng, cf)
 			evms[c.ID] = k.Eng
 			kept = append(kept, k)
 		}
 	}
-	var sol *solLocal // Solana's stand-in chain (chain_sol_local.go)
+	var sol *nodes.SolLocal // Solana's stand-in chain (nodes/sol_local.go)
 	if !signet {
-		if sol, err = startSolLocal(filepath.Join(*data, "sol.json"), *port+10+len(evmChains)); err != nil {
+		if sol, err = nodes.StartSolLocal(filepath.Join(*data, "sol.json"), *port+10+len(nodes.EVMChains)); err != nil {
 			fmt.Println("Couldn't start Solana:", err)
 		}
 	}
@@ -196,24 +207,24 @@ func runChains(args []string) {
 		os.Exit(0)
 	}()
 
-	var gd *guard // limits on a shared server (app_limits.go)
+	var gd *door.Guard // limits on a shared server (door/limits.go)
 	if *shared {
-		gd = newGuard(DefaultLimits())
+		gd = door.NewGuard(door.DefaultLimits())
 	}
 	m := http.NewServeMux()
-	var listed exchangeListing // the exchanges on these chains (exchange_list.go)
-	m.Handle("/exchanges", handle(func(empty) ([]ExchangeEntry, error) { return listed.all(*shared), nil }))
-	m.Handle("/exchanges/add", localOnly(true, handle(listed.add)))
-	m.Handle("/chains", handle(func(empty) ([]ChainStatus, error) {
-		var out []ChainStatus
+	var listed exchange.ExchangeListing // the exchanges on these chains (exchange/list.go)
+	m.Handle("/exchanges", door.Handle(func(talk.Empty) ([]talk.ExchangeEntry, error) { return listed.All(*shared), nil }))
+	m.Handle("/exchanges/add", door.LocalOnly(true, door.Handle(listed.Add)))
+	m.Handle("/chains", door.Handle(func(talk.Empty) ([]nodes.ChainStatus, error) {
+		var out []nodes.ChainStatus
 		for id, e := range engines {
 			s := e.Snapshot()
-			out = append(out, ChainStatus{ID: id, RPC: e.RPCAddr(), Progress: s.Progress, Ready: s.Ready, Network: e.cfg.Network, Index: e.cfg.AddrIndex,
+			out = append(out, nodes.ChainStatus{ID: id, RPC: e.RPCAddr(), Progress: s.Progress, Ready: s.Ready, Network: e.Cfg.Network, Index: e.Cfg.AddrIndex,
 				Gateway: "/rpc/" + id, Shared: *shared})
 		}
 		for id, ee := range evms {
-			progress, failed, ready := ee.where()
-			cs := ChainStatus{ID: id, RPC: ee.cfg.RPCURL, Progress: progress, Ready: ready}
+			progress, failed, ready := ee.Where()
+			cs := nodes.ChainStatus{ID: id, RPC: ee.Cfg.RPCURL, Progress: progress, Ready: ready}
 			if failed != "" {
 				cs.Progress = "Failed: " + failed
 			}
@@ -224,81 +235,81 @@ func runChains(args []string) {
 			out = append(out, cs)
 		}
 		for _, p := range publics {
-			out = append(out, p.status())
+			out = append(out, p.Status())
 		}
 		if sol != nil {
-			out = append(out, sol.status(delay))
+			out = append(out, sol.Status(delay))
 		}
 		sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 		return out, nil
 	}))
 	for id, e := range engines {
-		m.Handle("/rpc/"+id, rpcGateway(e.RPCAddr, gd))
+		m.Handle("/rpc/"+id, nodes.RPCGateway(e.RPCAddr, gd))
 	}
-	m.Handle("/contract", localOnly(*shared, handle(func(r ContractReq) (empty, error) {
+	m.Handle("/contract", door.LocalOnly(*shared, door.Handle(func(r nodes.ContractReq) (talk.Empty, error) {
 		p, ok := publics[r.Chain]
 		if !ok {
-			return empty{}, userErr("%s isn't a public test network here.", r.Chain)
+			return talk.Empty{}, basics.UserErr("%s isn't a public test network here.", r.Chain)
 		}
-		return empty{}, p.register(r.contracts())
+		return talk.Empty{}, p.Register(r.Contracts())
 	})))
-	m.Handle("/faucet", localOnly(*shared, handle(func(r FaucetReq) (FaucetResp, error) {
+	m.Handle("/faucet", door.LocalOnly(*shared, door.Handle(func(r talk.FaucetReq) (talk.FaucetResp, error) {
 		if p, ok := publics[r.Chain]; ok {
-			return FaucetResp{}, userErr("%s is a public test network: get coins from a %s faucet instead.", p.c.Network, p.c.Network)
+			return talk.FaucetResp{}, basics.UserErr("%s is a public test network: get coins from a %s faucet instead.", p.C.Network, p.C.Network)
 		}
-		if r.Chain == solID && sol != nil {
-			if r.Sats <= 0 || r.Sats > 25*unit {
-				return FaucetResp{}, userErr("Ask for up to 25 SOL.")
+		if r.Chain == basics.SolID && sol != nil {
+			if r.Sats <= 0 || r.Sats > 25*basics.Unit {
+				return talk.FaucetResp{}, basics.UserErr("Ask for up to 25 SOL.")
 			}
-			to, err := parseSolAddr(r.Addr)
+			to, err := nodes.ParseSolAddr(r.Addr)
 			if err != nil {
-				return FaucetResp{}, err
+				return talk.FaucetResp{}, err
 			}
-			return FaucetResp{Amt: r.Sats}, sol.sim.give(to, uint64(r.Sats)*lamportsPerUnit)
+			return talk.FaucetResp{Amt: r.Sats}, sol.Sim.Give(to, uint64(r.Sats)*basics.LamportsPerUnit)
 		}
 		if ee, ok := evms[r.Chain]; ok {
-			if r.Sats <= 0 || r.Sats > 25*unit {
-				return FaucetResp{}, userErr("Ask for up to 25 %s.", ee.Info().Ticker)
+			if r.Sats <= 0 || r.Sats > 25*basics.Unit {
+				return talk.FaucetResp{}, basics.UserErr("Ask for up to 25 %s.", ee.Info().Ticker)
 			}
-			return FaucetResp{Amt: r.Sats}, ee.FundAddress(r.Addr, r.Sats)
+			return talk.FaucetResp{Amt: r.Sats}, ee.FundAddress(r.Addr, r.Sats)
 		}
 		e, ok := engines[r.Chain]
 		if !ok {
-			return FaucetResp{}, userErr("Unknown chain.")
+			return talk.FaucetResp{}, basics.UserErr("Unknown chain.")
 		}
-		if r.Sats <= 0 || r.Sats > 25*unit {
-			return FaucetResp{}, userErr("Ask for up to 25 coins.")
+		if r.Sats <= 0 || r.Sats > 25*basics.Unit {
+			return talk.FaucetResp{}, basics.UserErr("Ask for up to 25 coins.")
 		}
 		op, err := e.Faucet(r.Script, r.Sats)
-		return FaucetResp{op, r.Sats}, err
+		return talk.FaucetResp{Op: op, Amt: r.Sats}, err
 	})))
-	m.Handle("/mine", localOnly(*shared, handle(func(r MineReq) (empty, error) {
+	m.Handle("/mine", door.LocalOnly(*shared, door.Handle(func(r talk.MineReq) (talk.Empty, error) {
 		if p, ok := publics[r.Chain]; ok {
-			return empty{}, userErr("Blocks come by themselves on %s; there's nothing to mine.", p.c.Network)
+			return talk.Empty{}, basics.UserErr("Blocks come by themselves on %s; there's nothing to mine.", p.C.Network)
 		}
 		// Before a skip in time, a block with what already waits: over a real
 		// day it would be in one, and an exit window is much of what's skipped.
-		if r.Chain == solID && sol != nil {
+		if r.Chain == basics.SolID && sol != nil {
 			if r.Secs > 0 {
-				if err := sol.sim.mine(1, 0); err != nil {
-					return empty{}, err
+				if err := sol.Sim.Mine(1, 0); err != nil {
+					return talk.Empty{}, err
 				}
 			}
-			return empty{}, sol.sim.mine(r.N, r.Secs)
+			return talk.Empty{}, sol.Sim.Mine(r.N, r.Secs)
 		}
 		if ee, ok := evms[r.Chain]; ok {
 			if r.Secs > 0 {
 				if err := ee.MineEth(1, 0); err != nil {
-					return empty{}, err
+					return talk.Empty{}, err
 				}
 			}
-			return empty{}, ee.MineEth(r.N, r.Secs)
+			return talk.Empty{}, ee.MineEth(r.N, r.Secs)
 		}
 		e, ok := engines[r.Chain]
 		if !ok {
-			return empty{}, userErr("Unknown chain.")
+			return talk.Empty{}, basics.UserErr("Unknown chain.")
 		}
-		return empty{}, e.Mine(r.N)
+		return talk.Empty{}, e.Mine(r.N)
 	})))
 	ln, url := listen(*port)
 	fmt.Println("Castlekeep test chains (test networks only)")
@@ -308,7 +319,7 @@ func runChains(args []string) {
 		fmt.Println("Shared: other computers reach the Bitcoin node only through the gateway (a few reading calls and sending transactions); the faucet, mining and contract endpoints only answer programs on this server.")
 	}
 	if testnets {
-		fmt.Println("Public test networks (coins with no value). Exit window for new EVM vaults:", durText(delay))
+		fmt.Println("Public test networks (coins with no value). Exit window for new EVM vaults:", nodes.DurText(delay))
 	}
 	if signet && len(engines) > 0 {
 		fmt.Println("Bitcoin signet: the first start downloads the signet chain (a few GB; it can take hours).")
@@ -338,8 +349,8 @@ func runChains(args []string) {
 	if !underStart() {
 		fmt.Println("Press Ctrl+C here to stop the nodes.")
 	}
-	refused := &oddLog{name: "The chains program"} // app_odd.go
-	serveHTTP(ln, ownPagesUnless(*shared, watchOdd(refused, perAddress(func() *guard { return gd }, m))))
+	refused := &door.OddLog{Name: "The chains program"} // door/odd.go
+	door.ServeHTTP(ln, door.OwnPagesUnless(*shared, door.WatchOdd(refused, door.PerAddress(func() *door.Guard { return gd }, m))))
 }
 
 func runExchange(args []string) {
@@ -350,18 +361,18 @@ func runExchange(args []string) {
 	chains := fs.String("chains", "http://127.0.0.1:9100", "the chains service")
 	stock := fs.Int64("stock", 20, "test coins the exchange starts with on each chain")
 	noBrowser := fs.Bool("no-browser", false, "don't open the admin page")
-	data := fs.String("data", DataDir(), "folder for the exchange's saved data (exchange.json)")
+	data := fs.String("data", store.DataDir(), "folder for the exchange's saved data (exchange.json)")
 	fresh := fs.Bool("fresh", false, "start a new exchange (the old file is renamed, not deleted)")
 	protect := fs.Bool("password", false, "protect the saved file with a password (asked for at start)")
 	unprotect := fs.Bool("remove-password", false, "save the file in plain text again")
 	shared := fs.Bool("shared", false, "on a server other people's wallets reach (SERVER.md): every request must be signed by its wallet and may only touch that wallet's vaults; modes, prices and the admin page need the admin token")
-	maxAccounts := fs.Int("max-accounts", DefaultLimits().Accounts, "with -shared: the most accounts (wallets) the exchange takes")
+	maxAccounts := fs.Int("max-accounts", door.DefaultLimits().Accounts, "with -shared: the most accounts (wallets) the exchange takes")
 	fs.Parse(args)
-	if !validName(*name) {
+	if !basics.ValidName(*name) {
 		fmt.Println("Use only letters, digits, - and _ in -name (up to 32).")
 		os.Exit(1)
 	}
-	first := exchangeFile(*name) == "exchange.json"
+	first := exchange.ExchangeFile(*name) == "exchange.json"
 	portGiven := false
 	fs.Visit(func(f *flag.Flag) { portGiven = portGiven || f.Name == "port" })
 	if !first && !portGiven {
@@ -377,111 +388,111 @@ func runExchange(args []string) {
 	}
 
 	cfgs, rpc, eps := waitChains(*chains)
-	x, err := NewExchange(cfgs, rpc)
+	x, err := exchange.NewExchange(cfgs, rpc)
 	if err != nil {
 		fmt.Println("Couldn't connect to the test nodes:", err)
 		os.Exit(1)
 	}
-	for _, c := range evmAll() {
+	for _, c := range nodes.EVMAll() {
 		if ep := eps[c.ID]; ep != nil {
-			x.AttachEVM(c.ID, *ep, dollars(c.Price))
+			x.AttachEVM(c.ID, *ep, basics.Dollars(c.Price))
 			if ep.Public {
-				x.evm[c.ID].announce = announceContract(*chains, c.ID)
-				x.evm[c.ID].lookup = lookupContract(*chains, c.ID)
+				x.EVM[c.ID].Announce = nodes.AnnounceContract(*chains, c.ID)
+				x.EVM[c.ID].Lookup = nodes.LookupContract(*chains, c.ID)
 			}
 		}
 	}
-	file := netFile(*data, exchangeFile(*name), onPublic(cfgs, eps))
-	loaded := startSealed(file, "the exchange's file", *fresh, *protect, *unprotect, func(k *sealKey) { x.seal = k }, x.Load)
+	file := netFile(*data, exchange.ExchangeFile(*name), onPublic(cfgs, eps))
+	loaded := store.StartSealed(file, "the exchange's file", *fresh, *protect, *unprotect, func(k *store.SealKey) { x.Seal = k }, x.Load)
 	if !first {
 		x.SetName(*name)
 	}
-	for id, xc := range x.chains {
-		if xc.cfg.Network == "signet" {
-			fmt.Printf("Signet: send coins to the exchange's wallet at %s (from a public signet faucet). It finds them by itself.\n", address(xc.pay, &xc.cfg.Params))
+	for id, xc := range x.Chains {
+		if xc.Cfg.Network == "signet" {
+			fmt.Printf("Signet: send coins to the exchange's wallet at %s (from a public signet faucet). It finds them by itself.\n", nodes.Address(xc.Pay, &xc.Cfg.Params))
 			continue
 		}
 		if loaded {
 			continue // its coins are in the saved file
 		}
-		var f FaucetResp
-		if err := call(*chains, "/faucet", FaucetReq{Chain: id, Script: x.WalletScript(id), Sats: *stock * unit}, &f); err != nil {
+		var f talk.FaucetResp
+		if err := door.Call(*chains, "/faucet", talk.FaucetReq{Chain: id, Script: x.WalletScript(id), Sats: *stock * basics.Unit}, &f); err != nil {
 			fmt.Println("Couldn't get test coins:", err)
 			os.Exit(1)
 		}
 		x.AddCoins(id, f.Op, f.Amt)
-		call(*chains, "/mine", MineReq{Chain: id, N: 1}, nil)
+		door.Call(*chains, "/mine", talk.MineReq{Chain: id, N: 1}, nil)
 	}
-	for id, xe := range x.evm {
-		if isUSD(id) {
+	for id, xe := range x.EVM {
+		if basics.IsUSD(id) {
 			continue // on Ethereum's network, at the same address
 		}
-		if xe.c.public {
-			c, _ := evmByID(id)
+		if xe.C.Public {
+			c, _ := nodes.EVMByID(id)
 			fmt.Printf("%s: send test %s to the exchange's address %s (from a faucet for %s). It puts the %s on %s by itself once they arrive.\n",
-				c.netName(), c.Ticker, xe.addr, c.Network, contractWord(id), c.Network)
+				c.NetName(), c.Ticker, xe.Addr, c.Network, nodes.ContractWord(id), c.Network)
 			continue
 		}
-		if loaded && fromWei(xe.c.balance(xe.addr)) >= unit {
+		if loaded && nodes.FromWei(xe.C.Balance(xe.Addr)) >= basics.Unit {
 			continue // funded on an earlier run
 		}
-		if err := call(*chains, "/faucet", FaucetReq{Chain: id, Addr: xe.addr, Sats: *stock * unit}, nil); err != nil {
-			fmt.Printf("Couldn't get test %s: %v\n", xe.ticker, err)
+		if err := door.Call(*chains, "/faucet", talk.FaucetReq{Chain: id, Addr: xe.Addr, Sats: *stock * basics.Unit}, nil); err != nil {
+			fmt.Printf("Couldn't get test %s: %v\n", xe.Ticker, err)
 			os.Exit(1)
 		}
 	}
-	x.DefaultFees()   // 0.5% on trades, 0.1% on orders (exchange_fee.go), unless the operator set them
-	x.DefaultMaker()  // the exchange's own quotes, prices moving by themselves (exchange_maker.go), unless the operator set them
-	x.DefaultPrices() // real-world prices (chart_prices.go), unless the operator chose test prices
-	x.StartPrices(realSources(*prices == "kraken")...)
-	x.DefaultReserves() // hourly proof of reserves (exchange_reserves.go), unless the operator set it
+	x.DefaultFees()   // 0.5% on trades, 0.1% on orders (exchange/fee.go), unless the operator set them
+	x.DefaultMaker()  // the exchange's own quotes, prices moving by themselves (exchange/maker.go), unless the operator set them
+	x.DefaultPrices() // real-world prices (exchange/chart_prices.go), unless the operator chose test prices
+	x.StartPrices(exchange.RealSources(*prices == "kraken")...)
+	x.DefaultReserves() // hourly proof of reserves (exchange/reserves.go), unless the operator set it
 	x.SaveTo(file)
-	onStop(x.SaveAndStop)
+	store.OnStop(x.SaveAndStop)
 	adminQuery := ""
 	if *shared {
 		adminQuery = "?token=" + x.Shared()
-		l := DefaultLimits()
+		l := door.DefaultLimits()
 		l.Accounts = *maxAccounts
 		x.SetLimits(l)
 	}
 	go func() {
 		for range time.Tick(time.Second) {
-			carryOn("the exchange", x.Tick)
+			basics.CarryOn("the exchange", x.Tick)
 		}
 	}()
-	x.odd.name, x.tell.name = "The exchange", "Castlekeep exchange"
+	x.Odd.Name, x.Tell.Name = "The exchange", "Castlekeep exchange"
 	if !first {
-		x.tell.name += " " + *name
+		x.Tell.Name += " " + *name
 	}
-	go tellLoop("the exchange", x.tellRound) // app_tell.go
+	go health.TellLoop("the exchange", x.TellRound) // health/tell.go
 	ln, url := listen(*port)
-	go x.announce(*chains, url, exchangePath(*name)) // so wallets find it (exchange_list.go)
+	go x.Announce(*chains, url, exchange.ExchangePath(*name)) // so wallets find it (exchange/list.go)
 	fmt.Println("Castlekeep exchange server (test networks only)")
 	fmt.Println("Its name is " + x.About().Name + ". Wallets on the same chains find it by themselves.")
-	fmt.Println("It holds only the exchange's keys. Saved in:", file, savedHow(x.seal))
+	fmt.Println("It holds only the exchange's keys. Saved in:", file, store.SavedHow(x.Seal))
 	fmt.Println("Admin page:", url+"/"+adminQuery)
 	if *shared {
 		fmt.Println("Shared: every request must be signed by its wallet and may only touch that wallet's own vaults.")
 		fmt.Println("The admin page and changing modes or prices need the token in the address above. Keep it to yourself;")
-		fmt.Println("on the server's web address it's  https://<your server>" + exchangePath(*name) + "/" + adminQuery)
+		fmt.Println("on the server's web address it's  https://<your server>" + exchange.ExchangePath(*name) + "/" + adminQuery)
 	} else if !underStart() && first {
 		fmt.Println("Next, in another window:  go run . wallet")
 	}
 	if !*noBrowser {
 		openBrowser(url + "/" + adminQuery)
 	}
-	serveHTTP(ln, ownPagesUnless(*shared, exchangeSite(x)))
+	door.ServeHTTP(ln, door.OwnPagesUnless(*shared, exchangeSite(x)))
 }
 
 // exchangeSite is all the exchange serves: what wallets and its admin page ask,
 // that page, and the public proof of reserves.
-func exchangeSite(x *Exchange) http.Handler {
+func exchangeSite(x *exchange.Exchange) http.Handler {
 	m := http.NewServeMux()
 	m.Handle("/v1/", x.Handler())
 	m.HandleFunc("/reserves", reservesPage)
 	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		b, _ := exchangeFS.ReadFile("web/exchange.html")
-		servePage(w, r, string(b))
+		door.ServePage(w, r, string(b))
 	})
 	return m
 }
@@ -490,12 +501,12 @@ func exchangeSite(x *Exchange) http.Handler {
 var towerFS embed.FS
 
 // towerSite is all the watchtower serves.
-func towerSite(t *Tower) http.Handler {
+func towerSite(t *watchtower.Tower) http.Handler {
 	m := http.NewServeMux()
 	m.Handle("/v1/", t.Handler())
 	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		b, _ := towerFS.ReadFile("web/tower.html")
-		servePage(w, r, string(b))
+		door.ServePage(w, r, string(b))
 	})
 	return m
 }
@@ -505,59 +516,59 @@ func runWatchtower(args []string) {
 	port := fs.Int("port", 9400, "port for the watchtower and its page")
 	chains := fs.String("chains", "http://127.0.0.1:9100", "the chains service")
 	noBrowser := fs.Bool("no-browser", false, "don't open its page")
-	data := fs.String("data", DataDir(), "folder for the watchtower's saved data (watchtower.json)")
+	data := fs.String("data", store.DataDir(), "folder for the watchtower's saved data (watchtower.json)")
 	fresh := fs.Bool("fresh", false, "start a new watchtower (the old file is renamed, not deleted)")
 	shared := fs.Bool("shared", false, "on a server other people's wallets reach (SERVER.md): its page, which lists every wallet it watches, needs the admin token")
-	maxWallets := fs.Int("max-wallets", DefaultLimits().Accounts, "with -shared: the most wallets the watchtower watches for")
+	maxWallets := fs.Int("max-wallets", door.DefaultLimits().Accounts, "with -shared: the most wallets the watchtower watches for")
 	fs.Parse(args)
 
 	cfgs, rpc, eps := waitChains(*chains)
-	t, err := NewTower(cfgs, rpc)
+	t, err := watchtower.NewTower(cfgs, rpc)
 	if err != nil {
 		fmt.Println("Couldn't connect to the test nodes:", err)
 		os.Exit(1)
 	}
-	for _, c := range evmAll() {
+	for _, c := range nodes.EVMAll() {
 		if ep := eps[c.ID]; ep != nil {
 			t.AttachEVM(c.ID, *ep)
 		}
 	}
 	file := netFile(*data, "watchtower.json", onPublic(cfgs, eps))
-	startFile(file, *fresh, t.Load)
+	store.StartFile(file, *fresh, t.Load)
 	t.SaveTo(file)
-	onStop(t.SaveAndStop)
+	store.OnStop(t.SaveAndStop)
 	pageQuery := ""
 	if *shared {
 		pageQuery = "?token=" + t.Shared()
-		l := DefaultLimits()
+		l := door.DefaultLimits()
 		l.Accounts = *maxWallets
 		t.SetLimits(l)
 	}
 	// Its own coins, only to pay gas when it submits a state on an EVM chain.
-	for _, c := range evmAll() {
-		te := t.evm[c.ID]
+	for _, c := range nodes.EVMAll() {
+		te := t.EVM[c.ID]
 		if te == nil {
 			continue
 		}
-		if te.public {
+		if te.Public {
 			fmt.Printf("%s: send a little test %s (0.01 is plenty) to the watchtower's fee address %s, from a faucet for %s. It pays the gas when it submits a state for you.\n",
-				c.netName(), c.Ticker, te.addr(t), c.Network)
+				c.NetName(), c.Ticker, te.Addr(t), c.Network)
 			continue
 		}
-		if fromWei(te.c.balance(te.addr(t))) >= towerFeeMin {
+		if nodes.FromWei(te.C.Balance(te.Addr(t))) >= watchtower.TowerFeeMin {
 			continue // funded on an earlier run
 		}
-		if err := call(*chains, "/faucet", FaucetReq{Chain: c.ID, Addr: te.addr(t), Sats: unit}, nil); err != nil {
+		if err := door.Call(*chains, "/faucet", talk.FaucetReq{Chain: c.ID, Addr: te.Addr(t), Sats: basics.Unit}, nil); err != nil {
 			fmt.Printf("Couldn't get test %s for its fees: %v\n", c.Ticker, err)
 		}
 	}
 	go func() {
 		for range time.Tick(3 * time.Second) {
-			carryOn("the watchtower", t.Tick)
+			basics.CarryOn("the watchtower", t.Tick)
 		}
 	}()
-	t.odd.name, t.tell.name = "The watchtower", "Castlekeep watchtower"
-	go tellLoop("the watchtower", t.tellRound) // app_tell.go
+	t.Odd.Name, t.Tell.Name = "The watchtower", "Castlekeep watchtower"
+	go health.TellLoop("the watchtower", t.TellRound) // health/tell.go
 	ln, url := listen(*port)
 	fmt.Println("Castlekeep watchtower (test networks only)")
 	fmt.Println("It holds no keys to your coins: only transactions your wallet signed in advance, which pay you.")
@@ -574,7 +585,7 @@ func runWatchtower(args []string) {
 	if !*noBrowser {
 		openBrowser(url + "/" + pageQuery)
 	}
-	serveHTTP(ln, ownPagesUnless(*shared, towerSite(t)))
+	door.ServeHTTP(ln, door.OwnPagesUnless(*shared, towerSite(t)))
 }
 
 func runWallet(args []string) {
@@ -584,14 +595,14 @@ func runWallet(args []string) {
 	exch := fs.String("exchange", "http://127.0.0.1:9200", "the exchange server")
 	noBrowser := fs.Bool("no-browser", false, "don't open the browser automatically")
 	name := fs.String("name", "", "a name for this wallet, e.g. alice (run a second wallet with -name bob -port 9301)")
-	data := fs.String("data", DataDir(), "folder for the wallet's saved data")
+	data := fs.String("data", store.DataDir(), "folder for the wallet's saved data")
 	fresh := fs.Bool("fresh", false, "start a new wallet with new keys (the old file is renamed, not deleted)")
 	protect := fs.Bool("password", false, "protect the saved file with a password (asked for at start)")
 	unprotect := fs.Bool("remove-password", false, "save the file in plain text again")
 	towerURL := fs.String("watchtower", "", "a separate watchtower to keep up to date, e.g. http://127.0.0.1:9400; more after commas (remembered; \"off\" to stop using it)")
 	serverFlag := fs.String("server", "", "a shared server (SERVER.md), e.g. https://castlekeep.example.com: its chains, exchange and watchtower in one address (remembered; \"local\" to use the programs on this computer again)")
 	fs.Parse(args)
-	if !validName(*name) {
+	if !basics.ValidName(*name) {
 		fmt.Println("Use only letters, digits, - and _ in -name.")
 		os.Exit(1)
 	}
@@ -599,7 +610,7 @@ func runWallet(args []string) {
 	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
 	// A shared server: typed now, or remembered from last time (unless the
 	// chains or exchange were given instead).
-	server, setServer := cleanServer(*serverFlag), given["server"]
+	server, setServer := wallet.CleanServer(*serverFlag), given["server"]
 	if server == "https://local" {
 		server = ""
 	} else if !setServer && !given["chains"] && !given["exchange"] {
@@ -609,7 +620,7 @@ func runWallet(args []string) {
 		}
 	}
 	if server != "" {
-		c, e, _ := serverURLs(server)
+		c, e, _ := wallet.ServerURLs(server)
 		if !given["chains"] {
 			*chains = c
 		}
@@ -619,22 +630,22 @@ func runWallet(args []string) {
 	}
 
 	cfgs, rpc, eps := waitChains(*chains)
-	w, err := NewWallet(*exch, cfgs, rpc)
+	w, err := wallet.NewWallet(*exch, cfgs, rpc)
 	if err != nil {
 		fmt.Println("Couldn't connect to the test nodes:", err)
 		os.Exit(1)
 	}
-	for _, c := range evmAll() {
+	for _, c := range nodes.EVMAll() {
 		if ep := eps[c.ID]; ep != nil {
 			w.AttachEVM(c.ID, *ep)
 			if ep.Public {
-				w.evm[c.ID].lookup = lookupContract(*chains, c.ID)
+				w.EVM[c.ID].Lookup = nodes.LookupContract(*chains, c.ID)
 			}
 		}
 	}
-	w.ListExchanges(*chains, server) // the other exchanges (wallet_exchanges.go)
+	w.ListExchanges(*chains, server) // the other exchanges (wallet/exchanges.go)
 	file := netFile(*data, walletFile(*name), onPublic(cfgs, eps))
-	loaded := startSealed(file, "your wallet", *fresh, *protect, *unprotect, func(k *sealKey) { w.seal = k }, w.Load)
+	loaded := store.StartSealed(file, "your wallet", *fresh, *protect, *unprotect, func(k *store.SealKey) { w.Seal = k }, w.Load)
 	if !loaded {
 		w.SetName(*name)
 	}
@@ -645,7 +656,7 @@ func runWallet(args []string) {
 	if server != "" {
 		fmt.Println("Server:", server, "(its chains, exchange and watchtower)")
 		// Its watchtower, unless this wallet already uses one.
-		if _, _, t := serverURLs(server); *towerURL == "" && w.TowerURL() == "" && towerAnswers(t) {
+		if _, _, t := wallet.ServerURLs(server); *towerURL == "" && w.TowerURL() == "" && wallet.TowerAnswers(t) {
 			*towerURL = t
 		}
 	}
@@ -668,8 +679,8 @@ func runWallet(args []string) {
 				os.Exit(1)
 			}
 		}
-		for _, u := range strings.Split(more, ",") { // wallet_watchers.go
-			if u = strings.TrimSpace(u); u != "" && !w.watchedBy(u) {
+		for _, u := range strings.Split(more, ",") { // wallet/watchers.go
+			if u = strings.TrimSpace(u); u != "" && !w.WatchedBy(u) {
 				if err := w.AddWatcher(u); err != nil {
 					fmt.Printf("Couldn't add the watchtower at %s: %v\n", u, err)
 				}
@@ -682,7 +693,7 @@ func runWallet(args []string) {
 	if u := w.TowerURL(); u != "" {
 		fmt.Println("Separate watchtower:", u, "(it gets each new state before the old one is given up; -watchtower off to stop)")
 	}
-	engines := walletEngines(w, cfgs, eps, *chains, loaded, func(s string) { fmt.Println(s) })
+	engines := wallet.WalletEngines(w, cfgs, eps, *chains, loaded, func(s string) { fmt.Println(s) })
 	w.FindExchanges()
 	page := walletHandler(w, engines)
 	ln, url := listen(*port)
@@ -691,15 +702,15 @@ func runWallet(args []string) {
 		fmt.Println("Wallet name:", *name)
 	}
 	fmt.Println("It holds only your keys. Exchange server:", *exch)
-	for _, o := range w.everywhere()[1:] {
-		fmt.Println("It also uses the exchange "+o.about().Name+":", o.url())
+	for _, o := range w.Everywhere()[1:] {
+		fmt.Println("It also uses the exchange "+o.About().Name+":", o.URL())
 	}
-	fmt.Println("Saved in:", file, savedHow(w.seal))
+	fmt.Println("Saved in:", file, store.SavedHow(w.Seal))
 	fmt.Println("Open:", url)
 	if !*noBrowser {
 		openBrowser(url)
 	}
-	http.Serve(ln, ownPages(page)) // app_own_pages.go
+	http.Serve(ln, door.OwnPages(page)) // door/pages.go
 }
 
 // holdsKey says whether a node's address has something in it that only its
@@ -730,4 +741,10 @@ func nodesToShare(shared bool, nodes map[string]string) error {
 		}
 	}
 	return nil
+}
+
+// reservesPage serves the public page.
+func reservesPage(w http.ResponseWriter, r *http.Request) {
+	b, _ := exchangeFS.ReadFile("web/reserves.html")
+	door.ServePage(w, r, string(b))
 }

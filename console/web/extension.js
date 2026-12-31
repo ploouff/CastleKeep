@@ -75,7 +75,7 @@
       w.prices = at && at.URL || server + "/exchange";
       w.alerts = ((await get("/api/alerts")).Alerts || []).map(a => ({id: a.ID, chain: a.Chain, ticker: a.Ticker, price: a.Price, up: !!a.Up}));
       w.regular = (await get("/api/regular").catch(() => ({}))).Next || 0; // when it has to be running for a regular buy
-      w.lookout = await get("/api/lookout").catch(() => []); // what to ask the chains about its vaults (wallet_lookout.go)
+      w.lookout = await get("/api/lookout").catch(() => []); // what to ask the chains about its vaults (wallet/lookout.go)
     }
     const is = JSON.stringify([w, !!pin.locked]);
     if (is === sent || over) return;

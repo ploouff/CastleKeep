@@ -10,29 +10,34 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
-	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"castlekeep-console/exchange"
+	"castlekeep-console/nodes"
+	"castlekeep-console/rules"
+	"castlekeep-console/talk"
+	"castlekeep-console/wallet"
 )
 
 // openReady is a public test network with the contracts on it and coins in
 // the wallet, and the page that shows the vault.
-func openReady(t *testing.T, exitSecs int64) (*publicEnv, *walletEngine) {
+func openReady(t *testing.T, exitSecs int64) (*publicEnv, *wallet.WalletEngine) {
 	t.Helper()
 	s := newPublicEnv(t, exitSecs)
-	s.faucet(s.xe.addr, oneCoin)
-	s.faucet(s.we.addr, oneCoin)
-	for i := 0; !s.we.checked || !s.we.qChecked; i++ {
+	s.faucet(s.xe.Addr, oneCoin)
+	s.faucet(s.we.Addr, oneCoin)
+	for i := 0; !s.we.Checked || !s.we.QChecked; i++ {
 		if i > 20 {
-			t.Fatalf("no contracts: exchange %q, wallet %q", s.xe.setupNote, s.we.setupNote)
+			t.Fatalf("no contracts: exchange %q, wallet %q", s.xe.SetupNote, s.we.SetupNote)
 		}
 		s.tick()
 	}
-	return s, newWalletEngine(s.w, "eth", publicInfo(evmChains[0], exitSecs), "")
+	return s, wallet.NewWalletEngine(s.w, "eth", nodes.PublicInfo(nodes.EVMChains[0], exitSecs), "")
 }
 
 func (s *publicEnv) states() int {
@@ -51,7 +56,7 @@ func TestDepositReadTooEarly(t *testing.T) {
 		name := map[bool]string{false: "Ordinary", true: "Quantum"}[pq]
 		t.Run(name, func(t *testing.T) {
 			s, page := openReady(t, 3600)
-			cacheFor = time.Hour // (newPublicEnv puts it back)
+			nodes.CacheFor = time.Hour // (newPublicEnv puts it back)
 			s.automine(false)
 			s.ok(s.w.EthOpen("eth", 10_000_000, pq))
 			v := page.Snapshot().Vault
@@ -64,7 +69,7 @@ func TestDepositReadTooEarly(t *testing.T) {
 			s.mine()
 			s.tick()
 			if s.states() != 1 {
-				t.Fatalf("the deposit is in a block, but there's no state #0 (fault %q)", s.we.vault.exchFault)
+				t.Fatalf("the deposit is in a block, but there's no state #0 (fault %q)", s.we.Vault.ExchFault)
 			}
 			if sn := page.Snapshot(); sn.Vault.Status != "open" || sn.Vault.UserSats != 10_000_000 || sn.Mempool != 0 {
 				t.Fatalf("after the block: %+v, %d waiting", sn.Vault, sn.Mempool)
@@ -109,9 +114,9 @@ func TestDepositNodeBehind(t *testing.T) {
 			var behind atomic.Bool
 			url := behindNode(t, s.url, &behind, at)
 			if who == "wallet" {
-				s.we.c.url, s.we.q.url = url, url
+				s.we.C.URL, s.we.Q.URL = url, url
 			} else {
-				s.xe.c.url, s.xe.q.url = url, url
+				s.xe.C.URL, s.xe.Q.URL = url, url
 			}
 			s.ok(s.w.EthOpen("eth", 10_000_000, false))
 			behind.Store(true)
@@ -126,7 +131,7 @@ func TestDepositNodeBehind(t *testing.T) {
 			behind.Store(false)
 			s.tick()
 			if s.states() != 1 || page.Snapshot().Vault.Status != "open" {
-				t.Fatalf("the node caught up, but the vault isn't open (fault %q)", s.we.vault.exchFault)
+				t.Fatalf("the node caught up, but the vault isn't open (fault %q)", s.we.Vault.ExchFault)
 			}
 			s.ok(s.w.Order("eth", "sell", 1_000_000))
 		})
@@ -138,20 +143,20 @@ func TestDepositStuckBefore(t *testing.T) {
 	t.Run("Wallet gave up", func(t *testing.T) {
 		s, _ := openReady(t, 3600)
 		s.ok(s.w.EthOpen("eth", 10_000_000, false))
-		s.we.vault.exchFault = "the vault on the chain isn't ours"
+		s.we.Vault.ExchFault = "the vault on the chain isn't ours"
 		s.tick()
-		if s.states() != 1 || s.we.vault.exchFault != "" {
-			t.Fatalf("still stuck: %d states, %q", s.states(), s.we.vault.exchFault)
+		if s.states() != 1 || s.we.Vault.ExchFault != "" {
+			t.Fatalf("still stuck: %d states, %q", s.states(), s.we.Vault.ExchFault)
 		}
 		s.ok(s.w.Order("eth", "sell", 1_000_000))
 	})
 	t.Run("Exchange forgot its offer", func(t *testing.T) {
 		s, _ := openReady(t, 3600)
 		s.ok(s.w.EthOpen("eth", 10_000_000, false))
-		id := s.we.vault.key()
-		s.xe.vaults[id] = &xEthVault{id: s.we.vault.id, vaultBase: vaultBase{account: s.w.Account, chain: "eth"}, user: s.we.addr, exchLast: -1}
+		id := s.we.Vault.Key()
+		s.xe.Vaults[id] = &exchange.XEthVault{ID: s.we.Vault.ID, VaultBase: exchange.VaultBase{Account: s.w.Account, Chain: "eth"}, User: s.we.Addr, ExchLast: -1}
 		s.tick()
-		if s.states() != 1 || len(s.xe.vaults[id].states) != 1 {
+		if s.states() != 1 || len(s.xe.Vaults[id].States) != 1 {
 			t.Fatalf("still stuck: %d states", s.states())
 		}
 		s.ok(s.w.Order("eth", "sell", 1_000_000))
@@ -159,19 +164,19 @@ func TestDepositStuckBefore(t *testing.T) {
 	t.Run("Signed, then the exchange forgot", func(t *testing.T) {
 		s, _ := openReady(t, 3600)
 		s.ok(s.w.EthOpen("eth", 10_000_000, false))
-		off := EthStateOffer{VaultID: s.we.vault.key(), Label: "Opening balance", UserSats: 10_000_000}
-		sig, err := s.w.ethSign(s.we, s.we.vault, forState, ethOffered(&off))
+		off := talk.EthStateOffer{VaultID: s.we.Vault.Key(), Label: "Opening balance", UserSats: 10_000_000}
+		sig, err := s.w.EthSign(s.we, s.we.Vault, nodes.ForState, rules.EthOffered(&off))
 		s.ok(err)
-		s.we.vault.wait = &ethWait{Off: off, Sig: sig, Note: tradeNote{Kind: "open"}}
+		s.we.Vault.Wait = &wallet.EthWait{Off: off, Sig: sig, Note: wallet.TradeNote{Kind: "open"}}
 		s.tick()
-		if s.states() != 1 || s.we.vault.wait != nil {
+		if s.states() != 1 || s.we.Vault.Wait != nil {
 			t.Fatalf("still stuck: %d states", s.states())
 		}
 	})
 	t.Run("Someone else's account", func(t *testing.T) {
 		s, _ := openReady(t, 3600)
 		s.ok(s.w.EthOpen("eth", 10_000_000, false))
-		s.xe.vaults[s.we.vault.key()] = &xEthVault{id: s.we.vault.id, vaultBase: vaultBase{account: "somebody", chain: "eth"}, user: s.we.addr, exchLast: -1}
+		s.xe.Vaults[s.we.Vault.Key()] = &exchange.XEthVault{ID: s.we.Vault.ID, VaultBase: exchange.VaultBase{Account: "somebody", Chain: "eth"}, User: s.we.Addr, ExchLast: -1}
 		s.tick()
 		if s.states() != 0 {
 			t.Fatal("the exchange handed a vault to another account")
@@ -191,12 +196,12 @@ func TestDepositExchangeGone(t *testing.T) {
 	if v.Status != "agreeing" || !strings.Contains(v.Waiting, "offline") {
 		t.Fatalf("the exchange is offline: %+v", v)
 	}
-	s.ok(page.Do(ActionReq{Action: "exit"}))
+	s.ok(page.Do(talk.ActionReq{Action: "exit"}))
 	s.tick()
 	if v = page.Snapshot().Vault; v.Status != "exit_window" {
 		t.Fatalf("after the exit request: %+v", v)
 	}
-	if h := s.w.hist[len(s.w.hist)-1]; h.Kind != "exit" || h.Sats != 10_000_000 {
+	if h := s.w.Hist[len(s.w.Hist)-1]; h.Kind != "exit" || h.Sats != 10_000_000 {
 		t.Fatalf("in the history: %+v", h)
 	}
 	nodeCall(t, s.url, "evm_increaseTime", 121)
@@ -204,7 +209,7 @@ func TestDepositExchangeGone(t *testing.T) {
 	if v = page.Snapshot().Vault; v.Status != "ready" {
 		t.Fatalf("after the window: %+v", v)
 	}
-	s.ok(page.Do(ActionReq{Action: "claim"}))
+	s.ok(page.Do(talk.ActionReq{Action: "claim"}))
 	s.tick()
 	if v = page.Snapshot().Vault; v.Status != "closed" {
 		t.Fatalf("after the claim: %+v", v)
@@ -236,12 +241,12 @@ func TestEVMFailedWhenMined(t *testing.T) {
 	t.Run("Deposit", func(t *testing.T) {
 		s, page := openReady(t, 3600)
 		s.ok(s.w.EthOpen("eth", 10_000_000, false))
-		s.we.c.cache.setFinal(true, s.we.vault.openTx, -1)
+		s.we.C.Cache.SetFinal(true, s.we.Vault.OpenTx, -1)
 		s.tick()
-		if s.we.vault != nil || page.Snapshot().Vault != nil {
+		if s.we.Vault != nil || page.Snapshot().Vault != nil {
 			t.Fatal("a deposit that failed still counts as a vault")
 		}
-		if n := s.w.notices; len(n) != 1 || !strings.Contains(n[0].Text, "deposit") {
+		if n := s.w.NoticeList; len(n) != 1 || !strings.Contains(n[0].Text, "deposit") {
 			t.Fatalf("the user wasn't told: %+v", n)
 		}
 		s.ok(s.w.EthOpen("eth", 10_000_000, false))
@@ -258,9 +263,9 @@ func TestEVMFailedWhenMined(t *testing.T) {
 		// The exchange's exit request gets into the block before the settlement.
 		s.automine(false)
 		s.ok(s.w.Settle("eth"))
-		_, err := s.xe.c.sendAs(map[string]string{"from": s.xe.addr, "to": s.xe.c.contract, "gas": "0x30d40",
+		_, err := s.xe.C.SendAs(map[string]string{"from": s.xe.Addr, "to": s.xe.C.Contract, "gas": "0x30d40",
 			"maxPriorityFeePerGas": "0x2540be400", "maxFeePerGas": "0x4a817c800",
-			"data": calldata("requestExit(uint256)", wordInt(s.we.vault.id))}, nil, &TxInfo{}, "", "")
+			"data": nodes.Calldata("requestExit(uint256)", nodes.WordInt(s.we.Vault.ID))}, nil, &talk.TxInfo{}, "", "")
 		s.ok(err)
 		if v := page.Snapshot().Vault; v.Status != "closing" {
 			t.Fatalf("settlement sent: %+v", v)
@@ -285,9 +290,9 @@ func TestEVMFailedWhenMined(t *testing.T) {
 // TestWatchtowersTryAgain: during an exit both watchtowers think they have
 // submitted the newest state, but the network lost it. They submit it again.
 func TestWatchtowersTryAgain(t *testing.T) {
-	old := sendAgainEvery
-	sendAgainEvery = 0
-	defer func() { sendAgainEvery = old }()
+	old := nodes.SendAgainEvery
+	nodes.SendAgainEvery = 0
+	defer func() { nodes.SendAgainEvery = old }()
 	never := "0x" + strings.Repeat("ab", 32)
 	for _, who := range []string{"exchange", "wallet"} {
 		t.Run(who, func(t *testing.T) {
@@ -301,17 +306,17 @@ func TestWatchtowersTryAgain(t *testing.T) {
 			s.ok(err)
 			s.ok(s.w.Order("eth", "buy", 4_000_000))
 			tick := s.x.Tick
-			if xv := s.xe.vaults[s.we.vault.key()]; who == "exchange" {
-				xv.exchLast, xv.exchPend = xv.latest().Index, never
+			if xv := s.xe.Vaults[s.we.Vault.Key()]; who == "exchange" {
+				xv.ExchLast, xv.ExchPend = xv.Latest().Index, never
 			} else {
 				tick = s.w.Tick
-				s.we.vault.userLast, s.we.vault.userPend = s.we.vault.latest().Index, never
+				s.we.Vault.UserLast, s.we.Vault.UserPend = s.we.Vault.Latest().Index, never
 			}
 			s.ok(s.w.Exit("eth"))
 			for i := 0; i < 3; i++ {
 				tick()
 			}
-			st, err := s.x.state(empty{})
+			st, err := s.x.State(talk.Empty{})
 			if s.ok(err); who == "exchange" && st.Vaults[0].Status != "exiting" {
 				t.Fatalf("the admin page says the vault is %q", st.Vaults[0].Status)
 			}
@@ -326,73 +331,22 @@ func TestWatchtowersTryAgain(t *testing.T) {
 // The wallet sends the same transaction again, also after a restart.
 func TestDepositSentAgain(t *testing.T) {
 	s, _ := openReady(t, 3600)
-	old := sendAgainEvery
-	sendAgainEvery = 0
-	defer func() { sendAgainEvery = old }()
+	old := nodes.SendAgainEvery
+	nodes.SendAgainEvery = 0
+	defer func() { nodes.SendAgainEvery = old }()
 	s.automine(false)
 	s.ok(s.w.EthOpen("eth", 10_000_000, false))
-	hash := s.we.vault.openTx
+	hash := s.we.Vault.OpenTx
 	nodeCall(t, s.url, "hardhat_dropTransaction", hash)
 	if r := nodeCall(t, s.url, "eth_getTransactionByHash", hash); string(r) != "null" {
 		t.Fatalf("the node still knows it: %s", r)
 	}
-	s.we.c.sentLoad(s.w.record().EVM["eth"].Sent) // what a restart reads back
+	s.we.C.SentLoad(s.w.Record().EVM["eth"].Sent) // what a restart reads back
 	s.tick()
 	s.tick()
 	s.mine()
 	s.tick()
-	if s.states() != 1 || s.we.vault.openTx != hash {
+	if s.states() != 1 || s.we.Vault.OpenTx != hash {
 		t.Fatalf("the deposit wasn't sent again: %d states", s.states())
-	}
-}
-
-// TestPostingFee: on Base a payment also pays for being written to Ethereum,
-// so "send all" has to leave that. Nothing extra elsewhere.
-func TestPostingFee(t *testing.T) {
-	var data string
-	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		var q struct {
-			Params []json.RawMessage `json:"params"`
-		}
-		json.NewDecoder(r.Body).Decode(&q)
-		var tx struct{ Data string }
-		json.Unmarshal(q.Params[0], &tx)
-		data = tx.Data
-		json.NewEncoder(rw).Encode(map[string]any{"jsonrpc": "2.0", "id": 1, "result": "0x618c9ab"})
-	}))
-	defer srv.Close()
-	if fee := (&EthEngine{url: srv.URL, public: true, chainID: big.NewInt(baseSepolia)}).postingFee(); fee.Int64() != 2*0x618c9ab {
-		t.Fatalf("Base's posting fee: %v", fee)
-	}
-	if !strings.HasPrefix(data, "0xf1c7a58b") { // getL1FeeUpperBound(uint256)
-		t.Fatalf("asked %s", data)
-	}
-	if fee := (&EthEngine{url: srv.URL, public: true, chainID: big.NewInt(11155111)}).postingFee(); fee.Sign() != 0 {
-		t.Fatalf("a posting fee on Sepolia: %v", fee)
-	}
-}
-
-// TestTipFloor: a public node may suggest a tip of nearly nothing. The wallet
-// offers a little more, so a busy block doesn't leave it out.
-func TestTipFloor(t *testing.T) {
-	suggested := "0x2"
-	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		var q struct {
-			Method string `json:"method"`
-		}
-		json.NewDecoder(r.Body).Decode(&q)
-		res := map[string]any{"eth_getBlockByNumber": map[string]string{"baseFeePerGas": "0x32dcd5a"},
-			"eth_maxPriorityFeePerGas": suggested, "eth_gasPrice": "0x32dcd5c"}[q.Method]
-		json.NewEncoder(rw).Encode(map[string]any{"jsonrpc": "2.0", "id": 1, "result": res})
-	}))
-	defer srv.Close()
-	tip, most, err := (&EthEngine{url: srv.URL, public: true}).feeCaps()
-	if err != nil || tip.Cmp(minTip) != 0 || most.Cmp(new(big.Int).Add(minTip, big.NewInt(2*0x32dcd5a))) != 0 {
-		t.Fatalf("tip %v, at most %v (%v)", tip, most, err)
-	}
-	// And one that asks for a fortune doesn't get it.
-	suggested = "0xde0b6b3a7640000" // a whole coin per unit of gas
-	if tip, _, err := (&EthEngine{url: srv.URL, public: true}).feeCaps(); err != nil || tip.Cmp(tipMost) != 0 {
-		t.Fatalf("a tip of %v (%v)", tip, err)
 	}
 }

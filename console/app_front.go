@@ -15,6 +15,8 @@ import (
 	"path"
 	"strings"
 	"time"
+
+	"castlekeep-console/basics"
 )
 
 //go:embed web/front.html
@@ -66,7 +68,7 @@ func linkPicture(r *http.Request, page, picture, says string) string {
 		return ""
 	}
 	for i := 0; i < len(r.Host); i++ {
-		if c := r.Host[i]; !isLetter(c) && !isDigit(c) && !strings.ContainsRune(".-:[]", rune(c)) {
+		if c := r.Host[i]; !basics.IsLetter(c) && !basics.IsDigit(c) && !strings.ContainsRune(".-:[]", rune(c)) {
 			return ""
 		}
 	}

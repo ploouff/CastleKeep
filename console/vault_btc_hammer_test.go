@@ -3,7 +3,7 @@
 package main
 
 // Hammering the Bitcoin vault, as vault_hammer_test.go does the Ethereum ones.
-// The chain is the practice chain (chain_btc_practice.go): btcd's own code
+// The chain is the practice chain (nodes/btc_practice.go): btcd's own code
 // checks every signature and script, but in memory, so a robot can make
 // millions of tries.
 //
@@ -34,6 +34,11 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"castlekeep-console/basics"
+	"castlekeep-console/nodes"
+	"castlekeep-console/rules"
+	"castlekeep-console/talk"
 
 	"github.com/btcsuite/btcd/btcec/v2"
 	"github.com/btcsuite/btcd/btcec/v2/schnorr"
@@ -128,7 +133,7 @@ type bhCoin struct {
 // bhBal is a balance both signed.
 type bhBal struct {
 	v, g    int
-	p       *pstate
+	p       *rules.Pstate
 	rs, us  []byte // the secrets
 	n       int
 	settled *wire.MsgTx
@@ -136,9 +141,9 @@ type bhBal struct {
 
 type bhVault struct {
 	k      bhKind
-	d      *vaultDef
+	d      *rules.VaultDef
 	uk, xk *btcec.PrivateKey
-	gens   []*vgen
+	gens   []*rules.Vgen
 	bals   []*bhBal
 	splice []*wire.MsgTx // by the generation it leaves
 	delay  int64
@@ -148,7 +153,7 @@ type bhVault struct {
 type bhWorld struct {
 	k      bhKind
 	r      *rand.Rand
-	c      *practiceBTC
+	c      *nodes.PracticeBTC
 	vaults []*bhVault
 	coins  []*bhCoin
 	at     map[wire.OutPoint]*bhCoin
@@ -180,10 +185,10 @@ func (w *bhWorld) key() *btcec.PrivateKey {
 func (w *bhWorld) secret() (s, h []byte) {
 	s = make([]byte, 32)
 	w.r.Read(s)
-	return s, hash32(s)
+	return s, basics.Hash32(s)
 }
 
-func (w *bhWorld) wallet() []byte { return p2wpkh(w.key().PubKey().SerializeCompressed()) }
+func (w *bhWorld) wallet() []byte { return nodes.P2wpkh(w.key().PubKey().SerializeCompressed()) }
 
 // sats is an amount, often one where something changes.
 func (w *bhWorld) some(most int64) int64 {
@@ -202,14 +207,14 @@ func (w *bhWorld) some(most int64) int64 {
 }
 
 func (w *bhWorld) coin(what byte, v, g int, s *bhBal, op wire.OutPoint, sats int64) *bhCoin {
-	c := &bhCoin{what: what, v: v, g: g, s: s, sats: sats, op: op, height: w.c.height()}
+	c := &bhCoin{what: what, v: v, g: g, s: s, sats: sats, op: op, height: w.c.Height()}
 	w.coins = append(w.coins, c)
 	w.at[op] = c
 	return c
 }
 
 func newBHWorld(k bhKind, seed int64) (*bhWorld, error) {
-	w := &bhWorld{k: k, r: rand.New(rand.NewSource(seed)), c: newPracticeBTC(3), at: map[wire.OutPoint]*bhCoin{}, seen: map[string]int64{}}
+	w := &bhWorld{k: k, r: rand.New(rand.NewSource(seed)), c: nodes.NewPracticeBTC(3), at: map[wire.OutPoint]*bhCoin{}, seen: map[string]int64{}}
 	for i := 0; i < 1+w.r.Intn(2); i++ {
 		if err := w.open(); err != nil {
 			return nil, err
@@ -225,29 +230,29 @@ func (w *bhWorld) open() error {
 	v.d2 = []int64{1, 6, 16, 17, 24}[w.r.Intn(5)]
 	var err error
 	if w.k.hidden {
-		uc, _ := privateChain(v.uk)
-		xc, _ := privateChain(v.xk)
-		v.d, err = newHiddenDef(uc.public(), xc.public(), w.wallet(), w.wallet(), w.wallet(), w.wallet(), v.delay, v.d2)
+		uc, _ := rules.PrivateChain(v.uk)
+		xc, _ := rules.PrivateChain(v.xk)
+		v.d, err = rules.NewHiddenDef(uc.Public(), xc.Public(), w.wallet(), w.wallet(), w.wallet(), w.wallet(), v.delay, v.d2)
 	} else {
-		v.d, err = newVaultDef(schnorr.SerializePubKey(v.uk.PubKey()), schnorr.SerializePubKey(v.xk.PubKey()), w.wallet(), w.wallet(), v.delay, v.d2)
+		v.d, err = rules.NewVaultDef(schnorr.SerializePubKey(v.uk.PubKey()), schnorr.SerializePubKey(v.xk.PubKey()), w.wallet(), w.wallet(), v.delay, v.d2)
 		if err == nil {
-			err = v.d.setMuSig2(w.k.musig)
+			err = v.d.SetMuSig2(w.k.musig)
 		}
 		if err == nil {
-			v.d.anchors = !w.k.plain
+			v.d.Anchors = !w.k.plain
 		}
 	}
 	if err != nil {
 		return err
 	}
-	v.d.noDust = !w.k.plain
+	v.d.NoDust = !w.k.plain
 	i := len(w.vaults)
 	w.vaults = append(w.vaults, v)
-	user, exch := 20_000+w.some(100*unit), int64(0)
+	user, exch := 20_000+w.some(100*basics.Unit), int64(0)
 	if w.r.Intn(3) == 0 {
 		exch = w.some(user)
 	}
-	op := w.c.give(v.d.vaultScript(0), user+exch)
+	op := w.c.Give(v.d.VaultScript(0), user+exch)
 	w.given += user + exch
 	w.gen(i, op, user+exch, user, exch)
 	w.balance(i, user, exch)
@@ -257,18 +262,18 @@ func (w *bhWorld) open() error {
 // gen is a new vault output, with the exit request and the pay-back signed.
 func (w *bhWorld) gen(i int, op wire.OutPoint, amt, user, exch int64) {
 	v := w.vaults[i]
-	g := v.d.buildGen(len(v.gens), op, amt, user, exch)
+	g := v.d.BuildGen(len(v.gens), op, amt, user, exch)
 	v.gens = append(v.gens, g)
-	w.coin(bhV, i, g.num, nil, op, amt)
+	w.coin(bhV, i, g.Num, nil, op, amt)
 	for _, who := range []byte{'u', 'x'} {
-		w.keep(w.sign(who, i, g.exitTx, 0, nil, w.at[op], bhVaultWay))
-		w.keep(w.sign(who, i, g.refundTx, 0, nil, w.exitCoin(i, g), bhRefundWay))
+		w.keep(w.sign(who, i, g.ExitTx, 0, nil, w.at[op], bhVaultWay))
+		w.keep(w.sign(who, i, g.RefundTx, 0, nil, w.exitCoin(i, g), bhRefundWay))
 	}
 }
 
 // exitCoin is E, there or not.
-func (w *bhWorld) exitCoin(i int, g *vgen) *bhCoin {
-	return &bhCoin{what: bhE, v: i, g: g.num, op: g.exitOut(), sats: g.exitAmt}
+func (w *bhWorld) exitCoin(i int, g *rules.Vgen) *bhCoin {
+	return &bhCoin{what: bhE, v: i, g: g.Num, op: g.ExitOut(), sats: g.ExitAmt}
 }
 
 // balance is a new one, with the signatures the two sides give each other. The
@@ -278,15 +283,15 @@ func (w *bhWorld) balance(i int, user, exch int64) {
 	g := v.gens[len(v.gens)-1]
 	rs, rh := w.secret()
 	us, uh := w.secret()
-	p, err := v.d.buildState(g, len(v.bals), g.num, "", user, exch, rh, uh)
+	p, err := v.d.BuildState(g, len(v.bals), g.Num, "", user, exch, rh, uh)
 	if err != nil {
 		panic(err)
 	}
-	b := &bhBal{v: i, g: g.num, p: p, rs: rs, us: us, n: len(v.bals)}
+	b := &bhBal{v: i, g: g.Num, p: p, rs: rs, us: us, n: len(v.bals)}
 	v.bals = append(v.bals, b)
 	e := w.exitCoin(i, g)
-	w.keep(w.sign('u', i, p.etx, 0, nil, e, bhStateWay))
-	w.keep(w.sign('x', i, p.utx, 0, nil, e, bhStateWay))
+	w.keep(w.sign('u', i, p.Etx, 0, nil, e, bhStateWay))
+	w.keep(w.sign('x', i, p.Utx, 0, nil, e, bhStateWay))
 }
 
 func (w *bhWorld) keep(s bhSig) {
@@ -296,24 +301,24 @@ func (w *bhWorld) keep(s bhSig) {
 }
 
 // path is the way c is spent, in the programs' words.
-func (w *bhWorld) path(c *bhCoin, way bhWay) (p spendPath, ok bool) {
+func (w *bhWorld) path(c *bhCoin, way bhWay) (p rules.SpendPath, ok bool) {
 	v := w.vaults[c.v]
 	switch {
 	case c.what == bhV:
-		p = v.d.vaultPath(v.gens[c.g])
+		p = v.d.VaultPath(v.gens[c.g])
 		if way == bhStateWay || way == bhVaultWay || way == bhKeyWay {
 			return p, true
 		}
 		// (Taproot: the vault has no such leaf. It's tried all the same.)
-		q := v.d.exitPath(v.gens[c.g], way == bhRefundWay)
-		q.pkScript, q.amt = p.pkScript, p.amt
+		q := v.d.ExitPath(v.gens[c.g], way == bhRefundWay)
+		q.PkScript, q.Amt = p.PkScript, p.Amt
 		return q, true
 	case c.what == bhE:
-		return v.d.exitPath(v.gens[c.g], way == bhRefundWay), true
+		return v.d.ExitPath(v.gens[c.g], way == bhRefundWay), true
 	case c.what == bhR:
-		return c.s.p.R.path(v.d, c.sats, way != bhSecretWay), true
+		return c.s.p.R.Path(v.d, c.sats, way != bhSecretWay), true
 	case c.what == bhU:
-		return c.s.p.U.path(v.d, c.sats, way != bhSecretWay), true
+		return c.s.p.U.Path(v.d, c.sats, way != bhSecretWay), true
 	}
 	return p, false
 }
@@ -331,28 +336,28 @@ func (w *bhWorld) sign(who byte, i int, tx *wire.MsgTx, idx int, fetch txscript.
 	if !ok || c.v != i {
 		return bhSig{}
 	}
-	if way == bhKeyWay && p.tap != nil {
+	if way == bhKeyWay && p.Tap != nil {
 		// Alone on the key path: good only if the output's own key were this one.
 		if fetch == nil {
-			fetch = txscript.NewCannedPrevOutputFetcher(p.pkScript, c.sats)
+			fetch = txscript.NewCannedPrevOutputFetcher(p.PkScript, c.sats)
 		}
 		h, err := txscript.CalcTaprootSignatureHash(txscript.NewTxSigHashes(tx, fetch), txscript.SigHashDefault, tx, idx, fetch)
 		if err != nil {
 			panic(err)
 		}
-		sig, err := schnorr.Sign(txscript.TweakTaprootPrivKey(*k, p.tap.root()), h)
+		sig, err := schnorr.Sign(txscript.TweakTaprootPrivKey(*k, p.Tap.Root()), h)
 		if err != nil {
 			panic(err)
 		}
 		s.raw = sig.Serialize()
 		return s
 	}
-	if v.d.hidden {
-		if who == 'u' && p.user == nil || who == 'x' && p.exch == nil {
+	if v.d.Hidden {
+		if who == 'u' && p.User == nil || who == 'x' && p.Exch == nil {
 			return bhSig{}
 		}
 	}
-	s.raw = p.signIn(tx, idx, fetch, k)
+	s.raw = p.SignIn(tx, idx, fetch, k)
 	return s
 }
 
@@ -390,7 +395,7 @@ func (w *bhWorld) allowed(t *bhTry) (bool, string) {
 	if c.spent {
 		return false, "already spent"
 	}
-	age := w.c.height() + 1 - c.height
+	age := w.c.Height() + 1 - c.height
 	// A payment that says "only after n blocks" waits for them, whoever signed.
 	waits := int64(0)
 	if seq&wire.SequenceLockTimeDisabled == 0 {
@@ -507,22 +512,22 @@ func (w *bhWorld) witness(t *bhTry) {
 	switch t.way {
 	case bhVaultWay, bhStateWay, bhRefundWay:
 		if t.c.what == bhR || t.c.what == bhU {
-			in.Witness = p.aloneWitness(t.a.raw, t.b.raw)
+			in.Witness = p.AloneWitness(t.a.raw, t.b.raw)
 			return
 		}
-		in.Witness = p.bothWitness(t.a.raw, t.b.raw)
+		in.Witness = p.BothWitness(t.a.raw, t.b.raw)
 	case bhOwnWay:
 		if t.c.what == bhV || t.c.what == bhE {
-			in.Witness = p.bothWitness(t.a.raw, nil)
+			in.Witness = p.BothWitness(t.a.raw, nil)
 			return
 		}
-		in.Witness = p.aloneWitness(t.a.raw)
+		in.Witness = p.AloneWitness(t.a.raw)
 	case bhSecretWay:
 		if t.c.what == bhV || t.c.what == bhE {
-			in.Witness = p.bothWitness(t.a.raw, t.secret)
+			in.Witness = p.BothWitness(t.a.raw, t.secret)
 			return
 		}
-		in.Witness = p.aloneWitness(t.a.raw, t.secret)
+		in.Witness = p.AloneWitness(t.a.raw, t.secret)
 	}
 }
 
@@ -533,7 +538,7 @@ func (w *bhWorld) try(what string, t *bhTry) (bool, error) {
 	}
 	w.witness(t)
 	ok, why := w.allowed(t)
-	err := w.c.send(t.tx)
+	err := w.c.Send(t.tx)
 	w.tries++
 	if ok {
 		why = "yes"
@@ -541,18 +546,18 @@ func (w *bhWorld) try(what string, t *bhTry) (bool, error) {
 	w.seen[fmt.Sprintf("%c %v: %s", t.c.what, t.way, why)]++
 	if ok != (err == nil) {
 		return ok, fmt.Errorf("block %d: %s of %c (vault %d, gen %d) by the %v way: the rules say %v (%s), the network says %v\n a: %v\n b: %v",
-			w.c.height(), what, t.c.what, t.c.v, t.c.g, t.way, ok, why, err, t.a, t.b)
+			w.c.Height(), what, t.c.what, t.c.v, t.c.g, t.way, ok, why, err, t.a, t.b)
 	}
 	if !ok {
 		// What nodes don't pass on, a miner may still put in a block.
 		if e := w.minerTakes(t); e != nil {
-			return ok, fmt.Errorf("block %d: %s of %c by the %v way: the rules say no (%s): %w", w.c.height(), what, t.c.what, t.way, why, e)
+			return ok, fmt.Errorf("block %d: %s of %c by the %v way: the rules say no (%s): %w", w.c.Height(), what, t.c.what, t.way, why, e)
 		}
 		return false, nil
 	}
 	w.done++
-	w.say("block %d: %s of %c (vault %d, gen %d) by the %v way", w.c.height()+1, what, t.c.what, t.c.v, t.c.g, t.way)
-	w.c.mine(1)
+	w.say("block %d: %s of %c (vault %d, gen %d) by the %v way", w.c.Height()+1, what, t.c.what, t.c.v, t.c.g, t.way)
+	w.c.Mine(1)
 	for _, in := range t.tx.TxIn {
 		if c := w.at[in.PreviousOutPoint]; c != nil {
 			c.spent = true
@@ -576,7 +581,7 @@ func (w *bhWorld) checkers(t *bhTry) error {
 		who byte
 		s   bhSig
 		ok  bool
-	}{{'u', t.a, p.okIn(t.tx, 0, nil, p.user, t.a.raw)}, {'x', t.b, p.okIn(t.tx, 0, nil, p.exch, t.b.raw)}} {
+	}{{'u', t.a, p.OkIn(t.tx, 0, nil, p.User, t.a.raw)}, {'x', t.b, p.OkIn(t.tx, 0, nil, p.Exch, t.b.raw)}} {
 		if want := w.yes(t, x.s, x.who) && !x.s.loose; x.ok != want {
 			return fmt.Errorf("the programs' check of %c's signature for %c by the %v way says %v, the rules %v: %v", x.who, t.c.what, t.way, x.ok, want, x.s)
 		}
@@ -597,10 +602,10 @@ func (w *bhWorld) loosely(s bhSig, tx *wire.MsgTx, c *bhCoin) bhSig {
 	}
 	kind := []txscript.SigHashType{txscript.SigHashAll, txscript.SigHashNone, txscript.SigHashSingle, txscript.SigHashAll | txscript.SigHashAnyOneCanPay,
 		txscript.SigHashNone | txscript.SigHashAnyOneCanPay, txscript.SigHashSingle | txscript.SigHashAnyOneCanPay}[w.r.Intn(6)]
-	fetch := p.fetch()
+	fetch := p.Fetch()
 	hashes := txscript.NewTxSigHashes(tx, fetch)
-	if p.tap != nil {
-		h, err := txscript.CalcTapscriptSignaturehash(hashes, kind, tx, 0, fetch, p.leaf)
+	if p.Tap != nil {
+		h, err := txscript.CalcTapscriptSignaturehash(hashes, kind, tx, 0, fetch, p.Leaf)
 		if err != nil {
 			return s
 		}
@@ -614,11 +619,11 @@ func (w *bhWorld) loosely(s bhSig, tx *wire.MsgTx, c *bhCoin) bhSig {
 	if kind == txscript.SigHashAll {
 		return s
 	}
-	h, err := txscript.CalcWitnessSigHash(p.ws, hashes, kind, tx, 0, p.amt)
+	h, err := txscript.CalcWitnessSigHash(p.Ws, hashes, kind, tx, 0, p.Amt)
 	if err != nil {
 		return s
 	}
-	raw := ecdsaSig(p.signer(k), h)
+	raw := rules.EcdsaSig(p.Signer(k), h)
 	raw[len(raw)-1] = byte(kind)
 	s.raw, s.loose = raw, true
 	return s
@@ -632,7 +637,7 @@ func (w *bhWorld) minerTakes(t *bhTry) error {
 		return nil
 	}
 	seq := t.tx.TxIn[0].Sequence
-	if seq&wire.SequenceLockTimeDisabled == 0 && (seq&wire.SequenceLockTimeIsSeconds != 0 || w.c.height()+1-c.height < int64(seq&wire.SequenceLockTimeMask)) {
+	if seq&wire.SequenceLockTimeDisabled == 0 && (seq&wire.SequenceLockTimeIsSeconds != 0 || w.c.Height()+1-c.height < int64(seq&wire.SequenceLockTimeMask)) {
 		return nil // (the waiting is a rule for blocks too)
 	}
 	p, ok := w.path(c, t.way)
@@ -641,8 +646,8 @@ func (w *bhWorld) minerTakes(t *bhTry) error {
 	}
 	const rules = txscript.ScriptBip16 | txscript.ScriptVerifyDERSignatures | txscript.ScriptStrictMultiSig | txscript.ScriptVerifyCheckLockTimeVerify |
 		txscript.ScriptVerifyCheckSequenceVerify | txscript.ScriptVerifyWitness | txscript.ScriptVerifyTaproot
-	fetch := txscript.NewCannedPrevOutputFetcher(p.pkScript, c.sats)
-	vm, err := txscript.NewEngine(p.pkScript, t.tx, 0, rules, nil, txscript.NewTxSigHashes(t.tx, fetch), c.sats, fetch)
+	fetch := txscript.NewCannedPrevOutputFetcher(p.PkScript, c.sats)
+	vm, err := txscript.NewEngine(p.PkScript, t.tx, 0, rules, nil, txscript.NewTxSigHashes(t.tx, fetch), c.sats, fetch)
 	if err == nil {
 		err = vm.Execute()
 	}
@@ -686,20 +691,20 @@ func (w *bhWorld) owns(tx *wire.MsgTx, want map[byte]int64, kind func(i int, o *
 }
 
 // after is what a payment of the programs leads to.
-func (w *bhWorld) after(v int, kind byte, g *vgen, b *bhBal, tx *wire.MsgTx) error {
+func (w *bhWorld) after(v int, kind byte, g *rules.Vgen, b *bhBal, tx *wire.MsgTx) error {
 	V := w.vaults[v]
 	script := func(i int, o *wire.TxOut) *bhCoin {
 		switch s := o.PkScript; {
-		case bytes.Equal(s, V.d.userPay) || bytes.Equal(s, V.d.userAnchor) || bytes.Equal(s, V.d.userSweep):
+		case bytes.Equal(s, V.d.UserPay) || bytes.Equal(s, V.d.UserAnchor) || bytes.Equal(s, V.d.UserSweep):
 			return &bhCoin{what: bhUser, v: v}
-		case bytes.Equal(s, V.d.exchPay):
+		case bytes.Equal(s, V.d.ExchPay):
 			return &bhCoin{what: bhExch, v: v}
 		case kind == 'e' && i == 0:
-			return &bhCoin{what: bhE, v: v, g: g.num}
-		case kind == 'X' && bytes.Equal(s, b.p.R.pk):
-			return &bhCoin{what: bhR, v: v, g: g.num, s: b}
-		case kind == 'U' && bytes.Equal(s, b.p.U.pk):
-			return &bhCoin{what: bhU, v: v, g: g.num, s: b}
+			return &bhCoin{what: bhE, v: v, g: g.Num}
+		case kind == 'X' && bytes.Equal(s, b.p.R.Pk):
+			return &bhCoin{what: bhR, v: v, g: g.Num, s: b}
+		case kind == 'U' && bytes.Equal(s, b.p.U.Pk):
+			return &bhCoin{what: bhU, v: v, g: g.Num, s: b}
 		}
 		return nil
 	}
@@ -709,7 +714,7 @@ func (w *bhWorld) after(v int, kind byte, g *vgen, b *bhBal, tx *wire.MsgTx) err
 			want[what] += n
 		}
 	}
-	amt := g.vaultAmt
+	amt := g.VaultAmt
 	e := amt - 1000
 	if !w.k.plain {
 		e -= 2 * 330
@@ -722,7 +727,7 @@ func (w *bhWorld) after(v int, kind byte, g *vgen, b *bhBal, tx *wire.MsgTx) err
 			put(bhExch, 330)
 		}
 	case 'r':
-		u, x := w.paid(V, e, g.userDep, g.exchDep)
+		u, x := w.paid(V, e, g.UserDep, g.ExchDep)
 		put(bhUser, u)
 		put(bhExch, x)
 	case 'X':
@@ -748,17 +753,17 @@ func (w *bhWorld) ours(c *bhCoin) (tx *wire.MsgTx, way bhWay, kind byte, b *bhBa
 	case bhV:
 		g := v.gens[c.g]
 		if w.r.Intn(3) > 0 {
-			return g.exitTx, bhVaultWay, 'e', nil
+			return g.ExitTx, bhVaultWay, 'e', nil
 		}
 		b = v.bals[w.r.Intn(len(v.bals))]
 		if b.g != c.g {
-			return g.exitTx, bhVaultWay, 'e', nil
+			return g.ExitTx, bhVaultWay, 'e', nil
 		}
 		way = bhVaultWay
 		if w.k.musig {
 			way = bhKeyWay
 		}
-		return v.d.settleTx(g, b.p), way, 's', b
+		return v.d.SettleTx(g, b.p), way, 's', b
 	case bhE:
 		g := v.gens[c.g]
 		var of []*bhBal
@@ -768,13 +773,13 @@ func (w *bhWorld) ours(c *bhCoin) (tx *wire.MsgTx, way bhWay, kind byte, b *bhBa
 			}
 		}
 		if len(of) == 0 || w.r.Intn(4) == 0 {
-			return g.refundTx, bhRefundWay, 'r', nil
+			return g.RefundTx, bhRefundWay, 'r', nil
 		}
 		b = of[w.r.Intn(len(of))]
 		if w.r.Intn(2) == 0 {
-			return b.p.etx, bhStateWay, 'X', b
+			return b.p.Etx, bhStateWay, 'X', b
 		}
-		return b.p.utx, bhStateWay, 'U', b
+		return b.p.Utx, bhStateWay, 'U', b
 	}
 	return nil, 0, 0, nil
 }
@@ -799,9 +804,9 @@ func (w *bhWorld) move() error {
 			if c.what == bhE {
 				need = w.vaults[c.v].delay
 			}
-			n = max(1, int(c.height+need-w.c.height())-1-w.r.Intn(2))
+			n = max(1, int(c.height+need-w.c.Height())-1-w.r.Intn(2))
 		}
-		w.c.mine(n)
+		w.c.Mine(n)
 		return nil
 	case 1, 2: // a trade
 		l := w.live("V")
@@ -842,19 +847,19 @@ func (w *bhWorld) add(c *bhCoin) error {
 	if last.g != c.g {
 		return nil
 	}
-	sats := 1000 + w.some(10*unit)
+	sats := 1000 + w.some(10*basics.Unit)
 	coin := w.key()
-	pay := p2wpkh(coin.PubKey().SerializeCompressed())
+	pay := nodes.P2wpkh(coin.PubKey().SerializeCompressed())
 	have := sats + 1000 + w.some(5000)
-	in := spliceIn{Op: w.c.give(pay, have), Amt: have, Script: pay}
+	in := talk.SpliceIn{Op: w.c.Give(pay, have), Amt: have, Script: pay}
 	w.given += have
 	own := w.coin(bhExch, c.v, 0, nil, in.Op, have)
-	tx, fetch, err := v.d.buildSplice(g, []spliceIn{in}, v.d.exchPay, sats)
+	tx, fetch, err := v.d.BuildSplice(g, []talk.SpliceIn{in}, v.d.ExchPay, sats)
 	if err != nil {
 		return err
 	}
-	tx.LockTime = spliceNumber()
-	if err := v.d.checkSplice(g, tx, sats); err != nil {
+	tx.LockTime = rules.SpliceNumber()
+	if err := v.d.CheckSplice(g, tx, sats); err != nil {
 		return err
 	}
 	t := &bhTry{tx: tx, c: c, way: bhVaultWay, extra: true}
@@ -878,7 +883,7 @@ func (w *bhWorld) add(c *bhCoin) error {
 	for i, o := range tx.TxOut[1:] {
 		w.coin(bhExch, c.v, 0, nil, wire.OutPoint{Hash: tx.TxHash(), Index: uint32(i + 1)}, o.Value)
 	}
-	w.gen(c.v, wire.OutPoint{Hash: tx.TxHash()}, c.sats+sats, g.userDep, g.exchDep+sats)
+	w.gen(c.v, wire.OutPoint{Hash: tx.TxHash()}, c.sats+sats, g.UserDep, g.ExchDep+sats)
 	w.balance(c.v, last.p.UserSats, last.p.ExchSats+sats)
 	return nil
 }
@@ -887,13 +892,13 @@ func (w *bhWorld) add(c *bhCoin) error {
 func (w *bhWorld) together(c *bhCoin, tx *wire.MsgTx, fetch txscript.PrevOutputFetcher) bhSig {
 	v := w.vaults[c.v]
 	if fetch == nil {
-		fetch = txscript.NewCannedPrevOutputFetcher(v.d.vaultScript(c.g), c.sats)
+		fetch = txscript.NewCannedPrevOutputFetcher(v.d.VaultScript(c.g), c.sats)
 	}
-	ks, err := v.d.vaultSpend(tx, 0, fetch)
+	ks, err := v.d.VaultSpend(tx, 0, fetch)
 	if err != nil {
 		panic(err)
 	}
-	raw, err := musigBoth(ks, v.uk, v.xk)
+	raw, err := rules.MusigBoth(ks, v.uk, v.xk)
 	if err != nil {
 		panic(err)
 	}
@@ -963,7 +968,7 @@ func (w *bhWorld) attempt(c *bhCoin) error {
 	case 4: // a payment meant for another coin of the vault
 		if g := v.gens[w.r.Intn(len(v.gens))]; c.what == bhV || c.what == bhE {
 			mine = true
-			tx = []*wire.MsgTx{g.exitTx, g.refundTx, v.bals[w.r.Intn(len(v.bals))].p.etx, v.bals[w.r.Intn(len(v.bals))].p.utx}[w.r.Intn(4)].Copy()
+			tx = []*wire.MsgTx{g.ExitTx, g.RefundTx, v.bals[w.r.Intn(len(v.bals))].p.Etx, v.bals[w.r.Intn(len(v.bals))].p.Utx}[w.r.Intn(4)].Copy()
 			tx.TxIn[0].PreviousOutPoint = c.op
 		}
 	case 5: // it all goes to the crook
@@ -1072,7 +1077,7 @@ func (w *bhWorld) empty() error {
 		v := w.vaults[c.v]
 		tx, way, kind, b := (*wire.MsgTx)(nil), bhOwnWay, byte(0), (*bhBal)(nil)
 		if c.what == bhV {
-			tx, way, kind = v.gens[c.g].exitTx, bhVaultWay, 'e'
+			tx, way, kind = v.gens[c.g].ExitTx, bhVaultWay, 'e'
 		} else if c.what == bhE {
 			tx, way, kind, b = w.ours(c)
 		} else {
@@ -1100,14 +1105,14 @@ func (w *bhWorld) empty() error {
 			return t
 		}
 		if need := w.needs(c, way); need > 0 {
-			if n := c.height + need - 2 - w.c.height(); n > 0 {
-				w.c.mine(int(n))
+			if n := c.height + need - 2 - w.c.Height(); n > 0 {
+				w.c.Mine(int(n))
 			}
-			if w.c.height()+1-c.height < need {
+			if w.c.Height()+1-c.height < need {
 				if ok, err := w.try("too early", t()); err != nil || ok {
 					return fmt.Errorf("a block too early: %v %v", ok, err)
 				}
-				w.c.mine(1)
+				w.c.Mine(1)
 			}
 		}
 		x := t()

@@ -4,7 +4,7 @@
 // isn't shown, and what it was doing goes on. The wallet only runs in one
 // place: when the full page opens it, this page hands it over and closes. It
 // also closes ten minutes after the small window was last open, unless the
-// wallet still has something to do (wallet_rest.go). The extension's button
+// wallet still has something to do (wallet/rest.go). The extension's button
 // script opens it by itself when an order needs the wallet, or a vault does
 // (extension-button.js; for a vault it closes after two minutes).
 // What the wallet has to say while the small window is closed goes out as
@@ -87,7 +87,7 @@
     if (acts) { doing++; used = Date.now(); }
     try { return await window.castlekeepWallet.api(m.method, m.url, m.body); } catch (e) { return {error: msgOf(e)}; } finally { if (acts) { doing--; X.soon(); } }
   }
-  // tell: messages of the wallet (wallet_notices.go) the small window didn't
+  // tell: messages of the wallet (wallet/notices.go) the small window didn't
   // show. A locked wallet only says that there's something.
   let told = {run: "", id: 0};
   async function tell() {

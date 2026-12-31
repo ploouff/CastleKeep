@@ -10,36 +10,42 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"castlekeep-console/basics"
+	"castlekeep-console/demo"
+	"castlekeep-console/exchange"
+	"castlekeep-console/talk"
+	"castlekeep-console/wallet"
 )
 
-func init() { tidyEvery = 0 } // on every round, in every test
+func init() { exchange.TidyEvery = 0 } // on every round, in every test
 
 func TestTidyBooks(t *testing.T) {
-	most, keep := ordersMost, ordersKeep
-	defer func() { ordersMost, ordersKeep = most, keep }()
-	ee := engine(t, "eth").(*ethDemo).EthEngine
+	most, keep := exchange.OrdersMost, exchange.OrdersKeep
+	defer func() { exchange.OrdersMost, exchange.OrdersKeep = most, keep }()
+	ee := engine(t, "eth").(*demo.EthDemo).EthEngine
 	ok := func(err error) {
 		t.Helper()
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	start := func(file string) (*Exchange, string) {
-		x, err := NewExchange(nil, nil)
+	start := func(file string) (*exchange.Exchange, string) {
+		x, err := exchange.NewExchange(nil, nil)
 		ok(err)
-		return x, x.AttachEVM("eth", ee.Endpoint(), ee.cfg.DefaultPrice)
+		return x, x.AttachEVM("eth", ee.Endpoint(), ee.Cfg.DefaultPrice)
 	}
 	file := filepath.Join(t.TempDir(), "exchange.json")
 	x, xa := start(file)
 	x.SaveTo(file)
 	srv := httptest.NewServer(x.Handler())
 	defer srv.Close()
-	ok(ee.FundAddress(xa, 50*unit))
-	var ws []*Wallet
+	ok(ee.FundAddress(xa, 50*basics.Unit))
+	var ws []*wallet.Wallet
 	for i := 0; i < 2; i++ {
-		w, err := NewWallet(srv.URL, nil, nil)
+		w, err := wallet.NewWallet(srv.URL, nil, nil)
 		ok(err)
-		ok(ee.FundAddress(w.AttachEVM("eth", ee.Endpoint()), 5*unit))
+		ok(ee.FundAddress(w.AttachEVM("eth", ee.Endpoint()), 5*basics.Unit))
 		ws = append(ws, w)
 	}
 	ok(ee.MineEth(1, 0))
@@ -48,7 +54,7 @@ func TestTidyBooks(t *testing.T) {
 			_, err := w.AddCash()
 			ok(err)
 		}
-		ok(w.EthOpen("eth", 2*unit, false))
+		ok(w.EthOpen("eth", 2*basics.Unit, false))
 	}
 	for i := 0; i < 2; i++ {
 		ok(ee.MineEth(1, 0))
@@ -57,17 +63,17 @@ func TestTidyBooks(t *testing.T) {
 		ws[1].Tick()
 	}
 	a, b := ws[0], ws[1]
-	ok(b.Order("eth", "sell", unit)) // so it can buy
-	p := x.evm["eth"].price
-	place := func(w *Wallet, side string, price int64) int {
+	ok(b.Order("eth", "sell", basics.Unit)) // so it can buy
+	p := x.EVM["eth"].Price
+	place := func(w *wallet.Wallet, side string, price int64) int {
 		t.Helper()
-		id, err := w.PlaceOrder("eth", side, price, unit/100)
+		id, err := w.PlaceOrder("eth", side, price, basics.Unit/100)
 		ok(err)
 		return id
 	}
-	mine := func(w *Wallet) map[int]string {
+	mine := func(w *wallet.Wallet) map[int]string {
 		t.Helper()
-		r, err := x.bookView(BookReq{"eth", w.Account})
+		r, err := x.BookView(talk.BookReq{Chain: "eth", Account: w.Account})
 		ok(err)
 		out := map[int]string{}
 		for _, m := range r.Mine {
@@ -84,19 +90,19 @@ func TestTidyBooks(t *testing.T) {
 		gone = append(gone, id)
 	}
 	// A match that b hasn't signed for yet, however old its order is.
-	ordersMost, ordersKeep = 0, 0
+	exchange.OrdersMost, exchange.OrdersKeep = 0, 0
 	sold := place(a, "sell", p)
 	bought := place(b, "buy", p)
-	x.mu.Lock()
-	x.tidyBooks(time.Now().Add(time.Hour))
-	x.tidied = time.Time{}
+	x.Mu.Lock()
+	x.TidyBooks(time.Now().Add(time.Hour))
+	x.Tidied = time.Time{}
 	unsigned := 0
-	for _, l := range x.books["eth"].legs {
-		if !l.done {
+	for _, l := range x.Books["eth"].Legs {
+		if !l.Done {
 			unsigned++
 		}
 	}
-	x.mu.Unlock()
+	x.Mu.Unlock()
 	m := mine(a)
 	for _, id := range gone {
 		if m[id] != "" {
@@ -114,18 +120,18 @@ func TestTidyBooks(t *testing.T) {
 		b.Tick()
 	}
 	x.Tick()
-	x.mu.Lock()
-	n := len(x.books["eth"].legs)
-	x.mu.Unlock()
+	x.Mu.Lock()
+	n := len(x.Books["eth"].Legs)
+	x.Mu.Unlock()
 	if n != 0 {
 		t.Errorf("%d fills are still in the list after both wallets signed", n)
 	}
-	if h := a.orders[sold]; h == nil || h.Left != 0 {
+	if h := a.Placed[sold]; h == nil || h.Left != 0 {
 		t.Errorf("the seller's order #%d: %+v", sold, h)
 	}
 
 	// Newest first, up to the most that is kept; and it's the same after a restart.
-	ordersMost, ordersKeep = 3, time.Hour
+	exchange.OrdersMost, exchange.OrdersKeep = 3, time.Hour
 	gone = nil
 	for i := 0; i < 5; i++ {
 		id := place(a, "sell", p*2)
@@ -156,22 +162,22 @@ func TestTidyBooks(t *testing.T) {
 	check("after a restart")
 
 	// The wallet's own list.
-	w := &Wallet{}
-	for i := 1; i <= wOrdersMost+50; i++ {
-		w.addOrder(i, "eth", OrderSpec{Side: "sell", Price: p, Sats: unit}, "open")
+	w := &wallet.Wallet{}
+	for i := 1; i <= wallet.WOrdersMost+50; i++ {
+		w.AddOrder(i, "eth", wallet.OrderSpec{Side: "sell", Price: p, Sats: basics.Unit}, "open")
 		if i > 10 {
-			w.orders[i].Left = 0
+			w.Placed[i].Left = 0
 		}
 	}
-	if len(w.orders) > wOrdersMost {
-		t.Errorf("the wallet keeps %d orders", len(w.orders))
+	if len(w.Placed) > wallet.WOrdersMost {
+		t.Errorf("the wallet keeps %d orders", len(w.Placed))
 	}
 	for i := 1; i <= 10; i++ {
-		if w.orders[i] == nil {
+		if w.Placed[i] == nil {
 			t.Errorf("the wallet forgot its open order #%d", i)
 		}
 	}
-	if w.orders[wOrdersMost+50] == nil {
+	if w.Placed[wallet.WOrdersMost+50] == nil {
 		t.Error("the wallet forgot its newest order")
 	}
 }

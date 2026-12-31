@@ -23,6 +23,12 @@ import (
 	"testing"
 	"time"
 
+	"castlekeep-console/basics"
+	"castlekeep-console/demo"
+	"castlekeep-console/nodes"
+	"castlekeep-console/rules"
+	"castlekeep-console/talk"
+
 	"github.com/btcsuite/btcd/wire"
 )
 
@@ -30,9 +36,9 @@ import (
 
 var (
 	engMu    sync.Mutex
-	engines_ = map[string]Engine{}
+	engines_ = map[string]talk.Engine{}
 	// testAcct is the one account every chain shares, as in the console.
-	testAcct = NewAccount()
+	testAcct = talk.NewAccount()
 )
 
 func TestMain(m *testing.M) {
@@ -67,46 +73,46 @@ func ethReachable(url string) bool {
 }
 
 // engine returns a started, ready engine for the chain, shared by all tests.
-func engine(t *testing.T, chain string) Engine {
+func engine(t *testing.T, chain string) talk.Engine {
 	t.Helper()
 	engMu.Lock()
 	defer engMu.Unlock()
 	e, ok := engines_[chain]
-	if ok && chain == solID {
+	if ok && chain == basics.SolID {
 		return e
 	}
 	if !ok {
 		switch chain {
 		case "btc":
-			e = NewUTXOEngine(btcConfig(goBin("btcd")))
+			e = demo.NewUTXOEngine(nodes.BTCConfig(goBin("btcd")))
 		case "ltc":
-			e = NewUTXOEngine(ltcConfig(goBin("ltcd")))
+			e = demo.NewUTXOEngine(nodes.LtcConfig(goBin("ltcd")))
 		case "eth":
 			url := ethRPCURL()
 			switch {
 			case ethReachable(url):
-				e = newEthDemo(withPQ(ethConfig("", url)))
-			case hardhatInstalled(defaultHardhatDir()):
-				e = newEthDemo(withPQ(evmConfig(evmChains[0], "", defaultHardhatDir(), "")))
+				e = demo.NewEthDemo(withPQ(nodes.EthNodeConfig("", url)))
+			case nodes.HardhatInstalled(nodes.DefaultHardhatDir()):
+				e = demo.NewEthDemo(withPQ(nodes.EVMConfig(nodes.EVMChains[0], "", nodes.DefaultHardhatDir(), "")))
 			default:
-				t.Skipf("no Ethereum node at %s and no Hardhat in %s; start Hardhat (npx hardhat node) to run the Ethereum tests", url, defaultHardhatDir())
+				t.Skipf("no Ethereum node at %s and no Hardhat in %s; start Hardhat (npx hardhat node) to run the Ethereum tests", url, nodes.DefaultHardhatDir())
 			}
-		case solID:
-			sim := newSolSim()
-			sol := solLight(solEndpoint(httptest.NewServer(sim).URL, 86400))
-			sol.sol.sim, sol.cfg.DefaultPrice = sim, dollars(evmChains[0].Price) // (the same numbers as on Ethereum)
-			sol.cfg.Info.ID = solID
-			engines_[chain] = &ethDemo{EthEngine: sol}
+		case basics.SolID:
+			sim := nodes.NewSolSim()
+			sol := nodes.SolLight(nodes.SolEndpoint(httptest.NewServer(sim).URL, 86400))
+			sol.Sol.Sim, sol.Cfg.DefaultPrice = sim, basics.Dollars(nodes.EVMChains[0].Price) // (the same numbers as on Ethereum)
+			sol.Cfg.Info.ID = basics.SolID
+			engines_[chain] = &demo.EthDemo{EthEngine: sol}
 			return engines_[chain]
 		default:
-			c, ok := evmByID(chain)
+			c, ok := nodes.EVMByID(chain)
 			if !ok {
 				t.Fatalf("unknown chain %s", chain)
 			}
-			if !hardhatInstalled(defaultHardhatDir()) {
-				t.Skipf("Hardhat isn't installed in %s, needed to start a %s test node", defaultHardhatDir(), c.Name)
+			if !nodes.HardhatInstalled(nodes.DefaultHardhatDir()) {
+				t.Skipf("Hardhat isn't installed in %s, needed to start a %s test node", nodes.DefaultHardhatDir(), c.Name)
 			}
-			e = newEthDemo(withPQ(evmConfig(c, "", defaultHardhatDir(), "")))
+			e = demo.NewEthDemo(withPQ(nodes.EVMConfig(c, "", nodes.DefaultHardhatDir(), "")))
 		}
 		if s := e.Snapshot(); !s.Available {
 			t.Skipf("%s not available: %s", chain, s.Unavailable)
@@ -135,7 +141,7 @@ func engine(t *testing.T, chain string) Engine {
 
 type harness struct {
 	t     *testing.T
-	e     Engine
+	e     talk.Engine
 	chain string
 }
 
@@ -149,29 +155,29 @@ func newHarness(t *testing.T, chain string) *harness {
 // resets the exchange, and makes sure the wallet holds at least 1.5 coins.
 func (h *harness) fresh() {
 	switch e := h.e.(type) {
-	case *UTXOEngine:
-		e.mu.Lock()
-		e.vault, e.mode, e.price, e.userWT = nil, "honest", e.cfg.DefaultPrice, true
-		e.acct.set(0)
-		e.events = nil
-		e.mu.Unlock()
-	case *ethDemo:
-		e.mu.Lock()
-		e.vault, e.mode, e.price, e.userWT = nil, "honest", e.cfg.DefaultPrice, true
-		e.acct.set(0)
-		e.events = nil
-		e.mu.Unlock()
+	case *demo.UTXOEngine:
+		e.Mu.Lock()
+		e.Vault, e.Mode, e.Price, e.UserWT = nil, "honest", e.Cfg.DefaultPrice, true
+		e.Acct.Set(0)
+		e.Events = nil
+		e.Mu.Unlock()
+	case *demo.EthDemo:
+		e.Mu.Lock()
+		e.Vault, e.Mode, e.Price, e.UserWT = nil, "honest", e.Cfg.DefaultPrice, true
+		e.Acct.Set(0)
+		e.Events = nil
+		e.Mu.Unlock()
 	}
-	for i := 0; i < 3 && h.wallet() < 3*unit/2; i++ {
-		h.do(ActionReq{Action: "faucet"})
+	for i := 0; i < 3 && h.wallet() < 3*basics.Unit/2; i++ {
+		h.do(talk.ActionReq{Action: "faucet"})
 		h.mine(1)
 	}
-	if h.wallet() < 3*unit/2 {
+	if h.wallet() < 3*basics.Unit/2 {
 		h.t.Fatalf("couldn't fund the test wallet (has %d)", h.wallet())
 	}
 }
 
-func (h *harness) do(r ActionReq) Snapshot {
+func (h *harness) do(r talk.ActionReq) talk.Snapshot {
 	h.t.Helper()
 	r.Chain = h.chain
 	if err := h.e.Do(r); err != nil {
@@ -181,7 +187,7 @@ func (h *harness) do(r ActionReq) Snapshot {
 }
 
 // doUserErr expects the engine itself to refuse the action with a message.
-func (h *harness) doUserErr(r ActionReq, contains string) {
+func (h *harness) doUserErr(r talk.ActionReq, contains string) {
 	h.t.Helper()
 	r.Chain = h.chain
 	err := h.e.Do(r)
@@ -193,17 +199,17 @@ func (h *harness) doUserErr(r ActionReq, contains string) {
 	}
 }
 
-func (h *harness) mine(n int)      { h.t.Helper(); h.do(ActionReq{Action: "mine", N: n}) }
-func (h *harness) skip(secs int64) { h.t.Helper(); h.do(ActionReq{Action: "mine", Secs: secs}) }
-func (h *harness) snap() Snapshot  { return h.e.Snapshot() }
-func (h *harness) wallet() int64   { s := h.snap(); return s.WalletSats + s.WalletPend }
+func (h *harness) mine(n int)          { h.t.Helper(); h.do(talk.ActionReq{Action: "mine", N: n}) }
+func (h *harness) skip(secs int64)     { h.t.Helper(); h.do(talk.ActionReq{Action: "mine", Secs: secs}) }
+func (h *harness) snap() talk.Snapshot { return h.e.Snapshot() }
+func (h *harness) wallet() int64       { s := h.snap(); return s.WalletSats + s.WalletPend }
 func (h *harness) order(side string, sats int64) {
 	h.t.Helper()
-	h.do(ActionReq{Action: "order", Side: side, Sats: sats})
+	h.do(talk.ActionReq{Action: "order", Side: side, Sats: sats})
 }
 
 // lastTx is the most recent transaction the engine tried to send.
-func (h *harness) lastTx() *TxInfo {
+func (h *harness) lastTx() *talk.TxInfo {
 	h.t.Helper()
 	s := h.snap()
 	if len(s.Txs) == 0 {
@@ -232,7 +238,7 @@ func (h *harness) expectAccepted(what string) {
 	}
 }
 
-func (h *harness) vault() *VaultView {
+func (h *harness) vault() *talk.VaultView {
 	h.t.Helper()
 	v := h.snap().Vault
 	if v == nil {
@@ -272,13 +278,13 @@ func (h *harness) approx(what string, got, want, tol int64) {
 		d = -d
 	}
 	if d > tol {
-		h.t.Fatalf("%s: got %s, want %s (±%s)", what, fmtCoin(got, ""), fmtCoin(want, ""), fmtCoin(tol, ""))
+		h.t.Fatalf("%s: got %s, want %s (±%s)", what, basics.FmtCoin(got, ""), basics.FmtCoin(want, ""), basics.FmtCoin(tol, ""))
 	}
-	h.t.Logf("%s: %s (expected about %s)", what, fmtCoin(got, h.e.Info().Ticker), fmtCoin(want, h.e.Info().Ticker))
+	h.t.Logf("%s: %s (expected about %s)", what, basics.FmtCoin(got, h.e.Info().Ticker), basics.FmtCoin(want, h.e.Info().Ticker))
 }
 
 const (
-	oneCoin = unit
+	oneCoin = basics.Unit
 	ethGas  = 200_000 // 0.002 ETH: generous allowance for gas across a scenario
 )
 
@@ -304,7 +310,7 @@ func runUTXOScenarios(t *testing.T, chain string) {
 }
 
 func utxoLock(h *harness) {
-	h.do(ActionReq{Action: "lock", Sats: oneCoin})
+	h.do(talk.ActionReq{Action: "lock", Sats: oneCoin})
 	h.expectStatus("funding")
 	h.mine(1)
 	h.expectStatus("open")
@@ -314,7 +320,7 @@ func utxoNormal(h *harness) {
 	w0 := h.wallet()
 	utxoLock(h)
 	h.order("sell", 60_000_000)
-	h.do(ActionReq{Action: "settle"})
+	h.do(talk.ActionReq{Action: "settle"})
 	h.expectAccepted("cooperative settlement")
 	h.mine(1)
 	h.expectStatus("closed")
@@ -322,30 +328,30 @@ func utxoNormal(h *harness) {
 		h.t.Fatalf("close kind %q, want settled", k)
 	}
 	// Lock fee + settlement fee; 0.4 comes back.
-	h.approx("wallet change", h.wallet()-w0, -60_000_000-2*txFee, 1500)
+	h.approx("wallet change", h.wallet()-w0, -60_000_000-2*nodes.TxFee, 1500)
 }
 
 func utxoOffline(h *harness) {
 	w0 := h.wallet()
 	utxoLock(h)
-	h.do(ActionReq{Action: "mode", Mode: "offline"})
-	h.do(ActionReq{Action: "settle"})
+	h.do(talk.ActionReq{Action: "mode", Mode: "offline"})
+	h.do(talk.ActionReq{Action: "settle"})
 	h.expectEvent("Settlement request got no answer")
-	h.do(ActionReq{Action: "exit"})
+	h.do(talk.ActionReq{Action: "exit"})
 	h.expectAccepted("exit request")
-	h.doUserErr(ActionReq{Action: "cheat"}, "nothing to gain")
+	h.doUserErr(talk.ActionReq{Action: "cheat"}, "nothing to gain")
 	h.mine(1)
 	h.expectStatus("exit_window")
 	delay := int(h.vault().ClockTotal)
 
-	h.do(ActionReq{Action: "claim"})
+	h.do(talk.ActionReq{Action: "claim"})
 	h.expectRejected("claim right after the exit", "timelock")
 	h.mine(delay - 2) // one block short of the window
-	h.do(ActionReq{Action: "claim"})
+	h.do(talk.ActionReq{Action: "claim"})
 	h.expectRejected("claim one block early", "timelock")
 	h.mine(1)
 	h.expectStatus("ready")
-	h.do(ActionReq{Action: "claim"})
+	h.do(talk.ActionReq{Action: "claim"})
 	h.expectAccepted("claim after the window")
 	h.mine(1)
 	h.expectStatus("closed")
@@ -353,7 +359,7 @@ func utxoOffline(h *harness) {
 		h.t.Fatalf("close kind %q, want claimed", k)
 	}
 	// Lock fee, exit fee, claim fee: everything else comes back.
-	h.approx("wallet change", h.wallet()-w0, -3*txFee, 1500)
+	h.approx("wallet change", h.wallet()-w0, -3*nodes.TxFee, 1500)
 }
 
 func utxoReversal(h *harness) {
@@ -361,11 +367,11 @@ func utxoReversal(h *harness) {
 	utxoLock(h)
 	h.order("sell", 60_000_000)
 	price := h.snap().Price
-	h.do(ActionReq{Action: "price", Price: price * 2}) // the price doubles
-	h.do(ActionReq{Action: "exit"})                    // the user tries to leave with the coins
-	h.mine(1)                                          // exit confirms; the exchange answers
+	h.do(talk.ActionReq{Action: "price", Price: price * 2}) // the price doubles
+	h.do(talk.ActionReq{Action: "exit"})                    // the user tries to leave with the coins
+	h.mine(1)                                               // exit confirms; the exchange answers
 	h.expectEvent("Exchange watchtower published state #1")
-	h.doUserErr(ActionReq{Action: "claim"}, "already closed")
+	h.doUserErr(talk.ActionReq{Action: "claim"}, "already closed")
 	h.mine(1)
 	h.expectStatus("closed")
 	if k := h.vault().CloseKind; k != "published" {
@@ -373,24 +379,24 @@ func utxoReversal(h *harness) {
 	}
 	h.finishPenaltyWindow()
 	// The sale stands: only 0.4 comes back (less lock, exit and payout fees).
-	h.approx("wallet change", h.wallet()-w0, -60_000_000-3*txFee, 1500)
+	h.approx("wallet change", h.wallet()-w0, -60_000_000-3*nodes.TxFee, 1500)
 }
 
 func utxoTheft(h *harness) {
 	w0 := h.wallet()
 	utxoLock(h)
-	h.do(ActionReq{Action: "steal"})
+	h.do(talk.ActionReq{Action: "steal"})
 	h.expectRejected("exchange spending the vault alone", "signature")
-	h.do(ActionReq{Action: "mode", Mode: "offline"})
-	h.do(ActionReq{Action: "exit"})
+	h.do(talk.ActionReq{Action: "mode", Mode: "offline"})
+	h.do(talk.ActionReq{Action: "exit"})
 	h.mine(1)
-	h.do(ActionReq{Action: "steal"})
+	h.do(talk.ActionReq{Action: "steal"})
 	h.expectRejected("exchange spending the exit output alone", "signature")
 	h.mine(int(h.vault().ClockTotal))
-	h.do(ActionReq{Action: "claim"})
+	h.do(talk.ActionReq{Action: "claim"})
 	h.expectAccepted("claim after the window")
 	h.mine(1)
-	h.approx("wallet change", h.wallet()-w0, -3*txFee, 1500)
+	h.approx("wallet change", h.wallet()-w0, -3*nodes.TxFee, 1500)
 }
 
 // ------------------------------------------------------------------ Ethereum
@@ -415,7 +421,7 @@ func runEVMScenarios(t *testing.T, chain string) {
 }
 
 func ethLock(h *harness) {
-	h.do(ActionReq{Action: "lock", Sats: oneCoin})
+	h.do(talk.ActionReq{Action: "lock", Sats: oneCoin})
 	h.expectAccepted("lock")
 	h.expectStatus("funding")
 	h.mine(1)
@@ -426,16 +432,16 @@ func ethLock(h *harness) {
 func (h *harness) ethWithin(what string, got, want int64) {
 	h.t.Helper()
 	if got > want || got < want-ethGas {
-		h.t.Fatalf("%s: got %s, want %s minus gas (at most %s)", what, fmtCoin(got, h.e.Info().Ticker), fmtCoin(want, h.e.Info().Ticker), fmtCoin(ethGas, h.e.Info().Ticker))
+		h.t.Fatalf("%s: got %s, want %s minus gas (at most %s)", what, basics.FmtCoin(got, h.e.Info().Ticker), basics.FmtCoin(want, h.e.Info().Ticker), basics.FmtCoin(ethGas, h.e.Info().Ticker))
 	}
-	h.t.Logf("%s: %s (expected %s minus gas)", what, fmtCoin(got, h.e.Info().Ticker), fmtCoin(want, h.e.Info().Ticker))
+	h.t.Logf("%s: %s (expected %s minus gas)", what, basics.FmtCoin(got, h.e.Info().Ticker), basics.FmtCoin(want, h.e.Info().Ticker))
 }
 
 func ethNormal(h *harness) {
 	w0 := h.wallet()
 	ethLock(h)
 	h.order("sell", 60_000_000)
-	h.do(ActionReq{Action: "settle"})
+	h.do(talk.ActionReq{Action: "settle"})
 	h.expectAccepted("settle")
 	h.mine(1)
 	h.expectStatus("closed")
@@ -445,18 +451,18 @@ func ethNormal(h *harness) {
 func ethOffline(h *harness) {
 	w0 := h.wallet()
 	ethLock(h)
-	h.do(ActionReq{Action: "mode", Mode: "offline"})
-	h.do(ActionReq{Action: "exit"})
+	h.do(talk.ActionReq{Action: "mode", Mode: "offline"})
+	h.do(talk.ActionReq{Action: "exit"})
 	h.mine(1)
 	h.expectStatus("exit_window")
-	h.do(ActionReq{Action: "claim"})
+	h.do(talk.ActionReq{Action: "claim"})
 	h.expectRejected("payout during the window", "window")
 	h.skip(3600)
-	h.do(ActionReq{Action: "claim"})
+	h.do(talk.ActionReq{Action: "claim"})
 	h.expectRejected("payout after 1 hour", "window")
 	h.skip(86400)
 	h.expectStatus("ready")
-	h.do(ActionReq{Action: "claim"})
+	h.do(talk.ActionReq{Action: "claim"})
 	h.expectAccepted("payout after the window")
 	h.mine(1)
 	h.expectStatus("closed")
@@ -467,8 +473,8 @@ func ethReversal(h *harness) {
 	w0 := h.wallet()
 	ethLock(h)
 	h.order("sell", 60_000_000)
-	h.do(ActionReq{Action: "price", Price: h.snap().Price * 2})
-	h.do(ActionReq{Action: "exit"})
+	h.do(talk.ActionReq{Action: "price", Price: h.snap().Price * 2})
+	h.do(talk.ActionReq{Action: "exit"})
 	h.mine(1) // exit confirms; the honest exchange submits state #1
 	h.expectEvent("Exchange submitted state #1")
 	h.mine(1)
@@ -476,7 +482,7 @@ func ethReversal(h *harness) {
 		h.t.Fatalf("best submitted state %d, want 1", b)
 	}
 	h.skip(86400)
-	h.do(ActionReq{Action: "claim"})
+	h.do(talk.ActionReq{Action: "claim"})
 	h.mine(1)
 	h.expectStatus("closed")
 	h.ethWithin("wallet change", h.wallet()-w0, -60_000_000)
@@ -488,12 +494,12 @@ func ethMalicious(h *harness, watchtower bool) {
 	h.order("sell", 50_000_000)
 	h.order("buy", 50_000_000)
 	if !watchtower {
-		h.do(ActionReq{Action: "watchtower", On: false})
+		h.do(talk.ActionReq{Action: "watchtower", On: false})
 	}
-	h.do(ActionReq{Action: "mode", Mode: "malicious"})
-	h.do(ActionReq{Action: "settle"})
+	h.do(talk.ActionReq{Action: "mode", Mode: "malicious"})
+	h.do(talk.ActionReq{Action: "settle"})
 	h.expectEvent("refused to settle")
-	h.do(ActionReq{Action: "exit"})
+	h.do(talk.ActionReq{Action: "exit"})
 	h.mine(1) // exit confirms; the exchange submits old state #1
 	h.expectEvent("Malicious exchange submitted an OLD state (#1, not #2)")
 	h.mine(1) // old state confirms; the watchtower (if on) answers with #2
@@ -508,7 +514,7 @@ func ethMalicious(h *harness, watchtower bool) {
 		h.t.Fatalf("best submitted state %d, want %d", b, best)
 	}
 	h.skip(86400)
-	h.do(ActionReq{Action: "claim"})
+	h.do(talk.ActionReq{Action: "claim"})
 	h.mine(1)
 	h.expectStatus("closed")
 	h.ethWithin("wallet change", h.wallet()-w0, want)
@@ -520,19 +526,19 @@ func ethMalicious(h *harness, watchtower bool) {
 func ethMaliciousSkip(h *harness) {
 	for blocks := 1; blocks <= 2; blocks++ { // skipped before, and right after, the old state is in
 		w0 := h.wallet()
-		h.do(ActionReq{Action: "mode", Mode: "honest"})
+		h.do(talk.ActionReq{Action: "mode", Mode: "honest"})
 		ethLock(h)
 		h.order("sell", 50_000_000)
 		h.order("buy", 30_000_000)
-		h.do(ActionReq{Action: "mode", Mode: "malicious"})
-		h.do(ActionReq{Action: "exit"})
+		h.do(talk.ActionReq{Action: "mode", Mode: "malicious"})
+		h.do(talk.ActionReq{Action: "exit"})
 		h.mine(blocks)
 		h.expectEvent("Malicious exchange submitted an OLD state (#1, not #2)")
 		h.skip(86400)
 		if b := h.vault().BestState; b != 2 {
 			h.t.Fatalf("skipped %d blocks after the exit: best submitted state %d, want 2", blocks, b)
 		}
-		h.do(ActionReq{Action: "claim"})
+		h.do(talk.ActionReq{Action: "claim"})
 		h.mine(1)
 		h.expectStatus("closed")
 		h.ethWithin("wallet change", h.wallet()-w0, -20_000_000)
@@ -542,15 +548,15 @@ func ethMaliciousSkip(h *harness) {
 func ethTheft(h *harness) {
 	w0 := h.wallet()
 	ethLock(h)
-	h.do(ActionReq{Action: "steal"})
+	h.do(talk.ActionReq{Action: "steal"})
 	h.expectRejected("exchange settling alone", "user signature")
-	h.do(ActionReq{Action: "mode", Mode: "offline"})
-	h.do(ActionReq{Action: "exit"})
+	h.do(talk.ActionReq{Action: "mode", Mode: "offline"})
+	h.do(talk.ActionReq{Action: "exit"})
 	h.mine(1)
-	h.do(ActionReq{Action: "steal"})
+	h.do(talk.ActionReq{Action: "steal"})
 	h.expectRejected("exchange submitting a state alone", "user signature")
 	h.skip(86400)
-	h.do(ActionReq{Action: "claim"})
+	h.do(talk.ActionReq{Action: "claim"})
 	h.mine(1)
 	h.expectStatus("closed")
 	h.ethWithin("wallet change", h.wallet()-w0, 0)
@@ -558,43 +564,43 @@ func ethTheft(h *harness) {
 
 func ethFundCapacityAndBuy(h *harness) {
 	ethLock(h)
-	h.do(ActionReq{Action: "capacity", Sats: oneCoin})
+	h.do(talk.ActionReq{Action: "capacity", Sats: oneCoin})
 	h.expectAccepted("exchange deposit")
 	h.mine(1)
 	v := h.vault()
 	if v.ExchDeposit != oneCoin || v.Locked != 2*oneCoin {
 		h.t.Fatalf("after funding: exchange deposit %d, locked %d", v.ExchDeposit, v.Locked)
 	}
-	for cost := orderCost(80_000_000, h.snap().Price); testAcct.Cash() < cost; {
-		h.do(ActionReq{Action: "cash"})
+	for cost := basics.OrderCost(80_000_000, h.snap().Price); testAcct.Cash() < cost; {
+		h.do(talk.ActionReq{Action: "cash"})
 	}
 	h.order("buy", 80_000_000)
 	if u := h.vault().UserSats; u != 179_800_000 {
-		h.t.Fatalf("your share after buying: %s, want 1.798", fmtCoin(u, h.e.Info().Ticker))
+		h.t.Fatalf("your share after buying: %s, want 1.798", basics.FmtCoin(u, h.e.Info().Ticker))
 	}
 }
 
 func ethCapacity(h *harness) {
 	ethFundCapacityAndBuy(h)
 	// Ask again for more: refused while the request waits for a block, then added.
-	h.do(ActionReq{Action: "capacity", Sats: oneCoin / 2})
-	h.doUserErr(ActionReq{Action: "capacity", Sats: oneCoin / 2}, "still waiting for a block")
+	h.do(talk.ActionReq{Action: "capacity", Sats: oneCoin / 2})
+	h.doUserErr(talk.ActionReq{Action: "capacity", Sats: oneCoin / 2}, "still waiting for a block")
 	h.mine(1)
-	if v := h.vault(); v.ExchDeposit != 3*oneCoin/2 || v.Locked != 5*oneCoin/2 || v.UserSats != 179_800_000-capacityFee(oneCoin/2) {
+	if v := h.vault(); v.ExchDeposit != 3*oneCoin/2 || v.Locked != 5*oneCoin/2 || v.UserSats != 179_800_000-rules.CapacityFee(oneCoin/2) {
 		h.t.Fatalf("after a second top-up: exchange deposit %d, locked %d, yours %d", v.ExchDeposit, v.Locked, v.UserSats)
 	}
 	w1 := h.wallet()
-	h.do(ActionReq{Action: "settle"})
+	h.do(talk.ActionReq{Action: "settle"})
 	h.mine(1)
 	h.expectStatus("closed")
-	h.ethWithin("paid back on settlement", h.wallet()-w1, 179_800_000-capacityFee(oneCoin/2))
+	h.ethWithin("paid back on settlement", h.wallet()-w1, 179_800_000-rules.CapacityFee(oneCoin/2))
 }
 
 func ethCapacityExit(h *harness) {
 	ethFundCapacityAndBuy(h)
 	w1 := h.wallet()
-	h.do(ActionReq{Action: "mode", Mode: "offline"})
-	h.do(ActionReq{Action: "exit"})
+	h.do(talk.ActionReq{Action: "mode", Mode: "offline"})
+	h.do(talk.ActionReq{Action: "exit"})
 	h.mine(1) // exit confirms; nobody else submits, so your watchtower does
 	h.expectEvent("Your watchtower is submitting your latest state")
 	h.mine(1)
@@ -602,7 +608,7 @@ func ethCapacityExit(h *harness) {
 		h.t.Fatalf("best submitted state %d, want 2", b)
 	}
 	h.skip(86400)
-	h.do(ActionReq{Action: "claim"})
+	h.do(talk.ActionReq{Action: "claim"})
 	h.mine(1)
 	h.expectStatus("closed")
 	h.ethWithin("paid back after the window", h.wallet()-w1, 179_800_000)
@@ -611,26 +617,26 @@ func ethCapacityExit(h *harness) {
 // ------------------------------------------------------------------ revocation (Bitcoin / Litecoin)
 
 // utxoEngine gives tests direct access to the UTXO engine.
-func (h *harness) utxoEngine() *UTXOEngine { return h.e.(*UTXOEngine) }
+func (h *harness) utxoEngine() *demo.UTXOEngine { return h.e.(*demo.UTXOEngine) }
 
 // tryUTXO builds a transaction from the current vault and sends it to the
 // node, for checking what the scripts themselves allow.
-func (h *harness) tryUTXO(label string, build func(v *Vault) *wire.MsgTx) {
+func (h *harness) tryUTXO(label string, build func(v *demo.Vault) *wire.MsgTx) {
 	e := h.utxoEngine()
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.broadcast(build(e.vault), label, "Built by the test", nil, label+" accepted", label+" rejected")
+	e.Mu.Lock()
+	defer e.Mu.Unlock()
+	e.Broadcast(build(e.Vault), label, "Built by the test", nil, label+" accepted", label+" rejected")
 }
 
-func (h *harness) published() *State {
+func (h *harness) published() *demo.State {
 	h.t.Helper()
 	e := h.utxoEngine()
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.vault == nil || e.vault.published == nil {
+	e.Mu.Lock()
+	defer e.Mu.Unlock()
+	if e.Vault == nil || e.Vault.Published == nil {
 		h.t.Fatal("no state has been published")
 	}
-	return e.vault.published
+	return e.Vault.Published
 }
 
 // finishPenaltyWindow runs after the exchange published the LATEST state. It
@@ -641,22 +647,22 @@ func (h *harness) finishPenaltyWindow() {
 	h.t.Helper()
 	v := h.vault()
 	s := h.published()
-	if v.PublishedState != s.Index || s.revealed {
+	if v.PublishedState != s.Index || s.Revealed {
 		h.t.Fatalf("published state #%d should be the latest, unrevoked state", v.PublishedState)
 	}
 	if v.States[s.Index].Secret != "" {
 		h.t.Fatal("the user should not hold the secret for the latest state")
 	}
-	h.tryUTXO("Sweep with a made-up secret", func(vt *Vault) *wire.MsgTx {
-		return vt.penaltySweep(s, bytes.Repeat([]byte{7}, 32))
+	h.tryUTXO("Sweep with a made-up secret", func(vt *demo.Vault) *wire.MsgTx {
+		return vt.PenaltySweep(s, bytes.Repeat([]byte{7}, 32))
 	})
 	h.expectRejected("penalty sweep without the real secret", "")
-	h.tryUTXO("Exchange collects too early", func(vt *Vault) *wire.MsgTx { return vt.exchangeClaim(s) })
+	h.tryUTXO("Exchange collects too early", func(vt *demo.Vault) *wire.MsgTx { return vt.ExchangeClaim(s) })
 	h.expectRejected("exchange collecting before D2", "timelock")
 
 	exch0 := h.snap().ExchSats
 	h.mine(int(v.PenaltyDelay)) // exchangeCollect fires once D2 has passed
-	h.expectEvent(fmt.Sprintf("The exchange claimed its %s share", fmtCoin(s.rAmt, h.e.Info().Ticker)))
+	h.expectEvent(fmt.Sprintf("The exchange claimed its %s share", basics.FmtCoin(s.RAmt, h.e.Info().Ticker)))
 	h.mine(1)
 	if k := h.vault().SweepKind; k != "exchange" {
 		h.t.Fatalf("sweep kind %q, want exchange", k)
@@ -664,7 +670,7 @@ func (h *harness) finishPenaltyWindow() {
 	if h.hasEvent("Penalty sweep") {
 		h.t.Fatal("no penalty sweep should happen for the latest state")
 	}
-	h.approx("exchange collected", h.snap().ExchSats-exch0, s.rAmt-txFee, 0)
+	h.approx("exchange collected", h.snap().ExchSats-exch0, s.RAmt-nodes.TxFee, 0)
 }
 
 // maliciousSetup: sell 0.5, buy it back, the exchange turns malicious, the
@@ -679,10 +685,10 @@ func maliciousSetup(h *harness) {
 	if v.States[0].Secret == "" || v.States[1].Secret == "" || v.States[2].Secret != "" {
 		h.t.Fatal("the user should hold secrets #0 and #1 but not #2")
 	}
-	h.do(ActionReq{Action: "mode", Mode: "malicious"})
-	h.do(ActionReq{Action: "settle"})
+	h.do(talk.ActionReq{Action: "mode", Mode: "malicious"})
+	h.do(talk.ActionReq{Action: "settle"})
 	h.expectEvent("refused to co-sign your settlement")
-	h.do(ActionReq{Action: "exit"})
+	h.do(talk.ActionReq{Action: "exit"})
 	h.mine(1) // exit confirms; the exchange publishes old state #1
 	h.expectEvent("Malicious exchange published an OLD state (#1, not #2)")
 	h.expectEvent("You hold revocation secret #1 for that state")
@@ -708,7 +714,7 @@ func utxoMaliciousOldState(h *harness) {
 		h.t.Fatal("the exchange collected its share after a penalty sweep")
 	}
 	// The whole vault, less four flat fees (lock, exit, state payout, sweep).
-	h.approx("wallet change", h.wallet()-w0, -4*txFee, 1500)
+	h.approx("wallet change", h.wallet()-w0, -4*nodes.TxFee, 1500)
 	h.approx("exchange wallet change", h.snap().ExchSats-exch0, 0, 0)
 }
 
@@ -716,7 +722,7 @@ func utxoMaliciousOldState(h *harness) {
 // exchange collects its share and the old state stands.
 func utxoMaliciousWatchtowerOff(h *harness) {
 	w0 := h.wallet()
-	h.do(ActionReq{Action: "watchtower", On: false})
+	h.do(talk.ActionReq{Action: "watchtower", On: false})
 	maliciousSetup(h)
 	h.mine(1)
 	if h.hasEvent("Penalty sweep") {
@@ -730,12 +736,12 @@ func utxoMaliciousWatchtowerOff(h *harness) {
 		h.t.Fatalf("sweep kind %q, want exchange", k)
 	}
 	// Turning the watchtower on now is too late: the share is gone.
-	h.do(ActionReq{Action: "watchtower", On: true})
+	h.do(talk.ActionReq{Action: "watchtower", On: true})
 	h.mine(1)
 	if h.hasEvent("Penalty sweep") {
 		h.t.Fatal("penalty sweep after the exchange already collected")
 	}
-	h.approx("wallet change", h.wallet()-w0, -50_000_000-3*txFee, 1500)
+	h.approx("wallet change", h.wallet()-w0, -50_000_000-3*nodes.TxFee, 1500)
 }
 
 // utxoUserCheats: revocation works both ways. The user publishes their copy
@@ -744,10 +750,10 @@ func utxoMaliciousWatchtowerOff(h *harness) {
 func utxoUserCheats(h *harness) {
 	w0, exch0 := h.wallet(), h.snap().ExchSats
 	utxoLock(h)
-	h.doUserErr(ActionReq{Action: "cheat"}, "Request an exit first")
+	h.doUserErr(talk.ActionReq{Action: "cheat"}, "Request an exit first")
 	h.order("sell", 60_000_000)
-	h.do(ActionReq{Action: "exit"})
-	h.do(ActionReq{Action: "cheat"}) // published in the same block as the exit
+	h.do(talk.ActionReq{Action: "exit"})
+	h.do(talk.ActionReq{Action: "cheat"}) // published in the same block as the exit
 	h.expectAccepted("user publishing old state #0")
 	h.expectEvent("You published an OLD state (#0, not #1)")
 	h.expectEvent("The exchange holds your revocation secret #0")
@@ -762,8 +768,8 @@ func utxoUserCheats(h *harness) {
 		h.t.Fatalf("status %q, sweep %q, published by %q", v.Status, v.SweepKind, v.PublishedBy)
 	}
 	// The user loses the whole vault; the exchange gets it less three fees.
-	h.approx("wallet change", h.wallet()-w0, -oneCoin-txFee, 1500)
-	h.approx("exchange wallet change", h.snap().ExchSats-exch0, oneCoin-3*txFee, 0)
+	h.approx("wallet change", h.wallet()-w0, -oneCoin-nodes.TxFee, 1500)
+	h.approx("exchange wallet change", h.snap().ExchSats-exch0, oneCoin-3*nodes.TxFee, 0)
 }
 
 // utxoUserCheatsUnwatched: with the exchange offline, nobody uses the
@@ -773,9 +779,9 @@ func utxoUserCheatsUnwatched(h *harness) {
 	w0 := h.wallet()
 	utxoLock(h)
 	h.order("sell", 60_000_000)
-	h.do(ActionReq{Action: "mode", Mode: "offline"})
-	h.do(ActionReq{Action: "exit"})
-	h.do(ActionReq{Action: "cheat"})
+	h.do(talk.ActionReq{Action: "mode", Mode: "offline"})
+	h.do(talk.ActionReq{Action: "exit"})
+	h.do(talk.ActionReq{Action: "cheat"})
 	h.expectAccepted("user publishing old state #0")
 	h.mine(1)
 	if h.hasEvent("Penalty sweep") {
@@ -789,7 +795,7 @@ func utxoUserCheatsUnwatched(h *harness) {
 		h.t.Fatalf("sweep kind %q, want user", k)
 	}
 	// The whole vault comes back, less lock, exit, payout and collect fees.
-	h.approx("wallet change", h.wallet()-w0, -4*txFee, 1500)
+	h.approx("wallet change", h.wallet()-w0, -4*nodes.TxFee, 1500)
 }
 
 // ------------------------------------------------------------------ buying new coins (BTC/LTC)
@@ -799,7 +805,7 @@ func utxoUserCheatsUnwatched(h *harness) {
 func utxoFund(h *harness) {
 	h.t.Helper()
 	utxoLock(h)
-	h.do(ActionReq{Action: "capacity", Sats: oneCoin})
+	h.do(talk.ActionReq{Action: "capacity", Sats: oneCoin})
 	h.expectAccepted("exchange adding coins")
 	h.expectStatus("funding")
 	h.mine(1)
@@ -808,15 +814,15 @@ func utxoFund(h *harness) {
 	if v.ExchDeposit != oneCoin || v.UserDeposit != oneCoin || v.Locked != 2*oneCoin {
 		h.t.Fatalf("after the splice: deposits %d/%d, locked %d", v.UserDeposit, v.ExchDeposit, v.Locked)
 	}
-	if v.UserSats != oneCoin-capacityFee(oneCoin) {
+	if v.UserSats != oneCoin-rules.CapacityFee(oneCoin) {
 		h.t.Fatalf("your share after the fee: %d", v.UserSats)
 	}
 }
 
 func (h *harness) buy08() {
 	h.t.Helper()
-	for cost := orderCost(80_000_000, h.snap().Price); testAcct.Cash() < cost; {
-		h.do(ActionReq{Action: "cash"})
+	for cost := basics.OrderCost(80_000_000, h.snap().Price); testAcct.Cash() < cost; {
+		h.do(talk.ActionReq{Action: "cash"})
 	}
 	h.order("buy", 80_000_000)
 	if u := h.vault().UserSats; u != 179_800_000 {
@@ -827,28 +833,28 @@ func (h *harness) buy08() {
 func utxoBuyNew(h *harness) {
 	w0, x0 := h.wallet(), h.snap().ExchSats
 	utxoLock(h)
-	h.doUserErr(ActionReq{Action: "order", Side: "buy", Sats: 10_000_000}, "Ask the exchange to lock buying capacity")
-	h.do(ActionReq{Action: "capacity", Sats: oneCoin})
+	h.doUserErr(talk.ActionReq{Action: "order", Side: "buy", Sats: 10_000_000}, "Ask the exchange to lock buying capacity")
+	h.do(talk.ActionReq{Action: "capacity", Sats: oneCoin})
 	h.mine(1)
 	h.buy08()
-	h.doUserErr(ActionReq{Action: "order", Side: "buy", Sats: 30_000_000}, "the most you can buy")
+	h.doUserErr(talk.ActionReq{Action: "order", Side: "buy", Sats: 30_000_000}, "the most you can buy")
 	// A state from before the splice spends an exit output that can't exist.
-	h.tryUTXO("Publish a state from before the splice", func(v *Vault) *wire.MsgTx { return v.publishState(v.States[0]) })
+	h.tryUTXO("Publish a state from before the splice", func(v *demo.Vault) *wire.MsgTx { return v.PublishState(v.States[0]) })
 	h.expectRejected("pre-splice state", "")
 	// A second top-up works too.
-	h.do(ActionReq{Action: "capacity", Sats: oneCoin / 2})
+	h.do(talk.ActionReq{Action: "capacity", Sats: oneCoin / 2})
 	h.mine(1)
-	if v := h.vault(); v.ExchDeposit != 3*oneCoin/2 || v.ExchSats != 20_200_000+oneCoin/2+capacityFee(oneCoin/2) {
+	if v := h.vault(); v.ExchDeposit != 3*oneCoin/2 || v.ExchSats != 20_200_000+oneCoin/2+rules.CapacityFee(oneCoin/2) {
 		h.t.Fatalf("after a second top-up: exchange deposit %d, exchange side %d", v.ExchDeposit, v.ExchSats)
 	}
-	h.do(ActionReq{Action: "settle"})
+	h.do(talk.ActionReq{Action: "settle"})
 	h.expectAccepted("settlement")
 	h.mine(1)
 	// You get 1.797 back for the 1 you locked (1.798 less the second 0.001
 	// fee), less lock and settle fees.
-	h.approx("wallet change", h.wallet()-w0, 79_700_000-2*txFee, 1500)
+	h.approx("wallet change", h.wallet()-w0, 79_700_000-2*nodes.TxFee, 1500)
 	// The exchange sold 0.8 and earned 0.003 in fees (and paid two splice fees).
-	h.approx("exchange wallet change", h.snap().ExchSats-x0, -79_700_000-2*txFee, 1500)
+	h.approx("exchange wallet change", h.snap().ExchSats-x0, -79_700_000-2*nodes.TxFee, 1500)
 }
 
 // utxoBoughtOffline: the exchange disappears after you bought. The pay-back
@@ -857,8 +863,8 @@ func utxoBoughtOffline(h *harness) {
 	w0 := h.wallet()
 	utxoFund(h)
 	h.buy08()
-	h.do(ActionReq{Action: "mode", Mode: "offline"})
-	h.do(ActionReq{Action: "exit"})
+	h.do(talk.ActionReq{Action: "mode", Mode: "offline"})
+	h.do(talk.ActionReq{Action: "exit"})
 	h.mine(1)
 	h.expectEvent("Your watchtower is publishing your latest state")
 	h.expectEvent("Your watchtower published your latest state #2")
@@ -870,7 +876,7 @@ func utxoBoughtOffline(h *harness) {
 		h.t.Fatalf("published by %q, sweep %q", v.PublishedBy, v.SweepKind)
 	}
 	// 1.798 for the 1 locked, less lock, exit, payout and collect fees.
-	h.approx("wallet change", h.wallet()-w0, 79_800_000-4*txFee, 1500)
+	h.approx("wallet change", h.wallet()-w0, 79_800_000-4*nodes.TxFee, 1500)
 }
 
 // utxoBoughtWatchtowerOff: with nobody publishing, the pay-back returns
@@ -879,19 +885,19 @@ func utxoBoughtWatchtowerOff(h *harness) {
 	w0 := h.wallet()
 	utxoFund(h)
 	h.buy08()
-	h.do(ActionReq{Action: "watchtower", On: false})
-	h.do(ActionReq{Action: "mode", Mode: "offline"})
-	h.do(ActionReq{Action: "exit"})
+	h.do(talk.ActionReq{Action: "watchtower", On: false})
+	h.do(talk.ActionReq{Action: "mode", Mode: "offline"})
+	h.do(talk.ActionReq{Action: "exit"})
 	h.mine(1)
 	if h.hasEvent("Your watchtower published") {
 		h.t.Fatal("published with the watchtower off")
 	}
 	h.mine(int(h.vault().ClockTotal))
-	h.do(ActionReq{Action: "claim"})
+	h.do(talk.ActionReq{Action: "claim"})
 	h.expectAccepted("pay-back of deposits")
 	h.expectEvent("went back to the exchange")
 	h.mine(1)
-	h.approx("wallet change", h.wallet()-w0, -3*txFee, 1500)
+	h.approx("wallet change", h.wallet()-w0, -3*nodes.TxFee, 1500)
 }
 
 // utxoDepositsBack: the exchange disappears before you bought anything, so
@@ -899,18 +905,18 @@ func utxoBoughtWatchtowerOff(h *harness) {
 func utxoDepositsBack(h *harness) {
 	w0, x0 := h.wallet(), h.snap().ExchSats
 	utxoFund(h)
-	h.do(ActionReq{Action: "mode", Mode: "offline"})
-	h.do(ActionReq{Action: "exit"})
+	h.do(talk.ActionReq{Action: "mode", Mode: "offline"})
+	h.do(talk.ActionReq{Action: "exit"})
 	h.mine(1)
 	if h.hasEvent("Your watchtower published") {
 		h.t.Fatal("nothing to publish: your latest share is below your deposit")
 	}
 	h.mine(int(h.vault().ClockTotal))
-	h.do(ActionReq{Action: "claim"})
+	h.do(talk.ActionReq{Action: "claim"})
 	h.expectAccepted("pay-back of deposits")
 	h.mine(1)
-	h.approx("wallet change", h.wallet()-w0, -3*txFee, 1500)
-	h.approx("exchange wallet change", h.snap().ExchSats-x0, -txFee, 1500)
+	h.approx("wallet change", h.wallet()-w0, -3*nodes.TxFee, 1500)
+	h.approx("exchange wallet change", h.snap().ExchSats-x0, -nodes.TxFee, 1500)
 }
 
 // utxoMaliciousAfterCapacity: the exchange publishes the old state from
@@ -921,15 +927,15 @@ func utxoMaliciousAfterCapacity(h *harness) {
 	w0 := h.wallet()
 	utxoFund(h)
 	h.buy08()
-	h.do(ActionReq{Action: "mode", Mode: "malicious"})
-	h.do(ActionReq{Action: "exit"})
+	h.do(talk.ActionReq{Action: "mode", Mode: "malicious"})
+	h.do(talk.ActionReq{Action: "exit"})
 	h.mine(1)
 	h.expectEvent("Malicious exchange published an OLD state (#1, not #2)")
 	h.mine(1)
 	h.expectEvent("Penalty sweep: your watchtower took the exchange's")
 	h.mine(1)
 	// Both coins come back, less lock, exit, payout and sweep fees.
-	h.approx("wallet change", h.wallet()-w0, oneCoin-4*txFee, 1500)
+	h.approx("wallet change", h.wallet()-w0, oneCoin-4*nodes.TxFee, 1500)
 }
 
 // ethOldStateCantSettle: signatures on an old trade state can't be used to
@@ -939,14 +945,14 @@ func ethOldStateCantSettle(h *harness) {
 	w0 := h.wallet()
 	ethLock(h)
 	h.order("sell", 60_000_000)
-	e := h.e.(*ethDemo)
-	e.mu.Lock()
-	s0 := e.vault.states[0] // you owned everything before the sale
-	e.send(e.userAddr, nil, e.stateCall("settle", s0, s0.userSig), &TxInfo{Label: "Settle with old state #0"},
+	e := h.e.(*demo.EthDemo)
+	e.Mu.Lock()
+	s0 := e.Vault.States[0] // you owned everything before the sale
+	e.Send(e.UserAddr, nil, e.StateCall("settle", s0, s0.UserSig), &talk.TxInfo{Label: "Settle with old state #0"},
 		"Settled with an old state", "Settling with an old state was refused")
-	e.mu.Unlock()
+	e.Mu.Unlock()
 	h.expectRejected("settling with old trade signatures", "user signature")
-	h.do(ActionReq{Action: "settle"})
+	h.do(talk.ActionReq{Action: "settle"})
 	h.expectAccepted("settling the latest state")
 	h.mine(1)
 	h.expectStatus("closed")
@@ -955,7 +961,7 @@ func ethOldStateCantSettle(h *harness) {
 
 // withPQ also puts CastleVaultPQ on a test node, as the chains program does
 // (the one-program console doesn't use it).
-func withPQ(c EthConfig) EthConfig {
+func withPQ(c nodes.EthConfig) nodes.EthConfig {
 	c.PQ = true
 	return c
 }
