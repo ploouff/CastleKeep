@@ -1,0 +1,14 @@
+/* Trade: buying regularly. */
+#regBox{margin:14px 0 0;padding:0 14px}
+#regBox>summary{font-size:15px;padding:11px 0}
+#regBox[open]{padding-bottom:14px}
+.reglist{list-style:none;padding:0;margin:0 0 10px;font-size:14px}
+.reglist li{padding:8px 0;border-bottom:1px solid var(--rule)}
+.reglist .do{display:flex;gap:8px;margin-top:6px}
+.reglist small{display:block;color:var(--steel)}
+.reglist .off{color:var(--red)}
+#regForm .field{margin-top:8px;align-items:center}
+#regForm label{flex:0 0 84px;margin:0}
+#regForm #regUSD{flex:1 1 60px;min-width:60px}
+#regForm select{flex:0 1 auto;width:auto;min-width:0}
+#regForm .btn{margin-top:10px}

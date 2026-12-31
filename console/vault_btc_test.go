@@ -11,50 +11,59 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"castlekeep-console/basics"
+	"castlekeep-console/demo"
+	"castlekeep-console/door"
+	"castlekeep-console/exchange"
+	"castlekeep-console/nodes"
+	"castlekeep-console/rules"
+	"castlekeep-console/talk"
+	"castlekeep-console/wallet"
 )
 
 type splitEnv struct {
 	t      *testing.T
 	chain  string
-	eng    *UTXOEngine
-	x      *Exchange
-	w      *Wallet
+	eng    *demo.UTXOEngine
+	x      *exchange.Exchange
+	w      *wallet.Wallet
 	start  int64
-	hidden bool  // open hidden-key vaults (vault_btc_hidden.go)
+	hidden bool  // open hidden-key vaults (rules/vault_btc_hidden.go)
 	from   int64 // the height the test's own transactions start at
 }
 
 func newSplit(t *testing.T, chain string) *splitEnv { return newSplitKind(t, chain, false) }
 
 func newSplitKind(t *testing.T, chain string, hidden bool) *splitEnv {
-	return newSplitOn(t, engine(t, chain).(*UTXOEngine), chain, hidden)
+	return newSplitOn(t, engine(t, chain).(*demo.UTXOEngine), chain, hidden)
 }
 
-func newSplitOn(t *testing.T, e *UTXOEngine, chain string, hidden bool) *splitEnv {
-	cfgs := map[string]UTXOConfig{chain: e.cfg}
+func newSplitOn(t *testing.T, e *demo.UTXOEngine, chain string, hidden bool) *splitEnv {
+	cfgs := map[string]nodes.UTXOConfig{chain: e.Cfg}
 	rpc := map[string]string{chain: e.RPCAddr()}
-	x, err := NewExchange(cfgs, rpc)
+	x, err := exchange.NewExchange(cfgs, rpc)
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(x.Handler())
 	t.Cleanup(srv.Close)
-	w, err := NewWallet(srv.URL, cfgs, rpc)
+	w, err := wallet.NewWallet(srv.URL, cfgs, rpc)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := &splitEnv{t: t, chain: chain, eng: e, x: x, w: w, hidden: hidden}
-	s.from = w.chains[chain].c.height() + 1
-	op, err := e.Faucet(x.WalletScript(chain), 10*unit)
+	s.from = w.Chains[chain].C.Height() + 1
+	op, err := e.Faucet(x.WalletScript(chain), 10*basics.Unit)
 	if err != nil {
 		t.Fatal(err)
 	}
-	x.AddCoins(chain, op, 10*unit)
-	op, err = e.Faucet(w.WalletScript(chain), 2*unit)
+	x.AddCoins(chain, op, 10*basics.Unit)
+	op, err = e.Faucet(w.WalletScript(chain), 2*basics.Unit)
 	if err != nil {
 		t.Fatal(err)
 	}
-	w.AddCoins(chain, op, 2*unit)
+	w.AddCoins(chain, op, 2*basics.Unit)
 	s.mine(1)
 	s.start = w.Balance(chain)
 	return s
@@ -94,9 +103,9 @@ func (s *splitEnv) balance(what string, want, tol int64) {
 	s.t.Helper()
 	got := s.w.Balance(s.chain) - s.start
 	if d := got - want; d > tol || d < -tol {
-		s.t.Fatalf("%s: wallet change %s, want %s", what, fmtCoin(got, ""), fmtCoin(want, ""))
+		s.t.Fatalf("%s: wallet change %s, want %s", what, basics.FmtCoin(got, ""), basics.FmtCoin(want, ""))
 	}
-	s.t.Logf("%s: wallet change %s", what, fmtCoin(got, s.eng.cfg.Info.Ticker))
+	s.t.Logf("%s: wallet change %s", what, basics.FmtCoin(got, s.eng.Cfg.Info.Ticker))
 }
 
 // lock opens a vault of the test's kind.
@@ -114,12 +123,12 @@ func (s *splitEnv) open() {
 	s.mine(1)
 }
 
-func (s *splitEnv) vault() *wVault { return s.w.chains[s.chain].vault }
+func (s *splitEnv) vault() *wallet.WVault { return s.w.Chains[s.chain].Vault }
 
 func (s *splitEnv) cashFor(sats int64) {
 	s.t.Helper()
-	price := s.x.chains[s.chain].price
-	for s.x.Cash(s.w.Account) < orderCost(sats, price) {
+	price := s.x.Chains[s.chain].Price
+	for s.x.Cash(s.w.Account) < basics.OrderCost(sats, price) {
 		_, err := s.w.AddCash()
 		s.ok(err)
 	}
@@ -136,8 +145,8 @@ func runSplit(t *testing.T, chain string, hidden bool) {
 	t.Run("SpeedUpExitRequest", func(t *testing.T) {
 		s := newSplit(t, chain)
 		s.open()
-		g := s.vault().gen()
-		if n := len(g.exitTx.TxOut); n != 3 {
+		g := s.vault().Gen()
+		if n := len(g.ExitTx.TxOut); n != 3 {
 			t.Fatalf("the exit request has %d outputs, want 3 (with an anchor for each side)", n)
 		}
 		_, err := s.w.SpeedUp(chain)
@@ -146,12 +155,12 @@ func runSplit(t *testing.T, chain string, hidden bool) {
 		msg, err := s.w.SpeedUp(chain)
 		s.ok(err)
 		t.Log(msg)
-		wc := s.w.chains[chain]
-		if len(wc.bumpable()) != 0 {
+		wc := s.w.Chains[chain]
+		if len(wc.Bumpable()) != 0 {
 			t.Fatal("still listed as waiting after speeding up (the child should not be sped up again)")
 		}
 		s.mine(1)
-		if wc.c.confs(g.exitTx) < 1 {
+		if wc.C.Confs(g.ExitTx) < 1 {
 			t.Fatal("the exit request didn't confirm")
 		}
 		s.keysHidden()
@@ -161,13 +170,13 @@ func runSplit(t *testing.T, chain string, hidden bool) {
 		s := newSplit(t, chain)
 		s.open()
 		s.ok(s.w.Exit(chain))
-		wc := s.w.chains[chain]
+		wc := s.w.Chains[chain]
 		s.w.Tick() // first sight of the waiting exit request
-		id := s.vault().gen().exitTx.TxHash()
-		if _, ok := wc.firstSeen[id]; !ok {
+		id := s.vault().Gen().ExitTx.TxHash()
+		if _, ok := wc.FirstSeen[id]; !ok {
 			t.Fatal("the watchtower didn't note the waiting exit request")
 		}
-		wc.firstSeen[id] -= bumpAfter // as if it had waited that many blocks
+		wc.FirstSeen[id] -= nodes.BumpAfter // as if it had waited that many blocks
 		s.w.Tick()
 		found := false
 		for _, e := range s.vault().Events {
@@ -177,7 +186,7 @@ func runSplit(t *testing.T, chain string, hidden bool) {
 			t.Fatalf("no speed-up: %v", s.vault().Events)
 		}
 		s.mine(1)
-		if wc.c.confs(s.vault().gen().exitTx) < 1 {
+		if wc.C.Confs(s.vault().Gen().ExitTx) < 1 {
 			t.Fatal("the exit request didn't confirm")
 		}
 	})
@@ -186,12 +195,12 @@ func runSplit(t *testing.T, chain string, hidden bool) {
 		s := newSplit(t, chain)
 		s.open()
 		s.ok(s.w.Order(chain, "sell", 60_000_000))
-		if c := s.x.Cash(s.w.Account); c != orderCost(60_000_000, s.eng.cfg.DefaultPrice) {
+		if c := s.x.Cash(s.w.Account); c != basics.OrderCost(60_000_000, s.eng.Cfg.DefaultPrice) {
 			t.Fatalf("cash %d after selling 0.6", c)
 		}
 		s.ok(s.w.Settle(chain))
 		s.mine(1)
-		s.balance("after settling", -60_000_000-2*txFee, 1500)
+		s.balance("after settling", -60_000_000-2*nodes.TxFee, 1500)
 		s.keysHidden()
 	})
 
@@ -203,12 +212,12 @@ func runSplit(t *testing.T, chain string, hidden bool) {
 		s.ok(s.w.Exit(chain))
 		s.mine(1)
 		s.refused(s.w.Claim(chain), "timelock")
-		s.mine(int(s.vault().def.delay) - 2)
+		s.mine(int(s.vault().Def.Delay) - 2)
 		s.refused(s.w.Claim(chain), "timelock")
 		s.mine(1)
 		s.ok(s.w.Claim(chain))
 		s.mine(1)
-		s.balance("after claiming alone", -3*txFee, 1500)
+		s.balance("after claiming alone", -3*nodes.TxFee, 1500)
 		s.keysHidden()
 	})
 
@@ -218,17 +227,17 @@ func runSplit(t *testing.T, chain string, hidden bool) {
 		s.ok(s.w.Order(chain, "sell", 60_000_000))
 		s.ok(s.w.Exit(chain))
 		s.mine(1) // the exchange (a separate program) publishes the sale
-		if v := s.vault(); v.publishedBy != "exchange" || v.published.Index != 1 {
-			t.Fatalf("published by %q", v.publishedBy)
+		if v := s.vault(); v.PublishedBy != "exchange" || v.Published.Index != 1 {
+			t.Fatalf("published by %q", v.PublishedBy)
 		}
-		s.mine(int(s.vault().def.d2) + 1)
-		if v := s.x.vaults[s.vault().id]; v.sweepKind != "exchange" {
-			t.Fatalf("the exchange didn't collect its share: %q", v.sweepKind)
+		s.mine(int(s.vault().Def.D2) + 1)
+		if v := s.x.Vaults[s.vault().ID]; v.SweepKind != "exchange" {
+			t.Fatalf("the exchange didn't collect its share: %q", v.SweepKind)
 		}
-		if k := s.vault().sweepKind; k != "exchange" {
+		if k := s.vault().SweepKind; k != "exchange" {
 			t.Fatalf("the wallet didn't notice the exchange collecting: %q", k)
 		}
-		s.balance("the sale stands", -60_000_000-3*txFee, 1500)
+		s.balance("the sale stands", -60_000_000-3*nodes.TxFee, 1500)
 		s.keysHidden()
 	})
 
@@ -241,15 +250,15 @@ func runSplit(t *testing.T, chain string, hidden bool) {
 		s.refused(s.w.Settle(chain), "won't co-sign")
 		s.ok(s.w.Exit(chain))
 		s.mine(1) // the exchange publishes old state #1
-		if v := s.vault(); v.published == nil || v.published.Index != 1 {
+		if v := s.vault(); v.Published == nil || v.Published.Index != 1 {
 			t.Fatal("expected the exchange to publish old state #1")
 		}
 		s.mine(1) // the wallet's watchtower sweeps with secret #1
 		s.mine(1)
-		if v := s.vault(); v.sweepKind != "penalty" {
-			t.Fatalf("sweep %q, want penalty", v.sweepKind)
+		if v := s.vault(); v.SweepKind != "penalty" {
+			t.Fatalf("sweep %q, want penalty", v.SweepKind)
 		}
-		s.balance("whole vault back", -4*txFee, 1500)
+		s.balance("whole vault back", -4*nodes.TxFee, 1500)
 		s.keysHidden()
 	})
 
@@ -261,14 +270,14 @@ func runSplit(t *testing.T, chain string, hidden bool) {
 		s.ok(s.w.Cheat(chain))
 		s.mine(1) // the exchange's watchtower sweeps with the wallet's secret #0
 		s.mine(1)
-		if v := s.x.vaults[s.vault().id]; v.sweepKind != "exchange-penalty" {
-			t.Fatalf("sweep %q, want exchange-penalty", v.sweepKind)
+		if v := s.x.Vaults[s.vault().ID]; v.SweepKind != "exchange-penalty" {
+			t.Fatalf("sweep %q, want exchange-penalty", v.SweepKind)
 		}
 		s.mine(1) // the sweep confirms; the wallet notices its share is gone
-		if k := s.vault().sweepKind; k != "exchange-penalty" {
+		if k := s.vault().SweepKind; k != "exchange-penalty" {
 			t.Fatalf("the wallet didn't notice the penalty: %q", k)
 		}
-		s.balance("lost the whole vault", -oneCoin-txFee, 1500)
+		s.balance("lost the whole vault", -oneCoin-nodes.TxFee, 1500)
 		s.keysHidden()
 	})
 
@@ -278,12 +287,12 @@ func runSplit(t *testing.T, chain string, hidden bool) {
 		s.ok(s.w.Capacity(chain, oneCoin))
 		// The splice isn't confirmed, so state #0 must not be revoked yet:
 		// the old vault output could still be the one that confirms.
-		if v := s.vault(); v.states[0].revoked || v.states[0].rSecret != nil {
+		if v := s.vault(); v.States[0].Revoked || v.States[0].RSecret != nil {
 			t.Fatal("state #0 was revoked before the splice confirmed")
 		}
 		s.refused(s.w.Order(chain, "buy", 1000), "hasn't confirmed")
 		s.mine(1) // splice confirms; the wallet swaps the secrets for #0
-		if v := s.vault(); !v.states[0].revoked || !v.spliceFinished {
+		if v := s.vault(); !v.States[0].Revoked || !v.SpliceFinished {
 			t.Fatal("state #0 should be revoked once the splice confirmed")
 		}
 		s.cashFor(80_000_000)
@@ -294,15 +303,15 @@ func runSplit(t *testing.T, chain string, hidden bool) {
 		s.ok(s.w.Admin(chain, "offline", 0))
 		s.ok(s.w.Exit(chain))
 		s.mine(1) // the wallet publishes its latest state
-		if v := s.vault(); v.publishedBy != "user" || v.published.Index != 2 {
-			t.Fatalf("published by %q", v.publishedBy)
+		if v := s.vault(); v.PublishedBy != "user" || v.Published.Index != 2 {
+			t.Fatalf("published by %q", v.PublishedBy)
 		}
-		s.mine(int(s.vault().def.d2))
-		if v := s.vault(); v.sweepKind != "user" {
-			t.Fatalf("sweep %q, want user", v.sweepKind)
+		s.mine(int(s.vault().Def.D2))
+		if v := s.vault(); v.SweepKind != "user" {
+			t.Fatalf("sweep %q, want user", v.SweepKind)
 		}
 		s.mine(1)
-		s.balance("kept the bought coins", 79_800_000-4*txFee, 1500)
+		s.balance("kept the bought coins", 79_800_000-4*nodes.TxFee, 1500)
 		s.keysHidden()
 	})
 
@@ -316,28 +325,30 @@ func runSplit(t *testing.T, chain string, hidden bool) {
 		// A bad exchange signature on an order: nothing is signed.
 		s.x.SetTamper()
 		s.refused(s.w.Order(chain, "sell", 10_000_000), "doesn't check out")
-		if n := len(s.vault().states); n != 1 {
+		if n := len(s.vault().States); n != 1 {
 			t.Fatalf("%d states after a refused order", n)
 		}
 		// A bad wallet signature: the exchange refuses the commit.
 		v := s.vault()
-		us, uh := newSecret()
-		var off StateOffer
-		s.ok(call(s.w.base, "/v1/order", OrderReq{v.id, "sell", 10_000_000, uh, 0}, &off))
-		err := call(s.w.base, "/v1/order/commit", CommitReq{v.id, off.Index, make([]byte, 64), v.latest().uSecret}, nil)
+		us, uh := rules.NewSecret()
+		var off talk.StateOffer
+		s.ok(door.Call(s.w.Base, "/v1/order", talk.OrderReq{VaultID: v.ID, Side: "sell", Sats: 10_000_000, UHash: uh, Fee: 0}, &off))
+		err := door.Call(s.w.Base, "/v1/order/commit", talk.CommitReq{VaultID: v.ID, Index: off.Index, UserSigE: make([]byte, 64), USecretPrev: v.Latest().USecret}, nil)
 		s.refused(err, "doesn't check out")
 		// A wrong secret: refused too.
-		sig := v.def.statePath(v.gen()).sign(v.latest().etx, v.key) // a valid signature, wrong state
-		err = call(s.w.base, "/v1/order/commit", CommitReq{v.id, off.Index, sig, make([]byte, 32)}, nil)
+		sig := v.Def.StatePath(v.Gen()).Sign(v.Latest().Etx, v.Key) // a valid signature, wrong state
+		err = door.Call(s.w.Base, "/v1/order/commit", talk.CommitReq{VaultID: v.ID, Index: off.Index, UserSigE: sig, USecretPrev: make([]byte, 32)}, nil)
 		s.refused(err, "doesn't check out")
 		// The exchange signed the user's copy of that offer, so it makes no
 		// other until the secret for it is handed over.
-		_, uh2 := newSecret()
-		again := func() error { return call(s.w.base, "/v1/order", OrderReq{v.id, "sell", 10_000_000, uh2, 0}, &off) }
+		_, uh2 := rules.NewSecret()
+		again := func() error {
+			return door.Call(s.w.Base, "/v1/order", talk.OrderReq{VaultID: v.ID, Side: "sell", Sats: 10_000_000, UHash: uh2, Fee: 0}, &off)
+		}
 		s.refused(again(), "neither finished nor dropped")
-		s.ok(call(s.w.base, "/v1/order/drop", DropReq{chain, v.id, make([]byte, 32)}, nil)) // not its secret: nothing changes
+		s.ok(door.Call(s.w.Base, "/v1/order/drop", talk.DropReq{Chain: chain, VaultID: v.ID, USecret: make([]byte, 32)}, nil)) // not its secret: nothing changes
 		s.refused(again(), "neither finished nor dropped")
-		s.ok(call(s.w.base, "/v1/order/drop", DropReq{chain, v.id, us}, nil))
+		s.ok(door.Call(s.w.Base, "/v1/order/drop", talk.DropReq{Chain: chain, VaultID: v.ID, USecret: us}, nil))
 		// The wallet still trades normally afterwards.
 		s.ok(s.w.Order(chain, "sell", 10_000_000))
 	})
@@ -347,9 +358,9 @@ func runSplit(t *testing.T, chain string, hidden bool) {
 		s.open()
 		// The exchange signed a settlement of state #0. If it kept trading, the
 		// wallet could broadcast that old settlement later.
-		n, err := newMusigNonce(s.vault().key)
+		n, err := rules.NewMusigNonce(s.vault().Key)
 		s.ok(err)
-		s.ok(call(s.w.base, "/v1/settle", SettleReq{VaultID: s.vault().id, UserNonce: n.pub()}, &SettleResp{}))
+		s.ok(door.Call(s.w.Base, "/v1/settle", talk.SettleReq{VaultID: s.vault().ID, UserNonce: n.Pub()}, &talk.SettleResp{}))
 		s.refused(s.w.Order(chain, "sell", 10_000_000), "settlement was signed")
 		s.refused(s.w.Capacity(chain, oneCoin), "settlement was signed")
 	})

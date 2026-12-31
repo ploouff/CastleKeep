@@ -1,0 +1,70 @@
+<!-- The order book, your orders in it, and the box to place one. -->
+<section data-on="trade" data-in="book" class="panel bookp needcoin" id="bookPanel" aria-labelledby="b-h" hidden>
+  <div>
+    <h2 id="b-h">Order book<span class="atex"></span></h2>
+    <p class="sub tt">Trade with other wallets on this exchange, at a price you choose. Sells (asks) on top, buys (bids) below.</p>
+    <p class="hint" id="bookMaker" hidden></p>
+    <table class="bt" id="bookTable"></table>
+  </div>
+  <div>
+    <h3>Your orders</h3>
+    <table class="bt" id="myOrders"></table>
+    <h3 style="margin-top:18px">Recent trades</h3>
+    <table class="bt" id="trades"></table>
+  </div>
+  <div>
+    <h3>Place a limit order</h3>
+    <div class="seg" role="group" aria-label="Limit order side">
+      <button aria-pressed="true" data-bside="sell">Sell</button>
+      <button aria-pressed="false" data-bside="buy">Buy</button>
+    </div>
+    <div id="lpWhenBox" hidden>
+      <span class="small muted" style="margin-top:10px;display:block"><span class="tt">When it goes in the book</span><span class="plain">When</span></span>
+      <div class="seg wrap2" role="group" aria-label="When the order goes in the book" style="margin-top:4px">
+        <button aria-pressed="true" data-when="now">Now</button>
+        <button aria-pressed="false" data-when="falls" title="A stop order: it waits until the price falls to a level you pick">Price falls to…</button>
+        <button aria-pressed="false" data-when="rises" title="A stop order: it waits until the price rises to a level you pick">Price rises to…</button>
+        <button aria-pressed="false" data-when="trails" id="lpTrails" hidden title="A trailing stop: its trigger follows the price at a distance you pick">Trailing</button>
+      </div>
+      <div id="lpTrigBox" hidden>
+        <label for="lpTrig" style="margin-top:8px;display:block" id="lpTrigLabel">Trigger price (USD)</label>
+        <div class="field"><input id="lpTrig" type="number" min="0.000001" step="any" inputmode="decimal"></div>
+        <p class="hint tt" id="lpTrigHint"></p>
+      </div>
+      <div id="lpTrailBox" hidden>
+        <label for="lpTrail" style="margin-top:8px;display:block" id="lpTrailLabel">Trail the price by (%)</label>
+        <div class="field"><input id="lpTrail" type="number" min="0.1" max="50" step="0.1" value="5" inputmode="decimal"></div>
+        <p class="hint" id="lpTrailHint"></p>
+      </div>
+      <div id="lpLinkBox" hidden>
+        <label for="lpLink" style="margin-top:8px;display:block">Link with one of your orders</label>
+        <select id="lpLink"></select>
+        <p class="hint tt" id="lpLinkHint">Linked orders: once one of them starts or fills, the exchange cancels the other, and cancelling one cancels both. For example a take-profit and a stop-loss on the same coins. Only the bigger of the two is set aside.</p>
+      </div>
+    </div>
+    <label for="lpPrice" style="margin-top:10px;display:block" id="lpPriceLabel">Price per coin (USD)</label>
+    <div class="field"><input id="lpPrice" type="number" min="0.000001" step="any" inputmode="decimal"></div>
+    <label for="lpAmt" style="margin-top:8px;display:block">Amount</label>
+    <div class="field"><input id="lpAmt" type="number" min="0" step="0.01" value="0.1" inputmode="decimal"><span class="muted" style="align-self:center" id="lpUnit"></span><button class="btn mini" type="button" data-max="lpAmt" title="The most you can still promise in orders">Max</button></div>
+    <div id="lpKeepBox" hidden>
+      <label for="lpKeep" style="margin-top:8px;display:block">How long it stays</label>
+      <select id="lpKeep">
+        <option value="">Until it fills or I cancel it</option>
+        <option value="1h">For 1 hour</option>
+        <option value="1d">For 24 hours</option>
+        <option value="7d">For 7 days</option>
+        <option value="at">Until a time I pick…</option>
+        <option value="now" id="lpKeepNow">Fill now, cancel the rest</option>
+      </select>
+      <div class="field" id="lpUntilBox" hidden><input id="lpUntil" type="datetime-local" aria-label="Good until (your computer's time)"></div>
+      <p class="hint" id="lpKeepHint"></p>
+    </div>
+    <div class="payrow" id="lpPayRow" hidden>
+      <label id="lpPayLabel">Pay with</label>
+      <div class="seg" role="group" aria-labelledby="lpPayLabel" id="lpPayBtns"></div>
+    </div>
+    <div class="hint" id="lpEst"></div>
+    <button class="btn primary block" id="lpBtn" style="margin-top:8px">Place order</button>
+    <p class="hint" id="lpHint">It matches the best opposite order first, at that order's price. Until it fills, the coins (or the cash, or the dollars in your vault) it needs are set aside. Your wallet signs each fill only after checking it against this order: same coin and side, not more than you asked for, at your price or better.</p>
+  </div>
+</section>

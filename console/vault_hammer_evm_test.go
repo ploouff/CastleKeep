@@ -16,6 +16,8 @@ import (
 	"fmt"
 	"math/big"
 	"math/bits"
+
+	"castlekeep-console/nodes"
 )
 
 // u256 is a word, lowest part first.
@@ -235,7 +237,7 @@ func newAddr(from addr20, nonce uint64) (a addr20) {
 	} else if nonce >= 0x80 {
 		panic("too many contracts for this small machine")
 	}
-	copy(a[:], keccak([]byte{0xd6, 0x94}, from[:], n)[12:])
+	copy(a[:], nodes.Keccak([]byte{0xd6, 0x94}, from[:], n)[12:])
 	return a
 }
 
@@ -468,7 +470,7 @@ func (m *evm) run(caller, self addr20, value u256, data []byte, static bool) ([]
 			}
 		case 0x20:
 			o, n := room(pop(), pop())
-			push(wordOf(keccak(mem[o : o+n])))
+			push(wordOf(nodes.Keccak(mem[o : o+n])))
 		case 0x30:
 			push(self.word())
 		case 0x31:

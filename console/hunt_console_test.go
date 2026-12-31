@@ -19,6 +19,11 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"castlekeep-console/basics"
+	"castlekeep-console/demo"
+	"castlekeep-console/rules"
+	"castlekeep-console/talk"
 )
 
 func TestHuntConsole(t *testing.T) {
@@ -55,10 +60,10 @@ func TestHuntConsole(t *testing.T) {
 		type start struct{ wallet, exch, given, fees int64 }
 		was := map[string]*start{}
 		for _, h := range hs {
-			h.e.Do(ActionReq{Chain: h.chain, Action: "mode", Mode: "honest"})
-			if h.wallet() < 3*unit {
-				h.do(ActionReq{Action: "faucet"})
-				h.do(ActionReq{Action: "faucet"})
+			h.e.Do(talk.ActionReq{Chain: h.chain, Action: "mode", Mode: "honest"})
+			if h.wallet() < 3*basics.Unit {
+				h.do(talk.ActionReq{Action: "faucet"})
+				h.do(talk.ActionReq{Action: "faucet"})
 				h.mine(1)
 			}
 			s := h.snap()
@@ -67,22 +72,22 @@ func TestHuntConsole(t *testing.T) {
 		cash0, added, trades := testAcct.Cash(), int64(0), int64(0)
 		honest := rnd.Intn(2) == 0 // for the whole round
 		for _, h := range hs {
-			if sats := 100_000 + int64(rnd.Intn(unit)); rnd.Intn(6) > 0 {
-				say("%s lock %d: %v", h.chain, sats, h.e.Do(ActionReq{Chain: h.chain, Action: "lock", Sats: sats}))
+			if sats := 100_000 + int64(rnd.Intn(basics.Unit)); rnd.Intn(6) > 0 {
+				say("%s lock %d: %v", h.chain, sats, h.e.Do(talk.ActionReq{Chain: h.chain, Action: "lock", Sats: sats}))
 				h.mine(1)
 			}
 		}
 		for n := 20 + rnd.Intn(40); n > 0; n-- {
 			h := hs[rnd.Intn(3)]
 			w := was[h.chain]
-			r := ActionReq{Chain: h.chain}
-			sats := []int64{int64(rnd.Intn(unit)), int64(rnd.Intn(unit / 10)), int64(rnd.Intn(unit / 100)), int64(rnd.Intn(unit / 100)), int64(rnd.Intn(1000)), unit / 2, -5}[rnd.Intn(7)]
+			r := talk.ActionReq{Chain: h.chain}
+			sats := []int64{int64(rnd.Intn(basics.Unit)), int64(rnd.Intn(basics.Unit / 10)), int64(rnd.Intn(basics.Unit / 100)), int64(rnd.Intn(basics.Unit / 100)), int64(rnd.Intn(1000)), basics.Unit / 2, -5}[rnd.Intn(7)]
 			if v := h.snap().Vault; v != nil && rnd.Intn(8) == 0 {
 				sats = []int64{v.UserSats, v.ExchSats}[rnd.Intn(2)] // everything
 			}
 			switch k := rnd.Intn(40); {
 			case k < 2:
-				r.Action, r.Sats = "lock", 100_000+int64(rnd.Intn(unit))
+				r.Action, r.Sats = "lock", 100_000+int64(rnd.Intn(basics.Unit))
 			case k < 18:
 				r.Action, r.Side, r.Sats = "order", []string{"buy", "sell"}[rnd.Intn(2)], sats
 			case k < 22:
@@ -106,7 +111,7 @@ func TestHuntConsole(t *testing.T) {
 				r.Action, r.Mode = "mode", []string{"honest", "offline", "malicious"}[rnd.Intn(3)]
 			default:
 				to := hs[rnd.Intn(3)]
-				err := swap(testAcct, h.e, to.e, sats)
+				err := demo.Swap(testAcct, h.e, to.e, sats)
 				say("swap %d %s to %s: %v", sats, h.chain, to.chain, err)
 				if err == nil {
 					trades += 2
@@ -127,7 +132,7 @@ func TestHuntConsole(t *testing.T) {
 			case "order":
 				trades++
 			case "capacity":
-				w.given += capacityFee(r.Sats)
+				w.given += rules.CapacityFee(r.Sats)
 			}
 		}
 
@@ -140,16 +145,16 @@ func TestHuntConsole(t *testing.T) {
 				}
 				say("leaving %s (%s)", h.chain, v.Status)
 				h.mine(1)
-				h.e.Do(ActionReq{Chain: h.chain, Action: "exit", By: "user"})
+				h.e.Do(talk.ActionReq{Chain: h.chain, Action: "exit", By: "user"})
 				h.mine(1)
 				if h.chain == "eth" {
 					h.mine(1) // a block for the newest state, before the day passes in one
-					h.do(ActionReq{Action: "mine", Secs: v.ClockTotal + 1})
+					h.do(talk.ActionReq{Action: "mine", Secs: v.ClockTotal + 1})
 				} else {
 					h.mine(int(v.ClockTotal))
 				}
 				if s := h.snap().Vault.Status; s != "closed" && s != "closing" {
-					err := h.e.Do(ActionReq{Chain: h.chain, Action: "claim"})
+					err := h.e.Do(talk.ActionReq{Chain: h.chain, Action: "claim"})
 					say("%s claim: %v", h.chain, err)
 				}
 				h.mine(1)
@@ -174,17 +179,17 @@ func TestHuntConsole(t *testing.T) {
 				fail("%s: you %+d, the exchange %+d: %+d together", h.chain, mine, theirs, both)
 			}
 			if mine >= 0 {
-				up += orderCost(mine, price[h.chain])
+				up += basics.OrderCost(mine, price[h.chain])
 			} else {
-				up -= orderCost(-mine, price[h.chain])
+				up -= basics.OrderCost(-mine, price[h.chain])
 			}
-			fees += orderCost(most+w.given, price[h.chain]) + 1
+			fees += basics.OrderCost(most+w.given, price[h.chain]) + 1
 		}
 		if up < -fees {
-			fail("you lost %s, more than the fees (%s)", fmtUSD(-up), fmtUSD(fees))
+			fail("you lost %s, more than the fees (%s)", basics.FmtUSD(-up), basics.FmtUSD(fees))
 		}
 		if honest && up > 0 {
-			fail("you gained %s with an honest exchange", fmtUSD(up))
+			fail("you gained %s with an honest exchange", basics.FmtUSD(up))
 		}
 		if t.Failed() {
 			t.Logf("round %d, honest %v:\n%s", rounds, honest, strings.Join(steps, "\n"))

@@ -1,0 +1,21 @@
+<!-- Only with the test tools: making the exchange misbehave, and things to try. -->
+<div class="toolrow tt needcoin" data-on="trade" data-in="deal">
+  <section class="panel" aria-labelledby="t-h">
+    <h2 id="t-h">Test the exchange<span class="atex"></span></h2>
+    <p class="sub">Make it go offline or cheat, and see what your vault does.</p>
+    <label>How the exchange behaves</label>
+    <div class="seg" role="group" aria-label="Exchange behaviour" id="modes">
+      <button data-mode="honest">Honest</button>
+      <button data-mode="offline">Offline</button>
+      <button data-mode="malicious">Malicious</button>
+    </div>
+    <p class="mode-desc" id="modeDesc"></p>
+    <button class="btn danger block" id="steal" style="margin-top:12px">Have the exchange try to steal</button>
+    <hr class="divider">
+    <p class="small muted" style="margin:0">Exchange wallet change since the start: <span class="num" id="exchWallet">0</span></p>
+  </section>
+  <details class="guide" id="guide" open>
+    <summary>Things to try with the test tools</summary>
+    <div class="recipes" id="recipes"></div>
+  </details>
+</div>

@@ -2,28 +2,31 @@
 
 package main
 
-// Swaps in one step (wallet_buy.go, "convert"): the coin that's given isn't
+// Swaps in one step (wallet/buy.go, "convert"): the coin that's given isn't
 // touched before the other side is ready.
 
 import (
 	"strings"
 	"testing"
+
+	"castlekeep-console/basics"
+	"castlekeep-console/wallet"
 )
 
 func (s *finishEnv) convert(from, to string, give, least int64) (string, error) {
-	s.w.reads.sent("")
-	return s.w.BuyWith(BuyReq{Chain: to, With: from, Give: give, Least: least})
+	s.w.Reads.Sent("")
+	return s.w.BuyWith(wallet.BuyReq{Chain: to, With: from, Give: give, Least: least})
 }
 
 // convertEnd mines until the swap into chain has ended.
-func (s *finishEnv) convertEnd(chain string, most int) *wBuy {
+func (s *finishEnv) convertEnd(chain string, most int) *wallet.WBuy {
 	s.t.Helper()
 	for n := 0; s.buyNow(chain) != nil && s.buyNow(chain).End == ""; n++ {
 		if n == most {
 			s.t.Fatalf("%s: not finished after %d blocks: %+v", chain, most, s.buyNow(chain))
 		}
 		s.mineAll()
-		s.w.reads.sent("")
+		s.w.Reads.Sent("")
 		s.w.Tick()
 	}
 	return s.buyNow(chain)
@@ -48,10 +51,10 @@ func TestConvertAllWays(t *testing.T) {
 		if e.buyNowOpen(to) {
 			was = e.agree(to)
 		}
-		e.w.reads.sent("")
-		q, err := e.w.BuyQuote(BuyReq{Chain: to, With: from, Give: give})
+		e.w.Reads.Sent("")
+		q, err := e.w.BuyQuote(wallet.BuyReq{Chain: to, With: from, Give: give})
 		e.ok(err)
-		if want := coinsFor(orderCost(give, e.price(from)), e.price(to)); q.Sats != want || q.Give != give || q.Least != want-want/100 || q.PriceFrom != e.price(from) || q.Price != e.price(to) {
+		if want := basics.CoinsFor(basics.OrderCost(give, e.price(from)), e.price(to)); q.Sats != want || q.Give != give || q.Least != want-want/100 || q.PriceFrom != e.price(from) || q.Price != e.price(to) {
 			t.Fatalf("%s into %s: want %d, got %+v", from, to, want, q)
 		}
 		if q.Can < give || q.Can > had {
@@ -96,9 +99,9 @@ func TestConvertAllWays(t *testing.T) {
 }
 
 func (s *finishEnv) buyNowOpen(chain string) bool {
-	s.w.mu.Lock()
-	defer s.w.mu.Unlock()
-	return s.w.buyLookVault(chain).open
+	s.w.Mu.Lock()
+	defer s.w.Mu.Unlock()
+	return s.w.BuyLookVault(chain).Open
 }
 
 // TestConvertWaitsAndStops: prices that move, a vault that closes, programs
@@ -124,14 +127,14 @@ func TestConvertWaitsAndStops(t *testing.T) {
 	refused("btc", "eth", -5, 0, "how much to swap")
 	refused("btc", "eth", 1, 0, "too little")
 	refused("btc", "eth", lock+1, 0, "Your vault has 0.2 BTC to give")
-	refused("btc", "eth", give, 100*unit, "want at least 100 ETH")
+	refused("btc", "eth", give, 100*basics.Unit, "want at least 100 ETH")
 	refused("btc", "ltc", lock/2, 0, "at most 5 LTC at a time, so that's too much at once. Swap at most 0.0")
 
 	waits := func(chain, why string) {
 		t.Helper()
 		for i := 0; i < 2; i++ {
 			e.mineAll()
-			e.w.reads.sent("")
+			e.w.Reads.Sent("")
 			e.w.Tick()
 		}
 		if b := e.buyNow(chain); b == nil || b.End != "" || !strings.Contains(b.Why, why) {
@@ -147,7 +150,7 @@ func TestConvertWaitsAndStops(t *testing.T) {
 	p := e.price("eth")
 	_, err := e.convert("btc", "eth", give, 0)
 	e.ok(err)
-	e.ok(e.w.Admin("eth", "", roundPrice(p*2)))
+	e.ok(e.w.Admin("eth", "", basics.RoundPrice(p*2)))
 	waits("eth", "It swaps once the prices are back")
 	e.restartWallet()
 	waits("eth", "It swaps once the prices are back")
@@ -156,7 +159,7 @@ func TestConvertWaitsAndStops(t *testing.T) {
 		t.Fatalf("with the price back: %+v, %d BTC", b, e.agree("btc"))
 	}
 	if e.said("Swapped 0.01 BTC for") != 1 {
-		t.Fatalf("messages: %+v", e.w.notices)
+		t.Fatalf("messages: %+v", e.w.NoticeList)
 	}
 	_, err = e.w.StopBuy("eth")
 	e.ok(err)
@@ -167,8 +170,8 @@ func TestConvertWaitsAndStops(t *testing.T) {
 	const some = give / 5
 	_, err = e.convert("btc", "ltc", some, 0)
 	e.ok(err)
-	e.ok(e.w.Admin("ltc", "", roundPrice(pl*9/10)))
-	want := coinsFor(orderCost(some, e.price("btc")), e.price("ltc"))
+	e.ok(e.w.Admin("ltc", "", basics.RoundPrice(pl*9/10)))
+	want := basics.CoinsFor(basics.OrderCost(some, e.price("btc")), e.price("ltc"))
 	had := e.agree("btc")
 	if b := e.convertEnd("ltc", 6); !b.OK || e.agree("btc") != had-some || e.agree("ltc") < want {
 		t.Fatalf("at a lower price: %+v, %d LTC, want at least %d", b, e.agree("ltc"), want)

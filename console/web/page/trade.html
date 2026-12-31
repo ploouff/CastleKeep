@@ -1,0 +1,61 @@
+  <!-- Beside the chart: the vault's card, and buying and selling. -->
+  <div class="side" data-in="deal">
+  <section class="vault" aria-labelledby="v-h" id="vaultPanel"></section>
+  <section class="panel" aria-labelledby="x-h">
+    <h2 id="x-h"><span id="x-t">Buy and sell</span><span class="atex"></span></h2>
+    <p class="sub nousd tt">You trade from your vault, with the exchange holding the other key.</p>
+    <p class="sub usdonly tt">Between the exchange and your vault. In the vault they need your signature to move, and you can get them out even if the exchange is gone.</p>
+    <label for="priceInput" id="priceLabel" class="nousd">Price (USD)</label>
+    <div class="price nousd"><span class="figure" id="price">–</span></div>
+    <p class="hint" id="priceNote" hidden></p>
+    <div class="tt nousd">
+      <div id="priceTools">
+        <div class="field" style="margin-top:8px" id="priceSteps"></div>
+        <div class="field" style="margin-top:8px">
+          <input id="priceInput" type="number" min="0.000001" step="any" placeholder="New price" aria-label="New price in dollars">
+          <button class="btn" id="setPrice">Set price</button>
+        </div>
+      </div>
+      <p class="hint" id="priceToolsNote" hidden>This price follows the real market, so it can't be set here. The exchange's operator can switch to test prices on its admin page.</p>
+    </div>
+    <hr class="divider nousd">
+    <div id="orderBox">
+    <div class="buycard" id="buyCard" role="status" aria-live="polite" hidden></div>
+    <label class="nousd tt">Trade now, at the exchange's price</label>
+    <div class="seg" role="group" aria-label="Order side">
+      <button aria-pressed="true" data-side="sell">Sell</button>
+      <button aria-pressed="false" data-side="buy">Buy back</button>
+    </div>
+    <div class="field" style="margin-top:10px">
+      <input id="orderAmt" type="number" min="0" step="0.1" value="0.6" inputmode="decimal" aria-label="Amount">
+      <span class="muted" style="align-self:center" id="orderUnit"></span>
+      <button class="btn mini" type="button" data-max="orderAmt" title="The most you can trade now">Max</button>
+    </div>
+    <div class="payrow nousd" id="payRow" hidden>
+      <label id="payLabel">Pay with</label>
+      <div class="seg" role="group" aria-labelledby="payLabel" id="payBtns"></div>
+    </div>
+    <div class="hint" id="orderEst"></div>
+    <div class="exbox" id="exBox" hidden>
+      <div class="exhead"><b id="exTitle">Exchange</b></div>
+      <div id="exList" role="radiogroup" aria-labelledby="exTitle"></div>
+      <label class="exauto nousd"><input type="checkbox" id="exAuto"> <span class="tt">Pick the best price for me</span><span class="plain">Always use the best price</span></label>
+    </div>
+    <div class="buyplan" id="buyPlan" hidden>
+      <div id="buySteps"></div>
+      <div class="field nousd">
+        <label for="buyMost" style="align-self:center;margin:0"><span class="tt">Most you'll pay per <span id="buyMostUnit"></span></span><span class="plain">Price limit (USD)</span></label>
+        <input id="buyMost" type="number" min="0" step="any" inputmode="decimal">
+      </div>
+      <p class="hint" id="buyMostNote"></p>
+    </div>
+    <p class="hint cashline" id="cashLine" hidden><span>Cash <span class="onex">on the exchange</span>:</span> <b id="tradeCash">–</b> <button class="btn mini" type="button" id="tradeCashAdd">+ Add test funds</button></p>
+    <button class="btn primary block" id="order" style="margin-top:10px">Sign and sell</button>
+    <p class="hint" id="orderHint"></p>
+    <p class="small" id="bookLink" hidden style="margin:6px 0 0"><button class="link" type="button" id="toBook"><span class="tt">Or set your own price in the order book, with other wallets</span><span class="plain">Set your own price</span></button></p>
+    </div>
+<!--part page/regular.html-->
+<!--part page/swap.html-->
+    <p class="hint" id="modeNote" hidden></p>
+  </section>
+  </div>

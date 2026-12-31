@@ -1,0 +1,11 @@
+/* On a phone the operator's menu sits at the bottom. */
+@media (max-width:680px){
+  body{padding-bottom:calc(58px + env(safe-area-inset-bottom))}
+  html{scroll-padding:60px 0 calc(76px + env(safe-area-inset-bottom))} /* what the Tab key reaches stays clear of the bars */
+  .bar{padding:9px 14px}
+  .tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .pages{position:fixed;top:auto;bottom:0;left:0;right:0;padding:6px 6px calc(6px + env(safe-area-inset-bottom));border-bottom:0;border-top:1px solid var(--rule);gap:2px}
+  .pages a{flex:1 1 0;min-width:0;text-align:center;padding:10px 2px;font-size:14px;border-bottom:0;margin:0;border-radius:8px}
+  .pages a[aria-current=page]{background:var(--rule)}
+  .pages a{position:relative} .pages .mark{position:absolute;top:5px;right:6px;margin:0}
+}

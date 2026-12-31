@@ -29,7 +29,6 @@ import (
 	"archive/zip"
 	"bytes"
 	"crypto/sha256"
-	_ "embed"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -47,23 +46,14 @@ import (
 	"sort"
 	"strings"
 	"time"
-)
 
-var (
-	//go:embed web/extension.js
-	extensionJS string
-	//go:embed web/extension-button.js
-	extensionButtonJS string
-	//go:embed web/extension-keeper.js
-	extensionKeeperJS string
-	//go:embed web/extension-small.html
-	extensionSmallHTML string
-	//go:embed web/extension-small.js
-	extensionSmallJS string
+	"castlekeep-console/door"
+	"castlekeep-console/store"
+	"castlekeep-console/web"
 )
 
 const (
-	extensionVersion = "1.5.0"
+	extensionVersion = "1.6.0"
 	extensionZip     = "castlekeep-extension.zip"
 
 	// extensionKey is a public key that only gives the extension its name to
@@ -123,9 +113,8 @@ func extensionManifest(source string) ([]byte, error) {
 // extensionPage is the wallet page with its scripts taken out into files (an
 // extension's page may not have any inside), and the extension's own added.
 func extensionPage(source string) (page string, scripts map[string]string) {
-	b, _ := webFS.ReadFile("web/index.html")
-	page, scripts = strings.ReplaceAll(string(b), "\r\n", "\n"), map[string]string{}
-	for _, s := range inlineScripts(page) {
+	page, scripts = web.Page("index.html"), map[string]string{}
+	for _, s := range door.InlineScripts(page) {
 		name := fmt.Sprintf("page-%d.js", len(scripts)+1)
 		scripts[name] = s
 		page = strings.Replace(page, "<script>"+s+"</script>", `<script src="`+name+`"></script>`, 1)
@@ -133,14 +122,9 @@ func extensionPage(source string) (page string, scripts map[string]string) {
 	return withVersion(page, source, "\n<script src=\"extension.js\"></script>\n<script src=\"boot.js\"></script>"), scripts
 }
 
-var pageColours = regexp.MustCompile(`(?ms)^:root(\[data-theme=dark\])?\{.*?^\}\n`)
-
-// extensionSmall is the small window's page, in the wallet page's colours.
+// extensionSmall is the small window's page.
 func extensionSmall(source string) string {
-	b, _ := webFS.ReadFile("web/index.html")
-	colours := pageColours.FindAllString(strings.ReplaceAll(string(b), "\r\n", "\n"), -1)
-	page := strings.Replace(strings.ReplaceAll(extensionSmallHTML, "\r\n", "\n"), "/*COLOURS*/\n", strings.Join(colours, ""), 1)
-	return withVersion(page, source, "")
+	return withVersion(web.Page("extension-small.html"), source, "")
 }
 
 // extensionKeeper is the hidden page the wallet runs in while only the small
@@ -174,6 +158,8 @@ Removing the extension first would remove them.
 
 Before you remove the extension: sign out of your account in it, or download a
 backup of your wallet. Removing it removes the wallets kept in it.
+
+LICENCES.txt has the licences of the other people's code inside.
 `
 
 // extensionFiles are the extension's files. dir has the wallet built by
@@ -184,18 +170,18 @@ func extensionFiles(dir, source string) (map[string][]byte, error) {
 		return nil, err
 	}
 	page, scripts := extensionPage(source)
-	unix := func(s string) []byte { return []byte(strings.ReplaceAll(s, "\r\n", "\n")) }
 	files := map[string][]byte{
 		"manifest.json": append(manifest, '\n'),
 		"index.html":    []byte(page),
-		"extension.js":  unix(extensionJS),
-		"button.js":     unix(extensionButtonJS),
+		"extension.js":  []byte(web.Page("extension.js")),
+		"button.js":     []byte(web.Page("extension-button.js")),
 		"small.html":    []byte(extensionSmall(source)),
-		"small.js":      unix(extensionSmallJS),
+		"small.js":      []byte(web.Page("extension-small.js")),
 		"keeper.html":   []byte(extensionKeeper),
-		"keeper.js":     unix(extensionKeeperJS),
-		"boot.js":       unix(bootJS),
+		"keeper.js":     []byte(web.Page("extension-keeper.js")),
+		"boot.js":       []byte(bootJS),
 		"README.txt":    []byte(strings.ReplaceAll(extensionReadme, "\n", "\r\n")),
+		"LICENCES.txt":  []byte(strings.ReplaceAll(web.Page("licences.txt"), "\n", "\r\n")),
 	}
 	for name, s := range scripts {
 		files[name] = []byte(s)
@@ -282,7 +268,7 @@ func extensionIcon(n int) []byte {
 
 func runExtension(args []string) {
 	fl := flag.NewFlagSet("extension", flag.ExitOnError)
-	data := fl.String("data", DataDir(), "folder for saved data; the extension goes in its extension folder")
+	data := fl.String("data", store.DataDir(), "folder for saved data; the extension goes in its extension folder")
 	out := fl.String("out", "", "folder for the extension's files, instead of the one in -data")
 	src := fl.String("src", ".", "the console folder with Castlekeep's source")
 	loader := fl.String("wasm-exec", "", "Go's wasm_exec.js, if it isn't in Go's own folder")
@@ -316,21 +302,21 @@ func zipBeside(out string) string { return filepath.Join(filepath.Dir(out), exte
 
 // buildExtension builds the wallet (into web, unless it's there) and the
 // extension's folder and zip, and answers the zip's fingerprint.
-func buildExtension(src, web, out, loader string, say func(string)) (string, error) {
+func buildExtension(src, built, out, loader string, say func(string)) (string, error) {
 	if old, err := os.ReadDir(out); err == nil && len(old) > 0 {
 		b, err := os.ReadFile(filepath.Join(out, "manifest.json"))
 		if err != nil || !strings.Contains(string(b), extensionKey) {
 			return "", fmt.Errorf("%s has other files in it: pick an empty folder with -out", out)
 		}
 	}
-	if err := webBuild(src, web, loader, say); err != nil {
+	if err := webBuild(src, built, loader, say); err != nil {
 		return "", err
 	}
 	id, err := sourceID(src)
 	if err != nil {
 		return "", err
 	}
-	files, err := extensionFiles(web, id)
+	files, err := extensionFiles(built, id)
 	if err != nil {
 		return "", err
 	}
@@ -400,7 +386,7 @@ func (a *webApp) extensionHelp(w http.ResponseWriter, r *http.Request) {
 	if serverName.MatchString(r.Host) { // (it's only shown, to whoever asked)
 		at += " (<code>" + html.EscapeString(r.Host) + "</code>)"
 	}
-	servePage(w, r, strings.NewReplacer("{{GET}}", get, "{{AT}}", at).Replace(extensionHelpPage))
+	door.ServePage(w, r, strings.NewReplacer("{{GET}}", get, "{{AT}}", at).Replace(extensionHelpPage))
 }
 
 var serverName = regexp.MustCompile(`^[a-zA-Z0-9.-]{1,100}(:[0-9]{1,5})?$`)
@@ -412,7 +398,7 @@ h1{font-size:28px;margin:0 0 .3em}h2{font-size:18px;margin:1.6em 0 .4em}li{margi
 .btn{display:inline-block;background:#2D5D4C;color:#fff;text-decoration:none;padding:10px 16px;border-radius:7px;font-weight:600}
 .s{font-size:14px;color:#4B5A68}code{font:13px ui-monospace,Consolas,monospace;overflow-wrap:anywhere}
 @media(prefers-color-scheme:dark){body{color:#DCE3EA;background:#12181E}.s{color:#9AA8B5}a{color:#8CC0EA}.btn{color:#fff}}
-</style></head><body>
+</style></head><body><main>
 <h1>Castlekeep browser extension</h1>
 <p>The wallet, kept on your own computer. A web page is sent again by the server at every visit, so whoever runs the server could change it. The extension's code changes only when you change it. Test networks only: the coins have no value.</p>
 {{GET}}
@@ -432,17 +418,17 @@ h1{font-size:28px;margin:0 0 .3em}h2{font-size:18px;margin:1.6em 0 .4em}li{margi
 <h2>Before you remove it</h2>
 <p>Sign out of your account in it, or download a backup. Removing the extension removes the wallets kept in it.</p>
 <p><a href="./">Back to the wallet</a></p>
-</body></html>`
+</main></body></html>`
 
 // ------------------------------------------------------------ on this computer
 
-// ownPagesAnd is ownPages for the web program, which the extension may use as
+// ownPagesAnd is OwnPages for the web program, which the extension may use as
 // well: its requests go on as if from the program's own page, because the
 // programs behind it only know that one.
 func ownPagesAnd(origin string, h http.Handler) http.Handler {
-	own := ownPages(h)
+	own := door.OwnPages(h)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Origin") == origin && thisComputer(r.Host) {
+		if r.Header.Get("Origin") == origin && door.ThisComputer(r.Host) {
 			r.Header.Del("Origin")
 			r.Header.Del("Sec-Fetch-Site")
 		}

@@ -1,0 +1,48 @@
+/* Trade: the vault's card and Vault details. */
+/* vault */
+.vault{border:2px solid var(--pine);background:var(--vault-bg);border-radius:10px;padding:14px 16px}
+.vault h2{font:600 18px/1.25 var(--display);margin:0}
+.vault .bar{height:10px;margin-top:12px}
+.vault .legend{gap:4px 16px;margin-top:7px;font-size:13px}
+.vault .lockbox{margin:12px 0 0;padding:12px}
+.vault .capbox{padding:8px 12px}
+.lockopt{margin-top:8px}
+.lockopt summary{font-size:13px}
+.vault-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+.status{font-size:13.5px;padding:4px 10px;border-radius:999px;background:var(--rule-soft);color:var(--ink)}
+.status.open{background:var(--pine-tint);color:var(--pine)}
+.status.wait{background:var(--amber-tint);color:var(--amber-ink)}
+.status.closed{background:var(--slate-tint);color:var(--slate)}
+
+/* exit clock: the one memorable element */
+.clock{margin-top:14px;padding:12px;border-radius:10px;background:var(--card);border:1px solid var(--rule-soft)}
+.clock-head{display:flex;justify-content:space-between;align-items:baseline;gap:2px 12px;flex-wrap:wrap;margin-bottom:8px}
+.clock-head h3{font:600 16px/1.2 var(--display);margin:0;letter-spacing:.02em}
+.ticks{display:grid;grid-template-columns:repeat(48,1fr);gap:2px}
+.ticks i{height:9px;border-radius:1px;background:var(--rule-soft);transition:background-color .25s ease}
+.ticks i.on{background:var(--amber)}
+.ticks.done i.on{background:var(--pine)}
+.clock-foot{display:flex;justify-content:space-between;font-size:12.5px;color:var(--steel);margin-top:7px}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.actions .btn{flex:1 1 auto;padding:7px 10px}
+.actions .btn.danger{white-space:normal}
+.states{width:100%;border-collapse:collapse;font-size:14px;margin-top:6px}
+.states th{font-weight:500;color:var(--steel);text-align:left;font-size:13px;padding:6px 8px;border-bottom:1px solid var(--rule)}
+.states td{padding:7px 8px;border-bottom:1px solid var(--rule-soft)}
+.states td.r,.states th.r{text-align:right}
+.states tr.latest td{background:var(--pine-tint)}
+.capbox{margin-top:14px;padding:10px 14px;border:1px dashed var(--rule);border-radius:8px;background:var(--card)}
+.capbox summary{color:var(--ink);font-weight:600;font-size:14px}
+.expose{margin-top:14px;padding:10px 14px;border:1px solid var(--rule);border-radius:8px;background:var(--card)}
+.expose summary{color:var(--ink);font-weight:600;font-size:14px;cursor:pointer}
+.expose ul{list-style:none;margin:0;padding:0;display:grid;gap:12px}
+.expose li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;align-items:start}
+.expose li b{font-size:14px}
+.expose li .why{grid-column:1/-1;font-size:13px;color:var(--steel)}
+.ex{font-size:12px;font-weight:600;padding:2px 9px;border-radius:999px;white-space:nowrap;background:var(--rule-soft);color:var(--ink)}
+.ex.seen{background:var(--amber-tint);color:var(--amber-ink)}
+.ex.hid{background:var(--pine-tint);color:var(--pine)}
+.lockbox{margin:4px 0 16px;padding:14px 16px;border:1px dashed var(--pine);border-radius:8px;background:var(--card)}
+.lockbox label{color:var(--ink);font-weight:600}
+.lockbox .switch{margin-top:10px;font-weight:500}
+.hint.why{color:var(--ink)}

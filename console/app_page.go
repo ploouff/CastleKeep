@@ -1,30 +1,42 @@
 package main
 
-// The wallet's page and its API, for every program that shows it.
-
 import (
 	"encoding/json"
 	"errors"
+	"strings"
+	"sync"
 
+	"castlekeep-console/basics"
+	"castlekeep-console/door"
 	http "castlekeep-console/nethttp"
+	"castlekeep-console/talk"
+	"castlekeep-console/wallet"
+	"castlekeep-console/web"
 )
+
+// ownPagesOrExtension is OwnPagesUnless for the web program (app_extension.go).
+func ownPagesOrExtension(shared bool, h http.Handler) http.Handler {
+	if shared {
+		return h
+	}
+	return ownPagesAnd(extensionOrigin(), h)
+}
 
 // consoleMux serves the page and its API for a set of chain engines. The
 // one-program console and the separate wallet program both use it.
-func consoleMux(engines []Engine, account func() AccountView, swapFn func(from, to Engine, sats int64) error) *http.ServeMux {
-	byID := map[string]Engine{}
+func consoleMux(engines []talk.Engine, account func() talk.AccountView, swapFn func(from, to talk.Engine, sats int64) error) *http.ServeMux {
+	byID := map[string]talk.Engine{}
 	for _, e := range engines {
 		byID[e.Info().ID] = e
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		b, _ := webFS.ReadFile("web/index.html")
-		servePage(w, r, withVersion(string(b), pageVersion(), "")) // app_own_pages.go, app_version.go
+		door.ServePage(w, r, withVersion(web.Page("index.html"), pageVersion(), "")) // door/pages.go, app_version.go
 	})
 	mux.HandleFunc("/version", versionHandler(pageVersion, nil))
 	mux.HandleFunc("/api/chains", func(w http.ResponseWriter, r *http.Request) {
 		type entry struct {
-			ChainInfo
+			talk.ChainInfo
 			Available   bool   `json:"available"`
 			Unavailable string `json:"unavailable,omitempty"`
 			Ready       bool   `json:"ready"`
@@ -34,28 +46,28 @@ func consoleMux(engines []Engine, account func() AccountView, swapFn func(from, 
 			s := e.Snapshot()
 			out = append(out, entry{e.Info(), s.Available, s.Unavailable, s.Ready})
 		}
-		writeJSON(w, out)
+		door.WriteJSON(w, out)
 	})
 	mux.HandleFunc("/api/state", func(w http.ResponseWriter, r *http.Request) {
 		e, ok := byID[r.URL.Query().Get("chain")]
 		if !ok {
 			e = engines[0]
 		}
-		writeJSON(w, e.Snapshot())
+		door.WriteJSON(w, e.Snapshot())
 	})
 	mux.HandleFunc("/api/account", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, account())
+		door.WriteJSON(w, account())
 	})
 	mux.HandleFunc("/api/action", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "POST only", http.StatusMethodNotAllowed)
 			return
 		}
-		var req ActionReq
+		var req talk.ActionReq
 		json.NewDecoder(r.Body).Decode(&req)
 		e, ok := byID[req.Chain]
 		if !ok {
-			writeJSON(w, map[string]any{"error": "Unknown chain."})
+			door.WriteJSON(w, map[string]any{"error": "Unknown chain."})
 			return
 		}
 		resp := map[string]any{}
@@ -66,27 +78,60 @@ func consoleMux(engines []Engine, account func() AccountView, swapFn func(from, 
 			err = e.Do(req)
 		}
 		if err != nil {
-			if errors.Is(err, errUser) {
+			if errors.Is(err, basics.ErrUser) {
 				resp["error"] = err.Error()
 			} else {
 				resp["error"] = "Something went wrong: " + err.Error()
 			}
 		}
 		resp["state"] = e.Snapshot()
-		writeJSON(w, resp)
+		door.WriteJSON(w, resp)
 	})
 	return mux
 }
 
-func writeJSON(w http.ResponseWriter, v any) {
-	jsonHead(w)
-	w.Header().Set("Cache-Control", "no-store")
-	json.NewEncoder(w).Encode(v)
+// exchangePages serves the page's API for each exchange: the one named by ex
+// in the address, or the first.
+type exchangePages struct {
+	w       *wallet.Wallet
+	engines []talk.Engine
+	mu      sync.Mutex
+	pages   map[string]http.Handler
 }
 
-// jsonHead says that an answer is data, and not to be opened as a page
-// whatever is in it.
-func jsonHead(w http.ResponseWriter) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
+func (p *exchangePages) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
+	key := r.URL.Query().Get("ex")
+	if key == "" || !strings.HasPrefix(r.URL.Path, "/api/") {
+		key = wallet.MainKey
+	}
+	h := p.page(key)
+	if h == nil {
+		door.WriteJSON(rw, map[string]any{"error": "Your wallet doesn't know that exchange. Reload the page."})
+		return
+	}
+	h.ServeHTTP(rw, r)
+}
+
+func (p *exchangePages) page(key string) http.Handler {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if h := p.pages[key]; h != nil {
+		return h
+	}
+	w, engines := p.w, p.engines
+	if key != wallet.MainKey {
+		if w = p.w.ExchangeAt(key); w == nil {
+			return nil
+		}
+		// The same coins, at another exchange.
+		engines = nil
+		for _, e := range p.engines {
+			if e, ok := e.(*wallet.WalletEngine); ok {
+				engines = append(engines, wallet.NewWalletEngine(w, e.ID, e.Coin, e.Chains))
+			}
+		}
+	}
+	h := pageMux(w, engines)
+	p.pages[key] = h
+	return h
 }

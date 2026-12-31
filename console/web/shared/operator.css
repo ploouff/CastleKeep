@@ -1,0 +1,19 @@
+/* The operator's two pages (exchange.html, tower.html): the menu, tiles, facts.
+   Each page says itself which of its panels are on which page (data-on). */
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}
+.scroll{overflow-x:auto}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:10px 22px;margin-top:10px}
+.facts>div{min-width:0;overflow-wrap:anywhere}
+.facts b{display:block;font:600 13px var(--body);color:var(--steel)}
+.warnlist{margin:0;padding:0;list-style:none}
+.warnlist li{color:var(--red);margin:2px 0}
+.pages{display:flex;gap:4px;padding:0 28px;background:var(--panel);border-bottom:1px solid var(--rule);position:sticky;top:0;z-index:12}
+.pages a{padding:11px 16px 12px;font:600 16px var(--display);letter-spacing:.02em;color:var(--steel);text-decoration:none;border-bottom:3px solid transparent;margin-bottom:-1px;white-space:nowrap}
+.pages a:hover{color:var(--ink)}
+.pages a[aria-current=page]{color:var(--ink);border-bottom-color:var(--pine)}
+.bar{padding:9px 28px;border-bottom:1px solid var(--rule);background:var(--panel);font-size:14px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr));gap:12px}
+.tile{display:block;border:1px solid var(--rule);border-radius:8px;background:var(--card);padding:10px 14px;color:inherit;text-decoration:none}
+a.tile:hover{border-color:var(--steel)}
+.tile b{display:block;font:600 22px/1.25 var(--display)}
+.tile span{color:var(--steel);font-size:13px}

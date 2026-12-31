@@ -73,6 +73,8 @@ html:has(#fpPage){overflow:hidden;scrollbar-gutter:auto}
 .fp-foot{padding:30px 0 44px;border-top:1px solid var(--rule);font-size:14px;color:var(--steel)}
 .fp-foot .fp-in{display:flex;flex-wrap:wrap;gap:10px 32px;justify-content:space-between}
 .fp-foot p{max-width:62ch}
+.fp-foot nav{display:flex;flex-wrap:wrap;gap:4px 20px}
+.fp-foot nav a{padding:3px 0}
 @media (min-width:901px){.fp-ext .fp-two{grid-template-columns:minmax(0,1fr) minmax(0,460px)}}
 @media (max-width:900px){
   .fp-hero{padding:36px 0 44px}
@@ -157,7 +159,7 @@ html:has(#fpPage){overflow:hidden;scrollbar-gutter:auto}
   </main>
   <footer class="fp-foot"><div class="fp-in">
     <p>Castlekeep is a prototype on test networks. Its coins and dollars have no value, and nobody has audited it. Don't use it with real coins.</p>
-    <a href="exchange/reserves">Proof of reserves</a>
+    <nav aria-label="About this site"><a href="exchange/reserves">Proof of reserves</a><a href="privacy">Privacy</a><a href="terms">Terms</a><a href="licences">Licences</a></nav>
   </div></footer>
 </div>
 </template>

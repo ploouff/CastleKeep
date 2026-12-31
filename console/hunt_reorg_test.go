@@ -24,6 +24,10 @@ import (
 	"testing"
 	"time"
 
+	"castlekeep-console/basics"
+	"castlekeep-console/demo"
+	"castlekeep-console/rules"
+
 	"github.com/btcsuite/btcd/blockchain"
 	"github.com/btcsuite/btcd/chaincfg/chainhash"
 	"github.com/btcsuite/btcd/txscript"
@@ -31,7 +35,7 @@ import (
 )
 
 // reorg replaces the last n blocks with n+1 empty ones.
-func reorg(t *testing.T, e *UTXOEngine, n int) {
+func reorg(t *testing.T, e *demo.UTXOEngine, n int) {
 	t.Helper()
 	ok := func(err error) {
 		t.Helper()
@@ -39,10 +43,10 @@ func reorg(t *testing.T, e *UTXOEngine, n int) {
 			t.Fatal(err)
 		}
 	}
-	tip := e.height()
-	hash, err := e.rpc.GetBlockHash(tip - int64(n))
+	tip := e.Height()
+	hash, err := e.RPC.GetBlockHash(tip - int64(n))
 	ok(err)
-	prev, err := e.rpc.GetBlockHeader(hash)
+	prev, err := e.RPC.GetBlockHeader(hash)
 	ok(err)
 	at := prev.Timestamp
 	for i := 0; i <= n; i++ {
@@ -65,17 +69,17 @@ func reorg(t *testing.T, e *UTXOEngine, n int) {
 		}
 		var raw bytes.Buffer
 		ok(b.Serialize(&raw))
-		why, err := e.rpc.RawRequest("submitblock", []json.RawMessage{jsonStr(hex.EncodeToString(raw.Bytes()))})
+		why, err := e.RPC.RawRequest("submitblock", []json.RawMessage{basics.JSONStr(hex.EncodeToString(raw.Bytes()))})
 		if ok(err); string(why) != "null" {
 			ok(errors.New(string(why)))
 		}
 		id := b.BlockHash()
 		hash = &id
 	}
-	best, err := e.rpc.GetBestBlockHash()
+	best, err := e.RPC.GetBestBlockHash()
 	ok(err)
 	if *best != (chainhash.Hash)(*hash) {
-		t.Fatalf("the other chain didn't win: height %d", e.height())
+		t.Fatalf("the other chain didn't win: height %d", e.Height())
 	}
 }
 
@@ -99,12 +103,12 @@ func TestReorg(t *testing.T) {
 	rounds, done := 0, map[string]int{}
 	for ; !t.Failed() && rounds < 120 && (rounds == 0 || time.Now().Before(end)); rounds++ { // (the test chain's coins run out)
 		s := newSplitKind(t, "btc", rnd.Intn(2) == 0)
-		wc, xc := s.w.chains["btc"], s.x.chains["btc"]
-		wc.c.sentLook, xc.c.sentLook = time.Time{}, time.Time{}
-		price := xc.price
+		wc, xc := s.w.Chains["btc"], s.x.Chains["btc"]
+		wc.C.SentLook, xc.C.SentLook = time.Time{}, time.Time{}
+		price := xc.Price
 		var steps []string
 		say := func(f string, a ...any) {
-			steps = append(steps, fmt.Sprintf("%d ", s.eng.height())+fmt.Sprintf(f, a...))
+			steps = append(steps, fmt.Sprintf("%d ", s.eng.Height())+fmt.Sprintf(f, a...))
 		}
 		tick := func() {
 			s.x.Tick()
@@ -117,9 +121,9 @@ func TestReorg(t *testing.T) {
 			}
 		}
 		have := func() (sum int64) {
-			for _, u := range xc.coins {
-				if xc.spendable(u.op) {
-					sum += u.amt
+			for _, u := range xc.Coins {
+				if xc.Live(u) {
+					sum += u.Amt
 				}
 			}
 			return
@@ -129,10 +133,10 @@ func TestReorg(t *testing.T) {
 		for i := 0; i < n; i++ {
 			var err error
 			what := ""
-			sats := 1000 + int64(rnd.Intn(unit/5))
+			sats := 1000 + int64(rnd.Intn(basics.Unit/5))
 			switch k := rnd.Intn(20); {
 			case k < 3:
-				what, err = "lock", s.lock(100_000+int64(rnd.Intn(unit)))
+				what, err = "lock", s.lock(100_000+int64(rnd.Intn(basics.Unit)))
 			case k < 8:
 				what = "order " + []string{"buy", "sell"}[rnd.Intn(2)]
 				if err = s.w.Order("btc", what[6:], sats); err == nil {
@@ -140,7 +144,7 @@ func TestReorg(t *testing.T) {
 				}
 			case k < 10:
 				if what, err = "capacity", s.w.Capacity("btc", sats); err == nil {
-					caps += capacityFee(sats)
+					caps += rules.CapacityFee(sats)
 				}
 			case k < 11:
 				what = "cash"
@@ -153,7 +157,7 @@ func TestReorg(t *testing.T) {
 				what, err = "exit", s.w.Exit("btc")
 			case k < 16:
 				n := 1 + rnd.Intn(3)
-				if s.eng.height()-s.from >= int64(n) {
+				if s.eng.Height()-s.from >= int64(n) {
 					what = fmt.Sprintf("reorg %d", n)
 					reorg(t, s.eng, n)
 					tick()
@@ -171,12 +175,12 @@ func TestReorg(t *testing.T) {
 			}
 		}
 		mine(2)
-		if v := wc.vault; v != nil && v.closed == "" {
+		if v := wc.Vault; v != nil && v.Closed == "" {
 			if rnd.Intn(2) == 0 {
 				say("settle: %v", s.w.Settle("btc"))
 			}
 			mine(1)
-			if v.closed == "" {
+			if v.Closed == "" {
 				say("exit: %v", s.w.Exit("btc"))
 				mine(2)
 				if rnd.Intn(2) == 0 {
@@ -184,9 +188,9 @@ func TestReorg(t *testing.T) {
 					tick()
 					mine(1)
 				}
-				s.ok(s.eng.Mine(int(v.def.delay)))
+				s.ok(s.eng.Mine(int(v.Def.Delay)))
 				tick()
-				if v.closed == "" {
+				if v.Closed == "" {
 					say("claim: %v", s.w.Claim("btc"))
 				}
 				mine(2)
@@ -201,22 +205,22 @@ func TestReorg(t *testing.T) {
 		}
 		up := s.x.Cash(s.w.Account) - cash0 - added
 		if mineD >= 0 {
-			up += orderCost(mineD, price)
+			up += basics.OrderCost(mineD, price)
 		} else {
-			up -= orderCost(-mineD, price)
+			up -= basics.OrderCost(-mineD, price)
 		}
-		if fees := trades + 2 + orderCost(60_000+caps, price); up < -fees || up > 0 {
-			t.Errorf("you gained %s with fees of at most %s", fmtUSD(up), fmtUSD(fees))
+		if fees := trades + 2 + basics.OrderCost(60_000+caps, price); up < -fees || up > 0 {
+			t.Errorf("you gained %s with fees of at most %s", basics.FmtUSD(up), basics.FmtUSD(fees))
 		}
-		if v := wc.vault; v != nil && v.closed == "" {
+		if v := wc.Vault; v != nil && v.Closed == "" {
 			t.Errorf("the vault is still open")
 		}
 		if t.Failed() {
 			t.Logf("round %d:\n%s", rounds, strings.Join(steps, "\n"))
-			if v := wc.vault; v != nil {
-				t.Logf("the wallet's vault %s, closed %q:\n%s", v.id, v.closed, strings.Join(v.Events, "\n"))
-				if xv := s.x.vaults[v.id]; xv != nil {
-					t.Logf("the exchange's, closed %q:\n%s", xv.closed, strings.Join(xv.events, "\n"))
+			if v := wc.Vault; v != nil {
+				t.Logf("the wallet's vault %s, closed %q:\n%s", v.ID, v.Closed, strings.Join(v.Events, "\n"))
+				if xv := s.x.Vaults[v.ID]; xv != nil {
+					t.Logf("the exchange's, closed %q:\n%s", xv.Closed, strings.Join(xv.Events, "\n"))
 				}
 			}
 		}
@@ -230,16 +234,16 @@ func TestReorg(t *testing.T) {
 // sending it again.)
 func TestReorgEthereum(t *testing.T) {
 	s := newSplitEth(t, "eth")
-	snap, err := s.ee.callStr("evm_snapshot")
+	snap, err := s.ee.CallStr("evm_snapshot")
 	s.ok(err)
-	s.ok(s.w.EthOpen("eth", unit, false))
+	s.ok(s.w.EthOpen("eth", basics.Unit, false))
 	s.mine(1)
-	s.ok(s.w.EthOrder("eth", "sell", unit/10))
-	_, err = s.ee.call("evm_revert", snap)
+	s.ok(s.w.Order("eth", "sell", basics.Unit/10))
+	_, err = s.ee.Call("evm_revert", snap)
 	s.ok(err)
-	s.refused(s.w.EthOrder("eth", "sell", unit/10), "was replaced by another")
-	s.refused(s.w.EthCapacity("eth", unit/10), "was replaced by another")
-	if _, exch, n, _ := s.w.EthVault("eth"); n != 2 || exch != unit/10 {
+	s.refused(s.w.Order("eth", "sell", basics.Unit/10), "was replaced by another")
+	s.refused(s.w.Capacity("eth", basics.Unit/10), "was replaced by another")
+	if _, exch, n, _ := s.w.EthVault("eth"); n != 2 || exch != basics.Unit/10 {
 		t.Fatalf("%d states, the exchange's side %d", n, exch)
 	}
 }

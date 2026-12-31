@@ -24,6 +24,15 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"castlekeep-console/basics"
+	"castlekeep-console/demo"
+	"castlekeep-console/door"
+	"castlekeep-console/exchange"
+	"castlekeep-console/nodes"
+	"castlekeep-console/talk"
+	"castlekeep-console/wallet"
+	"castlekeep-console/watchtower"
 )
 
 // nodeRunner drives the browser wallet: node run.js <dir> <origin> <storage file> <phase> [extra].
@@ -69,7 +78,7 @@ const synced = async () => { // the newest copy is on the server
   }
   throw new Error("the wallet's copy didn't reach the server");
 };
-// Accounts (watchtower_accounts.go): browser A signs up and trades, browser B
+// Accounts (wallet/accounts.go): browser A signs up and trades, browser B
 // signs in (A is signed out), A finds out, browser C uses the recovery code.
 async function accounts(out) {
   const p = t => console.error("progress: " + t);
@@ -249,8 +258,9 @@ async function accounts(out) {
 type browserSite struct {
 	dir  string
 	app  *webApp
-	e    *UTXOEngine
-	tw   *Tower
+	e    *demo.UTXOEngine
+	x    *exchange.Exchange
+	tw   *watchtower.Tower
 	site *httptest.Server
 }
 
@@ -261,64 +271,64 @@ func newBrowserSite(t *testing.T, more ...string) *browserSite { // more: chains
 		t.Fatal(err)
 	}
 	app.built = true
-	e := engine(t, "btc").(*UTXOEngine)
-	ids, nodes := append([]string{"btc"}, more...), map[string]*UTXOEngine{}
-	cfgs, rpcs := map[string]UTXOConfig{}, map[string]string{}
+	e := engine(t, "btc").(*demo.UTXOEngine)
+	ids, addrs := append([]string{"btc"}, more...), map[string]*demo.UTXOEngine{}
+	cfgs, rpcs := map[string]nodes.UTXOConfig{}, map[string]string{}
 	for _, id := range ids {
-		n := engine(t, id).(*UTXOEngine)
-		nodes[id], cfgs[id], rpcs[id] = n, n.cfg, n.RPCAddr()
+		n := engine(t, id).(*demo.UTXOEngine)
+		addrs[id], cfgs[id], rpcs[id] = n, n.Cfg, n.RPCAddr()
 	}
-	x, err := NewExchange(cfgs, rpcs)
+	x, err := exchange.NewExchange(cfgs, rpcs)
 	if err != nil {
 		t.Fatal(err)
 	}
 	x.Shared()
-	for id, n := range nodes {
-		op, err := n.Faucet(x.WalletScript(id), 10*unit)
+	for id, n := range addrs {
+		op, err := n.Faucet(x.WalletScript(id), 10*basics.Unit)
 		if err != nil {
 			t.Fatal(err)
 		}
-		x.AddCoins(id, op, 10*unit)
+		x.AddCoins(id, op, 10*basics.Unit)
 	}
 	exch := httptest.NewServer(exchangeSite(x))
 	t.Cleanup(exch.Close)
 	// The chains service, as the chains program answers on a shared server.
 	cm := http.NewServeMux()
-	cm.Handle("/chains", handle(func(empty) ([]ChainStatus, error) {
-		var list []ChainStatus
+	cm.Handle("/chains", door.Handle(func(talk.Empty) ([]nodes.ChainStatus, error) {
+		var list []nodes.ChainStatus
 		for _, id := range ids {
-			list = append(list, ChainStatus{ID: id, RPC: rpcs[id], Progress: "Ready", Ready: true, Gateway: "/rpc/" + id, Shared: true})
+			list = append(list, nodes.ChainStatus{ID: id, RPC: rpcs[id], Progress: "Ready", Ready: true, Gateway: "/rpc/" + id, Shared: true})
 		}
 		return list, nil
 	}))
-	for id, n := range nodes {
-		cm.Handle("/rpc/"+id, rpcGateway(n.RPCAddr, nil))
+	for id, n := range addrs {
+		cm.Handle("/rpc/"+id, nodes.RPCGateway(n.RPCAddr, nil))
 	}
-	cm.Handle("/faucet", handle(func(r FaucetReq) (FaucetResp, error) {
-		n := nodes[r.Chain]
+	cm.Handle("/faucet", door.Handle(func(r talk.FaucetReq) (talk.FaucetResp, error) {
+		n := addrs[r.Chain]
 		if n == nil {
-			return FaucetResp{}, errors.New("no such chain")
+			return talk.FaucetResp{}, errors.New("no such chain")
 		}
 		op, err := n.Faucet(r.Script, r.Sats)
-		return FaucetResp{op, r.Sats}, err
+		return talk.FaucetResp{Op: op, Amt: r.Sats}, err
 	}))
-	cm.Handle("/mine", handle(func(r MineReq) (empty, error) {
-		n := nodes[r.Chain]
+	cm.Handle("/mine", door.Handle(func(r talk.MineReq) (talk.Empty, error) {
+		n := addrs[r.Chain]
 		if n == nil {
-			return empty{}, errors.New("no such chain")
+			return talk.Empty{}, errors.New("no such chain")
 		}
 		err := n.Mine(r.N)
 		x.Tick()
-		return empty{}, err
+		return talk.Empty{}, err
 	}))
 	chains := httptest.NewServer(cm)
 	t.Cleanup(chains.Close)
-	// The watchtower, which also keeps encrypted backups (watchtower_backup.go).
-	tw, err := NewTower(cfgs, rpcs)
+	// The watchtower, which also keeps encrypted backups (wallet/backup.go).
+	tw, err := watchtower.NewTower(cfgs, rpcs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tower := httptest.NewServer(tw.Handler())
+	tower := httptest.NewServer(towerSite(tw))
 	t.Cleanup(tower.Close)
 	// One address for the page and the programs, as Caddy gives on a server.
 	h, err := app.handler(map[string]string{"/chains": chains.URL, "/exchange": exch.URL, "/tower": tower.URL})
@@ -336,17 +346,17 @@ func newBrowserSite(t *testing.T, more ...string) *browserSite { // more: chains
 		} else if r.URL.Path == "/test-price" {
 			usd, _ := strconv.ParseInt(r.URL.Query().Get("usd"), 10, 64)
 			x.DefaultMaker()
-			if _, err := x.admin(AdminReq{Chain: "btc", Price: dollars(usd)}); err != nil {
+			if _, err := x.Admin(talk.AdminReq{Chain: "btc", Price: basics.Dollars(usd)}); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 			}
 		} else if r.URL.Path == "/test-exit" {
-			x.mu.Lock()
-			for _, v := range x.vaults {
-				if err := x.chains["btc"].c.send(v.def.signedExit(v.gen())); err != nil {
+			x.Mu.Lock()
+			for _, v := range x.Vaults {
+				if err := x.Chains["btc"].C.Send(v.Def.SignedExit(v.Gen())); err != nil {
 					http.Error(w, err.Error(), http.StatusBadRequest)
 				}
 			}
-			x.mu.Unlock()
+			x.Mu.Unlock()
 			e.Mine(1)
 			x.Tick()
 		} else if away.Load() && strings.HasPrefix(r.URL.Path, "/tower/") && r.Method == http.MethodPost {
@@ -357,7 +367,7 @@ func newBrowserSite(t *testing.T, more ...string) *browserSite { // more: chains
 		}
 	}))
 	t.Cleanup(site.Close)
-	return &browserSite{dir, app, e, tw, site}
+	return &browserSite{dir, app, e, x, tw, site}
 }
 
 func TestBrowserWallet(t *testing.T) {
@@ -474,7 +484,7 @@ func TestBrowserWallet(t *testing.T) {
 	if first["vault"] != "closed" {
 		t.Fatalf("after settling the vault is %v", first["vault"])
 	}
-	if first["walletBefore"].(float64) < 2*unit-1 {
+	if first["walletBefore"].(float64) < 2*basics.Unit-1 {
 		t.Fatalf("a new wallet on a private test chain should get test coins first: %v", first["walletBefore"])
 	}
 	if first["cash"].(float64) <= 0 {
@@ -543,9 +553,9 @@ func TestBrowserWallet(t *testing.T) {
 	if rec["states"] != up["states"] || fmtList(rec["accountsAfter"]) != "" {
 		t.Fatalf("after recovering and signing out: %v", rec)
 	}
-	tw.mu.Lock()
-	acct := tw.accounts["sara"]
-	tw.mu.Unlock()
+	tw.Mu.Lock()
+	acct := tw.Accounts["sara"]
+	tw.Mu.Unlock()
 	if acct == nil || acct.Session != "" {
 		t.Fatalf("the watchtower after signing out: %+v", acct)
 	}
@@ -564,13 +574,13 @@ func TestBrowserWallet(t *testing.T) {
 		t.Fatalf("opening the new account's wallet: %v", again2)
 	}
 
-	// The PIN lock (wallet_pin.go) on that account's wallet.
+	// The PIN lock (wallet/pin.go) on that account's wallet.
 	pin := run("acct-pin", "storage")
 	if !strings.Contains(asString(pin["noPin"]), "Set a PIN first") || pin["on"] != true || pin["sealed"] != true || fmtList(pin["accounts"]) != "Tom-Acct" {
 		t.Fatalf("setting a PIN: %v", pin)
 	}
 	for _, k := range []string{"api", "backup", "signOut", "remove", "set", "restore"} {
-		if !strings.HasPrefix(asString(pin["locked-"+k]), pinAsk) {
+		if !strings.HasPrefix(asString(pin["locked-"+k]), wallet.PinAsk) {
 			t.Fatalf("%s while locked: %v", k, pin["locked-"+k])
 		}
 	}
@@ -578,7 +588,7 @@ func TestBrowserWallet(t *testing.T) {
 		t.Fatalf("unlocking: %v", pin)
 	}
 	open := run("acct-pin-open", "storage")
-	if !strings.HasPrefix(asString(open["asks"]), pinAsk) || !strings.Contains(asString(open["wrong"]), "Wrong PIN") || open["walletSats"] != made["walletSats"] || open["on"] != true {
+	if !strings.HasPrefix(asString(open["asks"]), wallet.PinAsk) || !strings.Contains(asString(open["wrong"]), "Wrong PIN") || open["walletSats"] != made["walletSats"] || open["on"] != true {
 		t.Fatalf("opening with the PIN: %v", open)
 	}
 	lost := run("acct-pin-lost", "storage")
@@ -596,9 +606,9 @@ func TestBrowserWallet(t *testing.T) {
 	if fmtList(gone["wallets"]) != "Tom-Acct" || gone["walletSats"] != made["walletSats"] || gone["left"] != "" || asString(gone["after"]) == "" {
 		t.Fatalf("deleting the account and the wallet: %v", gone)
 	}
-	tw.mu.Lock()
-	defer tw.mu.Unlock()
-	if tw.accounts["tom-acct"] != nil {
+	tw.Mu.Lock()
+	defer tw.Mu.Unlock()
+	if tw.Accounts["tom-acct"] != nil {
 		t.Fatal("the account is still there")
 	}
 }

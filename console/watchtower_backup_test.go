@@ -2,7 +2,7 @@
 
 package main
 
-// Encrypted backups on the watchtower (watchtower_backup.go): the key made from
+// Encrypted backups on the watchtower (wallet/backup.go): the key made from
 // a name and password, the watchtower's rules, and a wallet backing itself
 // up, changing its password, being restored and stopping. The browser
 // wallet's restore from the server is in TestBrowserWallet.
@@ -17,60 +17,67 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"castlekeep-console/door"
+	"castlekeep-console/nodes"
+	"castlekeep-console/store"
+	"castlekeep-console/talk"
+	"castlekeep-console/wallet"
+	"castlekeep-console/watchtower"
 )
 
 const testBackupPass = "correct horse battery staple"
 
 func TestBackupKey(t *testing.T) {
-	a, err := newBackupKey("Alice", testBackupPass)
+	a, err := wallet.NewBackupKey("Alice", testBackupPass)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, _ := newBackupKey(" alice ", testBackupPass) // the name isn't case-sensitive
-	if a.ID != b.ID || a.Token != b.Token || !bytes.Equal(a.enc, b.enc) {
+	b, _ := wallet.NewBackupKey(" alice ", testBackupPass) // the name isn't case-sensitive
+	if a.ID != b.ID || a.Token != b.Token || !bytes.Equal(a.Enc, b.Enc) {
 		t.Fatal("the same name and password made different keys")
 	}
 	for _, other := range [][2]string{{"bob", testBackupPass}, {"alice", testBackupPass + "!"}} {
-		c, _ := newBackupKey(other[0], other[1])
-		if c.ID == a.ID || c.Token == a.Token || bytes.Equal(c.enc, a.enc) {
+		c, _ := wallet.NewBackupKey(other[0], other[1])
+		if c.ID == a.ID || c.Token == a.Token || bytes.Equal(c.Enc, a.Enc) {
 			t.Fatalf("%v made the same key as alice", other)
 		}
 	}
-	if a.ID == a.Token || a.ID == hex.EncodeToString(a.enc) || a.Token == hex.EncodeToString(a.enc) {
+	if a.ID == a.Token || a.ID == hex.EncodeToString(a.Enc) || a.Token == hex.EncodeToString(a.Enc) {
 		t.Fatal("the id, token and key must differ")
 	}
 	for _, bad := range []string{"", "short", "elevenchars"} {
-		if _, err := newBackupKey("alice", bad); err == nil || !strings.Contains(err.Error(), "at least 12") {
+		if _, err := wallet.NewBackupKey("alice", bad); err == nil || !strings.Contains(err.Error(), "at least 12") {
 			t.Fatalf("password %q: %v", bad, err)
 		}
 	}
-	if _, err := newBackupKey("not a name!", testBackupPass); err == nil {
+	if _, err := wallet.NewBackupKey("not a name!", testBackupPass); err == nil {
 		t.Fatal("a name with spaces and ! was taken")
 	}
-	nonce, data, err := a.lock(backupPayload{"wallet-backup", "alice", "2026-12-08T10:00:00Z", json.RawMessage(`{"Version":1}`)})
+	nonce, data, err := a.Lock(wallet.BackupPayload{Castlekeep: "wallet-backup", Name: "alice", Saved: "2026-12-08T10:00:00Z", Wallet: json.RawMessage(`{"Version":1}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if bytes.Contains(data, []byte("Version")) {
 		t.Fatal("the locked backup shows its contents")
 	}
-	p, err := b.unlock(nonce, data)
+	p, err := b.Unlock(nonce, data)
 	if err != nil || p.Name != "alice" || string(p.Wallet) != `{"Version":1}` {
 		t.Fatalf("unlock: %+v %v", p, err)
 	}
-	c, _ := newBackupKey("alice", testBackupPass+"!")
-	if _, err := c.unlock(nonce, data); err != errWrongPassword {
+	c, _ := wallet.NewBackupKey("alice", testBackupPass+"!")
+	if _, err := c.Unlock(nonce, data); err != store.ErrWrongPassword {
 		t.Fatalf("a wrong password opened it: %v", err)
 	}
 	data[0] ^= 1
-	if _, err := a.unlock(nonce, data); err != errWrongPassword {
+	if _, err := a.Unlock(nonce, data); err != store.ErrWrongPassword {
 		t.Fatalf("a changed backup opened: %v", err)
 	}
 }
 
 // testTower is a watchtower with no chains, for the backups alone.
-func testTower(t *testing.T) (*Tower, string) {
-	tw, err := NewTower(map[string]UTXOConfig{}, map[string]string{})
+func testTower(t *testing.T) (*watchtower.Tower, string) {
+	tw, err := watchtower.NewTower(map[string]nodes.UTXOConfig{}, map[string]string{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,9 +88,9 @@ func testTower(t *testing.T) (*Tower, string) {
 
 func TestBackupTower(t *testing.T) {
 	tw, url := testTower(t)
-	k, _ := newBackupKey("alice", testBackupPass)
+	k, _ := wallet.NewBackupKey("alice", testBackupPass)
 	put := func(first bool, seq int64, data string) error {
-		return backupCall(url, "/v1/backup/put", BackupPutReq{ID: k.ID, Token: k.Token, New: first, Seq: seq, Nonce: []byte("n"), Data: []byte(data)}, nil)
+		return wallet.BackupCall(url, "/v1/backup/put", talk.BackupPutReq{ID: k.ID, Token: k.Token, New: first, Seq: seq, Nonce: []byte("n"), Data: []byte(data)}, nil)
 	}
 	refused := func(err error, want string) {
 		t.Helper()
@@ -100,17 +107,17 @@ func TestBackupTower(t *testing.T) {
 	if err := put(false, 2, "two"); err != nil {
 		t.Fatal(err)
 	}
-	refused(backupCall(url, "/v1/backup/put", BackupPutReq{ID: k.ID, Token: strings.Repeat("0", 64), Seq: 3, Nonce: []byte("n"), Data: []byte("x")}, nil), "Wrong token")
-	refused(backupCall(url, "/v1/backup/put", BackupPutReq{ID: "abc", Token: k.Token, Seq: 3, Data: []byte("x")}, nil), "Bad backup id")
-	refused(put(false, 4, strings.Repeat("x", backupMax+1)), "between 1 byte")
-	var got BackupGetResp
-	if err := backupCall(url, "/v1/backup/get", BackupGetReq{k.ID, k.Token}, &got); err != nil {
+	refused(wallet.BackupCall(url, "/v1/backup/put", talk.BackupPutReq{ID: k.ID, Token: strings.Repeat("0", 64), Seq: 3, Nonce: []byte("n"), Data: []byte("x")}, nil), "Wrong token")
+	refused(wallet.BackupCall(url, "/v1/backup/put", talk.BackupPutReq{ID: "abc", Token: k.Token, Seq: 3, Data: []byte("x")}, nil), "Bad backup id")
+	refused(put(false, 4, strings.Repeat("x", watchtower.BackupMax+1)), "between 1 byte")
+	var got talk.BackupGetResp
+	if err := wallet.BackupCall(url, "/v1/backup/get", talk.BackupGetReq{ID: k.ID, Token: k.Token}, &got); err != nil {
 		t.Fatal(err)
 	}
 	if got.Seq != 2 || string(got.Data) != "two" || got.PrevSeq != 1 || string(got.PrevData) != "one" {
 		t.Fatalf("get: %+v", got)
 	}
-	refused(backupCall(url, "/v1/backup/get", BackupGetReq{k.ID, strings.Repeat("0", 64)}, &got), "Wrong token")
+	refused(wallet.BackupCall(url, "/v1/backup/get", talk.BackupGetReq{ID: k.ID, Token: strings.Repeat("0", 64)}, &got), "Wrong token")
 	if v := tw.View(); v.Backups != 1 {
 		t.Fatalf("the watchtower's page counts %d backups", v.Backups)
 	}
@@ -121,36 +128,36 @@ func TestBackupTower(t *testing.T) {
 	if b, _ := os.ReadFile(file); bytes.Contains(b, []byte(k.Token)) || !bytes.Contains(b, []byte(k.ID)) {
 		t.Fatal("the watchtower's file must keep the id but only a hash of the token")
 	}
-	tw2, _ := NewTower(map[string]UTXOConfig{}, map[string]string{})
+	tw2, _ := watchtower.NewTower(map[string]nodes.UTXOConfig{}, map[string]string{})
 	if ok, err := tw2.Load(file); !ok || err != nil {
 		t.Fatal(ok, err)
 	}
-	if r, err := tw2.backupGet(BackupGetReq{k.ID, k.Token}); err != nil || string(r.Data) != "two" {
+	if r, err := tw2.BackupGet(talk.BackupGetReq{ID: k.ID, Token: k.Token}); err != nil || string(r.Data) != "two" {
 		t.Fatalf("after loading: %+v %v", r, err)
 	}
 
-	if err := backupCall(url, "/v1/backup/delete", BackupDelReq{k.ID, k.Token}, nil); err != nil {
+	if err := wallet.BackupCall(url, "/v1/backup/delete", talk.BackupDelReq{ID: k.ID, Token: k.Token}, nil); err != nil {
 		t.Fatal(err)
 	}
-	refused(backupCall(url, "/v1/backup/get", BackupGetReq{k.ID, k.Token}, &got), "No backup")
+	refused(wallet.BackupCall(url, "/v1/backup/get", talk.BackupGetReq{ID: k.ID, Token: k.Token}, &got), "No backup")
 
 	// A shared watchtower limits how many it keeps.
-	tw.shared = true
-	l := DefaultLimits()
+	tw.IsShared = true
+	l := door.DefaultLimits()
 	l.Accounts = 1
 	tw.SetLimits(l)
 	if err := put(true, 5, "five"); err != nil {
 		t.Fatal(err)
 	}
-	k2, _ := newBackupKey("bob", testBackupPass)
-	refused(backupCall(url, "/v1/backup/put", BackupPutReq{ID: k2.ID, Token: k2.Token, New: true, Seq: 1, Nonce: []byte("n"), Data: []byte("x")}, nil), "most backups")
+	k2, _ := wallet.NewBackupKey("bob", testBackupPass)
+	refused(wallet.BackupCall(url, "/v1/backup/put", talk.BackupPutReq{ID: k2.ID, Token: k2.Token, New: true, Seq: 1, Nonce: []byte("n"), Data: []byte("x")}, nil), "most backups")
 }
 
 func TestBackupWallet(t *testing.T) {
-	defer func(a, b, c time.Duration) { backupWait, backupEvery, backupRetry = a, b, c }(backupWait, backupEvery, backupRetry)
-	backupWait, backupEvery, backupRetry = 10*time.Millisecond, 10*time.Millisecond, 50*time.Millisecond
+	defer func(a, b, c time.Duration) { wallet.BackupWait, wallet.BackupEvery, wallet.BackupRetry = a, b, c }(wallet.BackupWait, wallet.BackupEvery, wallet.BackupRetry)
+	wallet.BackupWait, wallet.BackupEvery, wallet.BackupRetry = 10*time.Millisecond, 10*time.Millisecond, 50*time.Millisecond
 	tw, url := testTower(t)
-	w, err := NewWallet("http://127.0.0.1:1", map[string]UTXOConfig{}, map[string]string{})
+	w, err := wallet.NewWallet("http://127.0.0.1:1", map[string]nodes.UTXOConfig{}, map[string]string{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,9 +170,9 @@ func TestBackupWallet(t *testing.T) {
 	if err := w.BackupOn(testBackupPass); err == nil || !strings.Contains(err.Error(), "no watchtower") {
 		t.Fatalf("on without a watchtower: %v", err)
 	}
-	w.mu.Lock()
-	w.tower = url
-	w.mu.Unlock()
+	w.Mu.Lock()
+	w.Tower = url
+	w.Mu.Unlock()
 	if err := w.BackupOn("short"); err == nil || !strings.Contains(err.Error(), "at least 12") {
 		t.Fatalf("a short password: %v", err)
 	}
@@ -189,13 +196,13 @@ func TestBackupWallet(t *testing.T) {
 		}
 	}
 	// A change goes to the watchtower by itself.
-	w.mu.Lock()
+	w.Mu.Lock()
 	w.WT = false
-	w.save()
-	w.mu.Unlock()
-	fetched := func(pass string) (wSave, error) {
-		data, _, err := FetchBackup(url, "ALICE", pass)
-		var s wSave
+	w.Keep()
+	w.Mu.Unlock()
+	fetched := func(pass string) (wallet.WSave, error) {
+		data, _, err := wallet.FetchBackup(url, "ALICE", pass)
+		var s wallet.WSave
 		if err == nil {
 			err = json.Unmarshal(data, &s)
 		}
@@ -211,13 +218,13 @@ func TestBackupWallet(t *testing.T) {
 	}
 
 	// Restored: the wallet carries on backing up.
-	data, saved, err := FetchBackup(url, "alice", testBackupPass)
+	data, saved, err := wallet.FetchBackup(url, "alice", testBackupPass)
 	if err != nil || saved == "" {
 		t.Fatal(err, saved)
 	}
 	file2 := filepath.Join(t.TempDir(), "wallet-alice.json")
 	os.WriteFile(file2, data, 0o600)
-	w2, _ := NewWallet("http://127.0.0.1:1", map[string]UTXOConfig{}, map[string]string{})
+	w2, _ := wallet.NewWallet("http://127.0.0.1:1", map[string]nodes.UTXOConfig{}, map[string]string{})
 	if ok, err := w2.Load(file2); !ok || err != nil {
 		t.Fatal(ok, err)
 	}
@@ -226,14 +233,14 @@ func TestBackupWallet(t *testing.T) {
 	}
 
 	// Another device sends a newer copy: this one stops and says so.
-	k, _ := newBackupKey("alice", testBackupPass)
-	if _, err := tw.backupPut("", BackupPutReq{ID: k.ID, Token: k.Token, Seq: time.Now().Add(time.Hour).UnixMilli(), Nonce: []byte("n"), Data: []byte("x")}); err != nil {
+	k, _ := wallet.NewBackupKey("alice", testBackupPass)
+	if _, err := tw.BackupPut("", talk.BackupPutReq{ID: k.ID, Token: k.Token, Seq: time.Now().Add(time.Hour).UnixMilli(), Nonce: []byte("n"), Data: []byte("x")}); err != nil {
 		t.Fatal(err)
 	}
-	w.mu.Lock()
+	w.Mu.Lock()
 	w.WT = true
-	w.save()
-	w.mu.Unlock()
+	w.Keep()
+	w.Mu.Unlock()
 	waitFor("the refusal shows", func() bool { return strings.Contains(w.Backup().Err, "newer copy") })
 
 	// A new password: the old one no longer opens anything.
@@ -269,14 +276,14 @@ func TestBackupWallet(t *testing.T) {
 // which of two copies is the newer one doesn't depend on them.
 func TestBackupClocks(t *testing.T) {
 	defer func(a, b, c time.Duration, d func() time.Time) {
-		backupWait, backupEvery, backupRetry, backupClock = a, b, c, d
-	}(backupWait, backupEvery, backupRetry, backupClock)
-	backupWait, backupEvery, backupRetry = time.Hour, time.Hour, time.Hour // only saveSafe sends
-	clock := func(d time.Duration) { backupClock = func() time.Time { return time.Now().Add(d) } }
+		wallet.BackupWait, wallet.BackupEvery, wallet.BackupRetry, wallet.BackupClock = a, b, c, d
+	}(wallet.BackupWait, wallet.BackupEvery, wallet.BackupRetry, wallet.BackupClock)
+	wallet.BackupWait, wallet.BackupEvery, wallet.BackupRetry = time.Hour, time.Hour, time.Hour // only saveSafe sends
+	clock := func(d time.Duration) { wallet.BackupClock = func() time.Time { return time.Now().Add(d) } }
 	tw, url := testTower(t)
-	open := func(file []byte) (*Wallet, string) {
+	open := func(file []byte) (*wallet.Wallet, string) {
 		t.Helper()
-		w, err := NewWallet("http://127.0.0.1:1", map[string]UTXOConfig{}, map[string]string{})
+		w, err := wallet.NewWallet("http://127.0.0.1:1", map[string]nodes.UTXOConfig{}, map[string]string{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -293,15 +300,15 @@ func TestBackupClocks(t *testing.T) {
 		w.SaveTo(path)
 		return w, path
 	}
-	change := func(w *Wallet, coin string, safe bool) error {
-		w.mu.Lock()
-		defer w.mu.Unlock()
-		w.favs = append(w.favs, coin)
+	change := func(w *wallet.Wallet, coin string, safe bool) error {
+		w.Mu.Lock()
+		defer w.Mu.Unlock()
+		w.Favs = append(w.Favs, coin)
 		if !safe {
-			w.save()
+			w.Keep()
 			return nil
 		}
-		return w.saveSafe()
+		return w.SaveSafe()
 	}
 	ok := func(err error) {
 		t.Helper()
@@ -323,7 +330,7 @@ func TestBackupClocks(t *testing.T) {
 	ok(err)
 	ok(change(a, "btc", true))
 	clock(-time.Hour)
-	c, err := AccountSignIn(url, "alice", testBackupPass, "Phone")
+	c, err := wallet.AccountSignIn(url, "alice", testBackupPass, "Phone")
 	ok(err)
 	b, bFile := open(c.File)
 	for _, coin := range []string{"ltc", "eth"} {
@@ -334,20 +341,20 @@ func TestBackupClocks(t *testing.T) {
 	}
 	// Back on the first: its own copy is saved later by its clock, but older.
 	clock(time.Hour)
-	c, err = AccountSignIn(url, "alice", testBackupPass, "Laptop")
+	c, err = wallet.AccountSignIn(url, "alice", testBackupPass, "Laptop")
 	ok(err)
 	if c.Newer(read(aFile), time.Now().Add(time.Hour)) || !c.Newer(read(bFile), time.Now().Add(-time.Hour)) {
 		t.Fatal("the wrong copy counts as the newer one")
 	}
 	a, aFile = open(c.File)
-	if got := strings.Join(a.favs, " "); got != "btc ltc eth" {
+	if got := strings.Join(a.Favs, " "); got != "btc ltc eth" {
 		t.Fatalf("signed in with %q", got)
 	}
 	// Changes that were saved here but not sent yet aren't lost, whatever the clock.
 	ok(change(a, "pol", false))
 	clock(-time.Hour)
 	for i := 0; i < 2; i++ {
-		c, err = AccountSignIn(url, "alice", testBackupPass, "Laptop")
+		c, err = wallet.AccountSignIn(url, "alice", testBackupPass, "Laptop")
 		ok(err)
 		if !c.Is(read(aFile)) || !c.Newer(read(aFile), time.Time{}) {
 			t.Fatal("changes that weren't sent would be lost")
@@ -357,18 +364,18 @@ func TestBackupClocks(t *testing.T) {
 		a, aFile = open(f)
 	}
 	ok(change(a, "avax", true))
-	c, err = AccountSignIn(url, "alice", testBackupPass, "Tablet")
+	c, err = wallet.AccountSignIn(url, "alice", testBackupPass, "Tablet")
 	ok(err)
 	if c.Newer(read(bFile), time.Now()) {
 		t.Fatal("an older copy counts as the newer one")
 	}
-	if a, _ = open(c.File); strings.Join(a.favs, " ") != "btc ltc eth pol avax" {
-		t.Fatalf("signed in with %q", a.favs)
+	if a, _ = open(c.File); strings.Join(a.Favs, " ") != "btc ltc eth pol avax" {
+		t.Fatalf("signed in with %q", a.Favs)
 	}
 	other, _ := open(nil)
-	other.mu.Lock()
-	rec, _ := json.Marshal(other.record())
-	other.mu.Unlock()
+	other.Mu.Lock()
+	rec, _ := json.Marshal(other.Record())
+	other.Mu.Unlock()
 	if c.Is(rec) || c.Newer(rec, time.Now().Add(time.Hour)) {
 		t.Fatal("another wallet counts as this account's")
 	}
@@ -380,7 +387,7 @@ func TestBackupClocks(t *testing.T) {
 	ok(change(a, "sol", true))
 	ok(change(a, "ada", true))
 	clock(0)
-	b, _ = open(read(a.file))
+	b, _ = open(read(a.File))
 	ok(change(b, "dot", true))
 	ok(change(b, "xrp", true))
 	if err := change(a, "ltc", true); err == nil { // the same file in use twice is still noticed
@@ -390,12 +397,12 @@ func TestBackupClocks(t *testing.T) {
 
 	// Signing out while the server doesn't answer: still signed in, and the
 	// copies go on.
-	srv := a.backup.url
-	a.backup.url = "http://127.0.0.1:1"
+	srv := a.KeptCopy.URL
+	a.KeptCopy.URL = "http://127.0.0.1:1"
 	if err := a.AccountSignOut(); err == nil {
 		t.Fatal("signed out without the server")
 	}
-	a.backup.url = srv
+	a.KeptCopy.URL = srv
 	ok(change(a, "base", true))
 	ok(a.AccountSignOut())
 
@@ -403,13 +410,13 @@ func TestBackupClocks(t *testing.T) {
 	// isn't newer, and it says so, until the user picks it.
 	clock(0)
 	p, _ := open(nil)
-	p.mu.Lock()
-	p.tower = url
-	p.mu.Unlock()
+	p.Mu.Lock()
+	p.Tower = url
+	p.Mu.Unlock()
 	ok(p.BackupOn(testBackupPass))
 	ok(change(p, "btc", true))
 	clock(-time.Hour)
-	data, _, err := FetchBackup(url, "alice", testBackupPass)
+	data, _, err := wallet.FetchBackup(url, "alice", testBackupPass)
 	ok(err)
 	q, _ := open(data)
 	ok(change(q, "ltc", true))
@@ -420,7 +427,7 @@ func TestBackupClocks(t *testing.T) {
 	clock(-time.Hour)
 	p.BackupResume()
 	ok(change(p, "eth", true))
-	if data, _, err = FetchBackup(url, "alice", testBackupPass); err != nil || !strings.Contains(string(data), `"eth"`) {
+	if data, _, err = wallet.FetchBackup(url, "alice", testBackupPass); err != nil || !strings.Contains(string(data), `"eth"`) {
 		t.Fatalf("the picked wallet's copy isn't the one kept: %v", err)
 	}
 	if err := change(q, "pol", true); err == nil {

@@ -7,17 +7,18 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+
+	"castlekeep-console/web"
 )
 
-// TestChartIndicators runs the page's own indicator functions (web/index.html,
+// TestChartIndicators runs the page's own indicator functions (web/page/chart.js,
 // between "indicators:start" and "indicators:end") in Node with known answers.
 func TestChartIndicators(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("Node isn't installed")
 	}
-	page, _ := webFS.ReadFile("web/index.html")
-	_, code, ok := strings.Cut(string(page), "// indicators:start")
+	_, code, ok := strings.Cut(web.Page("index.html"), "// indicators:start")
 	code, _, ok2 := strings.Cut(code, "// indicators:end")
 	if !ok || !ok2 {
 		t.Fatal("the page has no indicator functions")

@@ -1,0 +1,19 @@
+/* The operator's pages and the proof of reserves: header, panels, tables. */
+a{color:var(--slate)}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html{background:var(--paper)}
+body{margin:0;font:15px/1.5 var(--body);color:var(--ink);font-variant-numeric:tabular-nums}
+header{padding:18px 28px;border-bottom:1px solid var(--rule);background:var(--panel)}
+h1{font:600 26px/1 var(--display);margin:0 0 4px;letter-spacing:.02em}
+header p{margin:0;color:var(--steel);font-size:14px;max-width:80ch}
+main{padding:22px 28px;display:grid;gap:22px}
+.panel{background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:18px 20px}
+h2{font:600 19px var(--display);margin:0 0 10px;letter-spacing:.02em}
+.muted{color:var(--steel);font-size:13.5px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--rule);vertical-align:top}
+th{color:var(--steel);font-weight:600;font-size:13px}
+.mono{font-family:var(--mono);font-size:12.5px}
+.err{color:var(--red)}
+.ok{color:var(--pine)}

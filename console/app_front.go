@@ -8,20 +8,18 @@ package main
 // has none. Not in the browser build, which would only grow by the pictures.
 
 import (
-	"embed"
 	"fmt"
 	"mime"
 	"net/http"
 	"path"
 	"strings"
 	"time"
+
+	"castlekeep-console/basics"
+	"castlekeep-console/web"
 )
 
-//go:embed web/front.html
-var frontHTML string
-
-//go:embed web/front-*.webp web/front-link.png web/rob-link.png
-var frontPictures embed.FS
+var frontHTML = web.Page("front.html")
 
 // frontHead is what a link to the site says about it, for example in a chat.
 // The picture there needs its whole address (frontPicture).
@@ -36,14 +34,12 @@ func init() {
 		if at < 0 {
 			return page
 		}
-		page = page[:at] + strings.ReplaceAll(frontHTML, "\r\n", "\n") + page[at:]
+		page = page[:at] + frontHTML + page[at:]
 		return strings.Replace(page, "<title>", strings.TrimPrefix(frontHead, "\n")+frontPicture(r)+"\n<title>", 1)
 	}
 	frontRoutes = func(mux *http.ServeMux) {
-		list, _ := frontPictures.ReadDir("web")
-		for _, f := range list {
-			b, _ := frontPictures.ReadFile("web/" + f.Name())
-			name := f.Name()
+		for _, name := range append(web.Files("front-*.webp"), "front-link.png", "rob-link.png") {
+			name, b := name, web.File(name)
 			mux.HandleFunc("/"+name, func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Cache-Control", "public, max-age=3600")
 				w.Header().Set("Content-Type", mime.TypeByExtension(path.Ext(name)))
@@ -66,7 +62,7 @@ func linkPicture(r *http.Request, page, picture, says string) string {
 		return ""
 	}
 	for i := 0; i < len(r.Host); i++ {
-		if c := r.Host[i]; !isLetter(c) && !isDigit(c) && !strings.ContainsRune(".-:[]", rune(c)) {
+		if c := r.Host[i]; !basics.IsLetter(c) && !basics.IsDigit(c) && !strings.ContainsRune(".-:[]", rune(c)) {
 			return ""
 		}
 	}

@@ -33,11 +33,21 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"castlekeep-console/basics"
+	"castlekeep-console/demo"
+	"castlekeep-console/door"
+	"castlekeep-console/exchange"
+	"castlekeep-console/nodes"
+	"castlekeep-console/store"
+	"castlekeep-console/talk"
+	"castlekeep-console/wallet"
+	"castlekeep-console/watchtower"
 )
 
 type crowdStart struct {
 	BTC string // the node
-	Eth EthEndpoint
+	Eth nodes.EthEndpoint
 	Dir string
 	N   int // how many are coming
 }
@@ -60,30 +70,30 @@ func TestCrowdServer(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	checkSaves = false
-	cfg := btcConfig("btcd")
-	cfgs, rpc := map[string]UTXOConfig{"btc": cfg}, map[string]string{"btc": s.BTC}
-	x, err := NewExchange(cfgs, rpc)
+	store.CheckSaves = false
+	cfg := nodes.BTCConfig("btcd")
+	cfgs, rpc := map[string]nodes.UTXOConfig{"btc": cfg}, map[string]string{"btc": s.BTC}
+	x, err := exchange.NewExchange(cfgs, rpc)
 	ok(err)
 	for _, id := range []string{"eth", "pol", "base", "bnb", "avax"} {
-		x.AttachEVM(id, s.Eth, dollars(1000))
+		x.AttachEVM(id, s.Eth, basics.Dollars(1000))
 	}
 	x.SaveTo(filepath.Join(s.Dir, "exchange.json"))
 	x.DefaultMaker()
 	x.Shared()
-	tw, err := NewTower(cfgs, rpc)
+	tw, err := watchtower.NewTower(cfgs, rpc)
 	ok(err)
 	tw.SaveTo(filepath.Join(s.Dir, "watchtower.json"))
 	tw.Shared()
-	lim := DefaultLimits()
+	lim := door.DefaultLimits()
 	lim.Accounts = max(lim.Accounts, s.N) // (to see what the server can take, not the limit)
 	x.SetLimits(lim)
 	tw.SetLimits(lim)
-	g := newGuard(lim)
+	g := door.NewGuard(lim)
 	m := http.NewServeMux()
 	m.Handle("/exchange/", http.StripPrefix("/exchange", x.Handler()))
 	m.Handle("/tower/", http.StripPrefix("/tower", tw.Handler()))
-	m.Handle("/rpc/btc", perAddress(func() *guard { return g }, rpcGateway(func() string { return s.BTC }, g)))
+	m.Handle("/rpc/btc", door.PerAddress(func() *door.Guard { return g }, nodes.RPCGateway(func() string { return s.BTC }, g)))
 	var mu sync.Mutex
 	asked := map[string]int64{}
 	m.HandleFunc("/stats", func(w http.ResponseWriter, r *http.Request) {
@@ -122,7 +132,7 @@ func TestCrowdServer(t *testing.T) {
 			tw.Tick()
 		}
 	}()
-	go serveHTTP(ln, h)
+	go door.ServeHTTP(ln, h)
 	fmt.Println("CROWD http://" + ln.Addr().String())
 	io.Copy(io.Discard, os.Stdin) // until TestCrowd closes it, or is gone
 	x.SaveAndStop()
@@ -131,7 +141,7 @@ func TestCrowdServer(t *testing.T) {
 
 func TestCrowd(t *testing.T) {
 	n, secs := int(envInt("CASTLEKEEP_CROWD", 30)), envInt("CASTLEKEEP_CROWD_SECS", 5)
-	be, ee := engine(t, "btc").(*UTXOEngine), engine(t, "eth").(*EthEngine)
+	be, ee := engine(t, "btc").(*demo.UTXOEngine), engine(t, "eth").(*demo.EthDemo).EthEngine
 	ok := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -140,8 +150,8 @@ func TestCrowd(t *testing.T) {
 	}
 	// (Many connections stay open to one server, as with a web server in front.)
 	many := &http.Transport{MaxIdleConns: 4 * n, MaxIdleConnsPerHost: 4 * n, IdleConnTimeout: time.Minute}
-	defer func(a, b http.RoundTripper) { httpClient.Transport, btcClient.Transport = a, b }(httpClient.Transport, btcClient.Transport)
-	httpClient.Transport, btcClient.Transport = many, many
+	defer func(a, b http.RoundTripper) { door.HttpClient.Transport, nodes.BTCClient.Transport = a, b }(door.HttpClient.Transport, nodes.BTCClient.Transport)
+	door.HttpClient.Transport, nodes.BTCClient.Transport = many, many
 	defer many.CloseIdleConnections()
 
 	set, err := json.Marshal(crowdStart{be.RPCAddr(), ee.Endpoint(), t.TempDir(), n})
@@ -178,16 +188,16 @@ func TestCrowd(t *testing.T) {
 		}
 	}()
 	stats := func() (s crowdStats) {
-		r, err := httpClient.Get(url + "/stats")
+		r, err := door.HttpClient.Get(url + "/stats")
 		ok(err)
 		defer r.Body.Close()
 		ok(json.NewDecoder(r.Body).Decode(&s))
 		return s
 	}
 
-	cfg := be.cfg
+	cfg := be.Cfg
 	cfg.AddrIndex = true
-	cfgs := map[string]UTXOConfig{"btc": cfg}
+	cfgs := map[string]nodes.UTXOConfig{"btc": cfg}
 	k := &took{d: map[string][]time.Duration{}, errs: map[string]int{}}
 	stop, soon := make(chan struct{}), time.Duration(secs)*time.Second
 	var here, gone, busy atomic.Int64
@@ -204,17 +214,17 @@ func TestCrowd(t *testing.T) {
 	}
 	person := func(i int) {
 		at := fmt.Sprintf("%s/from/%d", url, i+1)
-		w, err := NewWallet(at+"/exchange", cfgs, map[string]string{"btc": at + "/rpc/btc"})
+		w, err := wallet.NewWallet(at+"/exchange", cfgs, map[string]string{"btc": at + "/rpc/btc"})
 		if err != nil {
 			t.Error(err)
 			return
 		}
-		w.chains["btc"].c.rpc.kept = &btcKept{} // as on the public network
+		w.Chains["btc"].C.RPC.Kept = &nodes.BTCKept{} // as on the public network
 		name := fmt.Sprintf("crowd%d", i)
 		w.SetName(name)
 		w.SaveTo(filepath.Join(t.TempDir(), "wallet.json"))
 		if k.do("1 name free", func() error {
-			return again(func() error { _, err := AccountNameFree(at+"/tower", name); return err })
+			return again(func() error { _, err := wallet.AccountNameFree(at+"/tower", name); return err })
 		}) != nil {
 			gone.Add(1)
 			return
@@ -228,7 +238,7 @@ func TestCrowd(t *testing.T) {
 			gone.Add(1)
 			return
 		}
-		engines := []Engine{&walletEngine{w: w, id: "btc", info: cfg.Info}}
+		engines := []talk.Engine{wallet.NewWalletEngine(w, "btc", cfg.Info, "")}
 		page := pageMux(w, engines)
 		ask := func(path string) error {
 			r := httptest.NewRecorder()
@@ -241,9 +251,9 @@ func TestCrowd(t *testing.T) {
 		coins := func() error { // the prices of the other coins, on every page
 			var bad error
 			for _, id := range []string{"eth", "pol", "base", "bnb", "avax"} {
-				var info InfoResp
-				var eth EthInfoResp
-				bad = errors.Join(bad, w.look("/v1/info", InfoReq{id}, &info), w.look("/v1/eth/info", EthChainReq{id}, &eth))
+				var info talk.InfoResp
+				var eth talk.EthInfoResp
+				bad = errors.Join(bad, w.Look("/v1/info", talk.InfoReq{Chain: id}, &info), w.Look("/v1/eth/info", talk.EthChainReq{Chain: id}, &eth))
 			}
 			return bad
 		}

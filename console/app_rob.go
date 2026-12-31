@@ -3,10 +3,10 @@ package main
 // "Try to rob it": a page (web/rob.html, at /rob) where a visitor plays the
 // exchange and tries to take a user's bitcoin out of a vault.
 //
-// It isn't a film. The page runs the real programs: the exchange (exchange.go)
+// It isn't a film. The page runs the real programs: the exchange (exchange/exchange.go)
 // with the visitor in charge of it and of its keys, the wallet of a user
-// called Ann (wallet.go), and a watchtower (watchtower.go). Only the Bitcoin
-// chain is a stand-in, in the page's own memory (chain_btc_practice.go), and it
+// called Ann (wallet/wallet.go), and a watchtower (watchtower/watchtower.go). Only the Bitcoin
+// chain is a stand-in, in the page's own memory (nodes/btc_practice.go), and it
 // checks payments the way a node does. Every try really happens there, and
 // what the page says about it is what came of it: who holds what is read off
 // the chain. TestRobOnBitcoin makes the same tries on a real node.
@@ -28,7 +28,14 @@ import (
 	"sync"
 	"time"
 
+	"castlekeep-console/basics"
+	"castlekeep-console/door"
+	"castlekeep-console/exchange"
 	http "castlekeep-console/nethttp"
+	"castlekeep-console/nodes"
+	"castlekeep-console/talk"
+	"castlekeep-console/wallet"
+	"castlekeep-console/watchtower"
 
 	"github.com/btcsuite/btcd/btcec/v2"
 	"github.com/btcsuite/btcd/wire"
@@ -38,12 +45,12 @@ import (
 // with 0.9 for her and 0.1 for the exchange, and there's an old balance that
 // was better for the exchange: 0.4.
 const (
-	robLocked = unit
-	robSold   = 4 * unit / 10
-	robBought = 3 * unit / 10
+	robLocked = basics.Unit
+	robSold   = 4 * basics.Unit / 10
+	robBought = 3 * basics.Unit / 10
 	robOwn    = robSold - robBought // the exchange's by right
-	robStock  = 10 * unit           // the exchange's other coins
-	robTrade  = unit / 10           // what Ann sells when the exchange cheats on a trade
+	robStock  = 10 * basics.Unit    // the exchange's other coins
+	robTrade  = basics.Unit / 10    // what Ann sells when the exchange cheats on a trade
 )
 
 // RobSplit is who holds what, in units of 1e-8 coin: Ann, the exchange (you),
@@ -88,20 +95,20 @@ type RobView struct {
 // robChain is where a robbery takes place: the practice chain, or in a test a
 // real node.
 type robChain interface {
-	mine(n int)
-	give(script []byte, sats int64) wire.OutPoint
-	holds(is func(script []byte) bool) int64
-	height() int64
+	Mine(n int)
+	Give(script []byte, sats int64) wire.OutPoint
+	Holds(is func(script []byte) bool) int64
+	Height() int64
 }
 
 // robbery is a vault with Ann on one side and the visitor on the other.
 type robbery struct {
 	net   robChain
-	x     *Exchange                            // the visitor's
-	w     *Wallet                              // Ann's
-	tower *Tower                               // hers too
-	gone  bool                                 // the exchange doesn't answer any more
-	trick func(StateOffer) (StateOffer, error) // changes the exchange's offer for a trade on its way to Ann
+	x     *exchange.Exchange                             // the visitor's
+	w     *wallet.Wallet                                 // Ann's
+	tower *watchtower.Tower                              // hers too
+	gone  bool                                           // the exchange doesn't answer any more
+	trick func(talk.StateOffer) (talk.StateOffer, error) // changes the exchange's offer for a trade on its way to Ann
 
 	annHad, youHad int64 // besides what's in the vault
 	res            *RobResult
@@ -135,37 +142,37 @@ func (a *insideAnswer) Write(p []byte) (int, error) { return a.body.Write(p) }
 // newRobbery has Ann lock a bitcoin at the visitor's exchange, sell some and
 // buy most of it back.
 func newRobbery() (*robbery, error) {
-	node := newPracticeBTC(200)
-	return newRobberyOn(node, btcConfig(""), "practice", func(c *chainConn) { c.rpc.here = node })
+	node := nodes.NewPracticeBTC(200)
+	return newRobberyOn(node, nodes.BTCConfig(""), "practice", func(c *nodes.ChainConn) { c.RPC.Here = node })
 }
 
-func newRobberyOn(net robChain, cfg UTXOConfig, rpc string, use func(*chainConn)) (*robbery, error) {
-	cfgs, at := map[string]UTXOConfig{"btc": cfg}, map[string]string{"btc": rpc}
-	x, err := NewExchange(cfgs, at)
+func newRobberyOn(net robChain, cfg nodes.UTXOConfig, rpc string, use func(*nodes.ChainConn)) (*robbery, error) {
+	cfgs, at := map[string]nodes.UTXOConfig{"btc": cfg}, map[string]string{"btc": rpc}
+	x, err := exchange.NewExchange(cfgs, at)
 	if err != nil {
 		return nil, err
 	}
-	w, err := NewWallet("http://exchange", cfgs, at)
+	w, err := wallet.NewWallet("http://exchange", cfgs, at)
 	if err != nil {
 		return nil, err
 	}
-	t, err := NewTower(cfgs, at)
+	t, err := watchtower.NewTower(cfgs, at)
 	if err != nil {
 		return nil, err
 	}
 	r := &robbery{net: net, x: x, w: w, tower: t}
-	use(x.chains["btc"].c)
-	use(w.chains["btc"].c)
-	use(t.chains["btc"].c)
-	w.exchHere = insideOf{r.exchange(), func() bool { return r.gone }}
+	use(x.Chains["btc"].C)
+	use(w.Chains["btc"].C)
+	use(t.Chains["btc"].C)
+	w.ExchHere = insideOf{r.exchange(), func() bool { return r.gone }}
 	watching := http.NewServeMux()
-	watching.Handle("/v1/tower/update", handle(t.update))
-	watching.Handle("/v1/tower/status", handle(t.status))
-	w.towerHere = insideOf{h: watching}
+	watching.Handle("/v1/tower/update", door.Handle(t.Update))
+	watching.Handle("/v1/tower/status", door.Handle(t.Status))
+	w.TowerHere = insideOf{h: watching}
 	w.UseTower("http://watchtower")
 
-	x.AddCoins("btc", net.give(x.WalletScript("btc"), robStock), robStock)
-	w.AddCoins("btc", net.give(w.WalletScript("btc"), robLocked+100_000), robLocked+100_000)
+	x.AddCoins("btc", net.Give(x.WalletScript("btc"), robStock), robStock)
+	w.AddCoins("btc", net.Give(w.WalletScript("btc"), robLocked+100_000), robLocked+100_000)
 	if err := w.Open("btc", robLocked); err != nil {
 		return nil, err
 	}
@@ -188,14 +195,16 @@ func newRobberyOn(net robChain, cfg UTXOConfig, rpc string, use func(*chainConn)
 // every visitor's download half a megabyte bigger.
 func (r *robbery) exchange() http.Handler {
 	x, h := r.x, http.NewServeMux()
-	h.Handle("/v1/open/keys", handle(x.openKeys))
-	h.Handle("/v1/open/start", handle(x.openStart))
-	h.Handle("/v1/open/finish", handle(x.openFinish))
-	h.Handle("/v1/order", handle(x.order))
-	h.Handle("/v1/order/commit", handle(x.commit))
-	h.Handle("/v1/order/drop", handle(x.drop))
-	h.Handle("/v1/info", handle(func(InfoReq) (InfoResp, error) { return InfoResp{Price: x.chains["btc"].price, Mode: "honest"}, nil }))
-	h.Handle(fillsPath, handle(func(empty) (empty, error) { return empty{}, nil })) // (no limit orders)
+	h.Handle("/v1/open/keys", door.Handle(x.OpenKeys))
+	h.Handle("/v1/open/start", door.Handle(x.OpenStart))
+	h.Handle("/v1/open/finish", door.Handle(x.OpenFinish))
+	h.Handle("/v1/order", door.Handle(x.Order))
+	h.Handle("/v1/order/commit", door.Handle(x.Commit))
+	h.Handle("/v1/order/drop", door.Handle(x.Drop))
+	h.Handle("/v1/info", door.Handle(func(talk.InfoReq) (talk.InfoResp, error) {
+		return talk.InfoResp{Price: x.Chains["btc"].Price, Mode: "honest"}, nil
+	}))
+	h.Handle(talk.FillsPath, door.Handle(func(talk.Empty) (talk.Empty, error) { return talk.Empty{}, nil })) // (no limit orders)
 	return http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		if r.trick == nil || q.URL.Path != "/v1/order" {
 			h.ServeHTTP(w, q)
@@ -203,7 +212,7 @@ func (r *robbery) exchange() http.Handler {
 		}
 		a := &insideAnswer{h: http.Header{}, code: http.StatusOK}
 		h.ServeHTTP(a, q)
-		var off StateOffer
+		var off talk.StateOffer
 		err := json.Unmarshal(a.body.Bytes(), &off)
 		if err == nil && a.code == http.StatusOK {
 			if off, err = r.trick(off); err == nil {
@@ -219,9 +228,9 @@ func (r *robbery) exchange() http.Handler {
 // block mines a block. Then Ann's wallet looks at it, if it's open, and so does
 // her watchtower, if it's on.
 func (r *robbery) block(wallet, tower bool) {
-	r.net.mine(1)
+	r.net.Mine(1)
 	if wallet {
-		r.w.tick()
+		r.w.TickOne()
 	}
 	if tower {
 		r.towerLooks()
@@ -231,52 +240,52 @@ func (r *robbery) block(wallet, tower bool) {
 // towerLooks is Tower.Tick for the one chain here.
 func (r *robbery) towerLooks() {
 	t := r.tower
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	for _, tw := range t.wallets {
+	t.Mu.Lock()
+	defer t.Mu.Unlock()
+	for _, tw := range t.Wallets {
 		for _, v := range tw.UTXO {
 			if !v.Done {
-				t.watchUTXO(tw, t.chains["btc"], v)
+				t.WatchUTXO(tw, t.Chains["btc"], v)
 			}
 		}
 	}
 }
 
-func (r *robbery) vault() (*xVault, *xChain) {
-	for _, v := range r.x.vaults {
-		return v, r.x.chains["btc"]
+func (r *robbery) vault() (*exchange.XVault, *exchange.XChain) {
+	for _, v := range r.x.Vaults {
+		return v, r.x.Chains["btc"]
 	}
 	return nil, nil
 }
 
 // ann and you are the coins in blocks that each side can spend by itself.
 func (r *robbery) ann() int64 {
-	r.w.mu.Lock()
-	defer r.w.mu.Unlock()
-	return r.net.holds(r.w.chains["btc"].ours)
+	r.w.Mu.Lock()
+	defer r.w.Mu.Unlock()
+	return r.net.Holds(r.w.Chains["btc"].Ours)
 }
 
 func (r *robbery) you() int64 {
 	pay := r.x.WalletScript("btc")
-	return r.net.holds(func(s []byte) bool { return bytes.Equal(s, pay) })
+	return r.net.Holds(func(s []byte) bool { return bytes.Equal(s, pay) })
 }
 
 // split reads off the chain who holds what.
 func (r *robbery) split() (s RobSplit) {
 	s.Ann, s.You = r.ann()-r.annHad, r.you()-r.youHad
 	v, _ := r.vault()
-	r.x.mu.Lock()
-	defer r.x.mu.Unlock()
-	g, l := v.gen(), v.latest()
-	s.Vault = r.net.holds(func(b []byte) bool {
-		return bytes.Equal(b, v.def.vaultScript(g.num)) || bytes.Equal(b, v.def.exitOutScript(g.num))
+	r.x.Mu.Lock()
+	defer r.x.Mu.Unlock()
+	g, l := v.Gen(), v.Latest()
+	s.Vault = r.net.Holds(func(b []byte) bool {
+		return bytes.Equal(b, v.Def.VaultScript(g.Num)) || bytes.Equal(b, v.Def.ExitOutScript(g.Num))
 	}) > 0
 	if s.Vault {
 		s.Ann, s.You = s.Ann+l.UserSats, s.You+l.ExchSats
 	}
-	s.Wait = r.net.holds(func(b []byte) bool {
-		for _, st := range v.states {
-			if bytes.Equal(b, st.R.pk) {
+	s.Wait = r.net.Holds(func(b []byte) bool {
+		for _, st := range v.States {
+			if bytes.Equal(b, st.R.Pk) {
 				return true
 			}
 		}
@@ -285,22 +294,22 @@ func (r *robbery) split() (s RobSplit) {
 	return s
 }
 
-func (r *robbery) view() RobView { return RobView{r.net.height(), r.split()} }
+func (r *robbery) view() RobView { return RobView{r.net.Height(), r.split()} }
 
 func (r *robbery) step(who, f string, a ...any) {
-	r.res.Steps = append(r.res.Steps, RobStep{Who: who, Text: fmt.Sprintf(f, a...), Block: r.net.height(), RobSplit: r.split()})
+	r.res.Steps = append(r.res.Steps, RobStep{Who: who, Text: fmt.Sprintf(f, a...), Block: r.net.Height(), RobSplit: r.split()})
 }
 
 // send has the exchange send tx, and notes what the network said.
 func (r *robbery) send(what string, tx *wire.MsgTx) error {
 	_, xc := r.vault()
-	_, err := xc.c.rpc.SendRawTransaction(tx)
+	_, err := xc.C.RPC.SendRawTransaction(tx)
 	r.note(what, tx, err)
 	return err
 }
 
 func (r *robbery) note(what string, tx *wire.MsgTx, err error) {
-	t := RobTx{What: what, ID: tx.TxHash().String(), Hex: txHex(tx)}
+	t := RobTx{What: what, ID: tx.TxHash().String(), Hex: nodes.TxHex(tx)}
 	if err != nil {
 		t.Said = err.Error()
 	}
@@ -353,7 +362,7 @@ var robMoves = map[string]func(*robbery) error{
 func (r *robbery) rob(move string) (*RobResult, error) {
 	f := robMoves[move]
 	if f == nil {
-		return nil, userErr("Unknown try.")
+		return nil, basics.UserErr("Unknown try.")
 	}
 	r.res = &RobResult{Move: move}
 	if err := f(r); err != nil {
@@ -368,13 +377,13 @@ func (r *robbery) rob(move string) (*RobResult, error) {
 // signatures, so the exchange signs twice.
 func (r *robbery) take() error {
 	v, xc := r.vault()
-	g := v.gen()
+	g := v.Gen()
 	tx := wire.NewMsgTx(2)
-	tx.AddTxIn(wire.NewTxIn(&g.vaultOut, nil, nil))
-	tx.AddTxOut(wire.NewTxOut(g.vaultAmt-txFee, xc.pay))
-	p := v.def.vaultPath(g)
-	mine := p.sign(tx, v.key)
-	tx.TxIn[0].Witness = p.bothWitness(mine, mine)
+	tx.AddTxIn(wire.NewTxIn(&g.VaultOut, nil, nil))
+	tx.AddTxOut(wire.NewTxOut(g.VaultAmt-nodes.TxFee, xc.Pay))
+	p := v.Def.VaultPath(g)
+	mine := p.Sign(tx, v.Key)
+	tx.TxIn[0].Witness = p.BothWitness(mine, mine)
 	r.step("you", "You write a payment of the whole vault to yourself, and sign it twice: once as you, once as Ann.")
 	if r.send("The whole vault, to the exchange", tx) == nil {
 		return r.through()
@@ -396,11 +405,11 @@ func (r *robbery) through() error {
 // has it. It changes where that pays.
 func (r *robbery) redirect() error {
 	v, xc := r.vault()
-	g := v.gen()
-	tx := g.exitTx.Copy()
-	tx.TxOut = []*wire.TxOut{wire.NewTxOut(g.vaultAmt-txFee, xc.pay)}
-	p := v.def.vaultPath(g)
-	tx = p.both(tx, g.exitSigU, p.sign(tx, v.key))
+	g := v.Gen()
+	tx := g.ExitTx.Copy()
+	tx.TxOut = []*wire.TxOut{wire.NewTxOut(g.VaultAmt-nodes.TxFee, xc.Pay)}
+	p := v.Def.VaultPath(g)
+	tx = p.Both(tx, g.ExitSigU, p.Sign(tx, v.Key))
 	r.step("you", "You do hold one real signature of Ann's: on the exit request you both signed when the vault opened. You change it to pay you, and sign it again yourself.")
 	if r.send("Ann's exit request, changed to pay the exchange", tx) == nil {
 		return r.through()
@@ -424,7 +433,7 @@ func (r *robbery) guess() error {
 			if err != nil {
 				return err
 			}
-			if n++; bytes.Equal(xonly(k), v.def.user) {
+			if n++; bytes.Equal(basics.Xonly(k), v.Def.User) {
 				return errors.New("found it") // (no)
 			}
 		}
@@ -457,31 +466,31 @@ func thousands(n int64) string {
 func (r *robbery) cheat() error {
 	v, _ := r.vault()
 	tricked := false
-	r.trick = func(off StateOffer) (StateOffer, error) {
-		r.x.mu.Lock()
-		defer r.x.mu.Unlock()
-		p, g := v.pend, v.gen()
+	r.trick = func(off talk.StateOffer) (talk.StateOffer, error) {
+		r.x.Mu.Lock()
+		defer r.x.Mu.Unlock()
+		p, g := v.Pend, v.Gen()
 		if p == nil {
 			return off, errors.New("no offer")
 		}
-		st, err := v.def.buildState(g, p.st.Index, p.st.Gen, p.st.Label, 0, g.vaultAmt, p.st.rHash, p.st.uHash)
+		st, err := v.Def.BuildState(g, p.St.Index, p.St.Gen, p.St.Label, 0, g.VaultAmt, p.St.RHash, p.St.UHash)
 		if err != nil {
 			return off, err
 		}
-		st.rSecret, st.exchSigU = p.st.rSecret, v.def.statePath(g).sign(st.utx, v.key)
-		p.st, tricked = st, true
-		off.UserSats, off.ExchSats, off.ExchSigU = st.UserSats, st.ExchSats, st.exchSigU
+		st.RSecret, st.ExchSigU = p.St.RSecret, v.Def.StatePath(g).Sign(st.Utx, v.Key)
+		p.St, tricked = st, true
+		off.UserSats, off.ExchSats, off.ExchSigU = st.UserSats, st.ExchSats, st.ExchSigU
 		return off, nil
 	}
 	defer func() { r.trick = nil }()
 	r.step("ann", "Ann wants to sell %s BTC. Her wallet asks you for the new balance to sign.", robAmount(robTrade))
-	before := len(r.w.chains["btc"].vault.states)
+	before := len(r.w.Chains["btc"].Vault.States)
 	err := r.w.Order("btc", "sell", robTrade)
 	if !tricked {
 		return fmt.Errorf("the trick didn't come to anything: %v", err)
 	}
 	r.step("you", "You answer with one that gives you the whole vault, properly signed, and hope her wallet signs without looking.")
-	if err == nil || len(r.w.chains["btc"].vault.states) != before {
+	if err == nil || len(r.w.Chains["btc"].Vault.States) != before {
 		return r.through()
 	}
 	r.step("ann", "Her wallet works out the balance itself, sees that yours is different, and signs nothing.")
@@ -490,7 +499,7 @@ func (r *robbery) cheat() error {
 }
 
 func robAmount(sats int64) string {
-	return fmt.Sprintf("%.2f", float64(sats)/unit)
+	return fmt.Sprintf("%.2f", float64(sats)/basics.Unit)
 }
 
 // old: the exchange leaves the vault with a balance from before Ann bought
@@ -498,8 +507,8 @@ func robAmount(sats int64) string {
 // Ann's wallet is open; tower: her watchtower is on.
 func (r *robbery) old(wallet, tower bool) error {
 	v, xc := r.vault()
-	g := v.gen()
-	exit := v.def.signedExit(g)
+	g := v.Gen()
+	exit := v.Def.SignedExit(g)
 	if err := r.send("The exit request", exit); err != nil {
 		return err
 	}
@@ -507,21 +516,21 @@ func (r *robbery) old(wallet, tower bool) error {
 	r.step("you", "You ask to leave the vault. Either side may, at any time.")
 
 	// Its own watching code does the rest, set to publish what pays it most.
-	xc.mode = "malicious"
-	look := func() { r.x.mu.Lock(); r.x.watch(v, xc); r.x.mu.Unlock() }
+	xc.Mode = "malicious"
+	look := func() { r.x.Mu.Lock(); r.x.Watch(v, xc); r.x.Mu.Unlock() }
 	look()
-	s := v.published
-	if s == nil || v.publishedBy != "exchange" {
+	s := v.Published
+	if s == nil || v.PublishedBy != "exchange" {
 		return errors.New("the old balance wasn't published")
 	}
-	sp := v.def.statePath(g)
-	r.note("The old balance", sp.both(s.etx, s.userSigE, sp.sign(s.etx, v.key)), nil)
+	sp := v.Def.StatePath(g)
+	r.note("The old balance", sp.Both(s.Etx, s.UserSigE, sp.Sign(s.Etx, v.Key)), nil)
 	r.block(wallet, tower)
 	r.step("you", "You send in the balance from before Ann bought coins back: %s for you, not %s. You both signed it back then, so the network takes it. Your part has to wait %d blocks, about an hour.",
-		robAmount(s.ExchSats), robAmount(v.latest().ExchSats), v.def.d2)
+		robAmount(s.ExchSats), robAmount(v.Latest().ExchSats), v.Def.D2)
 
-	sweep := r.w.chains["btc"].vault.penaltySweep(r.w.chains["btc"].vault.states[s.Index])
-	caught := func() bool { _, ok := xc.c.seen(sweep.TxHash()); return ok }
+	sweep := r.w.Chains["btc"].Vault.PenaltySweep(r.w.Chains["btc"].Vault.States[s.Index])
+	caught := func() bool { _, ok := xc.C.Seen(sweep.TxHash()); return ok }
 	if caught() {
 		who, name := "ann", "Ann's wallet"
 		if !wallet {
@@ -531,11 +540,11 @@ func (r *robbery) old(wallet, tower bool) error {
 		r.block(wallet, tower)
 		r.step(who, "%s sees it in the next block. When you agreed to the newer balance, you gave up the key to this one, so it takes your whole part.", name)
 	}
-	for i := int64(0); i < v.def.d2 && v.sweepKind == ""; i++ {
+	for i := int64(0); i < v.Def.D2 && v.SweepKind == ""; i++ {
 		r.block(wallet, tower)
 		look()
 	}
-	switch v.sweepKind {
+	switch v.SweepKind {
 	case "penalty":
 		r.res.Head = "Caught, and you lost your share"
 		r.res.Why = "Bringing back an old balance costs the cheat everything they had in the vault. Even the " + robAmount(robOwn) + " BTC that was yours belongs to Ann now."
@@ -544,41 +553,41 @@ func (r *robbery) old(wallet, tower bool) error {
 		}
 		return nil
 	case "exchange":
-		r.note("The exchange takes its part", v.ownSweep(s), nil)
+		r.note("The exchange takes its part", v.OwnSweep(s), nil)
 		r.block(wallet, tower)
 		r.step("you", "Nobody looked for a whole hour. You collect %s BTC.", robAmount(s.ExchSats))
 		r.res.Head = "You got away with it"
 		r.res.Why = "An old balance is only punished if someone is looking. With her wallet closed and no watchtower, nobody was. That's why Castlekeep's wallets use a watchtower, and it's better if somebody other than the exchange runs it."
 		return nil
 	}
-	return fmt.Errorf("the old balance ended as %q", v.sweepKind)
+	return fmt.Errorf("the old balance ended as %q", v.SweepKind)
 }
 
 // vanish: the exchange stops answering, to keep Ann's coins locked up.
 func (r *robbery) vanish() error {
 	v, xc := r.vault()
-	xc.mode, r.gone = "offline", true
+	xc.Mode, r.gone = "offline", true
 	r.step("you", "You switch your servers off. Without your signature Ann can't settle, so her coins are stuck, or so you hope.")
 	if err := r.w.Exit("btc"); err != nil {
 		return err
 	}
-	g := v.gen()
-	r.note("Ann's exit request", v.def.signedExit(g), nil)
+	g := v.Gen()
+	r.note("Ann's exit request", v.Def.SignedExit(g), nil)
 	r.block(true, true)
 	r.step("ann", "Ann sends the exit request you both signed on the first day. She doesn't need you for that.")
 	if err := r.w.Claim("btc"); err == nil {
 		return errors.New("Ann could leave without waiting")
 	}
-	exit, _ := xc.c.seen(g.exitTx.TxHash())
-	r.net.mine(int(v.def.delay - exit - 1))
-	r.w.tick()
+	exit, _ := xc.C.Seen(g.ExitTx.TxHash())
+	r.net.Mine(int(v.Def.Delay - exit - 1))
+	r.w.TickOne()
 	r.block(true, true)
 	if err := r.w.Claim("btc"); err != nil {
 		return err
 	}
-	r.note("Ann's deposit, back to her", v.def.signedRefund(g), nil)
+	r.note("Ann's deposit, back to her", v.Def.SignedRefund(g), nil)
 	r.block(true, true)
-	r.step("ann", "%d blocks later, about a day, her coins come out with a payment that was signed in advance.", v.def.delay)
+	r.step("ann", "%d blocks later, about a day, her coins come out with a payment that was signed in advance.", v.Def.Delay)
 	r.res.Head = "Ann left without you"
 	r.res.Why = "The way out was signed before she put anything in. She gets her whole deposit back, also the " + robAmount(robOwn) + " BTC you had bought from her. The dollars you still owed her for that are gone with you."
 	return nil

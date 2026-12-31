@@ -25,17 +25,25 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"castlekeep-console/basics"
+	"castlekeep-console/exchange"
+	"castlekeep-console/nodes"
+	"castlekeep-console/store"
+	"castlekeep-console/talk"
+	"castlekeep-console/wallet"
+	"castlekeep-console/watchtower"
 )
 
 // changeChanges changes something in one line of a changes file, with the
 // right checksum for it: the program has to stand that too.
 func (h *hostile) changeChanges(file []byte) []byte {
 	lines := strings.Split(strings.TrimSuffix(string(file), "\n"), "\n")
-	id := strings.TrimPrefix(lines[0], changesHead)
+	id := strings.TrimPrefix(lines[0], store.ChangesHead)
 	n := h.rnd.Intn(len(lines) - 1)
 	part := strings.SplitN(lines[n+1], " ", 3)
 	data, _ := json.Marshal(h.change(loadJSON([]byte(part[2]))))
-	line, _ := changeLine(id, n, data, nil)
+	line, _ := store.ChangeLine(id, n, data, nil)
 	lines[n+1] = strings.TrimSuffix(string(line), "\n")
 	return []byte(strings.Join(lines, "\n") + "\n")
 }
@@ -60,7 +68,7 @@ func TestDamagedFiles(t *testing.T) {
 	// Something of everything: vaults, trades, orders, a waiting deposit.
 	e := newFinish(t)
 	cfgs, rpc := e.conns()
-	tw, err := NewTower(cfgs, rpc)
+	tw, err := watchtower.NewTower(cfgs, rpc)
 	e.ok(err)
 	tw.AttachEVM("eth", e.ee.Endpoint())
 	tw.SaveTo(filepath.Join(e.dir, "tower.json"))
@@ -70,30 +78,30 @@ func TestDamagedFiles(t *testing.T) {
 	e.x.DefaultMaker()
 	e.ready("btc", "ltc", "eth")
 	for _, c := range []string{"btc", "ltc", "eth"} {
-		e.ok(e.trade(c, "sell", unit/10))
-		e.ok(e.trade(c, "buy", unit/20))
-		_, err := e.w.PlaceOrder(c, "sell", 2*e.price(c), unit/10)
+		e.ok(e.trade(c, "sell", basics.Unit/10))
+		e.ok(e.trade(c, "buy", basics.Unit/20))
+		_, err := e.w.PlaceOrder(c, "sell", 2*e.price(c), basics.Unit/10)
 		e.ok(err)
 	}
-	e.ok(e.w.Swap("btc", "eth", unit/100))
+	e.ok(e.w.Swap("btc", "eth", basics.Unit/100))
 	if rand.New(rand.NewSource(seed)).Intn(2) == 0 {
 		e.ok(e.w.Exit("ltc"))
-		e.ok(e.w.EthSettle("eth"))
+		e.ok(e.w.Settle("eth"))
 	}
 	e.x.Tick()
 	tw.Tick()
 	e.w.Tick()
 	files := map[string][]byte{}
-	for _, name := range []string{"exchange.json", "exchange.json" + changesName, "wallet.json", "tower.json", "tower.json" + changesName} {
+	for _, name := range []string{"exchange.json", "exchange.json" + store.ChangesName, "wallet.json", "tower.json", "tower.json" + store.ChangesName} {
 		b, err := os.ReadFile(filepath.Join(e.dir, name))
 		e.ok(err)
 		files[name] = b
 	}
 	// And each as one file, without changes beside it.
 	alone := map[string][]byte{"wallet.json": files["wallet.json"]}
-	alone["exchange.json"], err = e.x.fileData(e.x.parts(true), "")
+	alone["exchange.json"], err = e.x.FileData(e.x.Parts(true), "")
 	e.ok(err)
-	alone["tower.json"], err = json.Marshal(tw.record(true))
+	alone["tower.json"], err = json.Marshal(tw.Record(true))
 	e.ok(err)
 	e.w.SaveTo(filepath.Join(e.dir, "unused.json"))
 	names := []string{"exchange.json", "wallet.json", "tower.json"}
@@ -108,7 +116,7 @@ func TestDamagedFiles(t *testing.T) {
 	tries := 0
 	for end := time.Now().Add(long); time.Now().Before(end); tries++ {
 		name := names[h.rnd.Intn(3)]
-		data, changes := alone[name], files[name+changesName]
+		data, changes := alone[name], files[name+store.ChangesName]
 		if name == "wallet.json" || h.rnd.Intn(3) == 0 {
 			changes = nil
 		} else if data = files[name]; h.rnd.Intn(2) == 0 {
@@ -129,7 +137,7 @@ func TestDamagedFiles(t *testing.T) {
 		path := filepath.Join(t.TempDir(), name)
 		e.ok(os.WriteFile(path, data, 0o600))
 		if changes != nil {
-			e.ok(os.WriteFile(changesFile(path), changes, 0o600))
+			e.ok(os.WriteFile(store.ChangesFile(path), changes, 0o600))
 		}
 		func() {
 			at := "loading"
@@ -155,38 +163,38 @@ func TestDamagedFiles(t *testing.T) {
 			var after func()
 			switch name {
 			case "exchange.json":
-				x, err2 := NewExchange(cfgs, rpc)
+				x, err2 := exchange.NewExchange(cfgs, rpc)
 				e.ok(err2)
-				x.AttachEth(e.ee.Endpoint(), e.ee.cfg.DefaultPrice)
+				x.AttachEth(e.ee.Endpoint(), e.ee.Cfg.DefaultPrice)
 				ok, err = x.Load(path)
 				after = func() {
 					x.Tick()
-					x.state(empty{})
-					x.save()
+					x.State(talk.Empty{})
+					x.Save()
 				}
 			case "wallet.json":
-				w, err2 := NewWallet(nobody.URL, cfgs, rpc)
+				w, err2 := wallet.NewWallet(nobody.URL, cfgs, rpc)
 				e.ok(err2)
 				w.AttachEth(e.ee.Endpoint())
 				ok, err = w.Load(path)
 				after = func() {
 					w.Tick()
 					ep := e.ee.Endpoint()
-					for _, en := range walletEngines(w, cfgs, map[string]*EthEndpoint{"eth": &ep}, "", true, func(string) {}) {
+					for _, en := range wallet.WalletEngines(w, cfgs, map[string]*nodes.EthEndpoint{"eth": &ep}, "", true, func(string) {}) {
 						en.Snapshot()
 					}
 					w.MyOrders()
-					w.save()
+					w.Keep()
 				}
 			default:
-				tw, err2 := NewTower(cfgs, rpc)
+				tw, err2 := watchtower.NewTower(cfgs, rpc)
 				e.ok(err2)
 				tw.AttachEVM("eth", e.ee.Endpoint())
 				ok, err = tw.Load(path)
 				after = func() {
 					tw.Tick()
 					tw.View()
-					tw.save()
+					tw.Save()
 				}
 			}
 			if err != nil {
@@ -202,7 +210,7 @@ func TestDamagedFiles(t *testing.T) {
 			after()
 			if s := trippedOver(); s != "" {
 				crashes[name+", "+s] = path
-				tripped.last = map[string]string{}
+				basics.Tripped.Last = map[string]string{}
 			}
 		}()
 	}

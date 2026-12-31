@@ -22,6 +22,16 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"castlekeep-console/basics"
+	"castlekeep-console/demo"
+	"castlekeep-console/door"
+	"castlekeep-console/exchange"
+	"castlekeep-console/nodes"
+	"castlekeep-console/store"
+	"castlekeep-console/talk"
+	"castlekeep-console/wallet"
+	"castlekeep-console/watchtower"
 )
 
 var anyNumber = regexp.MustCompile(`[0-9][0-9.,]*`)
@@ -67,48 +77,48 @@ func (k *took) String() string {
 func TestManyWallets(t *testing.T) {
 	n, secs := int(envInt("CASTLEKEEP_LOAD", 12)), envInt("CASTLEKEEP_LOAD_SECS", 6)
 	if n > 20 { // (it looks at everything after every save)
-		checkSaves = false
-		defer func() { checkSaves = true }()
+		store.CheckSaves = false
+		defer func() { store.CheckSaves = true }()
 	}
-	be, ee := engine(t, "btc").(*UTXOEngine), engine(t, "eth").(*EthEngine)
+	be, ee := engine(t, "btc").(*demo.UTXOEngine), engine(t, "eth").(*demo.EthDemo).EthEngine
 	dir := t.TempDir()
-	cfgs, rpc := map[string]UTXOConfig{"btc": be.cfg}, map[string]string{"btc": be.RPCAddr()}
+	cfgs, rpc := map[string]nodes.UTXOConfig{"btc": be.Cfg}, map[string]string{"btc": be.RPCAddr()}
 	ok := func(err error) {
 		t.Helper()
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	x, err := NewExchange(cfgs, rpc)
+	x, err := exchange.NewExchange(cfgs, rpc)
 	ok(err)
-	xa := x.AttachEVM("eth", ee.Endpoint(), ee.cfg.DefaultPrice)
+	xa := x.AttachEVM("eth", ee.Endpoint(), ee.Cfg.DefaultPrice)
 	xf, tf := filepath.Join(dir, "exchange.json"), filepath.Join(dir, "watchtower.json")
 	x.SaveTo(xf)
 	x.Shared()
-	lim := DefaultLimits()
+	lim := door.DefaultLimits()
 	lim.PerAddress, lim.PerAddressBurst, lim.Accounts, lim.NewPerAddressPerDay = 1e6, 1e6, 1e6, 1e6
 	x.SetLimits(lim)
 	xs := httptest.NewServer(x.Handler())
 	t.Cleanup(xs.Close)
-	tw, err := NewTower(cfgs, rpc)
+	tw, err := watchtower.NewTower(cfgs, rpc)
 	ok(err)
 	tw.AttachEVM("eth", ee.Endpoint())
 	tw.SaveTo(tf)
 	ts := httptest.NewServer(tw.Handler())
 	t.Cleanup(ts.Close)
-	op, err := be.Faucet(x.WalletScript("btc"), 5*unit)
+	op, err := be.Faucet(x.WalletScript("btc"), 5*basics.Unit)
 	ok(err)
-	x.AddCoins("btc", op, 5*unit)
-	ok(ee.FundAddress(xa, 100*unit))
+	x.AddCoins("btc", op, 5*basics.Unit)
+	ok(ee.FundAddress(xa, 100*basics.Unit))
 
 	start := time.Now()
-	ws := make([]*Wallet, n)
+	ws := make([]*wallet.Wallet, n)
 	btc := 0
 	for i := range ws {
-		w, err := NewWallet(xs.URL, cfgs, rpc)
+		w, err := wallet.NewWallet(xs.URL, cfgs, rpc)
 		ok(err)
-		ok(ee.FundAddress(w.AttachEVM("eth", ee.Endpoint()), 5*unit))
-		if amt := int64(unit / 2); btc == i {
+		ok(ee.FundAddress(w.AttachEVM("eth", ee.Endpoint()), 5*basics.Unit))
+		if amt := int64(basics.Unit / 2); btc == i {
 			if op, err := be.Faucet(w.WalletScript("btc"), amt); err == nil {
 				w.AddCoins("btc", op, amt)
 				btc++
@@ -119,7 +129,7 @@ func TestManyWallets(t *testing.T) {
 	ok(be.Mine(1))
 	ok(ee.MineEth(1, 0))
 	k := &took{d: map[string][]time.Duration{}, errs: map[string]int{}}
-	all := func(what string, f func(i int, w *Wallet) error) { // all wallets, 16 at a time
+	all := func(what string, f func(i int, w *wallet.Wallet) error) { // all wallets, 16 at a time
 		var wg sync.WaitGroup
 		slots := make(chan struct{}, 16)
 		for i, w := range ws {
@@ -133,23 +143,23 @@ func TestManyWallets(t *testing.T) {
 		}
 		wg.Wait()
 	}
-	all("0 tower", func(i int, w *Wallet) error { w.UseTower(ts.URL); return nil })
-	all("0 cash", func(i int, w *Wallet) error { _, err := w.AddCash(); return err })
-	all("0 lock BTC", func(i int, w *Wallet) error {
+	all("0 tower", func(i int, w *wallet.Wallet) error { w.UseTower(ts.URL); return nil })
+	all("0 cash", func(i int, w *wallet.Wallet) error { _, err := w.AddCash(); return err })
+	all("0 lock BTC", func(i int, w *wallet.Wallet) error {
 		if i >= btc {
 			return nil
 		}
 		return w.Open("btc", 30_000_000)
 	})
-	all("0 lock ETH", func(i int, w *Wallet) error { return w.EthOpen("eth", 2*unit, false) })
+	all("0 lock ETH", func(i int, w *wallet.Wallet) error { return w.EthOpen("eth", 2*basics.Unit, false) })
 	for i := 0; i < 3; i++ {
 		ok(be.Mine(1))
 		ok(ee.MineEth(1, 0))
 		x.Tick()
-		all("0 agree", func(i int, w *Wallet) error { w.Tick(); return nil })
+		all("0 agree", func(i int, w *wallet.Wallet) error { w.Tick(); return nil })
 	}
-	all("0 first sale", func(i int, w *Wallet) error { // so there is something to buy back
-		err := w.EthOrder("eth", "sell", unit)
+	all("0 first sale", func(i int, w *wallet.Wallet) error { // so there is something to buy back
+		err := w.Order("eth", "sell", basics.Unit)
 		if i < btc {
 			err = errors.Join(err, w.Order("btc", "sell", 10_000_000))
 		}
@@ -183,20 +193,19 @@ func TestManyWallets(t *testing.T) {
 		every(2*time.Second, func() { w.Tick() })
 		every(2*time.Second, func() { // what an open page asks for
 			k.do("page", func() error {
-				w.mu.Lock()
-				defer w.mu.Unlock()
-				var info InfoResp
-				var book BookResp
-				return errors.Join(w.look("/v1/info", InfoReq{"eth"}, &info), w.look("/v1/book", BookReq{"eth", w.Account}, &book))
+				w.Mu.Lock()
+				defer w.Mu.Unlock()
+				var info talk.InfoResp
+				var book talk.BookResp
+				return errors.Join(w.Look("/v1/info", talk.InfoReq{Chain: "eth"}, &info), w.Look("/v1/book", talk.BookReq{Chain: "eth", Account: w.Account}, &book))
 			})
 		})
 		var mine []int
 		every(1500*time.Millisecond, func() {
-			chain, order := "eth", w.EthOrder
-			amt := int64(1+rnd.Intn(20)) * unit / 1000
+			chain, order := "eth", w.Order
+			amt := int64(1+rnd.Intn(20)) * basics.Unit / 1000
 			if hasBTC && rnd.Intn(2) == 0 {
 				chain, amt = "btc", amt/50
-				order = func(chain, side string, sats int64) error { return w.Order(chain, side, sats) }
 			}
 			side := []string{"sell", "buy"}[rnd.Intn(2)]
 			switch p := rnd.Intn(10); {
@@ -204,10 +213,10 @@ func TestManyWallets(t *testing.T) {
 				k.do("trade "+chain, func() error { return order(chain, side, amt) })
 			case p < 9:
 				k.do("limit order", func() error {
-					x.mu.Lock()
-					price, _, _ := x.priceOf(chain)
-					x.mu.Unlock()
-					price = roundPrice(price + price*int64(rnd.Intn(200)-100)/10000)
+					x.Mu.Lock()
+					price, _, _ := x.PriceOf(chain)
+					x.Mu.Unlock()
+					price = basics.RoundPrice(price + price*int64(rnd.Intn(200)-100)/10000)
 					id, err := w.PlaceOrder(chain, side, price, amt)
 					if err == nil {
 						mine = append(mine, id)
@@ -229,34 +238,34 @@ func TestManyWallets(t *testing.T) {
 	}
 	sort.Sort(sort.Reverse(sort.StringSlice(bad)))
 	t.Log("refused:\n" + strings.Join(bad, "\n"))
-	for _, f := range []string{xf, changesFile(xf), tf, changesFile(tf)} {
+	for _, f := range []string{xf, store.ChangesFile(xf), tf, store.ChangesFile(tf)} {
 		if info, err := os.Stat(f); err == nil {
 			t.Logf("%s: %.2f MB", filepath.Base(f), float64(info.Size())/1e6)
 		}
 	}
 	// What's in the files is what the programs know, stopped now or later.
 	again := func(when string) {
-		x2, err := NewExchange(cfgs, rpc)
+		x2, err := exchange.NewExchange(cfgs, rpc)
 		ok(err)
-		x2.AttachEVM("eth", ee.Endpoint(), ee.cfg.DefaultPrice)
+		x2.AttachEVM("eth", ee.Endpoint(), ee.Cfg.DefaultPrice)
 		if loaded, err := x2.Load(xf); err != nil || !loaded {
 			t.Fatal("the exchange's file", when, loaded, err)
 		}
-		sameRecord(t, "exchange "+when, x.record(), x2.record())
-		tw2, err := NewTower(cfgs, rpc)
+		sameRecord(t, "exchange "+when, x.Record(), x2.Record())
+		tw2, err := watchtower.NewTower(cfgs, rpc)
 		ok(err)
 		tw2.AttachEVM("eth", ee.Endpoint())
 		if loaded, err := tw2.Load(tf); err != nil || !loaded {
 			t.Fatal("the watchtower's file", when, loaded, err)
 		}
-		sameRecord(t, "watchtower "+when, tw.record(true), tw2.record(true))
+		sameRecord(t, "watchtower "+when, tw.Record(true), tw2.Record(true))
 	}
 	again("with its changes")
-	x.log.at, tw.log.at = time.Time{}, time.Time{}
+	x.Log.At, tw.Log.At = time.Time{}, time.Time{}
 	x.Tick()
 	tw.Tick()
-	if x.log.n != 0 || tw.log.n != 0 {
-		t.Errorf("the changes weren't put into the files: %d and %d lines left", x.log.n, tw.log.n)
+	if x.Log.N != 0 || tw.Log.N != 0 {
+		t.Errorf("the changes weren't put into the files: %d and %d lines left", x.Log.N, tw.Log.N)
 	}
 	again("written again")
 	x.SaveAndStop()
@@ -265,7 +274,7 @@ func TestManyWallets(t *testing.T) {
 		if data, err := os.ReadFile(f); err != nil || strings.Contains(string(data[:min(len(data), 40)]), `"Version":2`) {
 			t.Errorf("%s isn't a file by itself after stopping: %v", f, err)
 		}
-		if _, err := os.Stat(changesFile(f)); err == nil {
+		if _, err := os.Stat(store.ChangesFile(f)); err == nil {
 			t.Errorf("%s has changes left after stopping", f)
 		}
 	}

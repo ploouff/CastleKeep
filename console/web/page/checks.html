@@ -1,0 +1,17 @@
+  <!-- Checking the exchange (proof of reserves), and the watchtowers. -->
+  <section class="panel" id="resBox" aria-labelledby="r-h" hidden>
+    <h2 id="r-h">Proof of reserves<span class="atex"></span></h2>
+      <p class="hint" id="resStatus" role="status" aria-live="polite"></p>
+      <ul class="resList" id="resItems"></ul>
+      <div class="field" style="margin-top:8px;flex-wrap:wrap"><button class="btn mini" type="button" id="resCheck">Check now</button><a class="btn mini" id="resPage" target="_blank" rel="noopener">See the public page</a></div>
+      <p class="hint tt">Once an hour the exchange publishes the total it owes everyone and records it on a chain. Your wallet checks by itself that you are counted, with the cash the exchange shows you and each vault's side from the states you signed.</p>
+  </section>
+
+  <section class="panel" id="watchBox" aria-labelledby="wt-h" hidden>
+    <h2 id="wt-h">Watchtowers</h2>
+      <p class="hint tt">A watchtower looks at the chains while your wallet is closed. If the exchange tries to use an old balance, it answers for you. It has none of your keys.</p>
+      <ul class="resList watchList" id="watchList"></ul>
+      <form id="watchForm" class="field" style="margin-top:8px;flex-wrap:wrap" hidden><input type="text" id="watchAt" placeholder="https://…" aria-label="A watchtower's address" autocomplete="off" autocapitalize="off" spellcheck="false" style="flex:1 1 220px"><button class="btn mini" type="submit" id="watchAdd">Add</button></form>
+      <p class="hint tt" id="watchWhat">Yours or a friend's: anyone can run one with <b>go run . watchtower</b>, and every Castlekeep server has one. The ones you add see your vaults' amounts, and can only take the exchange's share when it cheats, or send in your newest signed balance on Ethereum and the like. Trades never wait for them. Only your main one can publish your newest Bitcoin or Litecoin balance.</p>
+      <p class="hint" id="watchWeb" hidden></p>
+  </section>

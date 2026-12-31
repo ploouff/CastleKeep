@@ -43,19 +43,29 @@ import (
 	"testing"
 	"time"
 
-	"github.com/btcsuite/btcd/chaincfg/chainhash"
+	"castlekeep-console/basics"
+	"castlekeep-console/demo"
+	"castlekeep-console/door"
+	"castlekeep-console/exchange"
+	"castlekeep-console/nodes"
+	"castlekeep-console/rules"
+	"castlekeep-console/store"
+	"castlekeep-console/talk"
+	"castlekeep-console/wallet"
+	"castlekeep-console/watchtower"
+
 	"github.com/btcsuite/btcd/wire"
 )
 
 var huntChains = []string{"btc", "ltc", third}
 
 // huntEVM: the coin's vaults are in a contract on the third chain. Dollars
-// (vault_dollars.go) are there too, if it has them.
+// (wallet/dollars.go) are there too, if it has them.
 func huntEVM(c string) bool { return c == third || c == usdThird }
 
 // huntCoins are the coins with vaults: the chains', and dollars.
 func huntCoins() []string {
-	if usdOn(third) == "" {
+	if nodes.USDOn(third) == "" {
 		return huntChains
 	}
 	return append(append([]string{}, huntChains...), usdThird)
@@ -80,14 +90,14 @@ type huntProg struct {
 
 type huntX struct {
 	huntProg
-	x    *Exchange
+	x    *exchange.Exchange
 	srv  *httptest.Server
 	away int // its line is cut until this step
 }
 
 type huntW struct {
 	huntProg
-	w    *Wallet
+	w    *wallet.Wallet
 	page http.Handler
 	mail []huntMail // coins sent to it while it was closed
 	old  bool       // it was opened from an older copy: its history and orders may have gaps
@@ -102,7 +112,7 @@ type huntMail struct {
 
 type huntT struct {
 	huntProg
-	tw  *Tower
+	tw  *watchtower.Tower
 	srv *httptest.Server
 }
 
@@ -118,8 +128,8 @@ type hunt struct {
 	shared  bool                // the exchanges and the tower are on a server for friends (-shared)
 	gifts   []huntGift          // addresses wallets were paid at
 
-	btc, ltc *UTXOEngine
-	ee       *EthEngine
+	btc, ltc *demo.UTXOEngine
+	ee       *nodes.EthEngine
 	xs       []*huntX
 	ws       []*huntW
 	tw       *huntT
@@ -246,16 +256,16 @@ func (h *hunt) runs() *huntProg {
 	return h.running[gid()]
 }
 
-// write and add stand in for writeStored and addStored: the places where
+// write and add stand in for WriteStored and AddStored: the places where
 // programs stop.
-func (h *hunt) write(path string, data []byte) error { return h.save(path, data, writeDisk) }
-func (h *hunt) add(path string, data []byte) error   { return h.save(path, data, addDisk) }
+func (h *hunt) write(path string, data []byte) error { return h.save(path, data, store.WriteDisk) }
+func (h *hunt) add(path string, data []byte) error   { return h.save(path, data, store.AddDisk) }
 
 func (h *hunt) save(path string, data []byte, write func(string, []byte) error) error {
 	h.mu.Lock()
 	var p *huntProg
 	for _, q := range h.progs() {
-		if q.file == path || changesFile(q.file) == path {
+		if q.file == path || store.ChangesFile(q.file) == path {
 			p = q
 		}
 	}
@@ -274,8 +284,8 @@ func (h *hunt) save(path string, data []byte, write func(string, []byte) error) 
 	if p.full > 0 {
 		p.full--
 		h.mu.Unlock()
-		if strings.HasSuffix(path, changesName) {
-			addDisk(path, data[:h.n(len(data))]) // part of it still fitted
+		if strings.HasSuffix(path, store.ChangesName) {
+			store.AddDisk(path, data[:h.n(len(data))]) // part of it still fitted
 		}
 		return errors.New("there is not enough space on the disk")
 	}
@@ -286,8 +296,8 @@ func (h *hunt) save(path string, data []byte, write func(string, []byte) error) 
 	}
 	before := p.before
 	h.mu.Unlock()
-	if now && before && strings.HasSuffix(path, changesName) && h.chance(0.5) {
-		addDisk(path, data[:h.n(len(data))]) // it stops in the middle of the line
+	if now && before && strings.HasSuffix(path, store.ChangesName) && h.chance(0.5) {
+		store.AddDisk(path, data[:h.n(len(data))]) // it stops in the middle of the line
 	}
 	if !now || !before {
 		if err := write(path, data); err != nil {
@@ -445,7 +455,7 @@ func (h *hunt) serve(p *huntProg, hd http.Handler, rw http.ResponseWriter, r *ht
 
 // conns is how a program reaches the Bitcoin and Litecoin nodes: through a
 // line of its own that can fail.
-func (h *hunt) conns(p *huntProg) (map[string]UTXOConfig, map[string]string) {
+func (h *hunt) conns(p *huntProg) (map[string]nodes.UTXOConfig, map[string]string) {
 	if p.lines == nil {
 		p.lines = map[string]string{}
 		for _, c := range []string{"btc", "ltc"} {
@@ -460,7 +470,7 @@ func (h *hunt) conns(p *huntProg) (map[string]UTXOConfig, map[string]string) {
 			p.lines[c] = strings.TrimPrefix(srv.URL, "http://")
 		}
 	}
-	return map[string]UTXOConfig{"btc": h.btc.cfg, "ltc": h.ltc.cfg}, p.lines
+	return map[string]nodes.UTXOConfig{"btc": h.btc.Cfg, "ltc": h.ltc.Cfg}, p.lines
 }
 
 var huntNodes = &http.Transport{DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -515,7 +525,7 @@ func (h *hunt) nodeLine(p *huntProg, chain, node string) http.HandlerFunc {
 	}
 }
 
-func (h *hunt) utxoEngine(chain string) *UTXOEngine {
+func (h *hunt) utxoEngine(chain string) *demo.UTXOEngine {
 	if chain == "btc" {
 		return h.btc
 	}
@@ -525,27 +535,29 @@ func (h *hunt) utxoEngine(chain string) *UTXOEngine {
 func newHunt(t *testing.T, seed int64) *hunt {
 	h := &hunt{t: t, seed: seed, dir: t.TempDir(), rnd: rand.New(rand.NewSource(seed)), running: map[uint64]*huntProg{}, spells: map[string]*huntSpell{},
 		texts: map[string]int{}, exits: map[string]bool{}, taint: map[string]bool{}, cheats: map[string]bool{}, alone: map[string]bool{}}
-	h.btc, h.ltc, h.ee = engine(t, "btc").(*UTXOEngine), engine(t, "ltc").(*UTXOEngine), engine(t, third).(*EthEngine)
-	looked, wait, between, retry := lookAgain, backupWait, backupEvery, backupRetry
-	lookAgain, backupWait, backupEvery, backupRetry = 0, 20*time.Millisecond, 50*time.Millisecond, 50*time.Millisecond
+	h.btc, h.ltc, h.ee = engine(t, "btc").(*demo.UTXOEngine), engine(t, "ltc").(*demo.UTXOEngine), engine(t, third).(*demo.EthDemo).EthEngine
+	looked, wait, between, retry := wallet.LookAgain, wallet.BackupWait, wallet.BackupEvery, wallet.BackupRetry
+	wallet.LookAgain, wallet.BackupWait, wallet.BackupEvery, wallet.BackupRetry = 0, 20*time.Millisecond, 50*time.Millisecond, 50*time.Millisecond
 	// Every now and then the wallet is on a device whose clock is wrong.
-	clock := backupClock
-	backupClock = func() time.Time { return time.Now().Add(time.Duration(h.skew.Load())) }
-	t.Cleanup(func() { backupClock = clock })
-	t.Cleanup(func() { lookAgain, backupWait, backupEvery, backupRetry = looked, wait, between, retry })
-	setup := setupEvery
-	setupEvery = 0
-	few, wMost, wKeep := ordersMost, wOrdersMost, wOrdersKeep // finished orders are forgotten soon
-	ordersMost, wOrdersMost, wOrdersKeep = 4, 14, 10
-	t.Cleanup(func() { ordersMost, wOrdersMost, wOrdersKeep = few, wMost, wKeep })
-	t.Cleanup(func() { setupEvery = setup })
-	was, again, knock, look, every, resend := writeStored, askAgain, knockEvery, reservesLook, reservesEvery, sendAgainEvery
-	writeStored, addStored, askAgain, knockEvery, reservesLook, reservesEvery, sendAgainEvery = h.write, h.add, time.Millisecond, 0, 1, time.Second, 0
-	httpClient.Transport, manyClient.Transport, towerClient.Transport = huntLine{h, false}, huntLine{h, false}, huntLine{h, false}
-	rpcClient.Transport = huntLine{h, true}
+	clock := wallet.BackupClock
+	wallet.BackupClock = func() time.Time { return time.Now().Add(time.Duration(h.skew.Load())) }
+	t.Cleanup(func() { wallet.BackupClock = clock })
 	t.Cleanup(func() {
-		writeStored, addStored, askAgain, knockEvery, reservesLook, reservesEvery, sendAgainEvery = was, addDisk, again, knock, look, every, resend
-		httpClient.Transport, manyClient.Transport, towerClient.Transport, rpcClient.Transport = nil, nil, nil, nil
+		wallet.LookAgain, wallet.BackupWait, wallet.BackupEvery, wallet.BackupRetry = looked, wait, between, retry
+	})
+	setup := nodes.SetupEvery
+	nodes.SetupEvery = 0
+	few, wMost, wKeep := exchange.OrdersMost, wallet.WOrdersMost, wallet.WOrdersKeep // finished orders are forgotten soon
+	exchange.OrdersMost, wallet.WOrdersMost, wallet.WOrdersKeep = 4, 14, 10
+	t.Cleanup(func() { exchange.OrdersMost, wallet.WOrdersMost, wallet.WOrdersKeep = few, wMost, wKeep })
+	t.Cleanup(func() { nodes.SetupEvery = setup })
+	was, again, knock, look, every, resend := store.WriteStored, wallet.AskAgain, wallet.KnockEvery, wallet.ReservesLook, exchange.ReservesEvery, nodes.SendAgainEvery
+	store.WriteStored, store.AddStored, wallet.AskAgain, wallet.KnockEvery, wallet.ReservesLook, exchange.ReservesEvery, nodes.SendAgainEvery = h.write, h.add, time.Millisecond, 0, 1, time.Second, 0
+	door.HttpClient.Transport, wallet.ManyClient.Transport, door.TowerClient.Transport = huntLine{h, false}, huntLine{h, false}, huntLine{h, false}
+	nodes.RPCClient.Transport = huntLine{h, true}
+	t.Cleanup(func() {
+		store.WriteStored, store.AddStored, wallet.AskAgain, wallet.KnockEvery, wallet.ReservesLook, exchange.ReservesEvery, nodes.SendAgainEvery = was, store.AddDisk, again, knock, look, every, resend
+		door.HttpClient.Transport, wallet.ManyClient.Transport, door.TowerClient.Transport, nodes.RPCClient.Transport = nil, nil, nil, nil
 	})
 	h.ok(h.ee.MineEth(1, 0)) // what the last seed left waiting isn't this one's
 	h.ledger = newLedger(h)
@@ -560,10 +572,10 @@ func newHunt(t *testing.T, seed int64) *hunt {
 		h.xs = append(h.xs, x)
 		x.x.SaveTo(x.file)
 		for _, c := range []string{"btc", "ltc"} {
-			op := h.coin(c, x.x.WalletScript(c), 4*unit)
-			x.x.AddCoins(c, op, 4*unit)
+			op := h.coin(c, x.x.WalletScript(c), 4*basics.Unit)
+			x.x.AddCoins(c, op, 4*basics.Unit)
 		}
-		h.ok(h.ee.FundAddress(x.x.evm[third].addr, 10*unit))
+		h.ok(h.ee.FundAddress(x.x.EVM[third].Addr, 10*basics.Unit))
 		if h.chance(0.5) {
 			x.x.DefaultMaker()
 		}
@@ -577,7 +589,7 @@ func newHunt(t *testing.T, seed int64) *hunt {
 	h.tw.srv = httptest.NewServer(h.tw)
 	h.closeAtEnd(h.tw.srv)
 	h.tw.tw.SaveTo(h.tw.file)
-	h.ok(h.ee.FundAddress(h.tw.tw.evm[third].addr(h.tw.tw), 10*unit))
+	h.ok(h.ee.FundAddress(h.tw.tw.EVM[third].Addr(h.tw.tw), 10*basics.Unit))
 	for i, name := range []string{"ann", "bob", "cat", "dan"} {
 		w := &huntW{huntProg: huntProg{h: h, name: name, file: filepath.Join(h.dir, "wallet-"+name+".json")}}
 		h.newWallet(w)
@@ -588,16 +600,16 @@ func newHunt(t *testing.T, seed int64) *hunt {
 		if i < 2 {
 			w.w.UseTower(h.tw.srv.URL)
 		}
-		if name == "dan" { // has only cash: the exchange has to send the first coins (exchange_first.go)
+		if name == "dan" { // has only cash: the exchange has to send the first coins (exchange/first.go)
 			continue
 		}
 		for _, c := range []string{"btc", "ltc"} {
 			for k := 0; k < 2; k++ {
-				amt := unit/2 + int64(h.n(unit/2))
+				amt := basics.Unit/2 + int64(h.n(basics.Unit/2))
 				w.w.AddCoins(c, h.coin(c, w.w.WalletScript(c), amt), amt)
 			}
 		}
-		h.ok(h.ee.FundAddress(w.w.EthAddress(third), 2*unit))
+		h.ok(h.ee.FundAddress(w.w.EthAddress(third), 2*basics.Unit))
 	}
 	h.mine(1)
 	h.mine(1)
@@ -612,7 +624,7 @@ func newHunt(t *testing.T, seed int64) *hunt {
 		h.ok(h.ws[0].w.BackupOn(huntPassword))
 	}
 	h.say("seed %d: loses %v of the requests, stops programs with %v, loses %v of the node's answers, full disks %v, several things at once %d, shared %v, older copies %v, a copy on the server %v",
-		seed, h.loss, h.crash, h.node, h.disk, h.busy, h.shared, h.older, h.ws[0].w.backup != nil)
+		seed, h.loss, h.crash, h.node, h.disk, h.busy, h.shared, h.older, h.ws[0].w.KeptCopy != nil)
 	return h
 }
 
@@ -629,9 +641,9 @@ func (h *hunt) coin(chain string, script []byte, amt int64) wire.OutPoint {
 
 func (h *hunt) newExchange(x *huntX) {
 	cfgs, rpc := h.conns(&x.huntProg)
-	n, err := NewExchange(cfgs, rpc)
+	n, err := exchange.NewExchange(cfgs, rpc)
 	h.ok(err)
-	n.AttachEVM(third, h.ee.Endpoint(), h.ee.cfg.DefaultPrice)
+	n.AttachEVM(third, h.ee.Endpoint(), h.ee.Cfg.DefaultPrice)
 	h.mu.Lock()
 	x.x = n
 	h.mu.Unlock()
@@ -639,7 +651,7 @@ func (h *hunt) newExchange(x *huntX) {
 
 func (h *hunt) newTower() {
 	cfgs, rpc := h.conns(&h.tw.huntProg)
-	n, err := NewTower(cfgs, rpc)
+	n, err := watchtower.NewTower(cfgs, rpc)
 	h.ok(err)
 	n.AttachEVM(third, h.ee.Endpoint())
 	h.mu.Lock()
@@ -649,13 +661,13 @@ func (h *hunt) newTower() {
 
 func (h *hunt) newWallet(w *huntW) {
 	cfgs, rpc := h.conns(&w.huntProg)
-	n, err := NewWallet(h.xs[0].srv.URL, cfgs, rpc)
+	n, err := wallet.NewWallet(h.xs[0].srv.URL, cfgs, rpc)
 	h.ok(err)
 	n.AttachEVM(third, h.ee.Endpoint())
-	n.list.ask = func() (out []ExchangeEntry, err error) {
+	n.List.Ask = func() (out []talk.ExchangeEntry, err error) {
 		for i, x := range h.xs {
-			a := x.x.id
-			out = append(out, ExchangeEntry{a, x.name, x.srv.URL, []string{firstPath, "/x/south"}[i]})
+			a := x.x.ID
+			out = append(out, talk.ExchangeEntry{ID: a, Name: x.name, URL: x.srv.URL, Path: []string{exchange.FirstPath, "/x/south"}[i]})
 		}
 		return
 	}
@@ -693,7 +705,7 @@ func (h *hunt) start(p *huntProg) {
 				w.w.SaveTo(p.file)
 				cfgs, _ := h.conns(p)
 				ep := h.ee.Endpoint()
-				engines := walletEngines(w.w, cfgs, map[string]*EthEndpoint{third: &ep}, "http://127.0.0.1:1", true, func(string) {})
+				engines := wallet.WalletEngines(w.w, cfgs, map[string]*nodes.EthEndpoint{third: &ep}, "http://127.0.0.1:1", true, func(string) {})
 				w.w.FindExchanges()
 				w.page = &exchangePages{w: w.w, engines: engines, pages: map[string]http.Handler{}}
 				for _, m := range w.mail {
@@ -713,11 +725,11 @@ func (h *hunt) start(p *huntProg) {
 // asServer puts a program in shared mode, as on a server for friends: every
 // request is signed and checked. (The robot is far busier than a person, so
 // it may ask more often.)
-func (h *hunt) asServer(x *Exchange, t *Tower) {
+func (h *hunt) asServer(x *exchange.Exchange, t *watchtower.Tower) {
 	if !h.shared {
 		return
 	}
-	l := DefaultLimits()
+	l := door.DefaultLimits()
 	l.PerAddress, l.PerAddressBurst, l.PerAccount, l.PerAccountBurst = 1e6, 1e6, 1e6, 1e6
 	l.NewPerAddressPerDay, l.CashCents = 1e6, 1e12
 	if x != nil {
@@ -736,10 +748,10 @@ const huntPassword = "the robot's password"
 func (h *hunt) oldCopy(w *huntW) {
 	var data []byte
 	what := ""
-	if w.w.backup != nil && !h.tw.dead && h.chance(0.6) {
+	if w.w.KeptCopy != nil && !h.tw.dead && h.chance(0.6) {
 		faults := h.faults
 		h.faults = false
-		b, _, err := FetchBackup(h.tw.srv.URL, w.name, huntPassword)
+		b, _, err := wallet.FetchBackup(h.tw.srv.URL, w.name, huntPassword)
 		h.faults = faults
 		if err != nil {
 			h.wrong("%s can't get its copy from the server: %v", w.name, err)
@@ -766,7 +778,7 @@ func (h *hunt) oldCopy(w *huntW) {
 	w.dead, w.old, w.mail = true, true, nil
 	h.mu.Unlock()
 	h.say("%s is opened from %s", w.name, what)
-	h.ok(writeDisk(w.file, data))
+	h.ok(store.WriteDisk(w.file, data))
 	h.start(&w.huntProg)
 	h.coinsBack(w)
 }
@@ -776,26 +788,26 @@ func (h *hunt) oldCopy(w *huntW) {
 func (h *hunt) coinsBack(w *huntW) {
 	for _, c := range []string{"btc", "ltc"} {
 		h.ledger.read(c)
-		w.w.mu.Lock()
-		wc := w.w.chains[c]
+		w.w.Mu.Lock()
+		wc := w.w.Chains[c]
 		for op, o := range h.ledger.outs[c] {
 			if o.PkScript == nil || h.ledger.spent[c][op] != nil {
 				continue
 			}
-			n, ok := wc.hd.numberOf(o.PkScript)
+			n, ok := wc.HD.NumberOf(o.PkScript)
 			if !ok {
 				continue
 			}
-			wc.hd.skipTo(n)
+			wc.HD.SkipTo(n)
 			known := false
-			for _, u := range wc.coins {
-				known = known || u.op == op
+			for _, u := range wc.Coins {
+				known = known || u.Op == op
 			}
 			if !known {
-				wc.addCoin(op, o.Value, o.PkScript)
+				wc.AddCoin(op, o.Value, o.PkScript)
 			}
 		}
-		w.w.mu.Unlock()
+		w.w.Mu.Unlock()
 	}
 	h.as(&w.huntProg, w.w.Save)
 }
@@ -822,28 +834,28 @@ func (h *hunt) again(p *huntProg) {
 		var v any
 		for _, x := range h.xs {
 			if &x.huntProg == p {
-				x.x.mu.Lock()
-				x.x.save()
-				r := x.x.record()
-				if x.x.maker.On {
+				x.x.Mu.Lock()
+				x.x.Save()
+				r := x.x.Record()
+				if x.x.Maker.On {
 					r.Books, r.Stats = nil, nil // its new quotes may fill orders that wait
 				}
 				v = r
-				x.x.mu.Unlock()
+				x.x.Mu.Unlock()
 			}
 		}
 		for _, w := range h.ws {
 			if &w.huntProg == p {
 				w.w.Save()
-				w.w.mu.Lock()
-				v = w.w.record()
-				w.w.mu.Unlock()
+				w.w.Mu.Lock()
+				v = w.w.Record()
+				w.w.Mu.Unlock()
 			}
 		}
 		if &h.tw.huntProg == p {
-			h.tw.tw.mu.Lock()
-			v = h.tw.tw.record(true)
-			h.tw.tw.mu.Unlock()
+			h.tw.tw.Mu.Lock()
+			v = h.tw.tw.Record(true)
+			h.tw.tw.Mu.Unlock()
 		}
 		b, _ := json.MarshalIndent(v, "", " ")
 		return string(b)
@@ -946,9 +958,9 @@ func (h *hunt) window(chain string) {
 		h.tick()
 	}
 	if huntEVM(chain) {
-		h.blocks(chain, 1, h.ee.cfg.ExitDelay+1)
+		h.blocks(chain, 1, h.ee.Cfg.ExitDelay+1)
 	} else {
-		h.blocks(chain, int(h.utxoEngine(chain).cfg.ExitDelay), 0)
+		h.blocks(chain, int(h.utxoEngine(chain).Cfg.ExitDelay), 0)
 	}
 	h.tick()
 	h.faults = faults
@@ -971,7 +983,7 @@ func (h *hunt) heard(what, text string) {
 }
 
 // do presses a button on a wallet's page, at exchange number at.
-func (h *hunt) do(w *huntW, at int, r ActionReq) string {
+func (h *hunt) do(w *huntW, at int, r talk.ActionReq) string {
 	out, ran := "", false
 	h.as(&w.huntProg, func() {
 		b, _ := json.Marshal(r)
@@ -1044,8 +1056,8 @@ func (h *hunt) share(w *huntW, at int, chain string) (user, exch int64) {
 	return
 }
 
-func (w *huntW) at(at int) *Wallet {
-	if e := w.w.exchangeAt([]string{mainKey, "x1"}[at]); e != nil {
+func (w *huntW) at(at int) *wallet.Wallet {
+	if e := w.w.ExchangeAt([]string{wallet.MainKey, "x1"}[at]); e != nil {
 		return e
 	}
 	return w.w
@@ -1066,7 +1078,7 @@ func (h *hunt) amount(most int64) int64 {
 		return int64(h.n(3)) - 1
 	}
 	if most < 2 {
-		most = unit / 10
+		most = basics.Unit / 10
 	}
 	n := int64(h.n(int(most))) + 1
 	for k := h.n(4); k > 0; k-- {
@@ -1076,7 +1088,7 @@ func (h *hunt) amount(most int64) int64 {
 }
 
 func (h *hunt) priceAt(at int, chain string) int64 {
-	p, _, err := h.xs[at].x.priceOf(chain)
+	p, _, err := h.xs[at].x.PriceOf(chain)
 	h.ok(err)
 	return p
 }
@@ -1087,7 +1099,7 @@ func (h *hunt) near(at int, chain string, percent float64) int64 {
 	h.mu.Lock()
 	f := 1 + (h.rnd.Float64()*2-1)*percent/100
 	h.mu.Unlock()
-	return roundPrice(int64(p * f))
+	return basics.RoundPrice(int64(p * f))
 }
 
 func (h *hunt) oneStep() {
@@ -1095,7 +1107,7 @@ func (h *hunt) oneStep() {
 	if r := rand.New(rand.NewSource(h.seed*1_000_003 + int64(h.step))); h.seed%3 == 2 && r.Intn(25) == 0 { // the operator changes a fee
 		if x := h.xs[r.Intn(len(h.xs))]; !x.dead {
 			h.as(&x.huntProg, func() {
-				x.x.setFees(FeesReq{r.Int63n(feeMost + 1), r.Int63n(feeMost + 1)})
+				x.x.SetFees(exchange.FeesReq{Now: r.Int63n(rules.FeeMost + 1), Book: r.Int63n(rules.FeeMost + 1)})
 			})
 		}
 	}
@@ -1127,32 +1139,32 @@ func (h *hunt) oneStep() {
 		h.say("%s can't be reached until step %d", x.name, x.away)
 	}
 	h.watchExits()
-	for _, x := range h.xs { // a match that waits for a signature may have waited long enough (exchange_book_pairs.go)
+	for _, x := range h.xs { // a match that waits for a signature may have waited long enough (exchange/book_pairs.go)
 		if x.dead {
 			continue
 		}
-		x.x.mu.Lock()
+		x.x.Mu.Lock()
 		for _, c := range huntChains {
-			b := x.x.books[c]
+			b := x.x.Books[c]
 			if b == nil {
 				continue
 			}
 			waits := false
-			for _, l := range b.legs {
-				waits = waits || l.waits()
+			for _, l := range b.Legs {
+				waits = waits || l.Waits()
 			}
 			if waits && h.chance(0.25) {
-				was := len(b.legs)
-				x.x.undoWaiting(c, b, time.Now().Add(fillWaitMost+time.Second))
-				h.say("%s undoes a match on %s that wasn't signed (%d fills)", x.name, c, was-len(b.legs))
+				was := len(b.Legs)
+				x.x.UndoWaiting(c, b, time.Now().Add(exchange.FillWaitMost+time.Second))
+				h.say("%s undoes a match on %s that wasn't signed (%d fills)", x.name, c, was-len(b.Legs))
 			}
 		}
-		x.x.mu.Unlock()
+		x.x.Mu.Unlock()
 	}
 	if h.chance(h.older) {
 		h.oldCopy(huntPick(h, h.ws...))
 	}
-	if a := h.ws[0]; a.w.backup != nil {
+	if a := h.ws[0]; a.w.KeptCopy != nil {
 		if h.chance(0.02) {
 			h.skew.Store(int64(huntPick(h, 0, -time.Minute, -3*time.Hour, 2*time.Hour)))
 			h.say("%s's clock is %v off", a.name, time.Duration(h.skew.Load()))
@@ -1192,9 +1204,9 @@ func (h *hunt) oneStep() {
 			return
 		}
 		to := h.near(h.xIndex(x), chain, 6)
-		h.say("%s's price of %s is %s", x.name, chain, fmtPrice(to))
+		h.say("%s's price of %s is %s", x.name, chain, basics.FmtPrice(to))
 		h.as(&x.huntProg, func() {
-			if _, err := x.x.admin(AdminReq{Chain: chain, Price: to}); err != nil && !errors.Is(err, errUser) {
+			if _, err := x.x.Admin(talk.AdminReq{Chain: chain, Price: to}); err != nil && !errors.Is(err, basics.ErrUser) {
 				h.wrong("setting a price: %v", err)
 			}
 		})
@@ -1206,7 +1218,7 @@ func (h *hunt) oneStep() {
 			return
 		}
 		h.say("%s is %s on %s", x.name, mode, chain)
-		h.as(&x.huntProg, func() { x.x.admin(AdminReq{Chain: chain, Mode: mode}) })
+		h.as(&x.huntProg, func() { x.x.Admin(talk.AdminReq{Chain: chain, Mode: mode}) })
 		return
 	case k < 25:
 		h.window(chain)
@@ -1230,22 +1242,22 @@ func (h *hunt) oneStep() {
 
 // agree puts the fee the page showed in a request, as the page does: mostly
 // the exchange's fee now, sometimes an older one.
-func (h *hunt) agree(at int, r *ActionReq) {
+func (h *hunt) agree(at int, r *talk.ActionReq) {
 	book := r.Action == "place" || r.Action == "edit"
 	if r.Fee != nil || !book && r.Action != "order" && r.Action != "buy" && r.Action != "convert" || h.chance(0.3) {
 		return
 	}
-	fee := int64(h.n(feeMost + 1))
+	fee := int64(h.n(rules.FeeMost + 1))
 	if x := h.xs[at].x; h.chance(0.9) && !h.xs[at].dead { // (one that stopped may have done so with its lock held)
-		x.mu.Lock()
-		fee = map[bool]int64{true: x.fees.Book, false: x.fees.Now}[book]
-		x.mu.Unlock()
+		x.Mu.Lock()
+		fee = map[bool]int64{true: x.Fees.Book, false: x.Fees.Now}[book]
+		x.Mu.Unlock()
 	}
 	r.Fee = &fee
 }
 
 // quote asks the page what a buy or a one-step swap takes.
-func (h *hunt) quote(w *huntW, at int, r BuyReq) (q BuyQuote) {
+func (h *hunt) quote(w *huntW, at int, r wallet.BuyReq) (q wallet.BuyQuote) {
 	h.as(&w.huntProg, func() {
 		b, _ := json.Marshal(r)
 		rec := httptest.NewRecorder()
@@ -1262,8 +1274,8 @@ func (h *hunt) quote(w *huntW, at int, r BuyReq) (q BuyQuote) {
 
 // convert is a one-step swap into chain, or a buy as the page asks for it:
 // with a quote first.
-func (h *hunt) convert(w *huntW, at int, chain string) (req ActionReq) {
-	req = ActionReq{Chain: chain, Action: "convert"}
+func (h *hunt) convert(w *huntW, at int, chain string) (req talk.ActionReq) {
+	req = talk.ActionReq{Chain: chain, Action: "convert"}
 	var from []string
 	for _, c := range huntCoins() {
 		if u, _ := h.share(w, at, c); u > 0 && c != chain && (c != usdThird || h.chance(0.05)) {
@@ -1271,25 +1283,25 @@ func (h *hunt) convert(w *huntW, at int, chain string) (req ActionReq) {
 		}
 	}
 	if len(from) == 0 || h.chance(0.3) {
-		q := h.quote(w, at, BuyReq{Chain: chain, Sats: h.amount(unit / 20)})
+		q := h.quote(w, at, wallet.BuyReq{Chain: chain, Sats: h.amount(basics.Unit / 20)})
 		if h.chance(0.2) && q.Can > 0 {
-			q = h.quote(w, at, BuyReq{Chain: chain, Sats: q.Can})
+			q = h.quote(w, at, wallet.BuyReq{Chain: chain, Sats: q.Can})
 		}
 		if q.Error == "" && q.Cost < 0 || q.CostMost < q.Cost || q.TradeFeeMost < q.TradeFee {
 			h.wrong("%s at %s got a quote that doesn't add up: %+v", w.name, h.xs[at].name, q)
 		}
-		return ActionReq{Chain: chain, Action: "buy", Sats: q.Sats, Price: q.Most, Fee: &q.Rate}
+		return talk.ActionReq{Chain: chain, Action: "buy", Sats: q.Sats, Price: q.Most, Fee: &q.Rate}
 	}
 	req.With = huntPick(h, from...)
 	u, _ := h.share(w, at, req.With)
 	give := h.amount(u)
-	q := h.quote(w, at, BuyReq{Chain: chain, With: req.With, Give: give})
+	q := h.quote(w, at, wallet.BuyReq{Chain: chain, With: req.With, Give: give})
 	if (h.chance(0.25) || q.Give > q.Can && h.chance(0.8)) && q.Can > 0 { // Max
-		q = h.quote(w, at, BuyReq{Chain: chain, With: req.With, Give: q.Can})
+		q = h.quote(w, at, wallet.BuyReq{Chain: chain, With: req.With, Give: q.Can})
 		give = q.Give
 	}
 	if w.dead { // it stopped while asking
-		return ActionReq{}
+		return talk.ActionReq{}
 	}
 	if q.Error == "" && (q.Least > q.Sats || q.Give != give) {
 		h.wrong("%s at %s got a quote for a swap that doesn't add up: %+v", w.name, h.xs[at].name, q)
@@ -1364,7 +1376,7 @@ func (h *hunt) together() {
 
 // request is something a wallet's owner asks for at random. A few things it
 // does itself; then there's no action in the answer.
-func (h *hunt) request(w *huntW, at int, chain string) (req ActionReq) {
+func (h *hunt) request(w *huntW, at int, chain string) (req talk.ActionReq) {
 	user, exch := h.share(w, at, chain)
 	req.Chain = chain
 	if chain == usdThird {
@@ -1384,9 +1396,9 @@ func (h *hunt) request(w *huntW, at int, chain string) (req ActionReq) {
 	}()
 	switch k := h.n(100); {
 	case user+exch == 0 && k < 45: // no vault: open one
-		req.Action, req.Sats = "lock", 100_000+int64(h.n(unit/3))
+		req.Action, req.Sats = "lock", 100_000+int64(h.n(basics.Unit/3))
 		if h.chance(0.1) {
-			req.Sats = h.amount(unit)
+			req.Sats = h.amount(basics.Unit)
 		}
 		if chain == third {
 			req.PQ = h.chance(0.25) && third == third
@@ -1400,9 +1412,9 @@ func (h *hunt) request(w *huntW, at int, chain string) (req ActionReq) {
 		}
 		req.Sats = h.amount(map[bool]int64{true: exch, false: user}[req.Side == "buy"])
 	case k < 34:
-		req.Action, req.Sats = "capacity", 100_000+int64(h.n(unit/4))
+		req.Action, req.Sats = "capacity", 100_000+int64(h.n(basics.Unit/4))
 		if h.chance(0.1) {
-			req.Sats = h.amount(unit)
+			req.Sats = h.amount(basics.Unit)
 		}
 	case k < 58:
 		req = h.place(w, at, chain, user, exch)
@@ -1410,11 +1422,11 @@ func (h *hunt) request(w *huntW, at int, chain string) (req ActionReq) {
 		req.Action, req.ID = "cancel", h.someOrder(w, at)
 	case k < 67:
 		req.Action, req.ID = "edit", h.someOrder(w, at)
-		req.Price, req.Sats = h.near(at, chain, 3), h.amount(unit/20)
+		req.Price, req.Sats = h.near(at, chain, 3), h.amount(basics.Unit/20)
 	case k < 70:
 		req = h.convert(w, at, chain)
 	case k < 73:
-		req.Action, req.Sats, req.Price = "buy", h.amount(unit/20), h.near(at, chain, 3)
+		req.Action, req.Sats, req.Price = "buy", h.amount(basics.Unit/20), h.near(at, chain, 3)
 	case k < 74:
 		req.Action = "stopbuy"
 	case k < 77:
@@ -1460,20 +1472,20 @@ func huntHas(l []string, s string) bool {
 }
 
 // requestUSD is request for dollars.
-func (h *hunt) requestUSD(w *huntW, at int, user, exch int64) (req ActionReq) {
+func (h *hunt) requestUSD(w *huntW, at int, user, exch int64) (req talk.ActionReq) {
 	req.Chain = usdThird
 	cents := func(most int64) int64 {
 		n := h.amount(most)
 		if h.chance(0.95) {
-			n = n / usdCent * usdCent
+			n = n / basics.USDCent * basics.USDCent
 		}
 		return n
 	}
 	switch k := h.n(100); {
 	case k < 35 || user+exch == 0 && k < 60: // move some in
-		req.Action, req.Sats = "buy", cents(3000*unit)
+		req.Action, req.Sats = "buy", cents(3000*basics.Unit)
 	case k < 38: // the dollars in the wallet
-		req.Action, req.Sats = "lock", cents(1000*unit)
+		req.Action, req.Sats = "lock", cents(1000*basics.Unit)
 	case k < 52: // move some out
 		req.Action, req.Side, req.Sats = "order", "sell", cents(user)
 	case k < 58:
@@ -1482,7 +1494,7 @@ func (h *hunt) requestUSD(w *huntW, at int, user, exch int64) (req ActionReq) {
 		req.Action = "swap"
 		h.goodSwap(w, at, &req)
 	case k < 75:
-		req.Action, req.Sats = "capacity", cents(2000*unit)
+		req.Action, req.Sats = "capacity", cents(2000*basics.Unit)
 	case k < 76:
 		req.Action = "stopbuy"
 	case k < 81:
@@ -1500,7 +1512,7 @@ func (h *hunt) requestUSD(w *huntW, at int, user, exch int64) (req ActionReq) {
 }
 
 // goodSwap picks the coins and the amount so the swap can go through.
-func (h *hunt) goodSwap(w *huntW, at int, req *ActionReq) {
+func (h *hunt) goodSwap(w *huntW, at int, req *talk.ActionReq) {
 	have := map[string][2]int64{}
 	var open []string
 	for _, c := range huntCoins() {
@@ -1512,7 +1524,7 @@ func (h *hunt) goodSwap(w *huntW, at int, req *ActionReq) {
 	if len(open) < 2 { // open another vault first
 		for _, c := range huntChains {
 			if _, ok := have[c]; !ok {
-				*req = ActionReq{Chain: c, Action: "lock", Sats: 100_000 + int64(h.n(unit/3))}
+				*req = talk.ActionReq{Chain: c, Action: "lock", Sats: 100_000 + int64(h.n(basics.Unit/3))}
 			}
 		}
 		return
@@ -1525,12 +1537,12 @@ func (h *hunt) goodSwap(w *huntW, at int, req *ActionReq) {
 		most = min(most, int64(float64(have[to][1])*float64(q)/float64(p)))
 	}
 	if most < 2 { // the exchange needs coins in the other vault first
-		*req = ActionReq{Chain: to, Action: "capacity", Sats: 100_000 + int64(h.n(unit/4))}
+		*req = talk.ActionReq{Chain: to, Action: "capacity", Sats: 100_000 + int64(h.n(basics.Unit/4))}
 		return
 	}
 	req.Chain, req.To, req.Sats = from, to, h.amount(most)
 	if from == usdThird && h.chance(0.9) {
-		req.Sats = req.Sats / usdCent * usdCent
+		req.Sats = req.Sats / basics.USDCent * basics.USDCent
 	}
 }
 
@@ -1538,7 +1550,7 @@ func (h *hunt) goodSwap(w *huntW, at int, req *ActionReq) {
 // an older state would.
 func (h *hunt) exitFirst(w *huntW, at int, chain string) {
 	key := h.vaultKey(w, at, chain)
-	h.do(w, at, ActionReq{Chain: chain, Action: "exit"})
+	h.do(w, at, talk.ActionReq{Chain: chain, Action: "exit"})
 	h.noteExit(w, at, chain, key, "exit")
 	if h.chance(0.7) {
 		h.blocks(chain, 1, 0)
@@ -1558,9 +1570,9 @@ func (h *hunt) someOrder(w *huntW, at int) int {
 	var ids []int
 	h.as(&w.huntProg, func() {
 		e := w.at(at)
-		e.mu.Lock()
-		defer e.mu.Unlock()
-		for id := range e.orders {
+		e.Mu.Lock()
+		defer e.Mu.Unlock()
+		for id := range e.Placed {
 			ids = append(ids, id)
 		}
 	})
@@ -1571,8 +1583,8 @@ func (h *hunt) someOrder(w *huntW, at int) int {
 	return ids[len(ids)-1-h.n(min(len(ids), 4))]
 }
 
-func (h *hunt) place(w *huntW, at int, chain string, user, exch int64) ActionReq {
-	r := ActionReq{Chain: chain, Action: "place", Side: huntPick(h, "buy", "sell"), Price: h.near(at, chain, 2)}
+func (h *hunt) place(w *huntW, at int, chain string, user, exch int64) talk.ActionReq {
+	r := talk.ActionReq{Chain: chain, Action: "place", Side: huntPick(h, "buy", "sell"), Price: h.near(at, chain, 2)}
 	if h.chance(0.7) { // the side that has coins
 		r.Side = map[bool]string{true: "buy", false: "sell"}[exch > user]
 	}
@@ -1590,11 +1602,11 @@ func (h *hunt) place(w *huntW, at int, chain string, user, exch int64) ActionReq
 		r.Above = r.Side == "buy"
 		d := p * r.Trail / 10_000
 		if r.Above {
-			r.Trigger = roundPrice(p + d)
-			r.Price = roundPrice(r.Trigger + r.Trigger/100)
+			r.Trigger = basics.RoundPrice(p + d)
+			r.Price = basics.RoundPrice(r.Trigger + r.Trigger/100)
 		} else {
-			r.Trigger = roundPrice(p - d)
-			r.Price = roundPrice(r.Trigger - r.Trigger/100)
+			r.Trigger = basics.RoundPrice(p - d)
+			r.Price = basics.RoundPrice(r.Trigger - r.Trigger/100)
 		}
 	case 3:
 		r.Link = h.someOrder(w, at)
@@ -1615,7 +1627,7 @@ func (h *hunt) cash(w *huntW, at int) {
 	}
 	faults := h.faults
 	h.faults = false
-	h.do(w, at, ActionReq{Chain: "btc", Action: "cash"})
+	h.do(w, at, talk.ActionReq{Chain: "btc", Action: "cash"})
 	h.faults = faults
 }
 
@@ -1625,11 +1637,11 @@ func (h *hunt) send(w *huntW, chain string) {
 	if to == w {
 		return
 	}
-	var q SendQuote
+	var q wallet.SendQuote
 	var err error
-	req := SendReq{Chain: chain, Sats: h.amount(unit / 10), All: h.chance(0.05)}
+	req := wallet.SendReq{Chain: chain, Sats: h.amount(basics.Unit / 10), All: h.chance(0.05)}
 	if chain == usdThird {
-		req.Sats = h.amount(500*unit) / usdCent * usdCent
+		req.Sats = h.amount(500*basics.Unit) / basics.USDCent * basics.USDCent
 	}
 	if to.dead {
 		return
@@ -1645,7 +1657,7 @@ func (h *hunt) send(w *huntW, chain string) {
 	h.say("%s sends %s %d to %s -> %v %v", w.name, chain, req.Sats, to.name, q.Txid, err)
 	if err != nil {
 		h.heard("send", err.Error())
-		if !errors.Is(err, errUser) && !h.faults {
+		if !errors.Is(err, basics.ErrUser) && !h.faults {
 			h.wrong("sending: %v", err)
 		}
 	}
@@ -1664,11 +1676,11 @@ func (h *hunt) arrivedLate() {
 				continue
 			}
 			known := false
-			g.to.w.mu.Lock()
-			for _, u := range g.to.w.chains[g.chain].coins {
-				known = known || u.op == op
+			g.to.w.Mu.Lock()
+			for _, u := range g.to.w.Chains[g.chain].Coins {
+				known = known || u.Op == op
 			}
-			g.to.w.mu.Unlock()
+			g.to.w.Mu.Unlock()
 			if !known {
 				h.as(&g.to.huntProg, func() { g.to.w.AddCoins(g.chain, op, o.Value); g.to.w.Save() })
 			}
@@ -1685,7 +1697,7 @@ type huntGift struct {
 // arrived tells a wallet about the coins paid to one of its addresses.
 func (h *hunt) arrived(chain string, to *huntW, script []byte) {
 	h.gifts = append(h.gifts, huntGift{chain, to, script})
-	rpc := h.utxoEngine(chain).rpc
+	rpc := h.utxoEngine(chain).RPC
 	ids, err := rpc.GetRawMempool()
 	h.ok(err)
 	for _, id := range ids {
@@ -1714,14 +1726,14 @@ func (h *hunt) arrived(chain string, to *huntW, script []byte) {
 func (h *hunt) vaultKey(w *huntW, at int, chain string) (key string) {
 	h.as(&w.huntProg, func() {
 		e := w.at(at)
-		e.mu.Lock()
-		defer e.mu.Unlock()
+		e.Mu.Lock()
+		defer e.Mu.Unlock()
 		if huntEVM(chain) {
-			if v := e.evm[chain].vault; v != nil && v.closed == "" {
-				key = h.xs[at].name + "/" + chain + "/" + v.key()
+			if v := e.EVM[chain].Vault; v != nil && v.Closed == "" {
+				key = h.xs[at].name + "/" + chain + "/" + v.Key()
 			}
-		} else if v := e.chains[chain].vault; v != nil && v.closed == "" {
-			key = h.xs[at].name + "/" + chain + "/" + v.id
+		} else if v := e.Chains[chain].Vault; v != nil && v.Closed == "" {
+			key = h.xs[at].name + "/" + chain + "/" + v.ID
 		}
 	})
 	return
@@ -1747,9 +1759,9 @@ func (h *hunt) watchExits() {
 		for _, c := range huntCoins() {
 			mode := ""
 			if huntEVM(c) {
-				mode = x.x.evm[c].mode
+				mode = x.x.EVM[c].Mode
 			} else {
-				mode = x.x.chains[c].mode
+				mode = x.x.Chains[c].Mode
 			}
 			if x.away > h.step || x.dead || mode != "honest" {
 				for key := range h.exits {
@@ -1820,8 +1832,8 @@ func (h *hunt) keep() {
 		if b, err := os.ReadFile(p.file); err == nil {
 			os.WriteFile(filepath.Join(dir, filepath.Base(p.file)), b, 0o644)
 		}
-		if b, err := os.ReadFile(changesFile(p.file)); err == nil {
-			os.WriteFile(filepath.Join(dir, filepath.Base(changesFile(p.file))), b, 0o644)
+		if b, err := os.ReadFile(store.ChangesFile(p.file)); err == nil {
+			os.WriteFile(filepath.Join(dir, filepath.Base(store.ChangesFile(p.file))), b, 0o644)
 		}
 	}
 }
@@ -1886,5 +1898,3 @@ func TestHunt(t *testing.T) {
 		os.WriteFile(filepath.Join(dir, fmt.Sprintf("texts-%d.txt", seed)), []byte(strings.Join(lines, "\n")+"\n"), 0o644)
 	}
 }
-
-var _ = chainhash.Hash{}

@@ -4,51 +4,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <script>
-// Light or dark colours: "ck-theme" in this browser (light, dark, or none =
-// follow the computer's own setting). Set before the page draws.
-(() => {
-  const root = document.documentElement, dark = matchMedia("(prefers-color-scheme: dark)");
-  const pick = () => { let t = ""; try { t = localStorage.getItem("ck-theme") || ""; } catch (e) {} return t === "light" || t === "dark" ? t : "auto"; };
-  const apply = () => { const t = pick(); root.dataset.theme = t === "auto" ? (dark.matches ? "dark" : "light") : t; dispatchEvent(new Event("ck-theme")); };
-  apply();
-  dark.addEventListener("change", apply);
-  addEventListener("storage", e => { if (e.key === "ck-theme") apply(); });
-  window.ckTheme = {pick, set(t) { try { if (t === "auto") localStorage.removeItem("ck-theme"); else localStorage.setItem("ck-theme", t); } catch (e) {} apply(); }};
-})();
+/*part shared/theme.js*/
 </script>
 <title>Castlekeep proof of reserves</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='2' y='4' width='28' height='24' rx='5' fill='%232D5D4C'/%3E%3Cpath d='M9 22V12l7-4 7 4v10z' fill='none' stroke='white' stroke-width='2.5' stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
-:root{--paper:#E8ECF0;--panel:#F6F8F9;--ink:#17212B;--steel:#55636F;--rule:#C3CCD5;--pine:#2D5D4C;--red:#A3322A;--amber:#AD7210;
-  --display:"Bahnschrift","DIN Alternate","Roboto Condensed","Arial Narrow",sans-serif;--body:"Segoe UI",system-ui,Arial,sans-serif;--mono:"Cascadia Mono",Consolas,monospace}
-:root{--card:#fff;color-scheme:light}
-:root[data-theme=dark]{color-scheme:dark;--paper:#11171D;--panel:#182028;--ink:#E3E8ED;--steel:#9BA8B4;--rule:#34414D;--pine:#5BAA8C;--red:#E26F64;--amber:#D69D3E;--card:#1F2830}
-a{color:#3E5878}
-:root[data-theme=dark] a{color:#93AFD0}
-*{box-sizing:border-box}
-html{background:var(--paper)}
-body{margin:0;font:15px/1.5 var(--body);color:var(--ink);font-variant-numeric:tabular-nums}
-header{padding:18px 28px;border-bottom:1px solid var(--rule);background:var(--panel)}
-h1{font:600 26px/1 var(--display);margin:0 0 4px;letter-spacing:.02em}
-header p{margin:0;color:var(--steel);font-size:14px;max-width:80ch}
-main{padding:22px 28px;display:grid;gap:22px;max-width:1100px}
-.panel{background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:18px 20px}
-h2{font:600 19px var(--display);margin:0 0 10px;letter-spacing:.02em}
-.muted{color:var(--steel);font-size:13.5px}
-table{width:100%;border-collapse:collapse;font-size:14px;margin-top:8px}
-th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--rule);vertical-align:top}
-th{color:var(--steel);font-weight:600;font-size:13px}
+/*part shared/colours.css*/
+/*part shared/sheet.css*/
+main{max-width:1100px}
+table{margin-top:8px}
 td.num,th.num{text-align:right}
-.mono{font-family:var(--mono);font-size:12.5px;word-break:break-all}
-.ok{color:var(--pine);font-weight:600}
+.mono{word-break:break-all}
+.ok{font-weight:600}
 .bad{color:var(--red);font-weight:600}
 .wait{color:var(--amber);font-weight:600}
-.err{color:var(--red)}
 details{margin-top:12px}
 summary{cursor:pointer;font-weight:600}
 p{max-width:85ch}
-/* phones: narrower edges; a wide table scrolls inside its panel */
-@media (max-width:680px){header{padding:14px 14px;overflow-wrap:anywhere}main{padding:14px;gap:14px}.panel{padding:14px 12px;overflow-x:auto}input,select{font-size:16px}}
+/*part shared/sheet-phone.css*/
 </style>
 </head>
 <body>
@@ -79,9 +52,8 @@ p{max-width:85ch}
   </section>
 </main>
 <script>
-const $ = id => document.getElementById(id);
-const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const usd = c => "$" + (c / 100).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+/*part shared/base.js*/
+const dollars = c => "$" + (c / 100).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2});
 const coin = (s, t) => t === "USD" ? "$" + (s / 1e8).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2}) : (s / 1e8).toLocaleString("en-US", {maximumFractionDigits: 8}) + " " + (t || "");
 const when = t => { const d = new Date(t); return isNaN(d) ? t : d.toLocaleString(); };
 let R = null;
@@ -107,7 +79,7 @@ function render() {
   const s = snaps[0], tk = c => (R.Tickers || {})[c] || c, nm = c => (R.Names || {})[c] || c;
   const held = {}, count = {};
   (s.Assets || []).forEach(a => { held[a.Chain] = (held[a.Chain] || 0) + a.Sats; count[a.Chain] = (count[a.Chain] || 0) + 1; });
-  let rows = `<tr><td>Test cash</td><td class="num">${usd(s.Sums[0])}</td><td class="num muted">nothing on a chain</td><td></td></tr>`;
+  let rows = `<tr><td>Test cash</td><td class="num">${dollars(s.Sums[0])}</td><td class="num muted">nothing on a chain</td><td></td></tr>`;
   s.Columns.slice(1).forEach((c, i) => {
     const owed = s.Sums[i + 1], h = held[c] || 0;
     if (!owed && !h) return;
@@ -146,7 +118,7 @@ function render() {
       <table><thead><tr><th>Chain</th><th>Where</th><th class="num">Coins</th></tr></thead><tbody>${assetRows}</tbody></table></details>` : ""}`;
   $("oldBox").hidden = snaps.length < 2;
   $("old").innerHTML = snaps.length < 2 ? "" : `<table><thead><tr><th>#</th><th>Taken</th><th class="num">Accounts</th><th class="num">Cash owed</th><th>Record</th></tr></thead><tbody>${
-    snaps.slice(1).map(o => `<tr><td>${o.N}</td><td>${esc(when(o.Time))}</td><td class="num">${o.Accounts}</td><td class="num">${usd(o.Sums[0])}</td><td>${record(o.Anchor, true)}</td></tr>`).join("")
+    snaps.slice(1).map(o => `<tr><td>${o.N}</td><td>${esc(when(o.Time))}</td><td class="num">${o.Accounts}</td><td class="num">${dollars(o.Sums[0])}</td><td>${record(o.Anchor, true)}</td></tr>`).join("")
   }</tbody></table><p class="muted">The exchange keeps the last 24.</p>`;
 }
 

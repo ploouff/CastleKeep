@@ -247,6 +247,12 @@ watchtower's **Accounts** page lists them (username, last copy, which device is 
 The **Two-step** column says which accounts use two-step sign-in; **Turn off** there is for a
 friend who lost both their phone and their recovery code (make sure it's really them).
 
+**Who runs this server.** The site has a **Privacy** page and **Terms** (links at the bottom of the front page, under **New account**, and in the
+settings). They speak for you, so read them once: `https://castlekeep.example.com/privacy` and `/terms`. On the **Overview**, in the
+**Announcement** box, type a name and a way to reach you, and press **Save**: both pages then show it to everyone. Until you do, they say that
+nobody left an address. An address made just for this is enough. The pages are plain descriptions of what the programs do, not legal advice. If
+you change the programs to keep more about people, change `console/web/privacy.html` too.
+
 **Prices.** The exchange starts with real-world prices: every 10 seconds it asks Coinbase
 (Kraken if Coinbase doesn't answer) for each coin's price in US dollars, and its market maker
 quotes around it. Only the exchange program contacts those sites, with no account or key and
@@ -281,7 +287,7 @@ give each new wallet a little of its own test coins, once on each network. It's 
 you turn it on: on your admin page, under **Funds**, in the **Starter coins** box, type an amount for a
 network (for example 0.001 on signet) and press **Save**. 0 turns it off again. Friends then
 see a **Get starter coins** button. Limits: once per wallet on each network, at most 3
-wallets from one internet connection a day, and the number of wallets a day you set in the
+wallets from one internet connection a day (counted from the exchange's last start), and the number of wallets a day you set in the
 same box (10 to begin with). The coins come out of the exchange's wallet, which also pays
 when people buy coins, so keep enough in it for both.
 
@@ -529,6 +535,11 @@ and everything saved carries over. New on both operator pages: **Refused lately*
 [the server's own updates and a newer Go](#the-servers-own-updates-and-a-newer-go), and
 [messages to your phone](#when-something-looks-wrong-messages-and-the-refused-list).
 
+**The update with the privacy page, the terms and the rearranged code** ([TESTING.md, BY](TESTING.md#by-privacy-terms-licences-and-pages-everyone-can-use)
+and [BZ](TESTING.md#bz-how-the-code-is-arranged)) carries over everything saved, and older wallets and extensions keep working. Do two things
+afterwards. Read `/privacy` and `/terms` on your site: they speak for you. Then open your admin page, **Overview**, and
+type who runs the server and how people can reach you, under **Who runs this server**. Everyone can read what you put there.
+
 ## Daily copies of the exchange's and watchtower's files
 
 Once a day the exchange and the watchtower each copy their saved file into a `backups` folder
@@ -631,8 +642,7 @@ apt install golang-1.26-go
 sh /home/castlekeep/CastleKeep/update.sh -again
 ```
 
-`update.sh` uses the newest Go it finds, and says which. (`apt` may have a newer number by the time you read this.) This step was tried with a
-stand-in, not on a server yet. If `update.sh` still says it built with 1.22, nothing is broken: it just didn't find the newer one.
+`update.sh` uses the newest Go it finds, and says which. (`apt` may have a newer number by the time you read this.) If `update.sh` still says it built with 1.22, nothing is broken: it just didn't find the newer one.
 
 ### When something looks wrong: messages, and the Refused list
 
@@ -649,7 +659,7 @@ most 20 a day.
 A program that doesn't run can't tell you so. For that, let something **outside** the server look at it: one of the free "uptime" services, set to
 open `https://castlekeep.example.com/version` every five minutes and write to you when it doesn't answer.
 
-**Refused lately**, on the same page, lists what the program turned away that could be someone trying something: wrong passwords, wrong admin
+**Refused lately**, on the same page, lists since the program's last start what it turned away that could be someone trying something: wrong passwords, wrong admin
 links, requests for somebody else's vault, the same request twice. A few are normal (a mistyped password, a tab from yesterday). A long row
 from one address isn't: this shuts it out until you undo it with `ufw delete deny from 203.0.113.9`:
 

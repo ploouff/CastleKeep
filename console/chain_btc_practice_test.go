@@ -2,12 +2,17 @@
 
 package main
 
-// The practice Bitcoin chain (chain_btc_practice.go) beside a real node.
+// The practice Bitcoin chain (nodes/btc_practice.go) beside a real node.
 
 import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"castlekeep-console/basics"
+	"castlekeep-console/demo"
+	"castlekeep-console/nodes"
+	"castlekeep-console/rules"
 
 	"github.com/btcsuite/btcd/btcec/v2"
 	"github.com/btcsuite/btcd/btcutil"
@@ -18,14 +23,14 @@ import (
 // nodeChain is a real test node as a robChain.
 type nodeChain struct {
 	t    *testing.T
-	e    *UTXOEngine
+	e    *demo.UTXOEngine
 	seen int64 // the last block read
 	outs map[wire.OutPoint]*wire.TxOut
 }
 
 func newNodeChain(t *testing.T) *nodeChain {
-	c := &nodeChain{t: t, e: engine(t, "btc").(*UTXOEngine), outs: map[wire.OutPoint]*wire.TxOut{}}
-	c.seen = c.height()
+	c := &nodeChain{t: t, e: engine(t, "btc").(*demo.UTXOEngine), outs: map[wire.OutPoint]*wire.TxOut{}}
+	c.seen = c.Height()
 	return c
 }
 
@@ -36,27 +41,27 @@ func (c *nodeChain) must(err error) {
 	}
 }
 
-func (c *nodeChain) height() int64 {
-	h, err := c.e.rpc.GetBlockCount()
+func (c *nodeChain) Height() int64 {
+	h, err := c.e.RPC.GetBlockCount()
 	c.must(err)
 	return h
 }
 
-func (c *nodeChain) mine(n int) { c.must(c.e.Mine(n)) }
+func (c *nodeChain) Mine(n int) { c.must(c.e.Mine(n)) }
 
-func (c *nodeChain) give(script []byte, sats int64) wire.OutPoint {
+func (c *nodeChain) Give(script []byte, sats int64) wire.OutPoint {
 	op, err := c.e.Faucet(script, sats)
 	c.must(err)
-	c.mine(1)
+	c.Mine(1)
 	return op
 }
 
-func (c *nodeChain) holds(is func([]byte) bool) (sum int64) {
-	for top := c.height(); c.seen < top; {
+func (c *nodeChain) Holds(is func([]byte) bool) (sum int64) {
+	for top := c.Height(); c.seen < top; {
 		c.seen++
-		hash, err := c.e.rpc.GetBlockHash(c.seen)
+		hash, err := c.e.RPC.GetBlockHash(c.seen)
 		c.must(err)
-		b, err := c.e.rpc.GetBlock(hash)
+		b, err := c.e.RPC.GetBlock(hash)
 		c.must(err)
 		for _, tx := range b.Transactions {
 			for _, in := range tx.TxIn {
@@ -80,14 +85,14 @@ func (c *nodeChain) holds(is func([]byte) bool) (sum int64) {
 // reason.
 func TestPracticeChainSame(t *testing.T) {
 	node := newNodeChain(t)
-	practice := newPracticeBTC(20)
-	conn, err := dialChain(node.e.RPCAddr())
+	practice := nodes.NewPracticeBTC(20)
+	conn, err := nodes.DialChain(node.e.RPCAddr())
 	if err != nil {
 		t.Fatal(err)
 	}
-	here := newBTCRPC(node.e.RPCAddr(), false)
-	here.here = practice
-	real := practiceCases(t, node, conn.rpc)
+	here := nodes.NewBTCRPC(node.e.RPCAddr(), false)
+	here.Here = practice
+	real := practiceCases(t, node, conn.RPC)
 	mine := practiceCases(t, practice, here)
 	if len(real) != len(mine) || len(real) < 25 {
 		t.Fatalf("%d answers from btcd, %d from the practice chain", len(real), len(mine))
@@ -108,7 +113,7 @@ func TestPracticeChainSame(t *testing.T) {
 	}
 }
 
-func practiceCases(t *testing.T, c robChain, rpc *btcRPC) (said []string) {
+func practiceCases(t *testing.T, c robChain, rpc *nodes.BTCRPC) (said []string) {
 	key := func() *btcec.PrivateKey {
 		k, err := btcec.NewPrivateKey()
 		if err != nil {
@@ -116,7 +121,7 @@ func practiceCases(t *testing.T, c robChain, rpc *btcRPC) (said []string) {
 		}
 		return k
 	}
-	a, b, to := key(), key(), walletScript(key())
+	a, b, to := key(), key(), rules.WalletScript(key())
 	build := func(sb *txscript.ScriptBuilder) []byte {
 		s, err := sb.Script()
 		if err != nil {
@@ -124,12 +129,12 @@ func practiceCases(t *testing.T, c robChain, rpc *btcRPC) (said []string) {
 		}
 		return s
 	}
-	two := txscript.NewBaseTapLeaf(build(txscript.NewScriptBuilder().AddData(xonly(a)).AddOp(txscript.OP_CHECKSIGVERIFY).AddData(xonly(b)).AddOp(txscript.OP_CHECKSIG)))
-	late := txscript.NewBaseTapLeaf(build(txscript.NewScriptBuilder().AddInt64(5).AddOp(txscript.OP_CHECKSEQUENCEVERIFY).AddOp(txscript.OP_DROP).AddData(xonly(a)).AddOp(txscript.OP_CHECKSIG)))
-	vault := newTapOutput(two, late)
+	two := txscript.NewBaseTapLeaf(build(txscript.NewScriptBuilder().AddData(basics.Xonly(a)).AddOp(txscript.OP_CHECKSIGVERIFY).AddData(basics.Xonly(b)).AddOp(txscript.OP_CHECKSIG)))
+	late := txscript.NewBaseTapLeaf(build(txscript.NewScriptBuilder().AddInt64(5).AddOp(txscript.OP_CHECKSEQUENCEVERIFY).AddOp(txscript.OP_DROP).AddData(basics.Xonly(a)).AddOp(txscript.OP_CHECKSIG)))
+	vault := rules.NewTapOutput(two, late)
 	ws := build(txscript.NewScriptBuilder().AddData(a.PubKey().SerializeCompressed()).AddOp(txscript.OP_CHECKSIGVERIFY).AddData(b.PubKey().SerializeCompressed()).AddOp(txscript.OP_CHECKSIG))
-	hidden := p2wsh(ws)
-	wallet := walletScript(a)
+	hidden := rules.P2wsh(ws)
+	wallet := rules.WalletScript(a)
 	short := build(txscript.NewScriptBuilder().AddOp(txscript.OP_0).AddData(btcutil.Hash160(a.PubKey().SerializeCompressed())))
 
 	const has = 1_000_000
@@ -157,9 +162,9 @@ func practiceCases(t *testing.T, c robChain, rpc *btcRPC) (said []string) {
 	leaf := func(tx *wire.MsgTx, l txscript.TapLeaf, keys ...*btcec.PrivateKey) *wire.MsgTx {
 		tx.TxIn[0].Witness = nil
 		for i := len(keys) - 1; i >= 0; i-- {
-			tx.TxIn[0].Witness = append(tx.TxIn[0].Witness, leafSig(tx, has, vault, l, keys[i]))
+			tx.TxIn[0].Witness = append(tx.TxIn[0].Witness, demo.LeafSig(tx, has, vault, l, keys[i]))
 		}
-		tx.TxIn[0].Witness = append(tx.TxIn[0].Witness, l.Script, vault.controlBlock(l))
+		tx.TxIn[0].Witness = append(tx.TxIn[0].Witness, l.Script, vault.ControlBlock(l))
 		return tx
 	}
 	alone := func(tx *wire.MsgTx, k *btcec.PrivateKey, script []byte, sats int64) *wire.MsgTx { // the key path
@@ -173,7 +178,7 @@ func practiceCases(t *testing.T, c robChain, rpc *btcRPC) (said []string) {
 	}
 
 	// Both signatures, or not.
-	op := c.give(vault.pkScript, has)
+	op := c.Give(vault.PkScript, has)
 	tx := pay(op, has-1000, now)
 	send("the same signature twice", leaf(tx, two, a, a))
 	send("signatures the wrong way round", leaf(tx, two, b, a))
@@ -194,18 +199,18 @@ func practiceCases(t *testing.T, c robChain, rpc *btcRPC) (said []string) {
 	send("its coin again, while it waits", leaf(rival, two, a, b))
 	next := pay(wire.OutPoint{Hash: tx.TxHash()}, has-2000, now)
 	send("on from a waiting payment, without a signature", next)
-	c.mine(1)
+	c.Mine(1)
 	send("the same payment, after its block", tx)
 	send("its coin again, after its block", rival)
 
 	// Amounts.
-	op = c.give(vault.pkScript, has)
+	op = c.Give(vault.PkScript, has)
 	send("more than there is", leaf(pay(op, has+1, now), two, a, b))
 	send("below nothing", leaf(pay(op, -5, now), two, a, b))
 	none := pay(op, has, now)
 	none.TxOut = nil
 	send("to nobody", leaf(none, two, a, b))
-	send("more than there will ever be", leaf(pay(op, 22_000_000*unit, now), two, a, b))
+	send("more than there will ever be", leaf(pay(op, 22_000_000*basics.Unit, now), two, a, b))
 	twice := pay(op, has-1000, now)
 	twice.AddTxIn(wire.NewTxIn(&op, nil, nil))
 	send("a coin twice in one payment", leaf(twice, two, a, b))
@@ -217,28 +222,28 @@ func practiceCases(t *testing.T, c robChain, rpc *btcRPC) (said []string) {
 	send("said too little", leaf(pay(op, has-1000, 1), late, a))
 	wait := leaf(pay(op, has-1000, 5), late, a)
 	send("right away", wait)
-	c.mine(3)
+	c.Mine(3)
 	send("a block early", wait)
-	c.mine(1)
+	c.Mine(1)
 	send("the other key alone", leaf(pay(op, has-1000, 5), late, b))
 	send("on time", wait)
-	c.mine(1)
-	op = c.give(wallet, has)
+	c.Mine(1)
+	op = c.Give(wallet, has)
 	locked := pay(op, has-1000, 0)
-	locked.LockTime = uint32(c.height() + 1)
+	locked.LockTime = uint32(c.Height() + 1)
 	send("locked until later", alone(locked, a, wallet, has))
 	locked.LockTime--
 	send("locked until now", alone(locked, a, wallet, has))
 
 	// Wallets' coins, and a payment on from one that's waiting.
-	op = c.give(wallet, has)
+	op = c.Give(wallet, has)
 	send("somebody else's key", alone(pay(op, has-1000, now), b, wallet, has))
 	first := pay(op, has-1000, now)
 	first.TxOut[0].PkScript = wallet
 	send("a wallet's own key", alone(first, a, wallet, has))
 	send("on from a waiting payment", alone(pay(wire.OutPoint{Hash: first.TxHash()}, has-2000, now), a, wallet, has-1000))
-	c.mine(1)
-	op = c.give(short, has)
+	c.Mine(1)
+	op = c.Give(short, has)
 	old := func(k *btcec.PrivateKey) *wire.MsgTx {
 		tx := pay(op, has-1000, now)
 		f := txscript.NewCannedPrevOutputFetcher(short, has)
@@ -253,7 +258,7 @@ func practiceCases(t *testing.T, c robChain, rpc *btcRPC) (said []string) {
 	send("the older kind of key", old(a))
 
 	// Hidden keys: a script by its hash.
-	op = c.give(hidden, has)
+	op = c.Give(hidden, has)
 	sign := func(tx *wire.MsgTx, k *btcec.PrivateKey) []byte {
 		f := txscript.NewCannedPrevOutputFetcher(hidden, has)
 		s, err := txscript.RawTxInWitnessSignature(tx, txscript.NewTxSigHashes(tx, f), 0, has, ws, txscript.SigHashAll, k)
@@ -269,6 +274,6 @@ func practiceCases(t *testing.T, c robChain, rpc *btcRPC) (said []string) {
 	send("hidden keys, another script", tx)
 	tx.TxIn[0].Witness = wire.TxWitness{sign(tx, b), sign(tx, a), ws}
 	send("hidden keys, both signatures", tx)
-	c.mine(1)
+	c.Mine(1)
 	return said
 }

@@ -2,7 +2,7 @@
 
 package main
 
-// One-step buys (wallet_buy.go): the wallet locks a deposit, asks for the
+// One-step buys (wallet/buy.go): the wallet locks a deposit, asks for the
 // exchange's coins and buys, as the blocks come; also when answers get lost,
 // programs start again, or something makes it wait or stop.
 
@@ -10,19 +10,26 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"castlekeep-console/basics"
+	"castlekeep-console/exchange"
+	"castlekeep-console/nodes"
+	"castlekeep-console/rules"
+	"castlekeep-console/talk"
+	"castlekeep-console/wallet"
 )
 
 // buyAtOnce makes the wallet try again without a pause.
 func buyAtOnce(t *testing.T) {
-	retry, spare := buyRetry, spareEvery
-	buyRetry, spareEvery = 0, 0
-	t.Cleanup(func() { buyRetry, spareEvery = retry, spare })
+	retry, spare := wallet.BuyRetry, exchange.SpareEvery
+	wallet.BuyRetry, exchange.SpareEvery = 0, 0
+	t.Cleanup(func() { wallet.BuyRetry, exchange.SpareEvery = retry, spare })
 }
 
-func (s *splitEnv) buyNow(chain string) *wBuy {
-	s.w.mu.Lock()
-	defer s.w.mu.Unlock()
-	if b := s.w.buys[chain]; b != nil {
+func (s *splitEnv) buyNow(chain string) *wallet.WBuy {
+	s.w.Mu.Lock()
+	defer s.w.Mu.Unlock()
+	if b := s.w.Buys[chain]; b != nil {
 		c := *b
 		return &c
 	}
@@ -33,14 +40,14 @@ func (s *splitEnv) cash() {
 	s.t.Helper()
 	_, err := s.w.AddCash()
 	s.ok(err)
-	s.w.reads.sent("") // what the page reads next is asked for again
+	s.w.Reads.Sent("") // what the page reads next is asked for again
 }
 
 // histOf counts the wallet's history entries of a kind.
 func (s *splitEnv) histOf(kind string) (n int, sats int64) {
-	s.w.mu.Lock()
-	defer s.w.mu.Unlock()
-	for _, h := range s.w.hist {
+	s.w.Mu.Lock()
+	defer s.w.Mu.Unlock()
+	for _, h := range s.w.Hist {
 		if h.Kind == kind {
 			n, sats = n+1, sats+h.Sats
 		}
@@ -52,30 +59,30 @@ func (s *splitEnv) histOf(kind string) (n int, sats int64) {
 // little of the coin and some cash.
 func TestBuyLive(t *testing.T) {
 	l := newLiveSite(t, 60)
-	page := func() Snapshot { return l.page.Snapshot() }
+	page := func() talk.Snapshot { return l.page.Snapshot() }
 	time.Sleep(700 * time.Millisecond)
 
-	q, err := l.w.BuyQuote(BuyReq{Chain: "eth", Sats: 5_000_000})
+	q, err := l.w.BuyQuote(wallet.BuyReq{Chain: "eth", Sats: 5_000_000})
 	if err == nil || !q.NeedCash || !strings.Contains(err.Error(), "of cash on the exchange") {
 		t.Fatalf("without cash: %+v, %v", q, err)
 	}
 	l.cash()
-	q, err = l.w.BuyQuote(BuyReq{Chain: "eth", Sats: 5_000_000})
+	q, err = l.w.BuyQuote(wallet.BuyReq{Chain: "eth", Sats: 5_000_000})
 	l.ok(err)
-	fee := capacityFee(5_000_000)
-	if q.Lock != buyDeposit(fee) || q.Add != 5_000_000 || q.Fee != fee || q.Blocks != 2 || q.Most != roundPrice(q.Price+q.Price/100) || q.Cost != tradeCost(true, 5_000_000, q.Price) {
+	fee := rules.CapacityFee(5_000_000)
+	if q.Lock != wallet.BuyDeposit(fee) || q.Add != 5_000_000 || q.Fee != fee || q.Blocks != 2 || q.Most != basics.RoundPrice(q.Price+q.Price/100) || q.Cost != basics.TradeCost(true, 5_000_000, q.Price) {
 		t.Fatalf("the quote: %+v", q)
 	}
 	if v := page(); v.Vault != nil || v.Buy != nil || !v.CanBuy {
 		t.Fatalf("the quote did something: %+v", v)
 	}
 
-	l.do(ActionReq{Action: "buy", Sats: 5_000_000, Price: q.Most})
+	l.do(talk.ActionReq{Action: "buy", Sats: 5_000_000, Price: q.Most})
 	b := page().Buy
 	if b == nil || len(b.Steps) != 3 || b.Steps[0].State != "now" || b.Steps[2].State != "next" || !b.Block {
 		t.Fatalf("just started: %+v", b)
 	}
-	if err := l.page.Do(ActionReq{Action: "buy", Sats: 1_000_000}); err == nil || !strings.Contains(err.Error(), "still going") {
+	if err := l.page.Do(talk.ActionReq{Action: "buy", Sats: 1_000_000}); err == nil || !strings.Contains(err.Error(), "still going") {
 		t.Fatalf("a second buy: %v", err)
 	}
 	seen := map[string]bool{}
@@ -99,29 +106,29 @@ func TestBuyLive(t *testing.T) {
 	if want := q.Lock - fee + 5_000_000; v.UserSats != want || v.ExchSats != fee {
 		t.Fatalf("yours %d, the exchange's %d, want %d and %d", v.UserSats, v.ExchSats, want, fee)
 	}
-	if got := l.x.Cash(l.w.Account); got != testCashCents-q.Cost {
-		t.Fatalf("cash %d, want %d", got, testCashCents-q.Cost)
+	if got := l.x.Cash(l.w.Account); got != talk.TestCashCents-q.Cost {
+		t.Fatalf("cash %d, want %d", got, talk.TestCashCents-q.Cost)
 	}
 	for kind, sats := range map[string]int64{"lock": q.Lock, "capacity": 5_000_000, "buy": 5_000_000} {
 		if n, got := l.histOf(kind); n != 1 || got != sats {
 			t.Fatalf("history: %d %q of %d, want one of %d", n, kind, got, sats)
 		}
 	}
-	if n := len(l.w.notices); n != 1 || !strings.HasPrefix(l.w.notices[0].Text, "Bought 0.05 ETH") {
-		t.Fatalf("messages: %+v", l.w.notices)
+	if n := len(l.w.NoticeList); n != 1 || !strings.HasPrefix(l.w.NoticeList[0].Text, "Bought 0.05 ETH") {
+		t.Fatalf("messages: %+v", l.w.NoticeList)
 	}
-	l.do(ActionReq{Action: "stopbuy"}) // puts the card away
+	l.do(talk.ActionReq{Action: "stopbuy"}) // puts the card away
 	if page().Buy != nil {
 		t.Fatal("the finished buy is still shown")
 	}
 
 	// The next one goes into the same vault: only the exchange's coins are missing.
-	q, err = l.w.BuyQuote(BuyReq{Chain: "eth", Sats: 2_000_000})
+	q, err = l.w.BuyQuote(wallet.BuyReq{Chain: "eth", Sats: 2_000_000})
 	l.ok(err)
 	if q.Lock != 0 || q.Add != 2_000_000-fee || q.Blocks != 1 {
 		t.Fatalf("the second quote: %+v", q)
 	}
-	l.do(ActionReq{Action: "buy", Sats: 2_000_000, Price: q.Most})
+	l.do(talk.ActionReq{Action: "buy", Sats: 2_000_000, Price: q.Most})
 	for at := time.Now(); page().Buy.End == ""; time.Sleep(50 * time.Millisecond) {
 		if time.Since(at) > 20*time.Second {
 			t.Fatalf("the second one is still going: %+v", page().Buy)
@@ -148,7 +155,7 @@ func TestBuyAllChains(t *testing.T) {
 	}
 	for _, chain := range []string{"btc", "ltc", "eth"} {
 		cash := e.x.Cash(e.w.Account)
-		q, err := e.w.BuyQuote(BuyReq{Chain: chain, Sats: 10_000_000})
+		q, err := e.w.BuyQuote(wallet.BuyReq{Chain: chain, Sats: 10_000_000})
 		e.ok(err)
 		if q.Blocks != 2 || q.Lock == 0 || q.Can < 10_000_000 {
 			t.Fatalf("%s: %+v", chain, q)
@@ -207,8 +214,8 @@ func TestBuyInterrupted(t *testing.T) {
 				who := restarts[turn%len(restarts)]
 				turn++
 				what := chain + " " + path + map[bool]string{true: " request", false: " answer"}[request] + " lost, restarted: " + who
-				e.w.reads.sent("")
-				q, err := e.w.BuyQuote(BuyReq{Chain: chain, Sats: sats})
+				e.w.Reads.Sent("")
+				q, err := e.w.BuyQuote(wallet.BuyReq{Chain: chain, Sats: sats})
 				if err != nil || q.Lock == 0 {
 					t.Fatalf("%s: the quote: %+v, %v", what, q, err)
 				}
@@ -242,12 +249,12 @@ func TestBuyInterrupted(t *testing.T) {
 					t.Fatalf("%s: paid %d cents, want %d", what, got, q.Cost)
 				}
 				if e.said("Bought 0.02") != 1 {
-					t.Fatalf("%s: messages %+v", what, e.w.notices)
+					t.Fatalf("%s: messages %+v", what, e.w.NoticeList)
 				}
-				e.w.notices = nil
+				e.w.NoticeList = nil
 				// Out again, for the next round's new vault.
 				if chain == "eth" {
-					e.ok(e.w.EthSettle(chain))
+					e.ok(e.w.Settle(chain))
 				} else {
 					e.ok(e.w.Settle(chain))
 				}
@@ -267,10 +274,10 @@ func TestBuyWaitsAndStops(t *testing.T) {
 		e.cash()
 	}
 	const sats = 2_000_000
-	start := func(chain string, most int64) *wBuy {
+	start := func(chain string, most int64) *wallet.WBuy {
 		t.Helper()
-		e.w.notices = nil
-		e.w.reads.sent("")
+		e.w.NoticeList = nil
+		e.w.Reads.Sent("")
 		_, err := e.w.Buy(chain, sats, most)
 		e.ok(err)
 		return e.buyNow(chain)
@@ -279,7 +286,7 @@ func TestBuyWaitsAndStops(t *testing.T) {
 		t.Helper()
 		for i := 0; i < 2; i++ {
 			e.mineAll()
-			e.w.reads.sent("")
+			e.w.Reads.Sent("")
 			e.w.Tick()
 		}
 		if b := e.buyNow(chain); b == nil || b.End != "" || !strings.Contains(b.Why, why) {
@@ -290,18 +297,18 @@ func TestBuyWaitsAndStops(t *testing.T) {
 		t.Helper()
 		for i := 0; i < 3; i++ {
 			e.mineAll()
-			e.w.reads.sent("")
+			e.w.Reads.Sent("")
 			e.w.Tick()
 		}
 		b := e.buyNow(chain)
 		if b == nil || b.OK != ok || !strings.Contains(b.End, how) || e.said(how) != 1 {
-			t.Fatalf("%s: expected it to end with %q: %+v, messages %+v", chain, how, b, e.w.notices)
+			t.Fatalf("%s: expected it to end with %q: %+v, messages %+v", chain, how, b, e.w.NoticeList)
 		}
 	}
 	settle := func(chain string) {
 		t.Helper()
-		if isEVM(chain) {
-			e.ok(e.w.EthSettle(chain))
+		if nodes.IsEVM(chain) {
+			e.ok(e.w.Settle(chain))
 		} else {
 			e.ok(e.w.Settle(chain))
 		}
@@ -311,7 +318,7 @@ func TestBuyWaitsAndStops(t *testing.T) {
 		p := e.price(chain)
 		// The price runs away and comes back; the exchange is away for a while.
 		start(chain, 0)
-		e.ok(e.w.Admin(chain, "", roundPrice(p*2)))
+		e.ok(e.w.Admin(chain, "", basics.RoundPrice(p*2)))
 		waits(chain, "above the most you set")
 		e.ok(e.w.Admin(chain, "offline", p))
 		waits(chain, "offline")
@@ -321,7 +328,7 @@ func TestBuyWaitsAndStops(t *testing.T) {
 
 		// Settling the vault ends the next one, and nothing more is bought.
 		start(chain, 0)
-		e.ok(e.w.Admin(chain, "", roundPrice(p*2)))
+		e.ok(e.w.Admin(chain, "", basics.RoundPrice(p*2)))
 		e.mineAll()
 		e.w.Tick()
 		if got := e.agree(chain); got >= share {
@@ -338,8 +345,8 @@ func TestBuyWaitsAndStops(t *testing.T) {
 			e.ok(e.w.Exit(chain))
 		} else {
 			e.ee.MineEth(1, 0)
-			e.w.tick()
-			e.ok(e.w.EthExit(chain))
+			e.w.TickOne()
+			e.ok(e.w.Exit(chain))
 		}
 		n, _ := e.histOf("buy")
 		ends(chain, "you requested an exit", false)
@@ -360,30 +367,30 @@ func TestBuyWaitsAndStops(t *testing.T) {
 	if n := e.states("ltc"); n != 1 {
 		t.Fatalf("it went on after it was stopped: %d states", n)
 	}
-	e.x.setPrice("ltc", e.price("ltc"))
+	e.x.SetPrice("ltc", e.price("ltc"))
 	b := start("ltc", 0)
 	if b.Lock != 0 || b.Total == 0 {
 		t.Fatalf("with the vault open: %+v", b)
 	}
 	e.ok(e.w.Admin("ltc", "offline", 0))
 	waits("ltc", "offline")
-	e.w.buys["ltc"].Until = time.Now().Unix() - 1
-	e.w.save()
+	e.w.Buys["ltc"].Until = time.Now().Unix() - 1
+	e.w.Keep()
 	e.restartWallet()
 	ends("ltc", "it took more than 24 hours", false)
 	e.ok(e.w.Admin("ltc", "honest", 0))
 
 	// What's refused before anything happens.
-	e.w.reads.sent("")
+	e.w.Reads.Sent("")
 	for _, c := range []struct {
 		sats, most int64
 		says       string
 	}{
 		{0, 0, "how much"},
-		{6 * unit, 0, "at most 5 LTC at a time"},
+		{6 * basics.Unit, 0, "at most 5 LTC at a time"},
 		{sats, e.price("ltc") / 2, "above the most you set"},
 	} {
-		if _, err := e.w.Buy("ltc", c.sats, c.most); err == nil || !strings.Contains(err.Error(), c.says) || e.w.buys["ltc"] != nil && e.w.buys["ltc"].End == "" {
+		if _, err := e.w.Buy("ltc", c.sats, c.most); err == nil || !strings.Contains(err.Error(), c.says) || e.w.Buys["ltc"] != nil && e.w.Buys["ltc"].End == "" {
 			t.Fatalf("%+v: %v", c, err)
 		}
 	}
@@ -397,10 +404,10 @@ func TestBuyRefused(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		e.cash()
 	}
-	refused := func(chain string, sats int64, says string) BuyQuote {
+	refused := func(chain string, sats int64, says string) wallet.BuyQuote {
 		t.Helper()
-		e.w.reads.sent("")
-		q, err := e.w.BuyQuote(BuyReq{Chain: chain, Sats: sats})
+		e.w.Reads.Sent("")
+		q, err := e.w.BuyQuote(wallet.BuyReq{Chain: chain, Sats: sats})
 		if err == nil || !strings.Contains(err.Error(), says) {
 			t.Fatalf("%s: expected %q, got %v", chain, says, err)
 		}
@@ -413,7 +420,7 @@ func TestBuyRefused(t *testing.T) {
 
 	// The first step doesn't go through: nothing is left behind.
 	e.line.lose("/v1/open/start", 1, true)
-	if _, err := e.w.Buy("btc", sats, 0); err == nil || e.buyNow("btc") != nil || e.w.chains["btc"].vault != nil {
+	if _, err := e.w.Buy("btc", sats, 0); err == nil || e.buyNow("btc") != nil || e.w.Chains["btc"].Vault != nil {
 		t.Fatalf("a refused first step: %v, %+v", err, e.buyNow("btc"))
 	}
 	if n, _ := e.histOf("lock"); n != 0 {
@@ -421,42 +428,42 @@ func TestBuyRefused(t *testing.T) {
 	}
 
 	// The exchange has too few coins, or none.
-	xc := e.x.chains["ltc"]
-	e.x.mu.Lock()
-	kept := xc.coins
-	xc.coins = nil
-	e.x.mu.Unlock()
+	xc := e.x.Chains["ltc"]
+	e.x.Mu.Lock()
+	kept := xc.Coins
+	xc.Coins = nil
+	e.x.Mu.Unlock()
 	e.x.Tick()
 	refused("ltc", sats, "has no LTC to sell")
-	e.x.mu.Lock()
-	xc.coins = kept
-	e.x.mu.Unlock()
+	e.x.Mu.Lock()
+	xc.Coins = kept
+	e.x.Mu.Unlock()
 	e.x.Tick()
 	few := int64(50_000_000)
-	e.x.mu.Lock()
-	xc.spare, xc.spareAt = &few, time.Now().Add(time.Hour)
-	e.x.mu.Unlock()
+	e.x.Mu.Lock()
+	xc.Spare, xc.SpareAt = &few, time.Now().Add(time.Hour)
+	e.x.Mu.Unlock()
 	if q := refused("ltc", oneCoin, "The most you can buy is 0.5 LTC"); q.Can != few {
 		t.Fatalf("the most it can be: %+v", q)
 	}
 	// One that doesn't say (an older exchange) is simply asked.
-	e.x.mu.Lock()
-	xc.spare = nil
-	e.x.mu.Unlock()
-	e.w.reads.sent("")
-	if q, err := e.w.BuyQuote(BuyReq{Chain: "ltc", Sats: sats}); err != nil || q.Lock == 0 {
+	e.x.Mu.Lock()
+	xc.Spare = nil
+	e.x.Mu.Unlock()
+	e.w.Reads.Sent("")
+	if q, err := e.w.BuyQuote(wallet.BuyReq{Chain: "ltc", Sats: sats}); err != nil || q.Lock == 0 {
 		t.Fatalf("an older exchange: %+v, %v", q, err)
 	}
 
 	// Without coins for the deposit.
-	wc := e.w.chains["ltc"]
-	coins := wc.coins
-	wc.coins = nil
-	e.w.reads.sent("")
-	if q, err := e.w.BuyQuote(BuyReq{Chain: "ltc", Sats: sats}); err != nil || q.First == 0 { // the exchange sends them (exchange_first_test.go)
+	wc := e.w.Chains["ltc"]
+	coins := wc.Coins
+	wc.Coins = nil
+	e.w.Reads.Sent("")
+	if q, err := e.w.BuyQuote(wallet.BuyReq{Chain: "ltc", Sats: sats}); err != nil || q.First == 0 { // the exchange sends them (exchange_first_test.go)
 		t.Fatalf("no coins: %+v, %v", q, err)
 	}
-	wc.coins = coins
+	wc.Coins = coins
 
 	// A small vault of your own can't pay the fee of a big buy.
 	e.ok(e.w.Open("ltc", 100_000))
@@ -468,8 +475,8 @@ func TestBuyRefused(t *testing.T) {
 	e.ok(e.w.EthOpen("eth", 1_000_000, true))
 	e.mineAll()
 	for _, chain := range []string{"btc", "eth"} {
-		e.w.reads.sent("")
-		q, err := e.w.BuyQuote(BuyReq{Chain: chain, Sats: sats})
+		e.w.Reads.Sent("")
+		q, err := e.w.BuyQuote(wallet.BuyReq{Chain: chain, Sats: sats})
 		if err != nil || q.Lock != 0 || q.Blocks != 1 {
 			t.Fatalf("%s: %+v, %v", chain, q, err)
 		}
@@ -483,26 +490,26 @@ func TestBuyRefused(t *testing.T) {
 		if b := e.buyNow(chain); !b.OK {
 			t.Fatalf("%s: %+v", chain, b)
 		}
-		if got, want := e.agree(chain), 1_000_000-capacityFee(sats)+sats; got != want {
+		if got, want := e.agree(chain), 1_000_000-rules.CapacityFee(sats)+sats; got != want {
 			t.Fatalf("%s: share %d, want %d", chain, got, want)
 		}
 	}
 
 	// The exchange's coins came and were used by another trade, or never come.
 	for _, c := range []struct {
-		b    wBuy
+		b    wallet.WBuy
 		says string
 	}{
-		{wBuy{Sats: oneCoin, Most: 1, Add: oneCoin, Asks: 1, Total: 500_000}, "another trade used the coins"},
-		{wBuy{Sats: oneCoin, Most: 1, Add: oneCoin, Asks: buyAsks, Total: 3_000_000}, "kept failing"},
+		{wallet.WBuy{Sats: oneCoin, Most: 1, Add: oneCoin, Asks: 1, Total: 500_000}, "another trade used the coins"},
+		{wallet.WBuy{Sats: oneCoin, Most: 1, Add: oneCoin, Asks: wallet.BuyAsks, Total: 3_000_000}, "kept failing"},
 	} {
 		b := c.b
 		b.Until = time.Now().Add(time.Hour).Unix()
-		e.w.mu.Lock()
-		e.w.buys["eth"] = &b
-		if do := e.w.buyNext("eth", &b); do != "" || !strings.Contains(b.End, c.says) {
+		e.w.Mu.Lock()
+		e.w.Buys["eth"] = &b
+		if do := e.w.BuyNext("eth", &b); do != "" || !strings.Contains(b.End, c.says) {
 			t.Fatalf("expected %q: %q, %+v", c.says, do, b)
 		}
-		e.w.mu.Unlock()
+		e.w.Mu.Unlock()
 	}
 }

@@ -2,8 +2,8 @@
 
 package main
 
-// The PIN lock (wallet_pin.go), deleting an account (watchtower_accounts.go)
-// and the exchange's announcements (exchange_announce.go).
+// The PIN lock (wallet/pin.go), deleting an account (wallet/accounts.go)
+// and the exchange's announcements (exchange/announce.go).
 
 import (
 	"bytes"
@@ -12,21 +12,28 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"castlekeep-console/exchange"
+	"castlekeep-console/nodes"
+	"castlekeep-console/store"
+	"castlekeep-console/talk"
+	"castlekeep-console/wallet"
+	"castlekeep-console/watchtower"
 )
 
 // inMemory keeps the wallet's files in memory for the test, as the browser
 // keeps them in its own storage.
 func inMemory(t *testing.T) map[string][]byte {
 	files := map[string][]byte{}
-	r, w := readStored, writeStored
-	t.Cleanup(func() { readStored, writeStored = r, w })
-	readStored = func(p string) ([]byte, error) {
+	r, w := store.ReadStored, store.WriteStored
+	t.Cleanup(func() { store.ReadStored, store.WriteStored = r, w })
+	store.ReadStored = func(p string) ([]byte, error) {
 		if b, ok := files[p]; ok {
 			return b, nil
 		}
 		return nil, os.ErrNotExist
 	}
-	writeStored = func(p string, b []byte) error { files[p] = append([]byte(nil), b...); return nil }
+	store.WriteStored = func(p string, b []byte) error { files[p] = append([]byte(nil), b...); return nil }
 	return files
 }
 
@@ -44,8 +51,8 @@ func TestPinLock(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	newWallet := func() *Wallet {
-		w, err := NewWallet("http://127.0.0.1:1", map[string]UTXOConfig{}, map[string]string{})
+	newWallet := func() *wallet.Wallet {
+		w, err := wallet.NewWallet("http://127.0.0.1:1", map[string]nodes.UTXOConfig{}, map[string]string{})
 		must(err)
 		return w
 	}
@@ -63,20 +70,20 @@ func TestPinLock(t *testing.T) {
 		}
 	}
 	must(w.SetPin("", pin))
-	sf, sealed := asSealed(files[file])
+	sf, sealed := store.AsSealed(files[file])
 	if !sealed || bytes.Contains(files[file], secret) || bytes.Contains(files[file], []byte(pin)) || sf.Pin == nil || sf.Pin.Name != "sam" {
 		t.Fatalf("not locked: %s", files[file])
 	}
 
 	// Opening it again, the way the browser does.
-	_, err := openPin(sf, "")
-	expect(err, pinAsk)
-	_, err = openPin(sf, "704219")
+	_, err := wallet.OpenPin(sf, "")
+	expect(err, wallet.PinAsk)
+	_, err = wallet.OpenPin(sf, "704219")
 	expect(err, "Wrong PIN")
-	k, err := openPin(sf, pin)
+	k, err := wallet.OpenPin(sf, pin)
 	must(err)
 	again := newWallet()
-	again.seal = k
+	again.Seal = k
 	if ok, err := again.Load(file); err != nil || !ok || again.Account != w.Account {
 		t.Fatal(ok, err)
 	}
@@ -88,45 +95,45 @@ func TestPinLock(t *testing.T) {
 	again.SaveTo(file)
 	again.SetName("sam2")
 	again.Save()
-	if sf, _ := asSealed(files[file]); sf == nil || sf.Pin.Name != "sam2" {
+	if sf, _ := store.AsSealed(files[file]); sf == nil || sf.Pin.Name != "sam2" {
 		t.Fatal("after a change it isn't locked any more")
 	}
-	expect(again.SetPin("", "another pin"), pinAsk)
+	expect(again.SetPin("", "another pin"), wallet.PinAsk)
 	expect(again.SetPin("wrong one", "another pin"), "Wrong PIN")
 	must(again.SetPin(pin, "another pin"))
-	sf, _ = asSealed(files[file])
-	_, err = openPin(sf, pin)
+	sf, _ = store.AsSealed(files[file])
+	_, err = wallet.OpenPin(sf, pin)
 	expect(err, "Wrong PIN")
 
 	// Five wrong tries in a row, then a wait, even with the right one.
-	pinRight()
-	for i := 1; i < pinFree; i++ {
-		_, err = openPin(sf, "no no no")
+	wallet.PinRight()
+	for i := 1; i < wallet.PinFree; i++ {
+		_, err = wallet.OpenPin(sf, "no no no")
 		expect(err, "Wrong PIN")
 	}
 	expect(err, "1 more wrong")
-	expect(again.pinIs("no no no"), "the next one has to wait a minute")
-	_, err = openPin(sf, "another pin")
+	expect(again.PinIs("no no no"), "the next one has to wait a minute")
+	_, err = wallet.OpenPin(sf, "another pin")
 	expect(err, "Too many wrong tries")
-	pinTries{Fails: pinFree, Wait: time.Now().Add(-time.Second).Unix()}.keep()
-	_, err = openPin(sf, "no no no")
+	wallet.PinTries{Fails: wallet.PinFree, Wait: time.Now().Add(-time.Second).Unix()}.Keep()
+	_, err = wallet.OpenPin(sf, "no no no")
 	expect(err, "wait 2 minutes")
-	pinTries{Fails: 9, Wait: time.Now().Add(1000 * time.Hour).Unix()}.keep() // the clock was set back
-	must(again.pinIs("another pin"))
-	if p := readTries(); p != (pinTries{}) {
+	wallet.PinTries{Fails: 9, Wait: time.Now().Add(1000 * time.Hour).Unix()}.Keep() // the clock was set back
+	must(again.PinIs("another pin"))
+	if p := wallet.ReadTries(); p != (wallet.PinTries{}) {
 		t.Fatalf("the right PIN didn't clear the wrong tries: %+v", p)
 	}
 
 	// Storage that's full: nothing changes.
-	was := writeStored
-	writeStored = func(p string, b []byte) error {
+	was := store.WriteStored
+	store.WriteStored = func(p string, b []byte) error {
 		if p == file {
 			return os.ErrPermission
 		}
 		return was(p, b)
 	}
 	expect(again.SetPin("another pin", ""), "nothing was changed")
-	writeStored = was
+	store.WriteStored = was
 	if !again.HasPin() {
 		t.Fatal("the PIN went although nothing could be saved")
 	}
@@ -136,23 +143,23 @@ func TestPinLock(t *testing.T) {
 	}
 
 	// A file with a password (not a PIN) is for the program on a computer.
-	pk, err := newSealKey([]byte("a password"))
+	pk, err := store.NewSealKey([]byte("a password"))
 	must(err)
-	data, err := pk.seal([]byte("{}"))
+	data, err := pk.Seal([]byte("{}"))
 	must(err)
-	sf, _ = asSealed(data)
-	_, err = openPin(sf, "a password")
+	sf, _ = store.AsSealed(data)
+	_, err = wallet.OpenPin(sf, "a password")
 	expect(err, "has a password")
 }
 
 // An account's wallet with a forgotten PIN: signing in with the password
 // opens the copy kept here, with what the server hasn't got yet.
 func TestPinAccount(t *testing.T) {
-	defer func(a, b, c time.Duration) { backupWait, backupEvery, backupRetry = a, b, c }(backupWait, backupEvery, backupRetry)
-	backupWait, backupEvery, backupRetry = 10*time.Millisecond, 10*time.Millisecond, 50*time.Millisecond
+	defer func(a, b, c time.Duration) { wallet.BackupWait, wallet.BackupEvery, wallet.BackupRetry = a, b, c }(wallet.BackupWait, wallet.BackupEvery, wallet.BackupRetry)
+	wallet.BackupWait, wallet.BackupEvery, wallet.BackupRetry = 10*time.Millisecond, 10*time.Millisecond, 50*time.Millisecond
 	tw, url := testTower(t)
 	files := inMemory(t)
-	w, err := NewWallet("http://127.0.0.1:1", map[string]UTXOConfig{}, map[string]string{})
+	w, err := wallet.NewWallet("http://127.0.0.1:1", map[string]nodes.UTXOConfig{}, map[string]string{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,19 +172,19 @@ func TestPinAccount(t *testing.T) {
 	if err := w.SetPin("", "kitchen7"); err != nil {
 		t.Fatal(err)
 	}
-	sf, _ := asSealed(files[file])
+	sf, _ := store.AsSealed(files[file])
 	if sf == nil || sf.Pin.User != "Sam" || len(sf.Pin.Spare) == 0 {
 		t.Fatalf("%+v", sf)
 	}
-	c, err := AccountSignIn(url, "Sam", testBackupPass, "Desk")
+	c, err := wallet.AccountSignIn(url, "Sam", testBackupPass, "Desk")
 	if err != nil {
 		t.Fatal(err)
 	}
-	plain, err := openSpare(sf, c.rec.Key)
+	plain, err := wallet.OpenSpare(sf, c.Rec.Key)
 	if err != nil || !c.Is(plain) || !bytes.Contains(plain, []byte(w.Account)) {
 		t.Fatalf("the account's key doesn't open it: %v", err)
 	}
-	if _, err := openSpare(sf, bytes.Repeat([]byte{7}, 32)); err == nil {
+	if _, err := wallet.OpenSpare(sf, bytes.Repeat([]byte{7}, 32)); err == nil {
 		t.Fatal("another key opened it")
 	}
 	// What goes to the server isn't locked with the PIN, but with the account.
@@ -188,8 +195,8 @@ func TestPinAccount(t *testing.T) {
 }
 
 func TestDeleteAccount(t *testing.T) {
-	defer func(a, b, c time.Duration) { backupWait, backupEvery, backupRetry = a, b, c }(backupWait, backupEvery, backupRetry)
-	backupWait, backupEvery, backupRetry = 10*time.Millisecond, 10*time.Millisecond, 50*time.Millisecond
+	defer func(a, b, c time.Duration) { wallet.BackupWait, wallet.BackupEvery, wallet.BackupRetry = a, b, c }(wallet.BackupWait, wallet.BackupEvery, wallet.BackupRetry)
+	wallet.BackupWait, wallet.BackupEvery, wallet.BackupRetry = 10*time.Millisecond, 10*time.Millisecond, 50*time.Millisecond
 	tw, url := testTower(t)
 	expect := func(err error, contains string) {
 		t.Helper()
@@ -197,7 +204,7 @@ func TestDeleteAccount(t *testing.T) {
 			t.Fatalf("expected an error containing %q, got %v", contains, err)
 		}
 	}
-	w, err := NewWallet("http://127.0.0.1:1", map[string]UTXOConfig{}, map[string]string{})
+	w, err := wallet.NewWallet("http://127.0.0.1:1", map[string]nodes.UTXOConfig{}, map[string]string{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,16 +217,16 @@ func TestDeleteAccount(t *testing.T) {
 	expect(w.AccountDelete("short", ""), "isn't your password")
 	expect(w.AccountDelete(testBackupPass+"!", ""), "Wrong password")
 	// With two-step sign-in on it needs a code too.
-	key := bytes.Repeat([]byte{3}, twoStepKeyLen)
-	tw.mu.Lock()
-	tw.accounts["sam"].TwoStep = key
-	tw.mu.Unlock()
-	expect(w.AccountDelete(testBackupPass, ""), twoStepAsk)
+	key := bytes.Repeat([]byte{3}, talk.TwoStepKeyLen)
+	tw.Mu.Lock()
+	tw.Accounts["sam"].TwoStep = key
+	tw.Mu.Unlock()
+	expect(w.AccountDelete(testBackupPass, ""), watchtower.TwoStepAsk)
 	expect(w.AccountDelete(testBackupPass, "000"), "Wrong code")
 	// Not from a device that was signed out since.
-	pk, _ := passwordKeys("Sam", testBackupPass)
-	code := totpCode(key, time.Now().Unix()/twoStepPeriod)
-	_, err = tw.acctDelete(AcctDeleteReq{User: "Sam", Session: strings.Repeat("0", 64), Auth: pk.Auth, Code: code})
+	pk, _ := wallet.PasswordKeys("Sam", testBackupPass)
+	code := watchtower.TotpCode(key, time.Now().Unix()/watchtower.TwoStepPeriod)
+	_, err = tw.AcctDelete(talk.AcctDeleteReq{User: "Sam", Session: strings.Repeat("0", 64), Auth: pk.Auth, Code: code})
 	expect(err, "isn't signed in")
 	if w.AccountUser() != "Sam" {
 		t.Fatal("a refused request changed the wallet")
@@ -227,9 +234,9 @@ func TestDeleteAccount(t *testing.T) {
 	if err := w.AccountDelete(testBackupPass, code); err != nil {
 		t.Fatal(err)
 	}
-	tw.mu.Lock()
-	n, b := len(tw.accounts), len(tw.backups)
-	tw.mu.Unlock()
+	tw.Mu.Lock()
+	n, b := len(tw.Accounts), len(tw.Backups)
+	tw.Mu.Unlock()
 	if n != 0 || b != 0 || w.AccountUser() != "" || w.Backup().On {
 		t.Fatalf("%d accounts and %d copies left; the wallet's account %q", n, b, w.AccountUser())
 	}
@@ -237,11 +244,11 @@ func TestDeleteAccount(t *testing.T) {
 	w.SetName("Sam2")
 	w.Save()
 	time.Sleep(50 * time.Millisecond)
-	if tw.mu.Lock(); len(tw.backups) != 0 {
+	if tw.Mu.Lock(); len(tw.Backups) != 0 {
 		t.Error("the wallet sent another copy")
 	}
-	tw.mu.Unlock()
-	if free, err := AccountNameFree(url, "Sam"); err != nil || !free {
+	tw.Mu.Unlock()
+	if free, err := wallet.AccountNameFree(url, "Sam"); err != nil || !free {
 		t.Fatal(free, err)
 	}
 }
@@ -249,28 +256,28 @@ func TestDeleteAccount(t *testing.T) {
 // A wallet with coins in a vault isn't removed from the browser.
 func TestDeleteWithVault(t *testing.T) {
 	s := newSplit(t, "btc")
-	s.ok(s.w.nothingOpen())
+	s.ok(s.w.NothingOpen())
 	s.open()
-	s.refused(s.w.nothingOpen(), "Settle it first")
+	s.refused(s.w.NothingOpen(), "Settle it first")
 	s.ok(s.w.Settle("btc"))
 	s.mine(1)
 	s.w.Tick()
-	s.ok(s.w.nothingOpen())
+	s.ok(s.w.NothingOpen())
 }
 
 func TestAnnouncement(t *testing.T) {
 	s := newSplit(t, "btc")
-	old := readCacheFor
-	readCacheFor = 0
-	defer func() { readCacheFor = old }()
+	old := talk.ReadCacheFor
+	talk.ReadCacheFor = 0
+	defer func() { talk.ReadCacheFor = old }()
 	if l := s.w.Announcements(); len(l) != 0 {
 		t.Fatal(l)
 	}
-	set := func(text string) error { _, err := s.x.announceSet(AnnounceSetReq{text}); return err }
-	s.refused(set(strings.Repeat("é", announceMost+1)), "Keep it to 400")
+	set := func(text string) error { _, err := s.x.AnnounceSet(exchange.AnnounceSetReq{Text: text}); return err }
+	s.refused(set(strings.Repeat("é", talk.AnnounceMost+1)), "Keep it to 400")
 	s.ok(set("  Back at 9 pm.\r\nYour vaults\x07 keep\u202e working. <b> "))
 	l := s.w.Announcements()
-	if len(l) != 1 || l[0].Text != "Back at 9 pm.\nYour vaults keep working. <b>" || l[0].ID == 0 || l[0].Key != mainKey {
+	if len(l) != 1 || l[0].Text != "Back at 9 pm.\nYour vaults keep working. <b>" || l[0].ID == 0 || l[0].Key != wallet.MainKey {
 		t.Fatalf("%+v", l)
 	}
 	first := l[0].ID

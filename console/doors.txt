@@ -1,0 +1,468 @@
+exchange.Exchange.About: main
+exchange.Exchange.AddCoins: main
+exchange.Exchange.Announce: main
+exchange.Exchange.AttachEVM: main
+exchange.Exchange.Chains: main
+exchange.Exchange.Commit: main
+exchange.Exchange.DefaultFees: main
+exchange.Exchange.DefaultMaker: main
+exchange.Exchange.DefaultPrices: main
+exchange.Exchange.DefaultReserves: main
+exchange.Exchange.Drop: main
+exchange.Exchange.EVM: main
+exchange.Exchange.Handler: main
+exchange.Exchange.Load: main
+exchange.Exchange.Mu: main
+exchange.Exchange.Odd: main
+exchange.Exchange.OpenFinish: main
+exchange.Exchange.OpenKeys: main
+exchange.Exchange.OpenStart: main
+exchange.Exchange.Order: main
+exchange.Exchange.SaveAndStop: main
+exchange.Exchange.SaveTo: main
+exchange.Exchange.Seal: main
+exchange.Exchange.SetLimits: main
+exchange.Exchange.SetName: main
+exchange.Exchange.Shared: main
+exchange.Exchange.StartPrices: main
+exchange.Exchange.Tell: main
+exchange.Exchange.TellRound: main
+exchange.Exchange.Tick: main
+exchange.Exchange.Vaults: main
+exchange.Exchange.WalletScript: main
+exchange.Exchange.Watch: main
+exchange.Exchange: main
+exchange.ExchangeFile: main
+exchange.ExchangeListing.Add: main
+exchange.ExchangeListing.All: main
+exchange.ExchangeListing: main
+exchange.ExchangePath: main
+exchange.FirstExchange: main
+exchange.FirstPath: main
+exchange.NewExchange: main
+exchange.RealSources: main
+exchange.XChain: main
+exchange.XCoin.Mode: main
+exchange.XCoin.Price: main
+exchange.XCoin.Ticker: main
+exchange.XEth.Addr: main
+exchange.XEth.Announce: main
+exchange.XEth.C: main
+exchange.XEth.Lookup: main
+exchange.XPending.St: main
+exchange.XVault.Def: main
+exchange.XVault.Gen: main
+exchange.XVault.Key: main
+exchange.XVault.Latest: main
+exchange.XVault.OwnSweep: main
+exchange.XVault.Pend: main
+exchange.XVault.Published: main
+exchange.XVault.PublishedBy: main
+exchange.XVault.States: main
+exchange.XVault.SweepKind: main
+exchange.XVault: main
+rules.AddFee: exchange wallet
+rules.AddRange: exchange wallet
+rules.AddrsKey: wallet watchtower
+rules.AnchorData: exchange wallet
+rules.BeforeFee: wallet
+rules.Between: wallet
+rules.CapDigest: wallet
+rules.CapacityFee: demo wallet
+rules.CapacityFeeBps: wallet
+rules.CardWord: wallet watchtower
+rules.CheckCard: wallet watchtower
+rules.CheckTowerEVM: watchtower
+rules.CheckTowerUTXO: watchtower
+rules.ClaimedBy: exchange
+rules.DidAsk: wallet
+rules.Disasm: demo
+rules.DollarsAt: exchange
+rules.EncodePartial: wallet
+rules.EthOffered: wallet
+rules.EthSigns.C: exchange wallet
+rules.EthSigns.ID: exchange wallet
+rules.EthSigns.Mine: exchange wallet
+rules.EthSigns.Once: exchange
+rules.EthSigns.PQ: exchange wallet
+rules.EthSigns.Sign: exchange wallet
+rules.EthSigns.Signed: exchange wallet
+rules.EthSigns.SignedBoth: exchange wallet
+rules.EthSigns.Theirs: exchange wallet
+rules.EthSigns: exchange wallet
+rules.EthState.ExchSats: demo exchange wallet
+rules.EthState.ExchSig: demo exchange wallet
+rules.EthState.Height: demo
+rules.EthState.Index: demo exchange wallet
+rules.EthState.Label: demo exchange wallet
+rules.EthState.Split: exchange wallet
+rules.EthState.SubmitCall: exchange wallet
+rules.EthState.UserSats: demo exchange wallet
+rules.EthState.UserSig: demo exchange wallet
+rules.EthState: demo exchange wallet
+rules.EthStateLoad: exchange
+rules.EthStateRecOf: exchange
+rules.EthStateRecs: exchange
+rules.EthStatesLoad: exchange wallet
+rules.EthVaultKey: exchange wallet
+rules.FeeCoin: exchange wallet
+rules.FeeMost: exchange wallet
+rules.FeeOf: exchange wallet
+rules.GenRecOf: wallet
+rules.KeyPathNote: demo
+rules.KeySigned: exchange
+rules.LastOfGen: exchange wallet
+rules.LeastFor: demo wallet
+rules.MergeTowerEVM: watchtower
+rules.MergeTowerUTXO: watchtower
+rules.MusigBoth: demo
+rules.MusigInternal: demo
+rules.MusigNonce.Pub: wallet
+rules.MusigNonce: wallet
+rules.Needs: demo wallet watchtower
+rules.NewCoin.Amt: wallet
+rules.NewCoin.Script: wallet
+rules.NewCoin: wallet
+rules.NewHiddenDef: exchange wallet
+rules.NewKeySpend: demo
+rules.NewMusigNonce: wallet
+rules.NewPQBook: exchange
+rules.NewSecret: demo exchange
+rules.NewTapOutput: demo
+rules.NewTapOutputKey: demo
+rules.NewVaultDef: exchange wallet
+rules.NewVaultsMuSig2: exchange
+rules.NextEthStates: exchange wallet
+rules.OfferMark: exchange wallet
+rules.OrderTerms.Agrees: wallet
+rules.OrderTerms.Ended: wallet
+rules.OrderTerms.Fee: wallet
+rules.OrderTerms.Fits: wallet
+rules.OrderTerms.Left: wallet
+rules.OrderTerms.MayFill: wallet
+rules.OrderTerms.Over: wallet
+rules.OrderTerms.Price: wallet
+rules.OrderTerms.Rest: wallet
+rules.OrderTerms.Side: wallet
+rules.OrderTerms: wallet
+rules.OurKind: exchange
+rules.OwnMarks: wallet
+rules.PQBook.Key: exchange wallet
+rules.PQBook.Left: exchange
+rules.PQBook.Next: exchange wallet
+rules.PQBook.SignPage: wallet
+rules.PQBook: exchange wallet
+rules.PQBookFrom: wallet
+rules.PQBookRec.Load: exchange
+rules.PQBookRec: exchange
+rules.PQBookRecOf: exchange
+rules.PQExitPage: exchange wallet
+rules.PQPage: exchange wallet
+rules.PQSide.Book: exchange wallet
+rules.PQSide.SameKeys: wallet
+rules.PQSide.Synced: wallet
+rules.PQSide.TheirKey: exchange wallet
+rules.PQSide.TheirMax: exchange wallet
+rules.PQSide: exchange wallet
+rules.PQSideRec.Load: exchange wallet
+rules.PQSideRec: exchange wallet
+rules.PQSideRecOf: exchange wallet
+rules.PQSigLen: watchtower
+rules.ParseEthVault: exchange wallet
+rules.Payable: exchange
+rules.PrivateChain: exchange wallet
+rules.Pstate.End: exchange wallet
+rules.Pstate.Ends: exchange wallet
+rules.Pstate.Etx: exchange main wallet
+rules.Pstate.ExchSats: exchange main wallet
+rules.Pstate.ExchSigU: exchange main wallet
+rules.Pstate.Gen: exchange main wallet
+rules.Pstate.Index: exchange main wallet
+rules.Pstate.Label: exchange main wallet
+rules.Pstate.R: exchange main wallet
+rules.Pstate.RAmt: exchange wallet
+rules.Pstate.RHash: main wallet
+rules.Pstate.RIdx: exchange wallet
+rules.Pstate.ROut: exchange wallet
+rules.Pstate.RSecret: exchange main wallet
+rules.Pstate.Revoked: exchange wallet
+rules.Pstate.Split: exchange wallet
+rules.Pstate.U: exchange wallet
+rules.Pstate.UAmt: exchange wallet
+rules.Pstate.UHash: exchange main wallet
+rules.Pstate.UIdx: exchange wallet
+rules.Pstate.UOut: exchange wallet
+rules.Pstate.USecret: exchange wallet
+rules.Pstate.UserSats: exchange main wallet
+rules.Pstate.UserSigE: exchange main wallet
+rules.Pstate.Utx: exchange main wallet
+rules.Pstate: exchange wallet
+rules.ResLeaf: exchange wallet
+rules.ResNode.Hash: exchange
+rules.ResNode.Sums: exchange
+rules.ResNode: exchange
+rules.ResPathOf: exchange
+rules.ResTree: exchange
+rules.ResVerify: wallet
+rules.ReserveAnchor.Chain: exchange wallet
+rules.ReserveAnchor.Explorer: exchange
+rules.ReserveAnchor.From: exchange
+rules.ReserveAnchor.Note: exchange wallet
+rules.ReserveAnchor.Status: exchange
+rules.ReserveAnchor.Tx: exchange wallet
+rules.ReserveAnchor: exchange
+rules.ReserveAsset.Chain: exchange wallet
+rules.ReserveAsset.Contract: exchange wallet
+rules.ReserveAsset.ID: exchange wallet
+rules.ReserveAsset.Same: wallet
+rules.ReserveAsset.Sats: exchange wallet
+rules.ReserveAsset.Tx: exchange wallet
+rules.ReserveAsset.Vout: exchange wallet
+rules.ReserveAsset: exchange wallet
+rules.ReserveLeaf.Account: exchange wallet
+rules.ReserveLeaf.Cash: exchange wallet
+rules.ReserveLeaf.CashSeq: exchange wallet
+rules.ReserveLeaf.Salt: exchange
+rules.ReserveLeaf.Vaults: exchange wallet
+rules.ReserveLeaf: exchange wallet
+rules.ReserveOut: exchange wallet
+rules.ReserveVault.Chain: exchange wallet
+rules.ReserveVault.State: exchange wallet
+rules.ReserveVault.User: exchange wallet
+rules.ReserveVault.Vault: exchange wallet
+rules.ReserveVault: exchange wallet
+rules.ReservesProofReq.Account: exchange wallet
+rules.ReservesProofReq.N: exchange wallet
+rules.ReservesProofReq: exchange wallet
+rules.ReservesProofResp.Found: exchange wallet
+rules.ReservesProofResp.Leaf: exchange wallet
+rules.ReservesProofResp.N: exchange
+rules.ReservesProofResp.Path: exchange wallet
+rules.ReservesProofResp: exchange wallet
+rules.ReservesResp.Explorers: exchange
+rules.ReservesResp.Names: exchange wallet
+rules.ReservesResp.On: exchange wallet
+rules.ReservesResp.Snaps: exchange wallet
+rules.ReservesResp.Tickers: exchange wallet
+rules.ReservesResp: exchange wallet
+rules.ReservesSnap.Accounts: exchange wallet
+rules.ReservesSnap.Anchor: exchange wallet
+rules.ReservesSnap.Assets: exchange wallet
+rules.ReservesSnap.Columns: exchange wallet
+rules.ReservesSnap.CountDigest: exchange wallet
+rules.ReservesSnap.CountRoot: wallet
+rules.ReservesSnap.Digest: exchange wallet
+rules.ReservesSnap.N: exchange wallet
+rules.ReservesSnap.Root: exchange
+rules.ReservesSnap.Sums: exchange wallet
+rules.ReservesSnap.Time: exchange wallet
+rules.ReservesSnap: exchange wallet
+rules.SameState: exchange wallet
+rules.SaveVault: exchange wallet
+rules.SecretMatches: wallet
+rules.SendDust: exchange wallet
+rules.SendKeepGas: wallet
+rules.SendKeepGasPQ: wallet
+rules.SignCard: wallet
+rules.SpendPath.Both: exchange main wallet
+rules.SpendPath.BothWitness: main
+rules.SpendPath.Sign: exchange main wallet
+rules.SpendPath.SignIn: wallet
+rules.SpendPath.SweepTx: exchange wallet
+rules.SpliceHalf.ExchNonce: exchange
+rules.SpliceHalf.Splice: exchange
+rules.SpliceHalf: exchange
+rules.SpliceNumber: exchange
+rules.Split.After: exchange wallet
+rules.Split.Agreed: wallet
+rules.Split.Exch: exchange
+rules.Split.Fits: exchange wallet
+rules.Split.Giving: wallet
+rules.Split.Grown: exchange wallet
+rules.Split.Index: exchange wallet
+rules.Split.Short: exchange
+rules.Split.User: exchange wallet
+rules.Split: exchange wallet
+rules.SplitPayout: demo
+rules.StateAt: exchange wallet
+rules.StateIndex: exchange wallet
+rules.StateRecOf: exchange wallet
+rules.SwapSums: exchange wallet
+rules.TakeSecret: exchange
+rules.TakeTerms: wallet
+rules.TapOutput.ControlBlock: demo
+rules.TapOutput.PkScript: demo
+rules.TapOutput: demo
+rules.TheExchange: exchange wallet
+rules.TheUser: exchange wallet
+rules.TowerEVMKey: watchtower
+rules.TowerMarks: wallet
+rules.Undone: exchange wallet
+rules.UsualTerms: wallet
+rules.VaultDef.Anchors: exchange wallet
+rules.VaultDef.BuildGen: exchange wallet
+rules.VaultDef.BuildSplice: exchange
+rules.VaultDef.BuildState: exchange main wallet
+rules.VaultDef.D2: exchange main wallet
+rules.VaultDef.Delay: exchange main wallet
+rules.VaultDef.ExchPay: exchange wallet
+rules.VaultDef.ExitOutScript: main
+rules.VaultDef.Hidden: exchange wallet
+rules.VaultDef.LoadGen: wallet
+rules.VaultDef.LoadState: exchange wallet
+rules.VaultDef.Musig: exchange wallet
+rules.VaultDef.NextGen: exchange wallet
+rules.VaultDef.NextState: exchange wallet
+rules.VaultDef.NoDust: exchange wallet
+rules.VaultDef.ScriptsView: wallet
+rules.VaultDef.SetMuSig2: exchange wallet
+rules.VaultDef.SettleTx: exchange wallet
+rules.VaultDef.SignGen: exchange wallet
+rules.VaultDef.SignSettle: exchange
+rules.VaultDef.SignSplice: exchange
+rules.VaultDef.SignState: exchange wallet
+rules.VaultDef.SignedExit: main wallet
+rules.VaultDef.SignedRefund: main wallet
+rules.VaultDef.SignedState: wallet
+rules.VaultDef.StatePath: exchange main wallet
+rules.VaultDef.StateSigned: exchange wallet
+rules.VaultDef.TakeCommit: exchange
+rules.VaultDef.TakeGen: exchange wallet
+rules.VaultDef.TakeOffer: wallet
+rules.VaultDef.TakeSettle: wallet
+rules.VaultDef.TakeSplice: wallet
+rules.VaultDef.TakeSpliceSig: exchange
+rules.VaultDef.UcRaw: wallet
+rules.VaultDef.User: main wallet
+rules.VaultDef.UserAnchor: wallet
+rules.VaultDef.UserPay: wallet
+rules.VaultDef.UserSweep: wallet
+rules.VaultDef.VaultPath: main wallet
+rules.VaultDef.VaultScript: exchange main wallet
+rules.VaultDef.VaultSpend: wallet
+rules.VaultDef: exchange wallet
+rules.VaultRec.Def: exchange wallet
+rules.VaultRec.Gens: exchange wallet
+rules.VaultRec.Load: exchange wallet
+rules.VaultRec.States: exchange wallet
+rules.VaultRec: exchange wallet
+rules.Vgen.ExchDep: exchange wallet
+rules.Vgen.ExitSigU: main wallet
+rules.Vgen.ExitSigX: exchange
+rules.Vgen.ExitTx: exchange main wallet
+rules.Vgen.Num: exchange main wallet
+rules.Vgen.RefundSigU: wallet
+rules.Vgen.RefundSigX: exchange wallet
+rules.Vgen.RefundTx: exchange wallet
+rules.Vgen.There: exchange
+rules.Vgen.UserDep: exchange wallet
+rules.Vgen.VaultAmt: exchange main wallet
+rules.Vgen.VaultOut: exchange main wallet
+rules.Vgen: exchange wallet
+rules.WEthStateRecs: exchange wallet
+rules.WalletScript: demo exchange wallet
+rules.WholeCents: exchange wallet
+rules.WholeRecord: exchange wallet
+rules.WithFee: exchange wallet
+rules.WorsePrice: wallet
+rules.keyChain.Public: exchange wallet
+rules.keySpend.Sign: wallet
+rules.revOut.OwnPath: exchange wallet
+rules.revOut.Pk: main
+rules.revOut.RevPath: exchange wallet
+wallet.AlertsAPI: main
+wallet.AnnounceAPI: main
+wallet.BackupAPI: main
+wallet.BuyAPI: main
+wallet.CandlesAPI: main
+wallet.CleanServer: main
+wallet.ExchangesAPI: main
+wallet.FavouritesAPI: main
+wallet.FriendsAPI: main
+wallet.HistoryAPI: main
+wallet.MainKey: main
+wallet.MarketsAPI: main
+wallet.MyOrdersAPI: main
+wallet.NewWallet: main
+wallet.NewWalletEngine: main
+wallet.NoticesAPI: main
+wallet.QRAPI: main
+wallet.RegularAPI: main
+wallet.ReservesAPI: main
+wallet.SendAPI: main
+wallet.ServerURLs: main
+wallet.TowerAnswers: main
+wallet.UserAPI: main
+wallet.WVault.PenaltySweep: main
+wallet.WVault.States: main
+wallet.Wallet.About: main
+wallet.Wallet.AccountAt: main
+wallet.Wallet.AddCoins: main
+wallet.Wallet.AddWatcher: main
+wallet.Wallet.AttachEVM: main
+wallet.Wallet.Chains: main
+wallet.Wallet.Claim: main
+wallet.Wallet.EVM: main
+wallet.Wallet.Everywhere: main
+wallet.Wallet.ExchHere: main
+wallet.Wallet.ExchangeAt: main
+wallet.Wallet.Exit: main
+wallet.Wallet.FindExchanges: main
+wallet.Wallet.First: main
+wallet.Wallet.ListExchanges: main
+wallet.Wallet.Load: main
+wallet.Wallet.Lookout: main
+wallet.Wallet.Mu: main
+wallet.Wallet.NoteValue: main
+wallet.Wallet.Open: main
+wallet.Wallet.Order: main
+wallet.Wallet.SaveTo: main
+wallet.Wallet.Seal: main
+wallet.Wallet.SetName: main
+wallet.Wallet.SetServer: main
+wallet.Wallet.StopTower: main
+wallet.Wallet.Swap: main
+wallet.Wallet.Tick: main
+wallet.Wallet.TickOne: main
+wallet.Wallet.TowerHere: main
+wallet.Wallet.TowerURL: main
+wallet.Wallet.URL: main
+wallet.Wallet.UseTower: main
+wallet.Wallet.WalletScript: main
+wallet.Wallet.WatchedBy: main
+wallet.Wallet.Watchers: main
+wallet.Wallet: main
+wallet.WalletEngine.Chains: main
+wallet.WalletEngine.Coin: main
+wallet.WalletEngine.ID: main
+wallet.WalletEngine: main
+wallet.WalletEngines: main
+wallet.WatchersAPI: main
+wallet.evmPurse.Lookup: main
+wallet.wChain.Vault: main
+watchtower.NewTower: main
+watchtower.Tower.AttachEVM: main
+watchtower.Tower.Chains: main
+watchtower.Tower.EVM: main
+watchtower.Tower.Handler: main
+watchtower.Tower.Load: main
+watchtower.Tower.Mu: main
+watchtower.Tower.Odd: main
+watchtower.Tower.SaveAndStop: main
+watchtower.Tower.SaveTo: main
+watchtower.Tower.SetLimits: main
+watchtower.Tower.Shared: main
+watchtower.Tower.Status: main
+watchtower.Tower.Tell: main
+watchtower.Tower.TellRound: main
+watchtower.Tower.Tick: main
+watchtower.Tower.Update: main
+watchtower.Tower.Wallets: main
+watchtower.Tower.WatchUTXO: main
+watchtower.Tower: main
+watchtower.TowerEVM.Addr: main
+watchtower.TowerEVM.C: main
+watchtower.TowerEVM.Public: main
+watchtower.TowerFeeMin: main
+watchtower.TowerWallet.UTXO: main
+watchtower.towerChain.C: main

@@ -38,16 +38,26 @@ import (
 	"testing"
 	"time"
 
+	"castlekeep-console/basics"
+	"castlekeep-console/demo"
+	"castlekeep-console/door"
+	"castlekeep-console/exchange"
+	"castlekeep-console/nodes"
+	"castlekeep-console/rules"
+	"castlekeep-console/talk"
+	"castlekeep-console/wallet"
+	"castlekeep-console/watchtower"
+
 	"github.com/btcsuite/btcd/btcec/v2"
 )
 
 type hostile struct {
 	t      *testing.T
 	rnd    *rand.Rand
-	x      *Exchange
-	tw     *Tower
-	ws     []*Wallet
-	savers []*Wallet         // two more, which only use the server's copies: an account and a backup
+	x      *exchange.Exchange
+	tw     *watchtower.Tower
+	ws     []*wallet.Wallet
+	savers []*wallet.Wallet  // two more, which only use the server's copies: an account and a backup
 	key    *btcec.PrivateKey // the stranger's
 	price  map[string]int64
 
@@ -110,11 +120,11 @@ func (h *hostile) learn(body []byte) {
 	walk("", loadJSON(body))
 }
 
-// trippedOver: a program had to carry on after a mistake (carryOn).
+// trippedOver: a program had to carry on after a mistake (CarryOn).
 func trippedOver() string {
-	tripped.Lock()
-	defer tripped.Unlock()
-	for what, s := range tripped.last {
+	basics.Tripped.Lock()
+	defer basics.Tripped.Unlock()
+	for what, s := range basics.Tripped.Last {
 		return "a mistake in " + what + ": " + s
 	}
 	return ""
@@ -242,13 +252,13 @@ func (h *hostile) send(to http.Handler, path string, body []byte, head map[strin
 }
 
 func (h *hostile) fixPrices() {
-	h.x.mu.Lock()
-	defer h.x.mu.Unlock()
+	h.x.Mu.Lock()
+	defer h.x.Mu.Unlock()
 	for id, p := range h.price {
-		if xe := h.x.evm[id]; xe != nil {
-			xe.price = p
+		if xe := h.x.EVM[id]; xe != nil {
+			xe.Price = p
 		} else {
-			h.x.chains[id].price = p
+			h.x.Chains[id].Price = p
 		}
 	}
 }
@@ -257,30 +267,30 @@ func (h *hostile) fixPrices() {
 // at the fixed prices, in cents; and how many states there are. (Deposits
 // don't count: they come from the chain.)
 func (h *hostile) worth() (sum int64, states int) {
-	h.x.mu.Lock()
-	defer h.x.mu.Unlock()
-	for _, c := range h.x.cash {
+	h.x.Mu.Lock()
+	defer h.x.Mu.Unlock()
+	for _, c := range h.x.CashOf {
 		sum += c
 	}
 	got := map[string]int64{}
-	for id, v := range h.x.vaults {
-		if len(v.states) == 0 {
+	for id, v := range h.x.Vaults {
+		if len(v.States) == 0 {
 			continue
 		}
-		l, g := v.latest(), v.gen()
-		states += len(v.states)
-		got[v.chain] += l.UserSats - v.states[0].UserSats
-		if l.UserSats < 0 || l.ExchSats < 0 || l.UserSats+l.ExchSats > g.vaultAmt || l.UserSats+l.ExchSats < g.vaultAmt-10*txFee {
-			h.t.Errorf("%s vault %s splits %d into %d and %d", v.chain, id, g.vaultAmt, l.UserSats, l.ExchSats)
+		l, g := v.Latest(), v.Gen()
+		states += len(v.States)
+		got[v.Chain] += l.UserSats - v.States[0].UserSats
+		if l.UserSats < 0 || l.ExchSats < 0 || l.UserSats+l.ExchSats > g.VaultAmt || l.UserSats+l.ExchSats < g.VaultAmt-10*nodes.TxFee {
+			h.t.Errorf("%s vault %s splits %d into %d and %d", v.Chain, id, g.VaultAmt, l.UserSats, l.ExchSats)
 		}
 	}
-	for c, xe := range h.x.evm {
-		for id, v := range xe.vaults {
-			if len(v.states) == 0 {
+	for c, xe := range h.x.EVM {
+		for id, v := range xe.Vaults {
+			if len(v.States) == 0 {
 				continue
 			}
-			l, f := v.latest(), v.states[0]
-			states += len(v.states)
+			l, f := v.Latest(), v.States[0]
+			states += len(v.States)
 			got[c] += l.UserSats - f.UserSats
 			if l.UserSats < 0 || l.ExchSats < 0 {
 				h.t.Errorf("%s vault %s is split %d and %d", c, id, l.UserSats, l.ExchSats)
@@ -289,18 +299,18 @@ func (h *hostile) worth() (sum int64, states int) {
 	}
 	for c, sats := range got {
 		if sats < 0 {
-			sum -= orderCost(-sats, h.price[c])
+			sum -= basics.OrderCost(-sats, h.price[c])
 		} else {
-			sum += orderCost(sats, h.price[c])
+			sum += basics.OrderCost(sats, h.price[c])
 		}
 	}
 	return
 }
 
 func (h *hostile) cash() (sum int64) {
-	h.x.mu.Lock()
-	defer h.x.mu.Unlock()
-	for _, c := range h.x.cash {
+	h.x.Mu.Lock()
+	defer h.x.Mu.Unlock()
+	for _, c := range h.x.CashOf {
 		sum += c
 	}
 	return
@@ -308,28 +318,28 @@ func (h *hostile) cash() (sum int64) {
 
 // others is everything the exchange has for the wallets, in short.
 func (h *hostile) others() string {
-	h.x.mu.Lock()
-	defer h.x.mu.Unlock()
+	h.x.Mu.Lock()
+	defer h.x.Mu.Unlock()
 	var b strings.Builder
 	for _, w := range h.ws {
-		fmt.Fprintf(&b, "%s cash %d/%d\n", w.Account, h.x.cash[w.Account], h.x.cashSeq[w.Account])
+		fmt.Fprintf(&b, "%s cash %d/%d\n", w.Account, h.x.CashOf[w.Account], h.x.CashSeq[w.Account])
 	}
-	for _, id := range sortedKeys(h.x.vaults) {
-		v := h.x.vaults[id]
-		if v.account == h.ws[0].Account || v.account == h.ws[1].Account {
-			fmt.Fprintf(&b, "%s %s %d %d pend %p settling %v opened %v dropped %d\n", id, v.account, len(v.states), len(v.gens), v.pend, v.settling, v.opened, len(v.dropped))
+	for _, id := range basics.SortedKeys(h.x.Vaults) {
+		v := h.x.Vaults[id]
+		if v.Account == h.ws[0].Account || v.Account == h.ws[1].Account {
+			fmt.Fprintf(&b, "%s %s %d %d pend %p settling %v opened %v dropped %d\n", id, v.Account, len(v.States), len(v.Gens), v.Pend, v.Settling, v.Opened, len(v.Dropped))
 		}
 	}
-	for _, c := range sortedKeys(h.x.evm) {
-		for _, id := range sortedKeys(h.x.evm[c].vaults) {
-			if v := h.x.evm[c].vaults[id]; v.account == h.ws[0].Account || v.account == h.ws[1].Account {
-				fmt.Fprintf(&b, "%s %s %s %d pend %p settling %v\n", c, id, v.account, len(v.states), v.pend, v.settling)
+	for _, c := range basics.SortedKeys(h.x.EVM) {
+		for _, id := range basics.SortedKeys(h.x.EVM[c].Vaults) {
+			if v := h.x.EVM[c].Vaults[id]; v.Account == h.ws[0].Account || v.Account == h.ws[1].Account {
+				fmt.Fprintf(&b, "%s %s %s %d pend %p settling %v\n", c, id, v.Account, len(v.States), v.Pend, v.Settling)
 			}
 		}
 	}
-	for _, c := range sortedKeys(h.x.books) {
-		for _, o := range h.x.books[c].orders {
-			fmt.Fprintf(&b, "%s order %d %s %s %d\n", c, o.id, o.account, o.status, o.left)
+	for _, c := range basics.SortedKeys(h.x.Books) {
+		for _, o := range h.x.Books[c].Orders {
+			fmt.Fprintf(&b, "%s order %d %s %s %d\n", c, o.ID, o.Account, o.Status, o.Left)
 		}
 	}
 	return b.String()
@@ -337,15 +347,15 @@ func (h *hostile) others() string {
 
 // names: does a request or an answer have something of the wallets in it?
 func (h *hostile) names(body []byte) string {
-	h.x.mu.Lock()
-	defer h.x.mu.Unlock()
+	h.x.Mu.Lock()
+	defer h.x.Mu.Unlock()
 	for _, w := range h.ws {
 		if bytes.Contains(body, []byte(`"`+w.Account+`"`)) {
 			return w.Account
 		}
 	}
-	for id, v := range h.x.vaults {
-		if (v.account == h.ws[0].Account || v.account == h.ws[1].Account) && bytes.Contains(body, []byte(id)) {
+	for id, v := range h.x.Vaults {
+		if (v.Account == h.ws[0].Account || v.Account == h.ws[1].Account) && bytes.Contains(body, []byte(id)) {
 			return id
 		}
 	}
@@ -353,7 +363,7 @@ func (h *hostile) names(body []byte) string {
 }
 
 // public: the same for everyone, and unsigned.
-var hostilePublic = map[string]bool{aboutPath: true, candlesPath: true, marketsPath: true, reservesPath: true}
+var hostilePublic = map[string]bool{talk.AboutPath: true, talk.CandlesPath: true, talk.MarketsPath: true, talk.ReservesPath: true}
 
 // attack sends the exchange one changed request.
 func (h *hostile) attack(xh http.Handler) {
@@ -383,11 +393,11 @@ func (h *hostile) attack(xh http.Handler) {
 	if bytes.Contains(body, []byte(h.ws[0].Account)) && h.rnd.Intn(5) > 0 {
 		w = h.ws[0]
 	}
-	who, sign, stranger := w.Account, signedHeaders(w.Account, w.acctKey), h.rnd.Intn(4) == 0
+	who, sign, stranger := w.Account, door.SignedHeaders(w.Account, w.AcctKey), h.rnd.Intn(4) == 0
 	was := ""
 	if stranger {
 		who = "mallory"
-		sign, was = signedHeaders(who, h.key), h.others()
+		sign, was = door.SignedHeaders(who, h.key), h.others()
 	}
 	before := h.cash()
 	code, answer := h.send(xh, path, body, sign(path, body))
@@ -458,24 +468,24 @@ func (h *hostile) attackTower(th http.Handler) {
 	}
 	h.mu.Unlock()
 	has := func() (out []string) {
-		h.tw.mu.Lock()
-		defer h.tw.mu.Unlock()
+		h.tw.Mu.Lock()
+		defer h.tw.Mu.Unlock()
 		for _, w := range h.ws {
-			j, _ := json.Marshal(h.tw.wallets[w.Account])
+			j, _ := json.Marshal(h.tw.Wallets[w.Account])
 			out = append(out, string(j))
 		}
-		if a := h.tw.accounts["carol"]; a != nil {
+		if a := h.tw.Accounts["carol"]; a != nil {
 			c := *a
 			c.Fails, c.Wait, c.TwoStepLast = 0, 0, 0 // (a stranger's wrong tries do count)
 			j, _ := json.Marshal(c)
-			k, _ := json.Marshal(h.tw.backups[a.Backup])
+			k, _ := json.Marshal(h.tw.Backups[a.Backup])
 			out = append(out, string(j), string(k))
 		} else {
 			out = append(out, "null", "null")
 		}
 		for _, w := range h.savers {
-			if b := w.backup; b != nil && b.key != nil {
-				j, _ := json.Marshal(h.tw.backups[b.key.ID])
+			if b := w.KeptCopy; b != nil && b.Key != nil {
+				j, _ := json.Marshal(h.tw.Backups[b.Key.ID])
 				out = append(out, string(j))
 			}
 		}
@@ -517,12 +527,12 @@ func TestHostile(t *testing.T) {
 
 	// Two wallets, a watchtower, and both programs in shared mode.
 	cfgs, rpc := e.conns()
-	tw, err := NewTower(cfgs, rpc)
+	tw, err := watchtower.NewTower(cfgs, rpc)
 	e.ok(err)
 	tw.AttachEVM("eth", e.ee.Endpoint())
 	tw.SaveTo(filepath.Join(e.dir, "tower.json"))
 	h.tw = tw
-	l := DefaultLimits()
+	l := door.DefaultLimits()
 	l.PerAddress, l.PerAddressBurst, l.PerAccount, l.PerAccountBurst = 1e6, 1e6, 1e6, 1e6
 	l.NewPerAddressPerDay, l.CashCents, l.Accounts = 1e6, 1e12, 1e6
 	e.x.Shared()
@@ -533,31 +543,31 @@ func TestHostile(t *testing.T) {
 	e.line.h = h.record("", xh)
 	srv := httptest.NewServer(h.record("tower", th))
 	t.Cleanup(srv.Close)
-	bob, err := NewWallet(e.w.base, cfgs, rpc)
+	bob, err := wallet.NewWallet(e.w.Base, cfgs, rpc)
 	e.ok(err)
-	e.ok(e.ee.FundAddress(bob.AttachEth(e.ee.Endpoint()), 5*unit))
-	for id, ue := range map[string]*UTXOEngine{"btc": e.btc, "ltc": e.ltc} {
-		op, err := ue.Faucet(bob.WalletScript(id), 3*unit)
+	e.ok(e.ee.FundAddress(bob.AttachEth(e.ee.Endpoint()), 5*basics.Unit))
+	for id, ue := range map[string]*demo.UTXOEngine{"btc": e.btc, "ltc": e.ltc} {
+		op, err := ue.Faucet(bob.WalletScript(id), 3*basics.Unit)
 		e.ok(err)
-		bob.AddCoins(id, op, 3*unit)
+		bob.AddCoins(id, op, 3*basics.Unit)
 	}
-	h.ws = []*Wallet{e.w, bob}
-	for id := range e.x.chains {
+	h.ws = []*wallet.Wallet{e.w, bob}
+	for id := range e.x.Chains {
 		h.price[id] = e.price(id)
 	}
 	h.price["eth"] = e.price("eth")
 	for _, w := range h.ws {
 		w.UseTower(srv.URL)
 		for _, id := range []string{"btc", "ltc"} {
-			e.ok(w.Open(id, unit/2))
+			e.ok(w.Open(id, basics.Unit/2))
 		}
-		e.ok(w.EthOpen("eth", unit/2, w == bob))
+		e.ok(w.EthOpen("eth", basics.Unit/2, w == bob))
 		_, err := w.AddCash()
 		e.ok(err)
 	}
 	const pass = "a password for a test"
 	for _, name := range []string{"carol", "dave"} {
-		w, err := NewWallet(e.w.base, cfgs, rpc)
+		w, err := wallet.NewWallet(e.w.Base, cfgs, rpc)
 		e.ok(err)
 		w.Name = name
 		h.savers = append(h.savers, w)
@@ -574,15 +584,15 @@ func TestHostile(t *testing.T) {
 		case 1:
 			carol.AccountChange(pass, pass) // the same again, so the next one works too
 		case 2:
-			AccountSignInCode(srv.URL, "carol", pass, "", "another test")
+			wallet.AccountSignInCode(srv.URL, "carol", pass, "", "another test")
 		case 3:
-			dave.mu.Lock()
-			dave.favs = append(dave.favs, "btc")
-			dave.save()
-			dave.mu.Unlock()
+			dave.Mu.Lock()
+			dave.Favs = append(dave.Favs, "btc")
+			dave.Keep()
+			dave.Mu.Unlock()
 		default:
-			FetchBackup(srv.URL, "dave", pass)
-			AccountNameFree(srv.URL, "carol")
+			wallet.FetchBackup(srv.URL, "dave", pass)
+			wallet.AccountNameFree(srv.URL, "carol")
 		}
 	}
 	for i := 0; i < 5; i++ {
@@ -590,9 +600,9 @@ func TestHostile(t *testing.T) {
 	}
 	// What these wallets don't send by themselves here, and what only the
 	// operator may.
-	proof := func(w *Wallet) map[string]string {
-		b := w.backup
-		return map[string]string{"User": b.user, "ID": b.key.ID, "Token": b.key.Token, "Session": b.key.Token, "Auth": "x", "Rec": "x"}
+	proof := func(w *wallet.Wallet) map[string]string {
+		b := w.KeptCopy
+		return map[string]string{"User": b.User, "ID": b.Key.ID, "Token": b.Key.Token, "Session": b.Key.Token, "Auth": "x", "Rec": "x"}
 	}
 	add := func(path string, reqs ...any) {
 		for _, r := range reqs {
@@ -602,33 +612,33 @@ func TestHostile(t *testing.T) {
 		}
 	}
 	for _, w := range h.ws {
-		id, key := w.chains["btc"].vault.id, w.evm["eth"].vault.key()
-		add("/v1/capacity/finish", CapacityFinishReq{id, make([]byte, 32)})
-		add("/v1/eth/pq/pages", EthPagesReq{w.Account, "eth", key})
-		add("/v1/order/drop", DropReq{Chain: "btc", VaultID: id, USecret: make([]byte, 32)}, DropReq{Chain: "eth", VaultID: key})
-		add("/v1/starter", StarterReq{Account: w.Account, Chain: "btc", Script: w.WalletScript("btc")}, StarterReq{Account: w.Account, Chain: "eth", Addr: w.EthAddress("eth")})
-		add("/v1/starter/info", StarterInfoReq{w.Account, "btc"})
-		add("/v1/first/info", FirstInfoReq{"btc"})
-		add("/v1/first", FirstReq{Account: w.Account, Chain: "btc", Ref: newToken()[:24], Sats: 100_000, MaxCents: 1 << 40, Script: w.WalletScript("btc")},
-			FirstReq{Account: w.Account, Chain: "eth", Ref: newToken()[:24], Sats: 100_000, MaxCents: 1 << 40, Addr: w.EthAddress("eth")})
-		add("/v1/vault/look", LookReq{Account: w.Account, Chain: "btc", VaultID: id})
-		add(reservesProof, ReservesProofReq{w.Account, 0})
-		add("tower/v1/tower/forget", TowerAuth{w.Account, w.towerToken})
+		id, key := w.Chains["btc"].Vault.ID, w.EVM["eth"].Vault.Key()
+		add("/v1/capacity/finish", talk.CapacityFinishReq{VaultID: id, USecretPrev: make([]byte, 32)})
+		add("/v1/eth/pq/pages", talk.EthPagesReq{Account: w.Account, Chain: "eth", VaultID: key})
+		add("/v1/order/drop", talk.DropReq{Chain: "btc", VaultID: id, USecret: make([]byte, 32)}, talk.DropReq{Chain: "eth", VaultID: key})
+		add("/v1/starter", talk.StarterReq{Account: w.Account, Chain: "btc", Script: w.WalletScript("btc")}, talk.StarterReq{Account: w.Account, Chain: "eth", Addr: w.EthAddress("eth")})
+		add("/v1/starter/info", talk.StarterInfoReq{Account: w.Account, Chain: "btc"})
+		add("/v1/first/info", talk.FirstInfoReq{Chain: "btc"})
+		add("/v1/first", talk.FirstReq{Account: w.Account, Chain: "btc", Ref: basics.NewToken()[:24], Sats: 100_000, MaxCents: 1 << 40, Script: w.WalletScript("btc")},
+			talk.FirstReq{Account: w.Account, Chain: "eth", Ref: basics.NewToken()[:24], Sats: 100_000, MaxCents: 1 << 40, Addr: w.EthAddress("eth")})
+		add("/v1/vault/look", talk.LookReq{Account: w.Account, Chain: "btc", VaultID: id})
+		add(talk.ReservesProof, rules.ReservesProofReq{Account: w.Account, N: 0})
+		add("tower/v1/tower/forget", talk.TowerAuth{Wallet: w.Account, Token: w.TowerToken})
 	}
-	add(reservesPath, struct{}{})
-	add(marketsPath, struct{}{})
-	add(candlesPath, CandlesReq{"btc", "1m", 0}, CandlesReq{"eth", "all", 1})
+	add(talk.ReservesPath, struct{}{})
+	add(talk.MarketsPath, struct{}{})
+	add(talk.CandlesPath, talk.CandlesReq{Chain: "btc", Interval: "1m", Since: 0}, talk.CandlesReq{Chain: "eth", Interval: "all", Since: 1})
 	add("/v1/state", struct{}{})
 	add("/v1/tick", struct{}{})
-	add("/v1/admin", AdminReq{Chain: "btc", Mode: "offline"}, AdminReq{Chain: "eth", Price: dollars(1)})
+	add("/v1/admin", talk.AdminReq{Chain: "btc", Mode: "offline"}, talk.AdminReq{Chain: "eth", Price: basics.Dollars(1)})
 	add("/v1/admin/health", struct{}{})
-	add("/v1/admin/fees", FeesReq{0, 0})
-	add("/v1/admin/maker", MakerSetReq{On: true, Levels: []int64{50}, USD: 1000})
-	add("/v1/admin/prices", PricesSetReq{true})
-	add("/v1/admin/reserves", ReservesSetReq{Now: true})
-	add("/v1/admin/starter", StarterSetReq{Chain: "btc"})
+	add("/v1/admin/fees", exchange.FeesReq{Now: 0, Book: 0})
+	add("/v1/admin/maker", exchange.MakerSetReq{On: true, Levels: []int64{50}, USD: 1000})
+	add("/v1/admin/prices", exchange.PricesSetReq{On: true})
+	add("/v1/admin/reserves", exchange.ReservesSetReq{Now: true})
+	add("/v1/admin/starter", exchange.StarterSetReq{Chain: "btc"})
 	add("tower/v1/tower/view", struct{}{})
-	add("tower/v1/tower/account", TowerAccountReq{"carol", "delete"})
+	add("tower/v1/tower/account", watchtower.TowerAccountReq{User: "carol", Op: "delete"})
 	add("tower/v1/account/signout", proof(carol))
 	add("tower/v1/account/twostep", proof(carol))
 	add("tower/v1/backup/delete", proof(dave))
@@ -642,43 +652,43 @@ func TestHostile(t *testing.T) {
 	for round := 0; time.Now().Before(end) && !t.Failed(); round++ {
 		// Something ordinary, so there are new requests to change.
 		w, c := h.ws[h.rnd.Intn(2)], chains[h.rnd.Intn(3)]
-		sats := 1000 + int64(h.rnd.Intn(unit/50))
+		sats := 1000 + int64(h.rnd.Intn(basics.Unit/50))
 		side := []string{"buy", "sell"}[h.rnd.Intn(2)]
 		what := ""
 		switch k := h.rnd.Intn(20); {
 		case k < 5:
 			what = "order"
-			if isEVM(c) {
-				err = w.EthOrder(c, side, sats)
+			if nodes.IsEVM(c) {
+				err = w.Order(c, side, sats)
 			} else {
 				err = w.Order(c, side, sats)
 			}
 		case k < 9:
 			what = "place"
-			_, err = w.Place(c, OrderSpec{Side: side, Price: h.price[c], Sats: sats})
+			_, err = w.Place(c, wallet.OrderSpec{Side: side, Price: h.price[c], Sats: sats})
 		case k < 11:
 			what = "swap"
 			err = w.Swap(c, chains[h.rnd.Intn(3)], sats)
 		case k < 13:
 			what = "capacity"
-			if isEVM(c) {
-				err = w.EthCapacity(c, unit/10)
+			if nodes.IsEVM(c) {
+				err = w.Capacity(c, basics.Unit/10)
 			} else {
-				err = w.Capacity(c, unit/10)
+				err = w.Capacity(c, basics.Unit/10)
 			}
 		case k < 14:
 			what = "settle"
-			if isEVM(c) {
-				err = w.EthSettle(c)
+			if nodes.IsEVM(c) {
+				err = w.Settle(c)
 			} else {
 				err = w.Settle(c)
 			}
 		case k < 15:
 			what = "lock"
-			if isEVM(c) {
-				err = w.EthOpen(c, unit/10, h.rnd.Intn(2) == 0)
+			if nodes.IsEVM(c) {
+				err = w.EthOpen(c, basics.Unit/10, h.rnd.Intn(2) == 0)
 			} else {
-				err = w.Open(c, unit/10)
+				err = w.Open(c, basics.Unit/10)
 			}
 		case k < 17:
 			what = "mine"
@@ -711,7 +721,7 @@ func TestHostile(t *testing.T) {
 		}
 		worth, states := h.worth()
 		if gain := worth - h.start - h.given; gain > int64(states-h.states)+2 {
-			t.Errorf("the accounts are %s richer than they can be (%d new states)", fmtUSD(gain), states-h.states)
+			t.Errorf("the accounts are %s richer than they can be (%d new states)", basics.FmtUSD(gain), states-h.states)
 		}
 	}
 	if t.Failed() {
@@ -721,7 +731,7 @@ func TestHostile(t *testing.T) {
 	// Both still work, for the wallets and for a new one.
 	e.x.Tick()
 	tw.Tick()
-	if code, a := h.send(xh, aboutPath, []byte("{}"), nil); code != http.StatusOK {
+	if code, a := h.send(xh, talk.AboutPath, []byte("{}"), nil); code != http.StatusOK {
 		t.Fatalf("the exchange doesn't answer any more: %d %s", code, a)
 	}
 	t.Logf("%d hostile requests, %d of them taken, %d paths", h.sent, h.taken, len(h.seen))
@@ -795,25 +805,25 @@ func TestLies(t *testing.T) {
 	xl := &liar{h: h, name: "exchange", to: func() http.Handler { return e.x.Handler() }, odds: odds}
 	e.line.h = xl
 	cfgs, rpc := e.conns()
-	tw, err := NewTower(cfgs, rpc)
+	tw, err := watchtower.NewTower(cfgs, rpc)
 	e.ok(err)
 	tw.AttachEVM("eth", e.ee.Endpoint())
 	tl := &liar{h: h, name: "watchtower", to: tw.Handler, odds: odds}
 	srv := httptest.NewServer(tl)
 	t.Cleanup(srv.Close)
 	chains := []string{"btc", "ltc", "eth"}
-	for id := range e.x.chains {
+	for id := range e.x.Chains {
 		h.price[id] = e.price(id)
 	}
 	h.price["eth"] = e.price("eth")
-	for id, ue := range map[string]*UTXOEngine{"btc": e.btc, "ltc": e.ltc} {
+	for id, ue := range map[string]*demo.UTXOEngine{"btc": e.btc, "ltc": e.ltc} {
 		for i := 0; i < 4; i++ {
-			op, err := ue.Faucet(e.w.WalletScript(id), 3*unit)
+			op, err := ue.Faucet(e.w.WalletScript(id), 3*basics.Unit)
 			e.ok(err)
-			e.w.AddCoins(id, op, 3*unit)
+			e.w.AddCoins(id, op, 3*basics.Unit)
 		}
 	}
-	e.ok(e.ee.FundAddress(e.w.EthAddress("eth"), 20*unit))
+	e.ok(e.ee.FundAddress(e.w.EthAddress("eth"), 20*basics.Unit))
 	e.w.UseTower(srv.URL)
 	say := func(f string, a ...any) {
 		h.mu.Lock()
@@ -836,28 +846,28 @@ func TestLies(t *testing.T) {
 	// least it can get if that one doesn't count, and whether a vault is open.
 	share := func(c string) (key string, user, least int64) {
 		if c == "eth" {
-			v := e.w.evm[c].vault
-			if v == nil || v.closed != "" || len(v.states) == 0 {
+			v := e.w.EVM[c].Vault
+			if v == nil || v.Closed != "" || len(v.States) == 0 {
 				return "", 0, 0
 			}
-			user = v.latest().UserSats
+			user = v.Latest().UserSats
 			least = user
-			if v.wait != nil {
-				user = v.wait.Off.UserSats
+			if v.Wait != nil {
+				user = v.Wait.Off.UserSats
 				least = min(least, user)
 			}
-			return v.key(), user, least
+			return v.Key(), user, least
 		}
-		v := e.w.chains[c].vault
-		if v == nil || v.closed != "" || len(v.states) == 0 {
+		v := e.w.Chains[c].Vault
+		if v == nil || v.Closed != "" || len(v.States) == 0 {
 			return "", 0, 0
 		}
-		user = v.latest().UserSats
+		user = v.Latest().UserSats
 		least = user
-		if n := len(v.states); n > 1 {
-			least = min(least, v.states[n-2].UserSats)
+		if n := len(v.States); n > 1 {
+			least = min(least, v.States[n-2].UserSats)
 		}
-		return v.id, user, least
+		return v.ID, user, least
 	}
 	mine := func() {
 		e.ok(e.btc.Mine(1))
@@ -881,45 +891,45 @@ func TestLies(t *testing.T) {
 		was, slack := int64(0), int64(60_000)
 		if c == "eth" {
 			was, slack = e.w.EthBalance(c), 3_000_000 // gas
-			err := e.w.EthExit(c)
+			err := e.w.Exit(c)
 			e.ok(e.ee.MineEth(1, 0))
 			e.w.Tick()
 			e.ok(e.ee.MineEth(1, 0))
 			e.w.Tick()
-			e.ok(e.ee.MineEth(1, e.ee.cfg.ExitDelay+1))
+			e.ok(e.ee.MineEth(1, e.ee.Cfg.ExitDelay+1))
 			e.w.Tick()
-			err2 := e.w.EthClaim(c)
+			err2 := e.w.Claim(c)
 			e.ok(e.ee.MineEth(1, 0))
 			e.w.Tick()
-			if v := e.w.evm[c].vault; v.closed == "" {
-				t.Errorf("the %s vault didn't close: %v; %v; %+v", c, err, err2, v.looks)
+			if v := e.w.EVM[c].Vault; v.Closed == "" {
+				t.Errorf("the %s vault didn't close: %v; %v; %+v", c, err, err2, v.Looks)
 			}
 			if got := e.w.EthBalance(c) - was; got < least-slack {
 				t.Errorf("leaving the %s vault gave %d, at least %d was the wallet's", c, got, least)
 			}
 			return
 		}
-		ue, v := map[string]*UTXOEngine{"btc": e.btc, "ltc": e.ltc}[c], e.w.chains[c].vault
+		ue, v := map[string]*demo.UTXOEngine{"btc": e.btc, "ltc": e.ltc}[c], e.w.Chains[c].Vault
 		was = e.w.Balance(c)
 		err := e.w.Exit(c)
 		for i := 0; i < 2; i++ {
 			e.ok(ue.Mine(1))
 			e.w.Tick()
 		}
-		e.ok(ue.Mine(int(v.def.delay)))
+		e.ok(ue.Mine(int(v.Def.Delay)))
 		e.w.Tick()
 		err2 := error(nil)
-		if v.closed == "" {
+		if v.Closed == "" {
 			err2 = e.w.Claim(c)
 		}
 		e.ok(ue.Mine(1))
 		e.w.Tick()
-		e.ok(ue.Mine(int(v.def.d2)))
+		e.ok(ue.Mine(int(v.Def.D2)))
 		e.w.Tick()
 		e.ok(ue.Mine(1))
 		e.w.Tick()
-		if got := e.w.Balance(c) - was; v.closed == "" || got < least-slack {
-			t.Errorf("leaving the %s vault gave %d, at least %d was the wallet's; closed %q; %v; %v\n%s", c, got, least, v.closed, err, err2, strings.Join(v.Events, "\n"))
+		if got := e.w.Balance(c) - was; v.Closed == "" || got < least-slack {
+			t.Errorf("leaving the %s vault gave %d, at least %d was the wallet's; closed %q; %v; %v\n%s", c, got, least, v.Closed, err, err2, strings.Join(v.Events, "\n"))
 		}
 	}
 
@@ -928,8 +938,8 @@ func TestLies(t *testing.T) {
 	// What the wallet signed on Ethereum without getting a good signature back:
 	// if the exchange has the state after all, the wallet takes it over later.
 	late, fault := map[string]int64{}, func() string {
-		if v := e.w.evm["eth"].vault; v != nil {
-			return v.exchFault
+		if v := e.w.EVM["eth"].Vault; v != nil {
+			return v.ExchFault
 		}
 		return ""
 	}
@@ -953,43 +963,43 @@ func TestLies(t *testing.T) {
 			key, user, _ := share(id)
 			before[id] = part{key, user}
 		}
-		for _, o := range e.w.orders {
+		for _, o := range e.w.Placed {
 			if o.Side == "sell" {
 				asked[o.Chain] += o.Left
 			}
 		}
-		if s := e.w.swap; s != nil {
+		if s := e.w.SwapOpen; s != nil {
 			asked[s.From] += s.Sats
 		}
 		asked["eth"] += late["eth"]
-		if v := e.w.evm["eth"].vault; v != nil {
+		if v := e.w.EVM["eth"].Vault; v != nil {
 			for a, fee := range asks {
-				if a.vault == v.key() && a.index >= len(v.states) {
+				if a.vault == v.Key() && a.index >= len(v.States) {
 					asked["eth"] += fee // agreed once the coins have arrived, also if the exchange said no
 				}
 			}
 		}
 		for _, id := range []string{"btc", "ltc"} {
-			if v := e.w.chains[id].vault; v != nil {
-				for _, sp := range v.splices {
-					asked[id] += capacityFee(sp.sats)
+			if v := e.w.Chains[id].Vault; v != nil {
+				for _, sp := range v.Splices {
+					asked[id] += rules.CapacityFee(sp.Sats)
 				}
 			}
 		}
-		sats := 1000 + int64(h.rnd.Intn(unit/20))
+		sats := 1000 + int64(h.rnd.Intn(basics.Unit/20))
 		side := []string{"buy", "sell"}[h.rnd.Intn(2)]
 		what, err := "", error(nil)
 		pick := h.rnd.Intn(25)
 		if before[c].key == "" && pick < 18 {
 			pick = 18
 		}
-		switch evm := isEVM(c); {
+		switch evm := nodes.IsEVM(c); {
 		case pick < 6:
 			if what = "order " + side; side == "sell" {
 				asked[c] += sats
 			}
 			if evm {
-				err = e.w.EthOrder(c, side, sats)
+				err = e.w.Order(c, side, sats)
 			} else {
 				err = e.w.Order(c, side, sats)
 			}
@@ -997,17 +1007,17 @@ func TestLies(t *testing.T) {
 			if what = "place " + side; side == "sell" {
 				asked[c] += sats
 			}
-			_, err = e.w.Place(c, OrderSpec{Side: side, Price: h.price[c], Sats: sats})
+			_, err = e.w.Place(c, wallet.OrderSpec{Side: side, Price: h.price[c], Sats: sats})
 		case pick < 12:
 			what, asked[c] = "swap to "+to, asked[c]+sats
 			err = e.w.Swap(c, to, sats)
 		case pick < 15:
-			what, asked[c] = "capacity", asked[c]+capacityFee(sats)
+			what, asked[c] = "capacity", asked[c]+rules.CapacityFee(sats)
 			if evm {
-				err = e.w.EthCapacity(c, sats)
-				if v := e.w.evm[c].vault; v != nil && v.capFor >= 0 && v.capSats == sats {
-					a := ask{v.key(), v.capFor}
-					asks[a] = max(asks[a], capacityFee(sats))
+				err = e.w.Capacity(c, sats)
+				if v := e.w.EVM[c].Vault; v != nil && v.CapFor >= 0 && v.CapSats == sats {
+					a := ask{v.Key(), v.CapFor}
+					asks[a] = max(asks[a], rules.CapacityFee(sats))
 				}
 			} else {
 				err = e.w.Capacity(c, sats)
@@ -1015,7 +1025,7 @@ func TestLies(t *testing.T) {
 		case pick < 16:
 			what = "settle"
 			if evm {
-				err = e.w.EthSettle(c)
+				err = e.w.Settle(c)
 			} else {
 				err = e.w.Settle(c)
 			}
@@ -1025,21 +1035,21 @@ func TestLies(t *testing.T) {
 		case pick < 18:
 			what = "start again"
 			e.restartWallet()
-			e.w.tower = srv.URL
+			e.w.Tower = srv.URL
 		case pick < 20:
 			what = "lock"
 			if evm {
-				err = e.w.EthOpen(c, unit/2, h.rnd.Intn(3) == 0)
+				err = e.w.EthOpen(c, basics.Unit/2, h.rnd.Intn(3) == 0)
 			} else if h.rnd.Intn(2) == 0 {
-				err = e.w.Open(c, unit/2)
+				err = e.w.Open(c, basics.Unit/2)
 			} else {
-				err = e.w.OpenHidden(c, unit/2)
+				err = e.w.OpenHidden(c, basics.Unit/2)
 			}
 			mine()
 		case pick == 24:
 			what = "unasked" // the exchange adds coins of its own
-			if v := e.w.evm["eth"].vault; v != nil {
-				_, err = e.x.ethCapacity(EthCapacityReq{VaultID: v.key(), Sats: sats, Chain: "eth"})
+			if v := e.w.EVM["eth"].Vault; v != nil {
+				_, err = e.x.EthCapacity(talk.EthCapacityReq{VaultID: v.Key(), Sats: sats, Chain: "eth"})
 			}
 		case pick < 21:
 			what = "look"

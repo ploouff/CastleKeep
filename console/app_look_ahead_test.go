@@ -3,10 +3,9 @@
 package main
 
 // The programs' rounds with a node that stops answering, and with many
-// vaults (app_look_ahead.go). Test networks only.
+// vaults (nodes/look_ahead.go). Test networks only.
 
 import (
-	"fmt"
 	"net"
 	"net/http/httptest"
 	"strings"
@@ -14,7 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/btcsuite/btcd/chaincfg/chainhash"
+	"castlekeep-console/basics"
+	"castlekeep-console/demo"
+	"castlekeep-console/exchange"
+	"castlekeep-console/nodes"
+	"castlekeep-console/wallet"
 )
 
 // nodeLine passes connections on to a node until it's cut.
@@ -113,7 +116,7 @@ func (n *nodeLine) cut() {
 // Ethereum go on as usual, one on Bitcoin gets a clear answer at once, and
 // afterwards everything carries on, including an exit it missed.
 func TestNodeDown(t *testing.T) {
-	be, ee := engine(t, "btc").(*UTXOEngine), engine(t, "eth").(*EthEngine)
+	be, ee := engine(t, "btc").(*demo.UTXOEngine), engine(t, "eth").(*demo.EthDemo).EthEngine
 	ok := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -121,19 +124,19 @@ func TestNodeDown(t *testing.T) {
 		}
 	}
 	line := newNodeLine(t, be.RPCAddr())
-	cfgs := map[string]UTXOConfig{"btc": be.cfg}
-	x, err := NewExchange(cfgs, map[string]string{"btc": line.addr})
+	cfgs := map[string]nodes.UTXOConfig{"btc": be.Cfg}
+	x, err := exchange.NewExchange(cfgs, map[string]string{"btc": line.addr})
 	ok(err)
-	xa := x.AttachEVM("eth", ee.Endpoint(), ee.cfg.DefaultPrice)
+	xa := x.AttachEVM("eth", ee.Endpoint(), ee.Cfg.DefaultPrice)
 	xs := httptest.NewServer(x.Handler())
 	defer xs.Close()
-	w, err := NewWallet(xs.URL, cfgs, map[string]string{"btc": be.RPCAddr()})
+	w, err := wallet.NewWallet(xs.URL, cfgs, map[string]string{"btc": be.RPCAddr()})
 	ok(err)
-	ok(ee.FundAddress(w.AttachEVM("eth", ee.Endpoint()), 5*unit))
-	ok(ee.FundAddress(xa, 10*unit))
-	op, err := be.Faucet(w.WalletScript("btc"), unit)
+	ok(ee.FundAddress(w.AttachEVM("eth", ee.Endpoint()), 5*basics.Unit))
+	ok(ee.FundAddress(xa, 10*basics.Unit))
+	op, err := be.Faucet(w.WalletScript("btc"), basics.Unit)
 	ok(err)
-	w.AddCoins("btc", op, unit)
+	w.AddCoins("btc", op, basics.Unit)
 	round := func() {
 		t.Helper()
 		ok(be.Mine(1))
@@ -142,12 +145,12 @@ func TestNodeDown(t *testing.T) {
 		w.Tick()
 	}
 	round()
-	ok(w.Open("btc", unit/2))
-	ok(w.EthOpen("eth", 2*unit, false))
+	ok(w.Open("btc", basics.Unit/2))
+	ok(w.EthOpen("eth", 2*basics.Unit, false))
 	round()
 	round()
-	ok(w.Order("btc", "sell", unit/10))
-	ok(w.EthOrder("eth", "sell", unit/10))
+	ok(w.Order("btc", "sell", basics.Unit/10))
+	ok(w.Order("eth", "sell", basics.Unit/10))
 
 	line.cut()
 	stop, stopped := make(chan bool), make(chan bool)
@@ -163,9 +166,9 @@ func TestNodeDown(t *testing.T) {
 		}
 	}()
 	isDown := func() bool {
-		x.mu.Lock()
-		defer x.mu.Unlock()
-		return x.chains["btc"].down
+		x.Mu.Lock()
+		defer x.Mu.Unlock()
+		return x.Chains["btc"].Down
 	}
 	for i := 0; !isDown(); i++ {
 		if i > 300 {
@@ -175,13 +178,13 @@ func TestNodeDown(t *testing.T) {
 	}
 	for i := 0; i < 4; i++ {
 		at := time.Now()
-		ok(w.EthOrder("eth", []string{"sell", "buy"}[i%2], unit/100))
+		ok(w.Order("eth", []string{"sell", "buy"}[i%2], basics.Unit/100))
 		if d := time.Since(at); d > 5*time.Second {
 			t.Errorf("a trade on Ethereum took %s while the Bitcoin node was silent", d)
 		}
 	}
 	at := time.Now()
-	err = w.Order("btc", "sell", unit/100)
+	err = w.Order("btc", "sell", basics.Unit/100)
 	if d := time.Since(at); err == nil || d > 8*time.Second {
 		t.Errorf("a trade on Bitcoin without its node: %v, after %s", err, d)
 	} else {
@@ -201,83 +204,14 @@ func TestNodeDown(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	x.Tick()
-	x.mu.Lock()
-	for _, v := range x.vaults {
-		if !v.exiting && v.closed == "" {
+	x.Mu.Lock()
+	for _, v := range x.Vaults {
+		if !v.Exiting && v.Closed == "" {
 			t.Error("the exchange missed the exit")
 		}
 	}
-	x.mu.Unlock()
+	x.Mu.Unlock()
 	close(stop)
 	<-stopped
-	ok(w.EthOrder("eth", "sell", unit/100))
-}
-
-// TestTurns: every vault gets its turn, soon enough.
-func TestTurns(t *testing.T) {
-	names := func(n int) (out []string) {
-		for i := 0; i < n; i++ {
-			out = append(out, fmt.Sprintf("v%d", i))
-		}
-		return
-	}
-	now := time.Unix(1_800_000_000, 0)
-	for _, n := range []int{0, 1, 7, 8, 9, 50, 301} {
-		for _, window := range []int64{60, 600, 3600, 86400} {
-			var r turns
-			last := map[string]time.Time{}
-			start, most, longest := now, publicTurn(n, window), time.Duration(0)
-			for ; now.Sub(start) < time.Duration(window)*time.Second*2; now = now.Add(time.Second) {
-				got := r.next(names(n), most, 4*time.Second, now)
-				if len(got) > max(most, 0) {
-					t.Fatalf("%d vaults: %d at a time, more than %d", n, len(got), most)
-				}
-				for _, name := range got {
-					from, seen := last[name]
-					if !seen {
-						from = start
-					}
-					longest = max(longest, now.Sub(from))
-					last[name] = now
-				}
-			}
-			if len(last) != n {
-				t.Errorf("%d vaults, window %d s: only %d got a turn", n, window, len(last))
-			}
-			if longest > time.Duration(window)*time.Second*2/5 {
-				t.Errorf("%d vaults, window %d s: one waited %s", n, window, longest)
-			}
-		}
-	}
-	// some go and others come: the turns carry on
-	var r turns
-	all, seen := names(100), map[string]bool{}
-	for i := 0; i < 30; i++ {
-		for _, n := range r.next(append([]string(nil), all[i:]...), 5, 0, now) {
-			seen[n] = true
-		}
-	}
-	for _, n := range all[30:] {
-		if !seen[n] {
-			t.Errorf("%s never got a turn", n)
-		}
-	}
-}
-
-// TestTowerAsks: the watchtower looks for the exit requests, not for every
-// old state, unless the wallet is an old one that didn't say which is which.
-func TestTowerAsks(t *testing.T) {
-	id := func(b byte) string { return chainhash.Hash{b}.String() }
-	v := &TowerUTXOVault{Gens: []*TowerGen{{ExitTxid: id(1)}, {ExitTxid: id(2)}, {ExitTxid: "nonsense"}}}
-	for i := byte(0); i < 40; i++ {
-		v.Breaches = append(v.Breaches, &TowerBreach{StateTxid: id(100 + i), Exit: id(1 + i%3)})
-	}
-	if got := v.asks(); len(got) != 3 { // (the third exit request is in no Gens)
-		t.Errorf("it looks for %d transactions, not 3", len(got))
-	}
-	v.Breaches = append(v.Breaches, &TowerBreach{StateTxid: id(200)}, &TowerBreach{StateTxid: id(201), Sent: "x"})
-	got := v.asks()
-	if len(got) != 4 || got[3] != (chainhash.Hash{200}) {
-		t.Errorf("with one from an old wallet it looks for %v", got)
-	}
+	ok(w.Order("eth", "sell", basics.Unit/100))
 }

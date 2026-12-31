@@ -1,0 +1,18 @@
+  <!-- On the operator's two pages: what was refused lately, messages to the operator,
+       and the page's own link (operator.js; door/odd.go, health/tell.go). -->
+  <section class="panel" id="oddPanel" data-on="overview" hidden><h2>Refused lately</h2>
+    <p class="muted">What this program turned away that could be someone trying something. Most of it is harmless: a mistyped password, an old tab, a wrong clock. A long row from one address isn't. Kept only until the program restarts.</p>
+    <div class="scroll"><table><thead><tr><th>Last</th><th>What</th><th>Times</th><th>Account</th><th>From</th></tr></thead><tbody id="odd"></tbody></table></div>
+    <p style="margin:8px 0 0"><button class="btn" id="oddMore" hidden>Show all</button></p>
+  </section>
+  <section class="panel" id="tellPanel" data-on="overview" hidden><h2>Messages to you</h2>
+    <p class="muted">It can send you a short message when something looks wrong here. Install the <b>ntfy</b> app on your phone, subscribe to a name nobody would guess, and type <span class="mono">https://ntfy.sh/</span> and that name. (A Discord or Slack webhook works too.) The messages pass through that service, so they hold no usernames, addresses or links. The exchange and the watchtower each send their own.</p>
+    <div class="row"><label for="tellTo">Send to</label><input id="tellTo" type="url" autocomplete="off" spellcheck="false" placeholder="https://ntfy.sh/..." style="width:min(360px,100%)">
+      <button class="btn" id="tellSet">Save and try</button><button class="btn" id="tellTest" hidden>Send a test</button><button class="btn" id="tellOff" hidden>Turn off</button></div>
+    <p class="muted" id="tellNow" style="margin:6px 0 0"></p>
+  </section>
+  <section class="panel" id="linkPanel" data-on="overview" hidden><h2>This page's link</h2>
+    <p class="muted">Anyone with this page's address can do everything here. If it may have got out (a screenshot, a shared screen, someone else's computer), make a new one: the old link stops working at once, and this page moves to the new one. Bookmark it again afterwards.</p>
+    <div class="row"><button class="btn" id="linkNew">Make a new link</button></div>
+    <p class="muted" id="linkNow" style="margin:6px 0 0"></p>
+  </section>

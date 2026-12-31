@@ -1,0 +1,43 @@
+<!-- The bar at the top (menu, money, settings), what's said on every page, and the
+     coins: tabs on Trade and Wallet, your coins and cash on Home. -->
+<button class="skip" type="button" id="skip">Skip the menu</button>
+<header class="topbar">
+<h1>Castlekeep</h1>
+<span class="nettag" title="The coins and dollars here are for testing and have no value.">Test<span> network</span></span>
+<nav class="pages" id="pages" aria-label="Pages">
+  <a href="#/home" data-page="home">Home</a>
+  <a href="#/trade" data-page="trade">Trade<span class="mark" id="vaultMark" hidden></span></a>
+  <a href="#/wallet" data-page="wallet">Wallet</a>
+  <a href="#/history" data-page="history">History</a>
+  <a href="#/account" data-page="account">Account</a>
+</nav>
+<div class="corner" id="corner">
+  <button class="btn dropbtn" type="button" id="walBtn" aria-expanded="false" aria-controls="walDrop" title="Your money on the exchange"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18.5 7V5.2A1.7 1.7 0 0 0 16.8 3.5H5A2 2 0 0 0 3 5.5v12.5A2.5 2.5 0 0 0 5.5 20.5H19a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2H5a2 2 0 0 1-2-1.5"/><circle cx="16.7" cy="13.7" r="1.2" fill="currentColor" stroke="none"/></svg><span class="vh">Your money on the exchange: </span><b id="topCash">–</b><svg class="chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg></button>
+  <button class="btn dropbtn" type="button" id="setBtn" aria-expanded="false" aria-controls="setDrop" title="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3.4"/><circle cx="12" cy="12" r="7"/><path d="M12 1.8V5M12 19v3.2M1.8 12H5M19 12h3.2M4.8 4.8l2.3 2.3M16.9 16.9l2.3 2.3M4.8 19.2l2.3-2.3M16.9 7.1l2.3-2.3"/></svg><span class="vh">Settings</span><svg class="chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg></button>
+  <div class="drop money" id="walDrop" role="group" aria-label="Your money on the exchange" hidden>
+    <span>Money <span id="walWhere">on the exchange</span></span><b id="walCash">–</b>
+    <button class="btn primary block" type="button" id="topAdd" title="Adds $10,000 of test dollars. They have no value.">+ Add test funds</button>
+    <p class="hint tt">Test dollars, with no value.</p>
+  </div>
+<!--part page/settings.html-->
+</div>
+</header>
+<div class="under">
+  <p class="brand tt"><b id="who"></b><span data-on="home">Trade from a vault the exchange can't empty. </span><span id="where">Running on private test chains.</span></p>
+  <div class="chain" data-on="home trade wallet">
+    <div class="height tt"><b id="height">–</b><span id="mempool">Block height</span></div>
+    <div class="mine" role="group" aria-label="Move the chain forward" id="mineBtns"></div>
+  </div>
+</div>
+<div class="banner lost" id="lostBanner" role="alert" hidden><b>Lost contact with Castlekeep</b><span class="tt">The page can't reach the program it belongs to. Is its window still open? (The numbers below are from before.) The page reconnects by itself once it's back.</span><span class="plain">Reconnecting…</span></div>
+<div class="banner upd" id="updBanner" role="status" hidden><span><b>Castlekeep was updated</b>Reload the page to get the new version.<span class="tt"> Your wallet opens again by itself; nothing in it changes.</span></span><button class="btn primary" type="button" id="updReload">Reload now</button></div>
+<div id="annBars"></div>
+<nav data-on="trade wallet" class="tabs" role="tablist" aria-label="Choose a blockchain" id="tabs"></nav>
+<div data-on="trade wallet" class="usdnets usdonly" id="usdNets" hidden><span class="muted">Network</span><div class="seg" role="group" aria-label="Network" id="usdNetBtns"></div></div>
+<section data-on="home" class="acct" id="acct" aria-label="Your test account across every coin"></section>
+<div data-on="home" class="elsewhere" id="elsewhere" hidden></div>
+<section data-on="home" class="news" id="news" aria-labelledby="news-h" hidden></section>
+
+<section class="overlay" id="overlay" data-on="home trade wallet" hidden>
+  <div class="box" id="overlayBox"></div>
+</section>

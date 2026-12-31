@@ -16,7 +16,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/btcsuite/btcd/btcec/v2"
+	"castlekeep-console/basics"
+	"castlekeep-console/exchange"
+	"castlekeep-console/nodes"
+	"castlekeep-console/rules"
+	"castlekeep-console/talk"
+	"castlekeep-console/wallet"
+	"castlekeep-console/watchtower"
 )
 
 // These tests open the wallet from an older copy of its file, as someone who
@@ -33,19 +39,19 @@ func (s *splitEnv) copyFile() []byte {
 }
 
 func askAtOnce(t *testing.T) {
-	was := lookAgain
-	lookAgain = 0
-	t.Cleanup(func() { lookAgain = was })
+	was := wallet.LookAgain
+	wallet.LookAgain = 0
+	t.Cleanup(func() { wallet.LookAgain = was })
 }
 
 func (s *splitEnv) toldOf(text string) {
 	s.t.Helper()
-	for _, n := range s.w.notices {
+	for _, n := range s.w.NoticeList {
 		if strings.Contains(n.Text, text) {
 			return
 		}
 	}
-	s.t.Fatalf("no message with %q: %+v", text, s.w.notices)
+	s.t.Fatalf("no message with %q: %+v", text, s.w.NoticeList)
 }
 
 func TestOldCopyBitcoin(t *testing.T)  { runOldCopy(t, "btc", false) }
@@ -65,12 +71,12 @@ func runOldCopy(t *testing.T, chain string, hidden bool) {
 		s.ok(s.w.Order(chain, "buy", half))
 		return s
 	}
-	fee := capacityFee(oneCoin)
+	fee := rules.CapacityFee(oneCoin)
 	same := func(s *splitEnv) {
 		s.t.Helper()
-		v, xv := s.vault(), s.x.vaults[s.vault().id]
-		if len(v.states) != len(xv.states) || v.latest().UserSats != xv.latest().UserSats || len(v.gens) != len(xv.gens) || v.exchFault != "" {
-			s.t.Fatalf("wallet: %d states, %d; exchange: %d states, %d; fault %q", len(v.states), v.latest().UserSats, len(xv.states), xv.latest().UserSats, v.exchFault)
+		v, xv := s.vault(), s.x.Vaults[s.vault().ID]
+		if len(v.States) != len(xv.States) || v.Latest().UserSats != xv.Latest().UserSats || len(v.Gens) != len(xv.Gens) || v.ExchFault != "" {
+			s.t.Fatalf("wallet: %d states, %d; exchange: %d states, %d; fault %q", len(v.States), v.Latest().UserSats, len(xv.States), xv.Latest().UserSats, v.ExchFault)
 		}
 	}
 
@@ -87,8 +93,8 @@ func runOldCopy(t *testing.T, chain string, hidden bool) {
 		s.ok(s.w.Admin(chain, "malicious", 0))
 		s.ok(s.w.Exit(chain))
 		s.mine(3)
-		if v := s.vault(); v.sweepKind != "penalty" {
-			t.Fatalf("closed %q by %q, sweep %q", v.closed, v.publishedBy, v.sweepKind)
+		if v := s.vault(); v.SweepKind != "penalty" {
+			t.Fatalf("closed %q by %q, sweep %q", v.Closed, v.PublishedBy, v.SweepKind)
 		}
 		s.balance("the whole vault", oneCoin, 12_000)
 	})
@@ -106,15 +112,15 @@ func runOldCopy(t *testing.T, chain string, hidden bool) {
 			s.from2(data, nil)
 			if i == 0 {
 				s.ok(s.w.Exit(chain)) // an exit from the first deposit alone can't work any more
-				if v := s.vault(); len(v.gens) != 2 {
-					t.Fatalf("%d vault outputs", len(v.gens))
+				if v := s.vault(); len(v.Gens) != 2 {
+					t.Fatalf("%d vault outputs", len(v.Gens))
 				}
 				s.from2(data, nil) // (nothing was mined; the exit is in the mempool, so no trade now)
 			}
 			s.w.Tick()
 			same(s)
 		}
-		s.mine(int(s.vault().def.d2) + 2)
+		s.mine(int(s.vault().Def.D2) + 2)
 		s.balance("all of it back", half-fee, 12_000)
 	})
 
@@ -143,19 +149,19 @@ func runOldCopy(t *testing.T, chain string, hidden bool) {
 		old := s.copyFile()
 		s.ok(s.w.Order(chain, "sell", half/2))
 		s.from2(old, nil)
-		s.x.chains[chain].mode = "offline"
+		s.x.Chains[chain].Mode = "offline"
 		s.ok(s.w.Exit(chain))
 		s.mine(3)
 		v := s.vault()
-		if v.closed != "" || !strings.Contains(strings.Join(v.Events, "\n"), "could be older than your last trade") {
-			t.Fatalf("closed %q by %q: %v", v.closed, v.publishedBy, v.Events)
+		if v.Closed != "" || !strings.Contains(strings.Join(v.Events, "\n"), "could be older than your last trade") {
+			t.Fatalf("closed %q by %q: %v", v.Closed, v.PublishedBy, v.Events)
 		}
-		s.x.chains[chain].mode = "honest" // it's back in time
+		s.x.Chains[chain].Mode = "honest" // it's back in time
 		s.mine(1)
-		if v := s.vault(); v.closed != "published" || len(v.states) != 4 || v.published != v.latest() {
-			t.Fatalf("closed %q, %d states", v.closed, len(v.states))
+		if v := s.vault(); v.Closed != "published" || len(v.States) != 4 || v.Published != v.Latest() {
+			t.Fatalf("closed %q, %d states", v.Closed, len(v.States))
 		}
-		s.mine(int(v.def.d2) + 1)
+		s.mine(int(v.Def.D2) + 1)
 		s.balance("the newest split", half/2-fee, 12_000)
 	})
 
@@ -164,17 +170,17 @@ func runOldCopy(t *testing.T, chain string, hidden bool) {
 		// the wallet publishes it all the same.
 		s := start(t)
 		s.from2(s.copyFile(), nil)
-		s.x.chains[chain].mode = "offline"
+		s.x.Chains[chain].Mode = "offline"
 		s.ok(s.w.Exit(chain))
-		s.mine(int(s.vault().def.delay)/2 - 1)
-		if v := s.vault(); v.closed != "" {
-			t.Fatalf("too early: closed %q", v.closed)
+		s.mine(int(s.vault().Def.Delay)/2 - 1)
+		if v := s.vault(); v.Closed != "" {
+			t.Fatalf("too early: closed %q", v.Closed)
 		}
 		s.mine(1)
-		if v := s.vault(); v.closed != "published" || v.publishedBy != "user" {
-			t.Fatalf("closed %q by %q", v.closed, v.publishedBy)
+		if v := s.vault(); v.Closed != "published" || v.PublishedBy != "user" {
+			t.Fatalf("closed %q by %q", v.Closed, v.PublishedBy)
 		}
-		s.mine(int(s.vault().def.d2) + 1)
+		s.mine(int(s.vault().Def.D2) + 1)
 		s.balance("the split", half-fee, 12_000)
 	})
 
@@ -184,17 +190,17 @@ func runOldCopy(t *testing.T, chain string, hidden bool) {
 		s.w.UseTower(srv.URL)
 		s.w.Tick()
 		old := s.copyFile()
-		s.x.chains[chain].mode = "honest"
+		s.x.Chains[chain].Mode = "honest"
 		s.ok(s.w.Order(chain, "buy", half/5))
 		newest := s.copyFile()
 		for _, data := range [][]byte{old, newest} {
 			s.from2(data, nil)
-			s.x.chains[chain].mode = "offline"
+			s.x.Chains[chain].Mode = "offline"
 			s.w.Tick() // the watchtower says what it has
-			g := s.vault().gen()
-			yes := s.w.mayPublish(s.w.chains[chain], s.vault(), g, s.vault().latest())
+			g := s.vault().Gen()
+			yes := s.w.MayPublish(s.w.Chains[chain], s.vault(), g, s.vault().Latest())
 			if want := string(data) == string(newest); yes != want {
-				t.Fatalf("publish: %v, want %v (the watchtower has %+v)", yes, want, s.w.towerKnew)
+				t.Fatalf("publish: %v, want %v (the watchtower has %+v)", yes, want, s.w.TowerKnew)
 			}
 		}
 		s.from2(old, nil)
@@ -202,8 +208,8 @@ func runOldCopy(t *testing.T, chain string, hidden bool) {
 		s.eng.Mine(1)
 		s.w.Tick()
 		tw.Tick() // publishes the newest state
-		s.x.chains[chain].mode = "honest"
-		s.mine(int(s.vault().def.d2) + 2)
+		s.x.Chains[chain].Mode = "honest"
+		s.mine(int(s.vault().Def.D2) + 2)
 		s.balance("the newest split", half+half/5-fee, 12_000)
 	})
 
@@ -211,12 +217,12 @@ func runOldCopy(t *testing.T, chain string, hidden bool) {
 		// A vault from before the secrets followed from its key.
 		s := start(t)
 		old := s.copyFile()
-		s.vault().next, _ = newSecret()
-		s.vault().offered = false
+		s.vault().Next, _ = rules.NewSecret()
+		s.vault().Offered = false
 		s.ok(s.w.Order(chain, "sell", half/2))
 		s.from2(old, nil)
 		s.refused(s.w.Order(chain, "sell", half/10), "press Settle")
-		if n := s.w.unfinishedNote(chain); !strings.Contains(n, "press Settle") {
+		if n := s.w.UnfinishedNote(chain); !strings.Contains(n, "press Settle") {
 			t.Fatalf("the page says %q", n)
 		}
 		s.toldOf("press Settle")
@@ -233,8 +239,8 @@ func runOldCopy(t *testing.T, chain string, hidden bool) {
 		want := s.w.Balance(chain)
 		s.from2(old, nil)
 		s.w.Tick()
-		if v := s.vault(); v.closed != "settled" || s.w.Balance(chain) != want {
-			t.Fatalf("closed %q, balance %d, want %d", v.closed, s.w.Balance(chain), want)
+		if v := s.vault(); v.Closed != "settled" || s.w.Balance(chain) != want {
+			t.Fatalf("closed %q, balance %d, want %d", v.Closed, s.w.Balance(chain), want)
 		}
 	})
 
@@ -246,10 +252,10 @@ func runOldCopy(t *testing.T, chain string, hidden bool) {
 		s.ok(s.w.Capacity(chain, oneCoin))
 		s.mine(1)
 		s.ok(s.w.Order(chain, "buy", half))
-		id := s.vault().id
+		id := s.vault().ID
 		s.from2(old, nil)
 		s.refused(s.lock(oneCoin/4), "just found it again")
-		if v := s.vault(); v == nil || v.id != id {
+		if v := s.vault(); v == nil || v.ID != id {
 			t.Fatal("the vault wasn't found")
 		}
 		same(s)
@@ -258,8 +264,8 @@ func runOldCopy(t *testing.T, chain string, hidden bool) {
 		s.ok(s.w.Order(chain, "sell", half/2))
 		s.ok(s.w.Settle(chain))
 		s.mine(1)
-		if v := s.vault(); v.closed != "settled" {
-			t.Fatalf("closed %q", v.closed)
+		if v := s.vault(); v.Closed != "settled" {
+			t.Fatalf("closed %q", v.Closed)
 		}
 	})
 
@@ -275,8 +281,8 @@ func runOldCopy(t *testing.T, chain string, hidden bool) {
 		s.ok(s.w.Admin(chain, "offline", 0))
 		s.ok(s.w.Exit(chain))
 		s.mine(1)
-		if v := s.vault(); v.closed != "published" || v.publishedBy != "user" {
-			t.Fatalf("the vault is %q by %q", v.closed, v.publishedBy)
+		if v := s.vault(); v.Closed != "published" || v.PublishedBy != "user" {
+			t.Fatalf("the vault is %q by %q", v.Closed, v.PublishedBy)
 		}
 		s.ok(s.w.Admin(chain, "honest", 0))
 		s.from2(old, nil)
@@ -286,12 +292,12 @@ func runOldCopy(t *testing.T, chain string, hidden bool) {
 		s.ok(err)
 		s.w.AddCoins(chain, op, oneCoin)
 		s.ok(s.lock(oneCoin / 4)) // straight away
-		wc := s.w.chains[chain]
-		if len(wc.old) != 1 || wc.vault.closed != "" {
-			t.Fatalf("%d earlier vaults, the new one is %q", len(wc.old), wc.vault.closed)
+		wc := s.w.Chains[chain]
+		if len(wc.Old) != 1 || wc.Vault.Closed != "" {
+			t.Fatalf("%d earlier vaults, the new one is %q", len(wc.Old), wc.Vault.Closed)
 		}
 		s.toldOf("you have left since. It collects your share of it by itself: 1.49")
-		s.mine(int(s.vault().def.d2) + 2)
+		s.mine(int(s.vault().Def.D2) + 2)
 		s.toldOf("Collected your share of your earlier vault: 1.49")
 		s.ok(s.w.Settle(chain))
 		s.mine(1)
@@ -309,7 +315,7 @@ func runOldCopy(t *testing.T, chain string, hidden bool) {
 		s.from2(old, nil)
 		s.w.Tick()
 		s.mine(1)
-		if v := s.vault(); v == nil || !v.spliceFinished || !v.states[0].revoked || v.stuck() {
+		if v := s.vault(); v == nil || !v.SpliceFinished || !v.States[0].Revoked || v.Stuck() {
 			t.Fatalf("the buying capacity wasn't finished: %+v", v)
 		}
 		same(s)
@@ -327,26 +333,26 @@ func TestOldCopyUnregistered(t *testing.T) {
 		t.Run(map[bool]string{false: "Ordinary", true: "Quantum"}[pq], func(t *testing.T) {
 			s := newSplitEth(t, "eth")
 			old := s.copyFile()
-			s.ok(s.w.EthOpen("eth", unit, pq))
-			id := s.w.evm["eth"].vault.id
-			s.from2(old, func(w *Wallet) { w.AttachEVM("eth", s.ee.Endpoint()) })
+			s.ok(s.w.EthOpen("eth", basics.Unit, pq))
+			id := s.w.EVM["eth"].Vault.ID
+			s.from2(old, func(w *wallet.Wallet) { w.AttachEVM("eth", s.ee.Endpoint()) })
 			s.w.Tick() // the deposit still waits for a block: nobody can see it yet
-			if err := s.w.EthOpen("eth", unit/10, pq); err == nil || !strings.Contains(err.Error(), "still looking") {
+			if err := s.w.EthOpen("eth", basics.Unit/10, pq); err == nil || !strings.Contains(err.Error(), "still looking") {
 				t.Fatalf("a second deposit while the first one waits: %v", err)
 			}
 			s.ok(s.ee.MineEth(1, 0))
 			for i := 0; i < 4; i++ {
 				s.w.Tick() // (a test chain can have many vaults: 25 at a time)
-				if v := s.w.evm["eth"].vault; v != nil && len(v.states) > 0 {
+				if v := s.w.EVM["eth"].Vault; v != nil && len(v.States) > 0 {
 					break
 				}
 			}
-			if v := s.w.evm["eth"].vault; v == nil || v.id.Cmp(id) != 0 || len(v.states) != 1 {
+			if v := s.w.EVM["eth"].Vault; v == nil || v.ID.Cmp(id) != 0 || len(v.States) != 1 {
 				t.Fatalf("the vault wasn't found: %+v", v)
 			}
 			s.toldOf("found it again: 1 ETH of it is yours")
-			s.ok(s.w.EthOrder("eth", "sell", unit/10))
-			s.ok(s.w.EthSettle("eth"))
+			s.ok(s.w.Order("eth", "sell", basics.Unit/10))
+			s.ok(s.w.Settle("eth"))
 			s.mine(1)
 			if _, _, _, closed := s.w.EthVault("eth"); closed != "settled" {
 				t.Fatalf("closed %q", closed)
@@ -365,24 +371,24 @@ func TestOldCopyHalfRegistered(t *testing.T) {
 		t.Run(map[bool]string{false: "Ordinary", true: "Quantum"}[pq], func(t *testing.T) {
 			s := newSplitEth(t, "eth")
 			old := s.copyFile()
-			s.ok(s.w.EthOpen("eth", unit, pq))
-			key := s.w.evm["eth"].vault.key()
+			s.ok(s.w.EthOpen("eth", basics.Unit, pq))
+			key := s.w.EVM["eth"].Vault.Key()
 			s.ok(s.ee.MineEth(1, 0))
-			s.ok(s.w.call("/v1/eth/open", EthOpenReq{Account: s.w.Account, VaultID: key, Chain: "eth"}, nil))
-			if v := s.x.evm["eth"].vaults[key]; v == nil || len(v.states) != 0 {
+			s.ok(s.w.Call("/v1/eth/open", talk.EthOpenReq{Account: s.w.Account, VaultID: key, Chain: "eth"}, nil))
+			if v := s.x.EVM["eth"].Vaults[key]; v == nil || len(v.States) != 0 {
 				t.Fatalf("the exchange has %+v", v)
 			}
-			s.from2(old, func(w *Wallet) { w.AttachEVM("eth", s.ee.Endpoint()) })
+			s.from2(old, func(w *wallet.Wallet) { w.AttachEVM("eth", s.ee.Endpoint()) })
 			for i := 0; i < 4; i++ {
 				s.w.Tick()
-				if v := s.w.evm["eth"].vault; v != nil && len(v.states) > 0 {
+				if v := s.w.EVM["eth"].Vault; v != nil && len(v.States) > 0 {
 					break
 				}
 			}
-			if v := s.w.evm["eth"].vault; v == nil || v.key() != key || len(v.states) != 1 {
+			if v := s.w.EVM["eth"].Vault; v == nil || v.Key() != key || len(v.States) != 1 {
 				t.Fatalf("the vault wasn't found: %+v", v)
 			}
-			s.ok(s.w.EthSettle("eth"))
+			s.ok(s.w.Settle("eth"))
 		})
 	}
 }
@@ -392,26 +398,26 @@ func TestOldCopyHalfRegistered(t *testing.T) {
 func TestOldCopyGuess(t *testing.T) {
 	askAtOnce(t)
 	s := newSplitEth(t, "eth")
-	b, err := s.ee.ethCall(calldata("nextId()"))
+	b, err := s.ee.EthCall(nodes.Calldata("nextId()"))
 	s.ok(err)
 	guess := new(big.Int).SetBytes(b[:32])
-	s.ok(s.w.EthOpen("eth", unit, false))
-	v := s.w.evm["eth"].vault
-	v.id = new(big.Int).Add(guess, big.NewInt(1000)) // the guess was wrong
+	s.ok(s.w.EthOpen("eth", basics.Unit, false))
+	v := s.w.EVM["eth"].Vault
+	v.ID = new(big.Int).Add(guess, big.NewInt(1000)) // the guess was wrong
 	old := s.copyFile()
 	s.mine(1)
-	s.ok(s.w.EthOrder("eth", "sell", unit/10))
+	s.ok(s.w.Order("eth", "sell", basics.Unit/10))
 	// The file is opened while its node hasn't seen the block yet, then has.
-	s.from2(old, func(w *Wallet) { w.AttachEVM("eth", s.ee.Endpoint()) })
-	we := s.w.evm["eth"]
-	s.w.mu.Lock()
-	s.ok(s.w.ethSureOf(we, we.vault, true))
-	s.w.mu.Unlock()
+	s.from2(old, func(w *wallet.Wallet) { w.AttachEVM("eth", s.ee.Endpoint()) })
+	we := s.w.EVM["eth"]
+	s.w.Mu.Lock()
+	s.ok(s.w.SureOf(wallet.EVMHeld{W: s.w, We: we, WEthVault: we.Vault}, true))
+	s.w.Mu.Unlock()
 	s.w.Tick()
-	if v := we.vault; v == nil || v.id.Cmp(guess) != 0 || len(v.states) != 2 || v.openWhy != "" {
+	if v := we.Vault; v == nil || v.ID.Cmp(guess) != 0 || len(v.States) != 2 || v.OpenWhy != "" {
 		t.Fatalf("the vault wasn't taken over: %+v", v)
 	}
-	s.ok(s.w.EthOrder("eth", "sell", unit/10))
+	s.ok(s.w.Order("eth", "sell", basics.Unit/10))
 }
 
 // TestOldCopyLeaving: a copy from before the vault was registered, opened while
@@ -423,16 +429,16 @@ func TestOldCopyLeaving(t *testing.T) {
 		pq := pq
 		t.Run(map[bool]string{false: "Ordinary", true: "Quantum"}[pq], func(t *testing.T) {
 			s := newSplitEth(t, "eth")
-			s.ok(s.w.EthOpen("eth", unit, pq))
+			s.ok(s.w.EthOpen("eth", basics.Unit, pq))
 			old := s.copyFile()
 			s.mine(1)
-			s.ok(s.w.EthOrder("eth", "sell", unit/10))
-			s.ok(s.w.EthExit("eth"))
+			s.ok(s.w.Order("eth", "sell", basics.Unit/10))
+			s.ok(s.w.Exit("eth"))
 			s.mine(1)
-			s.from2(old, func(w *Wallet) { w.AttachEVM("eth", s.ee.Endpoint()) })
+			s.from2(old, func(w *wallet.Wallet) { w.AttachEVM("eth", s.ee.Endpoint()) })
 			s.w.Tick()
-			v := s.w.evm["eth"].vault
-			if v == nil || len(v.states) != 2 || v.latest().UserSats != unit*9/10 || v.openWhy != "" {
+			v := s.w.EVM["eth"].Vault
+			if v == nil || len(v.States) != 2 || v.Latest().UserSats != basics.Unit*9/10 || v.OpenWhy != "" {
 				t.Fatalf("the vault wasn't taken over: %+v", v)
 			}
 		})
@@ -461,13 +467,13 @@ func TestOldCopySettled(t *testing.T) {
 				s.from2(copied, nil)
 				s.w.Tick()
 				if !first {
-					if v := s.vault(); v == nil || v.closed != "" || !v.sure {
+					if v := s.vault(); v == nil || v.Closed != "" || !v.Sure {
 						t.Fatalf("the copy has the vault as %+v", v)
 					}
 					s.ok(mine.Settle("btc"))
 					s.w.Tick()
 				}
-				if v := s.vault(); v == nil || v.closed != "settled" {
+				if v := s.vault(); v == nil || v.Closed != "settled" {
 					t.Fatalf("the copy has the settled vault as %+v", v)
 				}
 				s.mine(1)
@@ -483,22 +489,22 @@ func TestOldCopyCapacity(t *testing.T) {
 		mined := mined
 		t.Run(map[bool]string{false: "Waiting", true: "Mined"}[mined], func(t *testing.T) {
 			s := newSplitEth(t, "eth")
-			s.ok(s.w.EthOpen("eth", unit, false))
+			s.ok(s.w.EthOpen("eth", basics.Unit, false))
 			s.mine(1)
 			old := s.copyFile()
-			s.ok(s.w.EthCapacity("eth", unit/2))
+			s.ok(s.w.Capacity("eth", basics.Unit/2))
 			if mined {
 				s.ok(s.ee.MineEth(1, 0))
 			}
-			s.from2(old, func(w *Wallet) { w.AttachEVM("eth", s.ee.Endpoint()) })
+			s.from2(old, func(w *wallet.Wallet) { w.AttachEVM("eth", s.ee.Endpoint()) })
 			s.w.Tick()
 			s.mine(1)
 			s.mine(1)
-			if l := s.w.evm["eth"].vault.latest(); l.Index != 1 || l.ExchSats != unit/2+capacityFee(unit/2) {
+			if l := s.w.EVM["eth"].Vault.Latest(); l.Index != 1 || l.ExchSats != basics.Unit/2+rules.CapacityFee(basics.Unit/2) {
 				t.Fatalf("the buying capacity isn't in the newest state: %+v", l)
 			}
-			s.ok(s.w.EthOrder("eth", "sell", unit/10))
-			s.ok(s.w.EthSettle("eth"))
+			s.ok(s.w.Order("eth", "sell", basics.Unit/10))
+			s.ok(s.w.Settle("eth"))
 		})
 	}
 }
@@ -521,64 +527,64 @@ func TestOldCopyOffer(t *testing.T) {
 				s.w.Tick()
 				old := s.copyFile()
 				v := s.vault()
-				h, err := s.w.nextHash("btc", v)
+				h, err := wallet.BTCHeld{W: s.w, Wc: s.w.Chains["btc"], WVault: v}.NextHash()
 				s.ok(err)
-				off, err := s.x.order(OrderReq{VaultID: v.id, Side: "sell", Sats: oneCoin / 10, UHash: h})
+				off, err := s.x.Order(talk.OrderReq{VaultID: v.ID, Side: "sell", Sats: oneCoin / 10, UHash: h})
 				s.ok(err)
 				switch tower {
 				case "knows the offer":
-					st, err := v.def.buildState(v.gen(), off.Index, 0, off.Label, off.UserSats, off.ExchSats, off.RHash, h)
+					st, err := v.Def.BuildState(v.Gen(), off.Index, 0, off.Label, off.UserSats, off.ExchSats, off.RHash, h)
 					s.ok(err)
-					st.exchSigU = off.ExchSigU
-					s.ok(s.w.towerBefore(v, st))
+					st.ExchSigU = off.ExchSigU
+					s.ok(s.w.TowerBefore(v, st))
 				case "knows the trade":
 					// It was finished, but the exchange says that it wasn't.
 					s.ok(s.w.Order("btc", "sell", oneCoin/10))
 					s.w.Tick()
-					xv := s.x.vaults[v.id]
-					last := xv.latest()
-					xv.states, xv.dropped = xv.states[:len(xv.states)-1], nil
-					xv.pend = &xPending{kind: "order", side: "sell", sats: oneCoin / 10, st: last}
+					xv := s.x.Vaults[v.ID]
+					last := xv.Latest()
+					xv.States, xv.Dropped = xv.States[:len(xv.States)-1], nil
+					xv.Pend = &exchange.XPending{Deal: exchange.Deal{Kind: "order", Side: "sell", Sats: oneCoin / 10}, St: last}
 				}
 				s.from2(old, nil)
 				s.w.Tick()
-				xv := s.x.vaults[v.id]
+				xv := s.x.Vaults[v.ID]
 				if tower == "knows the trade" {
-					if xv.pend == nil || len(xv.dropped) != 0 {
+					if xv.Pend == nil || len(xv.Dropped) != 0 {
 						t.Fatal("the wallet gave up a secret its watchtower may need")
 					}
 					s.refused(s.w.Order("btc", "sell", oneCoin/10), "can't trade in this vault any more")
 				} else {
-					if xv.pend != nil || len(xv.dropped) != 1 {
-						t.Fatalf("the offer is still out: %+v", xv.pend)
+					if xv.Pend != nil || len(xv.Dropped) != 1 {
+						t.Fatalf("the offer is still out: %+v", xv.Pend)
 					}
 					s.ok(s.w.Order("btc", "sell", oneCoin/10))
-					if l := s.vault().latest(); l.Index != 2 || bytes.Equal(l.uHash, h) {
+					if l := s.vault().Latest(); l.Index != 2 || bytes.Equal(l.UHash, h) {
 						t.Fatal("the next state uses the secret that was given up")
 					}
 				}
 				s.ok(s.w.Settle("btc"))
 				s.mine(1)
-				if s.vault().closed != "settled" {
-					t.Fatalf("closed %q", s.vault().closed)
+				if s.vault().Closed != "settled" {
+					t.Fatalf("closed %q", s.vault().Closed)
 				}
 			})
 		}
 	}
 	t.Run("Ethereum", func(t *testing.T) {
 		s := newSplitEth(t, "eth")
-		s.ok(s.w.EthOpen("eth", unit, false))
+		s.ok(s.w.EthOpen("eth", basics.Unit, false))
 		s.mine(1)
 		old := s.copyFile()
-		id := s.w.evm["eth"].vault.key()
-		_, err := s.x.ethOrder(EthOrderReq{id, "sell", unit / 10, "eth", 0})
+		id := s.w.EVM["eth"].Vault.Key()
+		_, err := s.x.EthOrder(talk.EthOrderReq{VaultID: id, Side: "sell", Sats: basics.Unit / 10, Chain: "eth", Fee: 0})
 		s.ok(err)
-		s.from2(old, func(w *Wallet) { w.AttachEVM("eth", s.ee.Endpoint()) })
+		s.from2(old, func(w *wallet.Wallet) { w.AttachEVM("eth", s.ee.Endpoint()) })
 		s.w.Tick()
-		if p := s.x.evm["eth"].vaults[id].pend; p != nil {
+		if p := s.x.EVM["eth"].Vaults[id].Pend; p != nil {
 			t.Fatalf("the offer is still out: %+v", p)
 		}
-		s.ok(s.w.EthOrder("eth", "sell", unit/10))
+		s.ok(s.w.Order("eth", "sell", basics.Unit/10))
 	})
 }
 
@@ -591,7 +597,7 @@ func TestOldCopySecondExchange(t *testing.T) {
 	account := south.Account
 	_, err := south.AddCash()
 	e.ok(err)
-	e.ok(south.Open("btc", unit/2))
+	e.ok(south.Open("btc", basics.Unit/2))
 	e.mineAll()
 	// The copy: the same wallet before it knew South.
 	data, err := os.ReadFile(filepath.Join(e.dir, "wallet.json"))
@@ -603,10 +609,10 @@ func TestOldCopySecondExchange(t *testing.T) {
 	file := filepath.Join(e.dir, "older.json")
 	e.ok(os.WriteFile(file, data, 0o600))
 	cfgs, rpc := e.conns()
-	w, err := NewWallet(e.w.base, cfgs, rpc)
+	w, err := wallet.NewWallet(e.w.Base, cfgs, rpc)
 	e.ok(err)
 	w.AttachEth(e.ee.Endpoint())
-	w.list.ask = e.w.list.ask
+	w.List.Ask = e.w.List.Ask
 	_, err = w.Load(file)
 	e.ok(err)
 	e.ok(w.FindExchanges())
@@ -616,13 +622,13 @@ func TestOldCopySecondExchange(t *testing.T) {
 		t.Fatalf("the account at South is %s, was %s", south.Account, account)
 	}
 	w.Tick()
-	if v := south.chains["btc"].vault; v == nil || v.closed != "" || v.latest().UserSats != unit/2 {
+	if v := south.Chains["btc"].Vault; v == nil || v.Closed != "" || v.Latest().UserSats != basics.Unit/2 {
 		t.Fatalf("the vault at South wasn't found: %+v", v)
 	}
 	if got := e.south.Cash(account); got == 0 {
 		t.Fatal("no cash")
 	}
-	e.ok(south.Order("btc", "sell", unit/10))
+	e.ok(south.Order("btc", "sell", basics.Unit/10))
 }
 
 // TestOldCopySilentNode: a question the exchange's node doesn't answer isn't
@@ -633,17 +639,17 @@ func TestOldCopySilentNode(t *testing.T) {
 	old := s.copyFile()
 	s.open()
 	s.from2(old, nil)
-	c := s.x.chains["btc"].c
-	was := c.rpc
+	c := s.x.Chains["btc"].C
+	was := c.RPC
 	quiet := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) { http.Error(rw, "no answer", http.StatusBadGateway) }))
 	defer quiet.Close()
-	broken, err := dialChain(quiet.URL)
+	broken, err := nodes.DialChain(quiet.URL)
 	s.ok(err)
-	c.rpc = broken.rpc
-	if err := s.w.findVault(s.w.chains["btc"]); err == nil && s.vault() == nil {
+	c.RPC = broken.RPC
+	if err := s.w.FindVault(s.w.Chains["btc"]); err == nil && s.vault() == nil {
 		t.Fatal("the wallet stopped looking")
 	}
-	c.rpc = was
+	c.RPC = was
 	s.w.Tick()
 	if s.vault() == nil {
 		t.Fatal("the vault wasn't found")
@@ -656,7 +662,7 @@ func TestOldCopyOrders(t *testing.T) {
 	askAtOnce(t)
 	s := newSplit(t, "btc")
 	s.open()
-	price, _, _ := s.x.priceOf("btc")
+	price, _, _ := s.x.PriceOf("btc")
 	mine := func() map[int]string {
 		b, err := s.w.Book("btc")
 		s.ok(err)
@@ -686,23 +692,23 @@ func TestOldCopyOrders(t *testing.T) {
 	s.ok(err)
 	s.ok(s.w.Admin("btc", "honest", 0))
 	s.from2(old, nil)
-	s.x.mu.Lock()
-	for _, o := range s.x.books["btc"].orders {
-		if o.id == c || o.id == known {
-			o.status, o.left = "filled", 0
-			s.x.books["btc"].legs = append(s.x.books["btc"].legs, &fillLeg{order: o, side: "sell", price: o.price, sats: o.sats})
+	s.x.Mu.Lock()
+	for _, o := range s.x.Books["btc"].Orders {
+		if o.ID == c || o.ID == known {
+			o.Status, o.Left = "filled", 0
+			s.x.Books["btc"].Legs = append(s.x.Books["btc"].Legs, &exchange.FillLeg{Order: o, Side: "sell", Price: o.Price, Sats: o.Sats})
 		}
 	}
-	legs := s.x.books["btc"].legs
-	if len(legs) != 2 || legs[0].order.id != known {
+	legs := s.x.Books["btc"].Legs
+	if len(legs) != 2 || legs[0].Order.ID != known {
 		t.Fatalf("%d fills", len(legs))
 	}
 	legs[0], legs[1] = legs[1], legs[0]
-	s.x.mu.Unlock()
-	was := s.vault().latest().UserSats
+	s.x.Mu.Unlock()
+	was := s.vault().Latest().UserSats
 	s.w.Tick()
 	s.w.Tick()
-	if got := s.vault().latest().UserSats; got != was-oneCoin/100 {
+	if got := s.vault().Latest().UserSats; got != was-oneCoin/100 {
 		t.Fatalf("the vault went from %d to %d: only the known order's fill should count", was, got)
 	}
 	if m := mine(); m[known] != "filled" || m[c] != "cancelled" {
@@ -721,54 +727,27 @@ func TestOldCopyBuy(t *testing.T) {
 	s.cashFor(2 * oneCoin)
 	s.ok(s.w.Capacity("btc", oneCoin))
 	s.mine(1)
-	price, _, _ := s.x.priceOf("btc")
-	s.w.buys = map[string]*wBuy{"btc": {Sats: oneCoin / 10, Most: price * 2, At: "buy", Until: time.Now().Add(time.Hour).Unix()}}
+	price, _, _ := s.x.PriceOf("btc")
+	s.w.Buys = map[string]*wallet.WBuy{"btc": {Sats: oneCoin / 10, Most: price * 2, At: "buy", Until: time.Now().Add(time.Hour).Unix()}}
 	old := s.copyFile()
 	s.w.Tick()
-	s.w.buyTick()
-	if b := s.w.buys["btc"]; !b.OK {
+	s.w.BuyTick()
+	if b := s.w.Buys["btc"]; !b.OK {
 		t.Fatalf("the buy ended %q (%s)", b.End, b.Why)
 	}
-	want := s.x.vaults[s.vault().id].latest().UserSats
+	want := s.x.Vaults[s.vault().ID].Latest().UserSats
 	s.from2(old, nil)
 	for i := 0; i < 3; i++ {
 		s.w.Tick()
-		s.w.buyTick()
+		s.w.BuyTick()
 	}
-	if got := s.x.vaults[s.vault().id].latest().UserSats; got != want {
+	if got := s.x.Vaults[s.vault().ID].Latest().UserSats; got != want {
 		t.Fatalf("bought again: %d, was %d", got, want)
 	}
-	if b := s.w.buys["btc"]; b.End == "" || b.OK {
+	if b := s.w.Buys["btc"]; b.End == "" || b.OK {
 		t.Fatalf("the buy: %+v", b)
 	}
 	s.toldOf("in one step stopped")
-}
-
-// TestSecretsOnce: no secret comes twice for a state, however often offers
-// for it are dropped, and the newest one can be found again.
-func TestSecretsOnce(t *testing.T) {
-	k, _ := btcec.NewPrivateKey()
-	var n secrets
-	seen := map[string]bool{}
-	for i := 0; i < 3; i++ {
-		tries := 1 + 1000*(i%2)
-		for j := 0; j < tries; j++ {
-			s := n.secret(k, i)
-			if seen[string(s)] {
-				t.Fatalf("state %d: a secret came twice", i)
-			}
-			seen[string(s)] = true
-			if j == 0 && !bytes.Equal(findSecret(k, i, hash32(s)), s) {
-				t.Fatalf("state %d: its secret can't be found again", i)
-			}
-		}
-	}
-	other, _ := btcec.NewPrivateKey()
-	at := time.Now()
-	if findSecret(other, 0, hash32(n.secret(k, 3))) != nil {
-		t.Fatal("found with another key")
-	}
-	t.Logf("a search that finds nothing takes %v", time.Since(at).Round(time.Millisecond))
 }
 
 // TestOldCopyLies: the wallet takes over only what it can check.
@@ -779,10 +758,10 @@ func TestOldCopyLies(t *testing.T) {
 	old := s.copyFile()
 	s.ok(s.w.Order("btc", "sell", oneCoin/10))
 	s.ok(s.w.Order("btc", "sell", oneCoin/10))
-	id := s.vault().id
-	xv := s.x.vaults[id]
-	look := func(have int) LookResp {
-		r, err := s.x.lookVault(LookReq{Account: s.w.Account, Chain: "btc", VaultID: id, Have: have, Gens: 1})
+	id := s.vault().ID
+	xv := s.x.Vaults[id]
+	look := func(have int) talk.LookResp {
+		r, err := s.x.LookVault(talk.LookReq{Account: s.w.Account, Chain: "btc", VaultID: id, Have: have, Gens: 1})
 		s.ok(err)
 		return r
 	}
@@ -791,30 +770,30 @@ func TestOldCopyLies(t *testing.T) {
 			t.Fatalf("the exchange gives away a secret of state #%d", r.Index)
 		}
 	}
-	for name, lie := range map[string]func(r *LookResp){
-		"split":        func(r *LookResp) { r.States[2].UserSats -= 1000; r.States[2].ExchSats += 1000 },
-		"signature":    func(r *LookResp) { r.States[2].UserSigE = r.States[1].UserSigE },
-		"no signature": func(r *LookResp) { r.States[2].UserSigE = nil },
-		"gap":          func(r *LookResp) { r.States = append(r.States[:1:1], r.States[2:]...) },
-		"short":        func(r *LookResp) { r.States = r.States[:2] },
-		"secret":       func(r *LookResp) { r.States[1].RSecret = r.States[0].RSecret },
-		"other past":   func(r *LookResp) { r.States[0].RHash = r.States[1].RHash },
-		"generation":   func(r *LookResp) { r.States[2].Gen = 1 },
-		"new output": func(r *LookResp) {
-			g := genRecOf(xv.gens[0])
+	for name, lie := range map[string]func(r *talk.LookResp){
+		"split":        func(r *talk.LookResp) { r.States[2].UserSats -= 1000; r.States[2].ExchSats += 1000 },
+		"signature":    func(r *talk.LookResp) { r.States[2].UserSigE = r.States[1].UserSigE },
+		"no signature": func(r *talk.LookResp) { r.States[2].UserSigE = nil },
+		"gap":          func(r *talk.LookResp) { r.States = append(r.States[:1:1], r.States[2:]...) },
+		"short":        func(r *talk.LookResp) { r.States = r.States[:2] },
+		"secret":       func(r *talk.LookResp) { r.States[1].RSecret = r.States[0].RSecret },
+		"other past":   func(r *talk.LookResp) { r.States[0].RHash = r.States[1].RHash },
+		"generation":   func(r *talk.LookResp) { r.States[2].Gen = 1 },
+		"new output": func(r *talk.LookResp) {
+			g := rules.GenRecOf(xv.Gens[0])
 			g.ExitSigX = nil
-			r.Gens = []genRec{g}
+			r.Gens = []talk.GenRec{g}
 		},
 	} {
 		s.from2(old, nil)
 		r := look(1)
 		lie(&r)
-		if err := s.w.takeOver(s.w.chains["btc"], s.vault(), r); err == nil {
+		if err := s.w.TakeOver(s.w.Chains["btc"], s.vault(), r); err == nil {
 			t.Errorf("%s: taken over", name)
 		} else {
 			t.Logf("%s: %v", name, err)
 		}
-		if v := s.vault(); len(v.states) != 2 || v.states[1].revoked || len(v.gens) != 1 {
+		if v := s.vault(); len(v.States) != 2 || v.States[1].Revoked || len(v.Gens) != 1 {
 			t.Errorf("%s: something changed", name)
 		}
 	}
@@ -822,19 +801,19 @@ func TestOldCopyLies(t *testing.T) {
 	// be published, and the state can't be traded from.
 	s.from2(old, nil)
 	r := look(1)
-	l := xv.latest()
-	_, theirs := newSecret()
-	st, err := xv.def.buildState(xv.gens[0], l.Index, 0, l.Label, l.UserSats, l.ExchSats, l.rHash, theirs)
+	l := xv.Latest()
+	_, theirs := rules.NewSecret()
+	st, err := xv.Def.BuildState(xv.Gens[0], l.Index, 0, l.Label, l.UserSats, l.ExchSats, l.RHash, theirs)
 	s.ok(err)
-	r.States[2].UHash, r.States[2].ExchSigU = theirs, xv.def.statePath(xv.gens[0]).sign(st.utx, xv.key)
-	s.ok(s.w.takeOver(s.w.chains["btc"], s.vault(), r))
+	r.States[2].UHash, r.States[2].ExchSigU = theirs, xv.Def.StatePath(xv.Gens[0]).Sign(st.Utx, xv.Key)
+	s.ok(s.w.TakeOver(s.w.Chains["btc"], s.vault(), r))
 	v := s.vault()
-	v.sure = true
-	if !v.stuck() || s.w.mayPublish(s.w.chains["btc"], v, v.gen(), v.latest()) {
+	v.Sure = true
+	if !v.Stuck() || s.w.MayPublish(s.w.Chains["btc"], v, v.Gen(), v.Latest()) {
 		t.Fatal("the wallet would publish a state with a secret that isn't its own")
 	}
 	// Someone else's vault.
-	if _, err := s.x.lookVault(LookReq{Account: "mallory", Chain: "btc", VaultID: id}); err == nil {
+	if _, err := s.x.LookVault(talk.LookReq{Account: "mallory", Chain: "btc", VaultID: id}); err == nil {
 		t.Fatal("anyone can look at the vault")
 	}
 }
@@ -847,46 +826,46 @@ func TestOldCopyEthereum(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := newSplitEth(t, "eth")
 			back := func(data []byte) {
-				s.from2(data, func(w *Wallet) { w.AttachEVM("eth", s.ee.Endpoint()) })
+				s.from2(data, func(w *wallet.Wallet) { w.AttachEVM("eth", s.ee.Endpoint()) })
 			}
 			empty := s.copyFile()
-			s.ok(s.w.EthOpen("eth", unit, pq))
+			s.ok(s.w.EthOpen("eth", basics.Unit, pq))
 			unregistered := s.copyFile()
 			s.mine(1)
-			s.ok(s.w.EthOrder("eth", "sell", unit/10))
+			s.ok(s.w.Order("eth", "sell", basics.Unit/10))
 			early := s.copyFile()
-			s.ok(s.w.EthOrder("eth", "sell", unit/10))
-			s.ok(s.w.EthCapacity("eth", unit))
+			s.ok(s.w.Order("eth", "sell", basics.Unit/10))
+			s.ok(s.w.Capacity("eth", basics.Unit))
 			capacity := s.copyFile()
 			s.ee.MineEth(1, 0) // (the wallet doesn't sign the new split yet)
 			s.x.Tick()
 			check := func(what string, user int64) {
 				t.Helper()
-				v, xv := s.w.evm["eth"].vault, s.x.evm["eth"].vaults
-				if v == nil || v.latest().UserSats != user || xv[v.key()].latest().UserSats != user || len(v.states) != len(xv[v.key()].states) {
+				v, xv := s.w.EVM["eth"].Vault, s.x.EVM["eth"].Vaults
+				if v == nil || v.Latest().UserSats != user || xv[v.Key()].Latest().UserSats != user || len(v.States) != len(xv[v.Key()].States) {
 					t.Fatalf("%s: %+v", what, v)
 				}
 			}
 			back(early)
 			s.w.Tick()
 			s.w.Tick()
-			fee := capacityFee(unit)
-			check("before the last trade and the capacity", unit*8/10-fee)
+			fee := rules.CapacityFee(basics.Unit)
+			check("before the last trade and the capacity", basics.Unit*8/10-fee)
 			s.toldOf("caught up with the exchange")
-			left := unit*8/10 - fee
+			left := basics.Unit*8/10 - fee
 			for what, data := range map[string][]byte{"no vault": empty, "not registered": unregistered, "early": early, "capacity": capacity} {
 				back(data)
 				s.w.Tick()
-				s.ok(s.w.EthOrder("eth", "sell", unit/100))
-				left -= unit / 100
+				s.ok(s.w.Order("eth", "sell", basics.Unit/100))
+				left -= basics.Unit / 100
 				check(what, left)
-				if v := s.w.evm["eth"].vault; pq && v.pq.book.next < len(v.states) {
-					t.Fatalf("%s: only %d one-time keys marked as used after %d states", what, v.pq.book.next, len(v.states))
+				if v := s.w.EVM["eth"].Vault; pq && v.PQ.Book.Next < len(v.States) {
+					t.Fatalf("%s: only %d one-time keys marked as used after %d states", what, v.PQ.Book.Next, len(v.States))
 				}
 			}
 			back(empty)
-			s.refused(s.w.EthOpen("eth", unit/10, false), "just found it again")
-			s.ok(s.w.EthSettle("eth"))
+			s.refused(s.w.EthOpen("eth", basics.Unit/10, false), "just found it again")
+			s.ok(s.w.Settle("eth"))
 			s.mine(1)
 			back(early)
 			s.mine(1)
@@ -901,10 +880,10 @@ func TestOldCopyEthereum(t *testing.T) {
 // before each step that can't be undone; if it can't be, the step isn't taken.
 func TestSafeCopy(t *testing.T) {
 	askAtOnce(t)
-	askAgain = time.Millisecond
-	defer func() { askAgain = 300 * time.Millisecond }()
+	wallet.AskAgain = time.Millisecond
+	defer func() { wallet.AskAgain = 300 * time.Millisecond }()
 	s := newSplit(t, "btc")
-	tw, err := NewTower(map[string]UTXOConfig{}, map[string]string{})
+	tw, err := watchtower.NewTower(map[string]nodes.UTXOConfig{}, map[string]string{})
 	s.ok(err)
 	var down, deaf bool // unreachable; takes copies without answering
 	h := tw.Handler()
@@ -920,12 +899,12 @@ func TestSafeCopy(t *testing.T) {
 	defer srv.Close()
 	s.w.SetName("alice")
 	s.w.SaveTo(filepath.Join(t.TempDir(), "wallet-alice.json"))
-	s.w.tower = srv.URL // (only for turning it on: the test is about the copy)
+	s.w.Tower = srv.URL // (only for turning it on: the test is about the copy)
 	s.ok(s.w.BackupOn(testBackupPass))
-	s.w.tower = ""
+	s.w.Tower = ""
 	fromServer := func() {
 		t.Helper()
-		data, _, err := FetchBackup(srv.URL, "alice", testBackupPass)
+		data, _, err := wallet.FetchBackup(srv.URL, "alice", testBackupPass)
 		s.ok(err)
 		s.from2(data, nil)
 		s.w.SaveTo(filepath.Join(t.TempDir(), "wallet-alice.json"))
@@ -943,25 +922,25 @@ func TestSafeCopy(t *testing.T) {
 		t.Fatal("the server's copy doesn't have the vault")
 	}
 	s.ok(s.w.Order("btc", "sell", oneCoin/10))
-	n := len(s.vault().states)
+	n := len(s.vault().States)
 	fromServer()
-	if len(s.vault().states) != n || s.vault().latest().UserSats != s.x.vaults[s.vault().id].latest().UserSats {
-		t.Fatalf("the server's copy has %d states, want %d", len(s.vault().states), n)
+	if len(s.vault().States) != n || s.vault().Latest().UserSats != s.x.Vaults[s.vault().ID].Latest().UserSats {
+		t.Fatalf("the server's copy has %d states, want %d", len(s.vault().States), n)
 	}
 
 	down = true
 	s.refused(s.w.Order("btc", "sell", oneCoin/10), "nothing was handed over")
-	if x := s.x.vaults[s.vault().id]; len(x.states) != n || len(s.vault().states) != n {
-		t.Fatalf("a trade happened: %d and %d states", len(x.states), len(s.vault().states))
+	if x := s.x.Vaults[s.vault().ID]; len(x.States) != n || len(s.vault().States) != n {
+		t.Fatalf("a trade happened: %d and %d states", len(x.States), len(s.vault().States))
 	}
 	// The offer couldn't be given back either. It is as soon as the server
 	// answers again, without another trade.
-	if s.x.vaults[s.vault().id].pend == nil {
+	if s.x.Vaults[s.vault().ID].Pend == nil {
 		t.Fatal("no offer is out")
 	}
 	down = false
 	s.w.Tick()
-	if s.x.vaults[s.vault().id].pend != nil {
+	if s.x.Vaults[s.vault().ID].Pend != nil {
 		t.Fatal("the offer is still out")
 	}
 	deaf = true
@@ -975,8 +954,8 @@ func TestSafeCopy(t *testing.T) {
 	fromServer()
 	s.ok(s.w.Settle("btc"))
 	s.mine(1)
-	if v := s.vault(); v.closed != "settled" {
-		t.Fatalf("closed %q", v.closed)
+	if v := s.vault(); v.Closed != "settled" {
+		t.Fatalf("closed %q", v.Closed)
 	}
 
 	// Another device took over: this one stops.
@@ -1010,12 +989,12 @@ func TestOldCopySwap(t *testing.T) {
 		for _, since := range []string{"waiting", "finished", "given up"} {
 			what := from + " to " + to + ", " + since + map[bool]string{true: ", no cash"}[poor]
 			if poor {
-				e.x.mu.Lock()
-				e.x.cash[e.w.Account] = 0
-				e.x.mu.Unlock()
+				e.x.Mu.Lock()
+				e.x.CashOf[e.w.Account] = 0
+				e.x.Mu.Unlock()
 			}
 			f0, t0 := e.agree(from), e.agree(to)
-			got := coinsFor(orderCost(sats, e.price(from)), e.price(to))
+			got := basics.CoinsFor(basics.OrderCost(sats, e.price(from)), e.price(to))
 			e.line.lose(commitPath(first), 2, false) // the first side's answer
 			e.unfinished(e.w.Swap(from, to, sats))
 			copied, err := os.ReadFile(file)
@@ -1037,10 +1016,10 @@ func TestOldCopySwap(t *testing.T) {
 				} else {
 					bought = 0
 				}
-				if isEVM(last) {
-					e.x.evm[last].vaults[e.w.evm[last].vault.key()].pend = nil
+				if nodes.IsEVM(last) {
+					e.x.EVM[last].Vaults[e.w.EVM[last].Vault.Key()].Pend = nil
 				} else {
-					e.x.vaults[e.w.chains[last].vault.id].pend = nil
+					e.x.Vaults[e.w.Chains[last].Vault.ID].Pend = nil
 				}
 			}
 			e.ok(os.WriteFile(file, copied, 0o600))
@@ -1050,8 +1029,8 @@ func TestOldCopySwap(t *testing.T) {
 			if a, b := e.agree(from), e.agree(to); a != f0-sold || b < t0+bought-1 || b > t0+bought+1 {
 				t.Fatalf("%s: shares %d and %d, want %d and %d", what, a, b, f0-sold, t0+bought)
 			}
-			if n := e.said("Only half of a swap happened") - told; e.w.swap != nil || n != map[bool]int{true: 1}[since == "given up"] {
-				t.Fatalf("%s: swap left: %v, told %d times", what, e.w.swap != nil, n)
+			if n := e.said("Only half of a swap happened") - told; e.w.SwapOpen != nil || n != map[bool]int{true: 1}[since == "given up"] {
+				t.Fatalf("%s: swap left: %v, told %d times", what, e.w.SwapOpen != nil, n)
 			}
 			e.ok(e.trade(from, "sell", sats/10)) // it can go on trading
 			e.ok(e.trade(to, "sell", sats/100))
@@ -1068,32 +1047,32 @@ func TestOldCopyLeftUnregistered(t *testing.T) {
 		pq := pq
 		t.Run(map[bool]string{false: "Ordinary", true: "Quantum"}[pq], func(t *testing.T) {
 			s := newSplitEth(t, "eth")
-			s.ok(s.w.EthOpen("eth", unit, pq))
-			key := s.w.evm["eth"].vault.key()
+			s.ok(s.w.EthOpen("eth", basics.Unit, pq))
+			key := s.w.EVM["eth"].Vault.Key()
 			s.ok(s.ee.MineEth(1, 0)) // nobody tells the exchange
 			old := s.copyFile()
-			s.ok(s.w.EthExit("eth"))
+			s.ok(s.w.Exit("eth"))
 			s.ok(s.ee.MineEth(1, 0))
-			if v := s.x.evm["eth"].vaults[key]; v != nil {
+			if v := s.x.EVM["eth"].Vaults[key]; v != nil {
 				t.Fatalf("the exchange has %+v", v)
 			}
-			s.from2(old, func(w *Wallet) { w.AttachEVM("eth", s.ee.Endpoint()) })
+			s.from2(old, func(w *wallet.Wallet) { w.AttachEVM("eth", s.ee.Endpoint()) })
 			for i := 0; i < 3; i++ {
 				s.w.Tick()
 			}
-			v := s.w.evm["eth"].vault
-			if v == nil || v.key() != key || v.closed != "" {
+			v := s.w.EVM["eth"].Vault
+			if v == nil || v.Key() != key || v.Closed != "" {
 				t.Fatalf("the copy lost the vault: %+v", v)
 			}
-			s.refused(s.w.EthClaim("eth"), "")
+			s.refused(s.w.Claim("eth"), "")
 			s.skipDay()
 			before := s.w.EthBalance("eth")
-			s.ok(s.w.EthClaim("eth"))
+			s.ok(s.w.Claim("eth"))
 			s.mine(1)
-			if got := s.w.EthBalance("eth") - before; got < unit-1_000_000 {
-				t.Fatalf("got %d back of %d", got, int64(unit))
+			if got := s.w.EthBalance("eth") - before; got < basics.Unit-1_000_000 {
+				t.Fatalf("got %d back of %d", got, int64(basics.Unit))
 			}
-			if v := s.w.evm["eth"].vault; v != nil && v.closed == "" {
+			if v := s.w.EVM["eth"].Vault; v != nil && v.Closed == "" {
 				t.Fatalf("the vault is still open: %+v", v)
 			}
 		})
@@ -1106,9 +1085,9 @@ func TestOldCopyLeftUnregistered(t *testing.T) {
 // publishing it would cost the vault.
 func TestOldCopyCalledOff(t *testing.T) {
 	askAtOnce(t)
-	was := askAgain
-	askAgain = time.Millisecond
-	defer func() { askAgain = was }()
+	was := wallet.AskAgain
+	wallet.AskAgain = time.Millisecond
+	defer func() { wallet.AskAgain = was }()
 	for _, k := range []struct {
 		name            string
 		hidden, offline bool
@@ -1116,7 +1095,7 @@ func TestOldCopyCalledOff(t *testing.T) {
 		k := k
 		t.Run(k.name, func(t *testing.T) {
 			s := newSplitKind(t, "btc", k.hidden)
-			tw, err := NewTower(map[string]UTXOConfig{"btc": s.eng.cfg}, map[string]string{"btc": s.eng.RPCAddr()})
+			tw, err := watchtower.NewTower(map[string]nodes.UTXOConfig{"btc": s.eng.Cfg}, map[string]string{"btc": s.eng.RPCAddr()})
 			s.ok(err)
 			deaf, took, h := false, 0, tw.Handler() // takes one copy without answering, then none
 			srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
@@ -1141,54 +1120,54 @@ func TestOldCopyCalledOff(t *testing.T) {
 			s.ok(s.w.Order("btc", "buy", oneCoin/10)) // so the state pays more than the deposit
 			s.w.Tick()
 			v := s.vault()
-			agreed := v.latest()
+			agreed := v.Latest()
 			deaf = true
 			s.refused(s.w.Order("btc", "buy", oneCoin/20), "couldn't be brought up to date")
-			mid, _, err := FetchBackup(srv.URL, "alice", testBackupPass)
+			mid, _, err := wallet.FetchBackup(srv.URL, "alice", testBackupPass)
 			s.ok(err)
 			deaf = false
 			s.w.Tick() // puts the copy right, then gives the offer up
-			xv := s.x.vaults[v.id]
-			if xv.pend != nil || len(xv.dropped) != 1 {
-				t.Fatalf("the offer is still out: %+v, %d given up", xv.pend, len(xv.dropped))
+			xv := s.x.Vaults[v.ID]
+			if xv.Pend != nil || len(xv.Dropped) != 1 {
+				t.Fatalf("the offer is still out: %+v, %d given up", xv.Pend, len(xv.Dropped))
 			}
 
 			if k.offline {
-				s.x.chains["btc"].mode = "offline"
+				s.x.Chains["btc"].Mode = "offline"
 			}
 			s.from2(mid, nil)
-			if v = s.vault(); v.wait == nil || v.latest().Index != agreed.Index+1 {
-				t.Fatalf("the copy isn't from the middle of the trade: %+v", v.latest())
+			if v = s.vault(); v.Wait == nil || v.Latest().Index != agreed.Index+1 {
+				t.Fatalf("the copy isn't from the middle of the trade: %+v", v.Latest())
 			}
 			s.w.Tick()
 			if !k.offline {
-				if v.wait != nil || v.latest().Index != agreed.Index {
-					t.Fatalf("still at state #%d, waiting for %+v", v.latest().Index, v.wait)
+				if v.Wait != nil || v.Latest().Index != agreed.Index {
+					t.Fatalf("still at state #%d, waiting for %+v", v.Latest().Index, v.Wait)
 				}
 				s.toldOf("was called off")
 				s.ok(s.w.Order("btc", "buy", oneCoin/20))
-				if !bytes.Equal(s.x.vaults[v.id].latest().uHash, v.latest().uHash) || bytes.Equal(v.latest().uHash, xv.dropped[0].uHash) {
+				if !bytes.Equal(s.x.Vaults[v.ID].Latest().UHash, v.Latest().UHash) || bytes.Equal(v.Latest().UHash, xv.Dropped[0].UHash) {
 					t.Fatal("the next state isn't a new one")
 				}
 				s.ok(s.w.Settle("btc"))
 				s.mine(1)
-				if v.closed != "settled" {
-					t.Fatalf("closed %q", v.closed)
+				if v.Closed != "settled" {
+					t.Fatalf("closed %q", v.Closed)
 				}
 				return
 			}
 			s.ok(s.w.Exit("btc"))
-			for i := 0; i < int(v.def.delay)/2+2; i++ { // past the point where the wallet stops waiting for the exchange
+			for i := 0; i < int(v.Def.Delay)/2+2; i++ { // past the point where the wallet stops waiting for the exchange
 				s.ok(s.eng.Mine(1))
-				if i%12 == 0 || i > int(v.def.delay)/2-2 {
+				if i%12 == 0 || i > int(v.Def.Delay)/2-2 {
 					s.w.Tick()
 				}
 			}
-			if v.published != nil {
-				t.Fatalf("the wallet published state #%d (called off: %v)", v.published.Index, v.published.Index > agreed.Index)
+			if v.Published != nil {
+				t.Fatalf("the wallet published state #%d (called off: %v)", v.Published.Index, v.Published.Index > agreed.Index)
 			}
 			tw.Tick() // it holds the agreed one
-			if !s.w.chains["btc"].c.isSeen(agreed.utx) {
+			if !s.w.Chains["btc"].C.IsSeen(agreed.Utx) {
 				t.Fatal("the watchtower didn't publish the agreed state")
 			}
 		})
@@ -1204,21 +1183,21 @@ func TestOldCopyExchangeAway(t *testing.T) {
 		pq := pq
 		t.Run(map[bool]string{false: "Ordinary", true: "Quantum"}[pq], func(t *testing.T) {
 			s := newSplitEth(t, "eth")
-			s.ok(s.w.EthOpen("eth", unit, pq))
+			s.ok(s.w.EthOpen("eth", basics.Unit, pq))
 			old := s.copyFile()
 			s.mine(1)
-			s.ok(s.w.EthOrder("eth", "sell", unit/10))
-			s.x.evm["eth"].mode = "offline"
-			s.from2(old, func(w *Wallet) { w.AttachEVM("eth", s.ee.Endpoint()) })
+			s.ok(s.w.Order("eth", "sell", basics.Unit/10))
+			s.x.EVM["eth"].Mode = "offline"
+			s.from2(old, func(w *wallet.Wallet) { w.AttachEVM("eth", s.ee.Endpoint()) })
 			s.w.Tick()
 			s.w.Tick()
-			s.x.evm["eth"].mode = "honest"
+			s.x.EVM["eth"].Mode = "honest"
 			s.w.Tick()
-			if v := s.w.evm["eth"].vault; len(v.states) != 2 || v.openWhy != "" {
-				t.Fatalf("%d states, waiting for %q", len(v.states), v.openWhy)
+			if v := s.w.EVM["eth"].Vault; len(v.States) != 2 || v.OpenWhy != "" {
+				t.Fatalf("%d states, waiting for %q", len(v.States), v.OpenWhy)
 			}
-			s.ok(s.w.EthOrder("eth", "sell", unit/10))
-			s.ok(s.w.EthSettle("eth"))
+			s.ok(s.w.Order("eth", "sell", basics.Unit/10))
+			s.ok(s.w.Settle("eth"))
 		})
 	}
 }
@@ -1227,41 +1206,41 @@ func TestOldCopyExchangeAway(t *testing.T) {
 // exchange wouldn't say (too many requests). That's no sign that it's adding any.
 func TestCapacityAskedAway(t *testing.T) {
 	s := newSplitEth(t, "eth")
-	s.ok(s.w.EthOpen("eth", unit, false))
+	s.ok(s.w.EthOpen("eth", basics.Unit, false))
 	s.mine(1)
 	busy := true
-	real := s.w.base
+	real := s.w.Base
 	h := s.x.Handler()
 	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		if busy {
-			http.Error(rw, tooManyWallet, http.StatusTooManyRequests)
+			http.Error(rw, basics.TooManyWallet, http.StatusTooManyRequests)
 			return
 		}
 		h.ServeHTTP(rw, r)
 	}))
 	defer srv.Close()
-	s.w.base = srv.URL
-	defer func() { s.w.base = real }()
-	v := s.w.evm["eth"].vault
-	v.capPending, v.capUnsure, v.capSats = true, true, unit/10 // as after a request without an answer
+	s.w.Base = srv.URL
+	defer func() { s.w.Base = real }()
+	v := s.w.EVM["eth"].Vault
+	v.CapPending, v.CapUnsure, v.CapSats = true, true, basics.Unit/10 // as after a request without an answer
 	s.w.Tick()
-	if !v.capPending || !v.capUnsure {
+	if !v.CapPending || !v.CapUnsure {
 		t.Fatal("it isn't waiting for an answer any more")
 	}
 	busy = false
 	s.w.Tick()
 	s.toldOf("the request never reached the exchange")
-	for _, n := range s.w.notices {
+	for _, n := range s.w.NoticeList {
 		if strings.Contains(n.Text, "after all") {
 			t.Fatalf("told that it is being added: %q", n.Text)
 		}
 	}
-	for _, h := range s.w.hist {
+	for _, h := range s.w.Hist {
 		if h.Kind == "capacity" {
 			t.Fatal("the history has buying capacity that was never added")
 		}
 	}
-	if v.capPending || v.capUnsure {
+	if v.CapPending || v.CapUnsure {
 		t.Fatal("still waiting for it")
 	}
 }
@@ -1271,32 +1250,32 @@ func TestCapacityAskedAway(t *testing.T) {
 func TestOldCopyOtherCapacity(t *testing.T) {
 	askAtOnce(t)
 	s := newSplitEth(t, "eth")
-	s.ok(s.w.EthOpen("eth", unit, false))
+	s.ok(s.w.EthOpen("eth", basics.Unit, false))
 	s.mine(1)
-	v := s.w.evm["eth"].vault
-	v.capPending, v.capUnsure, v.capSats = true, true, unit/20 // as while asking for it
+	v := s.w.EVM["eth"].Vault
+	v.CapPending, v.CapUnsure, v.CapSats = true, true, basics.Unit/20 // as while asking for it
 	old := s.copyFile()
-	v.capPending, v.capUnsure = false, false
-	s.ok(s.w.EthCapacity("eth", unit/10))
-	s.from2(old, func(w *Wallet) { w.AttachEVM("eth", s.ee.Endpoint()) })
+	v.CapPending, v.CapUnsure = false, false
+	s.ok(s.w.Capacity("eth", basics.Unit/10))
+	s.from2(old, func(w *wallet.Wallet) { w.AttachEVM("eth", s.ee.Endpoint()) })
 	s.w.Tick()
 	s.mine(1)
 	s.w.Tick()
-	if v = s.w.evm["eth"].vault; len(v.states) != 2 || v.capPending || v.latest().ExchSats != unit/10+capacityFee(unit/10) {
-		t.Fatalf("still waiting (%v): %+v", v.capPending, v.latest())
+	if v = s.w.EVM["eth"].Vault; len(v.States) != 2 || v.CapPending || v.Latest().ExchSats != basics.Unit/10+rules.CapacityFee(basics.Unit/10) {
+		t.Fatalf("still waiting (%v): %+v", v.CapPending, v.Latest())
 	}
-	s.ok(s.w.EthOrder("eth", "sell", unit/10))
+	s.ok(s.w.Order("eth", "sell", basics.Unit/10))
 }
 
 // TestTooManyRequests: a server that is asked too often turns requests away
 // without looking at them. That says nothing about the request before.
 func TestTooManyRequests(t *testing.T) {
 	askAtOnce(t)
-	was := askAgain
-	askAgain = time.Millisecond
-	defer func() { askAgain = was }()
+	was := wallet.AskAgain
+	wallet.AskAgain = time.Millisecond
+	defer func() { wallet.AskAgain = was }()
 	s := newSplit(t, "btc")
-	tw, err := NewTower(map[string]UTXOConfig{"btc": s.eng.cfg}, map[string]string{"btc": s.eng.RPCAddr()})
+	tw, err := watchtower.NewTower(map[string]nodes.UTXOConfig{"btc": s.eng.Cfg}, map[string]string{"btc": s.eng.RPCAddr()})
 	s.ok(err)
 	placed, busy := 0, false
 	xh, th := s.x.Handler(), tw.Handler()
@@ -1321,13 +1300,13 @@ func TestTooManyRequests(t *testing.T) {
 	}))
 	defer srv.Close()
 	s.open()
-	s.w.base = srv.URL
-	if _, err := s.w.PlaceOrder("btc", "sell", dollars(70_000), oneCoin/10); !isUnfinished(err) {
+	s.w.Base = srv.URL
+	if _, err := s.w.PlaceOrder("btc", "sell", basics.Dollars(70_000), oneCoin/10); !wallet.IsUnfinished(err) {
 		t.Fatalf("the wallet is sure of what happened to its order: %v", err)
 	}
 	s.w.Tick()
-	if len(s.w.orders) != 1 {
-		t.Fatalf("the wallet knows %d orders", len(s.w.orders))
+	if len(s.w.Placed) != 1 {
+		t.Fatalf("the wallet knows %d orders", len(s.w.Placed))
 	}
 	s.toldOf("was placed after all")
 
@@ -1336,89 +1315,89 @@ func TestTooManyRequests(t *testing.T) {
 	old := s.copyFile()
 	busy = true
 	s.from2(old, nil)
-	s.x.chains["btc"].mode = "offline" // so the wallet can't be sure of its newest state
-	s.w.towerSend(true)
-	if s.w.towerAsked {
+	s.x.Chains["btc"].Mode = "offline" // so the wallet can't be sure of its newest state
+	s.w.TowerSend(true)
+	if s.w.TowerAsked {
 		t.Fatal("the wallet takes that for its watchtower's answer")
 	}
 	busy = false
-	s.ok(s.w.towerSend(true))
-	if !s.w.towerAsked || len(s.w.towerKnew) != 1 {
-		t.Fatalf("the watchtower's answer: asked %v, %d", s.w.towerAsked, len(s.w.towerKnew))
+	s.ok(s.w.TowerSend(true))
+	if !s.w.TowerAsked || len(s.w.TowerKnew) != 1 {
+		t.Fatalf("the watchtower's answer: asked %v, %d", s.w.TowerAsked, len(s.w.TowerKnew))
 	}
 }
 
 // TestManyVaultsLooked: among many vaults of other wallets the exchange still
 // finds one that nobody registered, and it remembers how far it looked.
 func TestManyVaultsLooked(t *testing.T) {
-	most, back := ownedMost, ownersBack
-	ownedMost, ownersBack = 4, 3
-	t.Cleanup(func() { ownedMost, ownersBack = most, back })
+	most, back := exchange.OwnedMost, exchange.OwnersBack
+	exchange.OwnedMost, exchange.OwnersBack = 4, 3
+	t.Cleanup(func() { exchange.OwnedMost, exchange.OwnersBack = most, back })
 	e := newFinish(t)
 	c := e.ee
 	crowd := func(n int) {
 		t.Helper()
 		for i := 0; i < n; i++ {
-			_, err := c.callStr("eth_sendTransaction", map[string]string{"from": c.faucetAddr, "to": e.x.evm[third].c.contract, "value": "0x3e8", "gas": "0x493e0",
-				"data": calldata("open(address,uint64)", wordAddr(e.x.evm[third].addr), wordU(60))})
+			_, err := c.CallStr("eth_sendTransaction", map[string]string{"from": c.FaucetAddr, "to": e.x.EVM[third].C.Contract, "value": "0x3e8", "gas": "0x493e0",
+				"data": nodes.Calldata("open(address,uint64)", nodes.WordAddr(e.x.EVM[third].Addr), nodes.WordU(60))})
 			e.ok(err)
 		}
-		_, err := c.call("evm_mine")
+		_, err := c.Call("evm_mine")
 		e.ok(err)
 	}
 	next := func() int64 {
-		b, err := c.ethCallTo(e.x.evm[third].c.contract, calldata("nextId()"))
+		b, err := c.EthCallTo(e.x.EVM[third].C.Contract, nodes.Calldata("nextId()"))
 		e.ok(err)
 		return new(big.Int).SetBytes(b).Int64()
 	}
-	at := func() int64 { return e.x.evm[third].ownersAt[strings.ToLower(e.x.evm[third].c.contract)] }
+	at := func() int64 { return e.x.EVM[third].OwnersAt[strings.ToLower(e.x.EVM[third].C.Contract)] }
 	for i := 0; at() != next(); i++ { // first the vaults that earlier tests left on this chain
 		if i > 500 {
 			t.Fatalf("%d of %d", at(), next())
 		}
-		e.x.evm[third].scanned = time.Time{}
+		e.x.EVM[third].Scanned = time.Time{}
 		e.x.Tick()
 	}
 	crowd(13)
-	we := e.w.evm[third]
-	we.seek = seek{seeking: true}
-	e.w.mu.Lock()
-	err := e.w.ethFind(we)
-	e.w.mu.Unlock()
-	if err != nil || we.seeking || at() != next() {
+	we := e.w.EVM[third]
+	we.Seek = wallet.Seek{Seeking: true}
+	e.w.Mu.Lock()
+	err := e.w.EthFind(we)
+	e.w.Mu.Unlock()
+	if err != nil || we.Seeking || at() != next() {
 		t.Fatalf("still looking: %v, %d of %d", err, at(), next())
 	}
 	// By itself, a few at a time.
 	crowd(6)
-	e.x.evm[third].scanned = time.Time{}
+	e.x.EVM[third].Scanned = time.Time{}
 	e.x.Tick()
 	if got := next() - at(); got != 2 {
 		t.Fatalf("%d left to look at, want 2", got)
 	}
-	e.x.evm[third].scanned = time.Time{}
+	e.x.EVM[third].Scanned = time.Time{}
 	e.x.Tick()
-	e.ok(e.x.saveNow())
+	e.ok(e.x.SaveNow())
 	e.restartExchange()
-	if xe := e.x.evm[third]; at() != next() || len(xe.owners) < 19 {
-		t.Fatalf("after a restart at %d of %d, %d known", at(), next(), len(xe.owners))
+	if xe := e.x.EVM[third]; at() != next() || len(xe.Owners) < 19 {
+		t.Fatalf("after a restart at %d of %d, %d known", at(), next(), len(xe.Owners))
 	}
 	// A vault whose wallet never got to register it is found among them.
 	e.line.lose("/v1/eth/open", 1, true)
-	e.w.EthOpen(third, unit/2, false)
+	e.w.EthOpen(third, basics.Unit/2, false)
 	e.line.lose("", 0, false)
 	e.mineAll()
-	v := we.vault
+	v := we.Vault
 	if v == nil {
 		t.Fatal("no vault")
 	}
 	crowd(5)
-	key := v.key()
-	we.vault, we.seek = nil, seek{seeking: true}
-	e.w.mu.Lock()
-	err = e.w.ethFind(we)
-	e.w.mu.Unlock()
-	if err != nil || we.vault == nil || we.vault.key() != key {
-		t.Fatalf("not found: %v, %+v", err, we.vault)
+	key := v.Key()
+	we.Vault, we.Seek = nil, wallet.Seek{Seeking: true}
+	e.w.Mu.Lock()
+	err = e.w.EthFind(we)
+	e.w.Mu.Unlock()
+	if err != nil || we.Vault == nil || we.Vault.Key() != key {
+		t.Fatalf("not found: %v, %+v", err, we.Vault)
 	}
 	e.mineAll()
 	e.agree(third)
@@ -1429,19 +1408,19 @@ func TestManyVaultsLooked(t *testing.T) {
 // moment, also when it's opened again or from an older copy.
 func TestUnaskedCapacity(t *testing.T)        { runUnasked(t, "eth", false) }
 func TestUnaskedCapacityQuantum(t *testing.T) { runUnasked(t, "eth", true) }
-func TestUnaskedCapacitySolana(t *testing.T)  { runUnasked(t, solID, false) }
+func TestUnaskedCapacitySolana(t *testing.T)  { runUnasked(t, basics.SolID, false) }
 
 func runUnasked(t *testing.T, chain string, pq bool) {
 	askAtOnce(t)
-	const small = unit / 10
+	const small = basics.Unit / 10
 	start := func(t *testing.T) (s *splitEth, back func([]byte), adds func(sats int64, ask []byte)) {
 		s = newSplitEth(t, chain)
 		s.pq = pq
 		s.open()
-		back = func(data []byte) { s.from2(data, func(w *Wallet) { w.AttachEVM(chain, s.ee.Endpoint()) }) }
+		back = func(data []byte) { s.from2(data, func(w *wallet.Wallet) { w.AttachEVM(chain, s.ee.Endpoint()) }) }
 		adds = func(sats int64, ask []byte) {
 			t.Helper()
-			_, err := s.x.ethCapacity(EthCapacityReq{VaultID: s.w.evm[chain].vault.key(), Sats: sats, Chain: chain, Ask: ask})
+			_, err := s.x.EthCapacity(talk.EthCapacityReq{VaultID: s.w.EVM[chain].Vault.Key(), Sats: sats, Chain: chain, Ask: ask})
 			s.ok(err)
 		}
 		return s, back, adds
@@ -1456,34 +1435,34 @@ func runUnasked(t *testing.T, chain string, pq bool) {
 	noFee := func(t *testing.T, s *splitEth, want int64) {
 		t.Helper()
 		settle(s)
-		v := s.w.evm[chain].vault
-		if got := v.latest().UserSats; got != want {
+		v := s.w.EVM[chain].Vault
+		if got := v.Latest().UserSats; got != want {
 			t.Fatalf("your share went from %d to %d", want, got)
 		}
 		s.toldOf("you never asked for")
-		if n := s.w.unfinishedNote(chain); !strings.Contains(n, "never asked for") || !strings.Contains(n, "Request an exit") {
+		if n := s.w.UnfinishedNote(chain); !strings.Contains(n, "never asked for") || !strings.Contains(n, "Request an exit") {
 			t.Fatalf("the page says %q", n)
 		}
-		s.refused(s.w.EthOrder(chain, "sell", 1000), "never asked for")
+		s.refused(s.w.Order(chain, "sell", 1000), "never asked for")
 		s.ok(s.w.Admin(chain, "offline", 0))
 		was := s.w.EthBalance(chain)
-		s.ok(s.w.EthExit(chain))
+		s.ok(s.w.Exit(chain))
 		s.mine(1)
 		s.mine(1)
 		s.finish()
-		if n := s.w.unfinishedNote(chain); n != "" {
+		if n := s.w.UnfinishedNote(chain); n != "" {
 			t.Fatalf("after leaving, the page says %q", n)
 		}
-		if got := s.w.EthBalance(chain) - was; got < want-ethGas || v.closed == "" {
-			t.Fatalf("%q: leaving gave %d of %d", v.closed, got, want)
+		if got := s.w.EthBalance(chain) - was; got < want-ethGas || v.Closed == "" {
+			t.Fatalf("%q: leaving gave %d of %d", v.Closed, got, want)
 		}
 	}
 
 	t.Run("NeverAsked", func(t *testing.T) {
 		s, back, adds := start(t)
-		adds(5*unit, nil)
+		adds(5*basics.Unit, nil)
 		s.mine(1)
-		if got := s.w.evm[chain].vault.latest().UserSats; got != oneCoin {
+		if got := s.w.EVM[chain].Vault.Latest().UserSats; got != oneCoin {
 			t.Fatalf("your share is %d", got)
 		}
 		back(s.copyFile())
@@ -1493,9 +1472,9 @@ func runUnasked(t *testing.T, chain string, pq bool) {
 	t.Run("AnotherAmount", func(t *testing.T) {
 		s, back, adds := start(t)
 		old := s.copyFile()
-		we := s.w.evm[chain]
-		ask := s.w.capAsk(we, we.vault, 1, small)
-		adds(5*unit, ask)
+		we := s.w.EVM[chain]
+		ask := s.w.CapAsk(we, we.Vault, 1, small)
+		adds(5*basics.Unit, ask)
 		back(old)
 		noFee(t, s, oneCoin)
 	})
@@ -1503,13 +1482,13 @@ func runUnasked(t *testing.T, chain string, pq bool) {
 	t.Run("Twice", func(t *testing.T) {
 		for _, older := range []bool{false, true} {
 			s, back, adds := start(t)
-			we := s.w.evm[chain]
-			ask := s.w.capAsk(we, we.vault, 1, small)
-			s.ok(s.w.EthCapacity(chain, small))
+			we := s.w.EVM[chain]
+			ask := s.w.CapAsk(we, we.Vault, 1, small)
+			s.ok(s.w.Capacity(chain, small))
 			asking := s.copyFile()
 			settle(s)
-			want := oneCoin - capacityFee(small)
-			if l := we.vault.latest(); l.Index != 1 || l.UserSats != want {
+			want := oneCoin - rules.CapacityFee(small)
+			if l := we.Vault.Latest(); l.Index != 1 || l.UserSats != want {
 				t.Fatalf("the buying capacity isn't there: %+v", l)
 			}
 			adds(small, ask) // the same request once more
@@ -1524,23 +1503,23 @@ func runUnasked(t *testing.T, chain string, pq bool) {
 	t.Run("AskedBeforeTheUpdate", func(t *testing.T) {
 		// The wallet's file and the exchange are from before requests were signed.
 		s, back, _ := start(t)
-		s.ok(s.w.EthCapacity(chain, small))
+		s.ok(s.w.Capacity(chain, small))
 		file := s.copyFile()
 		old := regexp.MustCompile(`,?\s*"CapFor":\s*1`).ReplaceAll(file, nil)
 		if bytes.Equal(old, file) {
 			t.Fatal("the file doesn't say what it was asked for with")
 		}
-		s.x.evm[chain].vaults[s.w.evm[chain].vault.key()].fundAsk = nil
+		s.x.EVM[chain].Vaults[s.w.EVM[chain].Vault.Key()].FundAsk = nil
 		back(old)
 		settle(s)
-		if l := s.w.evm[chain].vault.latest(); l.Index != 1 || l.UserSats != oneCoin-capacityFee(small) {
+		if l := s.w.EVM[chain].Vault.Latest(); l.Index != 1 || l.UserSats != oneCoin-rules.CapacityFee(small) {
 			t.Fatalf("the buying capacity isn't in the newest state: %+v", l)
 		}
 	})
 
 	t.Run("AskedAndToldNo", func(t *testing.T) {
 		s, back, _ := start(t)
-		h, real := s.x.Handler(), s.w.base
+		h, real := s.x.Handler(), s.w.Base
 		srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 			if r.URL.Path != "/v1/eth/capacity" {
 				h.ServeHTTP(rw, r)
@@ -1550,14 +1529,14 @@ func runUnasked(t *testing.T, chain string, pq bool) {
 			http.Error(rw, `{"Error":"No."}`, http.StatusBadRequest)
 		}))
 		defer srv.Close()
-		s.w.base = srv.URL
-		s.refused(s.w.EthCapacity(chain, small), "No.")
-		s.w.base = real
+		s.w.Base = srv.URL
+		s.refused(s.w.Capacity(chain, small), "No.")
+		s.w.Base = real
 		back(s.copyFile())
 		settle(s)
-		if l := s.w.evm[chain].vault.latest(); l.Index != 1 || l.UserSats != oneCoin-capacityFee(small) || l.ExchSats != small+capacityFee(small) {
+		if l := s.w.EVM[chain].Vault.Latest(); l.Index != 1 || l.UserSats != oneCoin-rules.CapacityFee(small) || l.ExchSats != small+rules.CapacityFee(small) {
 			t.Fatalf("the buying capacity isn't in the newest state: %+v", l)
 		}
-		s.ok(s.w.EthOrder(chain, "sell", small/2))
+		s.ok(s.w.Order(chain, "sell", small/2))
 	})
 }

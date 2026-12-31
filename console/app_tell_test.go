@@ -2,7 +2,7 @@
 
 package main
 
-// Messages to the operator (app_tell.go), received by a stand-in for the
+// Messages to the operator (health/tell.go), received by a stand-in for the
 // service. Test networks only.
 
 import (
@@ -12,12 +12,18 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"castlekeep-console/basics"
+	"castlekeep-console/door"
+	"castlekeep-console/exchange"
+	"castlekeep-console/health"
+	"castlekeep-console/talk"
+	"castlekeep-console/watchtower"
 )
 
 // tellBox is a service that takes messages.
@@ -41,8 +47,8 @@ func newTellBox(t *testing.T) (*tellBox, string) {
 		b.got = append(b.got, r.Header.Get("Title")+": "+string(body))
 	}))
 	t.Cleanup(srv.Close)
-	tellHere = true
-	t.Cleanup(func() { tellHere = false })
+	health.TellHere = true
+	t.Cleanup(func() { health.TellHere = false })
 	return b, srv.URL + "/a-secret-name-of-mine"
 }
 
@@ -58,24 +64,24 @@ func unsaved() string { return "" }
 
 func TestTellRounds(t *testing.T) {
 	box, to := newTellBox(t)
-	l := &teller{name: "Castlekeep exchange"}
+	l := &health.Teller{Name: "Castlekeep exchange"}
 	now := time.Now()
-	disk := []warn{{"disk", "The disk is nearly full: 0.4 GB free of 25.0 GB. The exchange can't save its file without room."}}
-	l.round(now, disk)
-	l.round(now.Add(time.Hour), disk)
+	disk := []basics.Warn{{Key: "disk", Text: "The disk is nearly full: 0.4 GB free of 25.0 GB. The exchange can't save its file without room."}}
+	l.Round(now, disk)
+	l.Round(now.Add(time.Hour), disk)
 	if got := box.take(); len(got) != 0 {
 		t.Fatalf("sent without an address: %q", got)
 	}
-	v, err := l.set(TellReq{Op: "set", To: to}, unsaved)
+	v, err := l.Set(health.TellReq{Op: "set", To: to}, unsaved)
 	if err != nil || !v.On || strings.Contains(v.Where, "secret") || v.Last == 0 {
 		t.Fatalf("setting it: %+v, %v", v, err)
 	}
 	if got := box.take(); len(got) != 1 || got[0] != "Castlekeep exchange: It works: this is where messages go when something looks wrong." {
 		t.Fatalf("the first message: %q", got)
 	}
-	at := func(d time.Duration, ws []warn, want ...string) {
+	at := func(d time.Duration, ws []basics.Warn, want ...string) {
 		t.Helper()
-		l.round(now.Add(d), ws)
+		l.Round(now.Add(d), ws)
 		got := box.take()
 		if len(got) != len(want) {
 			t.Fatalf("after %s: %q, want %q", d, got, want)
@@ -94,7 +100,7 @@ func TestTellRounds(t *testing.T) {
 	at(7*time.Minute, disk, "The disk is nearly full.")
 	at(8*time.Minute, disk)
 	at(10*time.Hour, disk)
-	both := append(disk, warn{"node btc", "The Bitcoin node doesn't answer: dial tcp 10.1.2.3:18334"})
+	both := append(disk, basics.Warn{Key: "node btc", Text: "The Bitcoin node doesn't answer: dial tcp 10.1.2.3:18334"})
 	at(11*time.Hour, both)
 	at(11*time.Hour+3*time.Minute, both, "The Bitcoin node doesn't answer.")
 	at(25*time.Hour, both, "The disk is nearly full.")
@@ -102,7 +108,7 @@ func TestTellRounds(t *testing.T) {
 	at(25*time.Hour+3*time.Minute, both[1:], "Over now: The disk is nearly full.")
 
 	// What happened is sent once, without waiting.
-	l.happened("The watchtower sent a penalty transaction for a wallet.")
+	l.Happened("The watchtower sent a penalty transaction for a wallet.")
 	at(27*time.Hour, both[1:], "The watchtower sent a penalty transaction for a wallet.")
 	at(27*time.Hour+time.Minute, both[1:])
 
@@ -110,30 +116,30 @@ func TestTellRounds(t *testing.T) {
 	box.mu.Lock()
 	box.down = true
 	box.mu.Unlock()
-	l.happened("Something happened.")
+	l.Happened("Something happened.")
 	at(28*time.Hour, both[1:])
-	if v := l.view(); !strings.Contains(v.Err, "503") {
+	if v := l.View(); !strings.Contains(v.Err, "503") {
 		t.Fatalf("the page doesn't say that it didn't get through: %+v", v)
 	}
 	box.mu.Lock()
 	box.down = false
 	box.mu.Unlock()
 	at(28*time.Hour+10*time.Minute, both[1:], "Something happened.")
-	if v := l.view(); v.Err != "" {
+	if v := l.View(); v.Err != "" {
 		t.Fatalf("still says %q", v.Err)
 	}
-	// Never more than tellDay in a day, also when someone keeps pressing Try it.
-	l.sent = nil
+	// Never more than TellDay in a day, also when someone keeps pressing Try it.
+	l.Sent = nil
 	n := 0
-	for i := 0; i < tellDay+5; i++ {
-		if _, err := l.set(TellReq{Op: "test"}, unsaved); err == nil {
+	for i := 0; i < health.TellDay+5; i++ {
+		if _, err := l.Set(health.TellReq{Op: "test"}, unsaved); err == nil {
 			n++
 		}
 	}
-	if n != tellDay || len(box.take()) != tellDay {
+	if n != health.TellDay || len(box.take()) != health.TellDay {
 		t.Fatalf("%d messages in a day", n)
 	}
-	if v, err := l.set(TellReq{Op: "off"}, unsaved); err != nil || v.On {
+	if v, err := l.Set(health.TellReq{Op: "off"}, unsaved); err != nil || v.On {
 		t.Fatalf("off: %+v, %v", v, err)
 	}
 	at(40*time.Hour, both)
@@ -143,11 +149,11 @@ func TestTellAddresses(t *testing.T) {
 	for _, bad := range []string{"", "ntfy.sh/abcdefghijkl", "http://ntfy.sh/abcdefghijkl", "https://ntfy.sh/", "https://ntfy.sh/short", "https://127.0.0.1/abcdefghijkl",
 		"https://10.0.0.8/abcdefghijkl", "https://192.168.1.1/abcdefghijkl", "https://169.254.169.254/latest/meta-data", "https://[::1]/abcdefghijkl", "https://[fd00::1]/abcdefghijkl",
 		"https://100.64.0.1/abcdefghijkl", "https://user:pass@ntfy.sh/abcdefghijkl", "file:///etc/passwd", "https://0.0.0.0/abcdefghijkl", "https://ntfy.sh/" + strings.Repeat("a", 600)} {
-		if _, err := tellAddr(bad); err == nil {
+		if _, err := health.TellAddr(bad); err == nil {
 			t.Errorf("took %q", bad)
 		}
 	}
-	if s, err := tellAddr("  https://ntfy.sh/castlekeep-x81hd72h  "); err != nil || s != "https://ntfy.sh/castlekeep-x81hd72h" {
+	if s, err := health.TellAddr("  https://ntfy.sh/castlekeep-x81hd72h  "); err != nil || s != "https://ntfy.sh/castlekeep-x81hd72h" {
 		t.Errorf("a good one: %q, %v", s, err)
 	}
 	// A name can lead inside too: that's checked when it connects.
@@ -157,7 +163,7 @@ func TestTellAddresses(t *testing.T) {
 	}
 	defer ln.Close()
 	_, port, _ := net.SplitHostPort(ln.Addr().String())
-	if err := tellPost("https://localhost:"+port+"/abcdefghijkl", "x", "y"); err == nil || !strings.Contains(err.Error(), "private network") {
+	if err := health.TellPost("https://localhost:"+port+"/abcdefghijkl", "x", "y"); err == nil || !strings.Contains(err.Error(), "private network") {
 		t.Errorf("a name for this computer: %v", err)
 	}
 	// An answer that sends it elsewhere isn't followed, and what goes wrong
@@ -172,11 +178,11 @@ func TestTellAddresses(t *testing.T) {
 		http.Redirect(w, r, "/other", http.StatusTemporaryRedirect)
 	}))
 	defer away.Close()
-	if err := tellPost(away.URL+"/a-secret-name", "x", "y"); err == nil || other != 0 || strings.Contains(err.Error(), "secret") {
+	if err := health.TellPost(away.URL+"/a-secret-name", "x", "y"); err == nil || other != 0 || strings.Contains(err.Error(), "secret") {
 		t.Errorf("followed %d times: %v", other, err)
 	}
 	away.Close()
-	if err := tellPost(away.URL+"/a-secret-name", "x", "y"); err == nil || strings.Contains(err.Error(), "secret") {
+	if err := health.TellPost(away.URL+"/a-secret-name", "x", "y"); err == nil || strings.Contains(err.Error(), "secret") {
 		t.Errorf("nobody there: %v", err)
 	}
 }
@@ -185,45 +191,45 @@ func TestTellAddresses(t *testing.T) {
 // them, keep the address, and never show it.
 func TestTellPrograms(t *testing.T) {
 	box, to := newTellBox(t)
-	x, err := NewExchange(nil, nil)
+	x, err := exchange.NewExchange(nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	tw, turl := testTower(t)
 	srv := httptest.NewServer(x.Handler())
 	defer srv.Close()
-	x.tell.name, tw.tell.name = "Castlekeep exchange", "Castlekeep watchtower"
+	x.Tell.Name, tw.Tell.Name = "Castlekeep exchange", "Castlekeep watchtower"
 	dir := t.TempDir()
 	xf, tf := filepath.Join(dir, "exchange.json"), filepath.Join(dir, "watchtower.json")
 	x.SaveTo(xf)
 	tw.SaveTo(tf)
 	xtok, ttok := x.Shared(), tw.Shared()
 	ask := func(url, path, token string, req, resp any) error {
-		return callHeaders("it", httpClient, url, path, req, resp, func(string, []byte) map[string]string { return map[string]string{hdrAdmin: token} })
+		return door.CallHeaders("it", door.HttpClient, url, path, req, resp, func(string, []byte) map[string]string { return map[string]string{door.HdrAdmin: token} })
 	}
-	expectRefused(t, ask(srv.URL, "/v1/admin/tell", "", TellReq{Op: "set", To: to}, nil), "Only the operator")
-	expectRefused(t, ask(turl, "/v1/tower/tell", "", TellReq{Op: "set", To: to}, nil), "Only the operator")
-	var v TellView
-	if err := ask(srv.URL, "/v1/admin/tell", xtok, TellReq{Op: "set", To: to}, &v); err != nil || !v.On {
+	expectRefused(t, ask(srv.URL, "/v1/admin/tell", "", health.TellReq{Op: "set", To: to}, nil), "Only the operator")
+	expectRefused(t, ask(turl, "/v1/tower/tell", "", health.TellReq{Op: "set", To: to}, nil), "Only the operator")
+	var v health.TellView
+	if err := ask(srv.URL, "/v1/admin/tell", xtok, health.TellReq{Op: "set", To: to}, &v); err != nil || !v.On {
 		t.Fatal(err)
 	}
-	if err := ask(turl, "/v1/tower/tell", ttok, TellReq{Op: "set", To: to}, &v); err != nil || !v.On {
+	if err := ask(turl, "/v1/tower/tell", ttok, health.TellReq{Op: "set", To: to}, &v); err != nil || !v.On {
 		t.Fatal(err)
 	}
 	if got := box.take(); len(got) != 2 {
 		t.Fatalf("the first messages: %q", got)
 	}
-	x2, _ := NewExchange(nil, nil)
-	t2, _ := NewTower(nil, nil)
-	if _, err := x2.Load(xf); err != nil || x2.tell.addr() != to {
+	x2, _ := exchange.NewExchange(nil, nil)
+	t2, _ := watchtower.NewTower(nil, nil)
+	if _, err := x2.Load(xf); err != nil || x2.Tell.Addr() != to {
 		t.Fatalf("the exchange forgot the address: %v", err)
 	}
-	if _, err := t2.Load(tf); err != nil || t2.tell.addr() != to {
+	if _, err := t2.Load(tf); err != nil || t2.Tell.Addr() != to {
 		t.Fatalf("the watchtower forgot the address: %v", err)
 	}
-	var h XHealth
-	var tv TowerView
-	if err := errors.Join(ask(srv.URL, "/v1/admin/health", xtok, empty{}, &h), ask(turl, "/v1/tower/view", ttok, empty{}, &tv)); err != nil {
+	var h exchange.XHealth
+	var tv watchtower.TowerView
+	if err := errors.Join(ask(srv.URL, "/v1/admin/health", xtok, talk.Empty{}, &h), ask(turl, "/v1/tower/view", ttok, talk.Empty{}, &tv)); err != nil {
 		t.Fatal(err)
 	}
 	a, _ := json.Marshal(h)
@@ -234,21 +240,21 @@ func TestTellPrograms(t *testing.T) {
 
 	// The files can't be saved, and nobody signs in any more without guessing.
 	now := time.Now()
-	x.mu.Lock()
-	x.saveErr = "open /home/castlekeep/exchange.json: no space left on device"
-	x.mu.Unlock()
-	tw.mu.Lock()
-	tw.saveErr = "open /home/castlekeep/watchtower.json: no space left on device"
-	tw.mu.Unlock()
-	for i := 0; i < oddMuch; i++ {
-		tw.odd.note(oddPassword, "plouf", "203.0.113.9", now)
+	x.Mu.Lock()
+	x.SaveErr = "open /home/castlekeep/exchange.json: no space left on device"
+	x.Mu.Unlock()
+	tw.Mu.Lock()
+	tw.SaveErr = "open /home/castlekeep/watchtower.json: no space left on device"
+	tw.Mu.Unlock()
+	for i := 0; i < door.OddMuch; i++ {
+		tw.Odd.Note(door.OddPassword, "plouf", "203.0.113.9", now)
 	}
-	x.health.mu.Lock()
-	x.health.at = time.Time{}
-	x.health.mu.Unlock()
-	for _, d := range []time.Duration{0, tellAfter + time.Second} {
-		x.tellRound(now.Add(d))
-		tw.tellRound(now.Add(d))
+	x.Health.Mu.Lock()
+	x.Health.At = time.Time{}
+	x.Health.Mu.Unlock()
+	for _, d := range []time.Duration{0, health.TellAfter + time.Second} {
+		x.TellRound(now.Add(d))
+		tw.TellRound(now.Add(d))
 	}
 	all := strings.Join(box.take(), "\n")
 	for _, want := range []string{"Castlekeep exchange: The exchange can't save its file.", "The watchtower can't save its file.", "wrong passwords or codes in the last hour."} {
@@ -262,12 +268,12 @@ func TestTellPrograms(t *testing.T) {
 		}
 	}
 	// A program that hangs can still say so.
-	x.beat.Store(now.Add(-time.Hour).Unix())
-	x.mu.Lock() // (as if a round never ended)
+	x.Beat.Store(now.Add(-time.Hour).Unix())
+	x.Mu.Lock() // (as if a round never ended)
 	done := make(chan bool)
 	go func() {
-		x.tellRound(now.Add(time.Hour))
-		x.tellRound(now.Add(time.Hour + tellAfter + time.Second))
+		x.TellRound(now.Add(time.Hour))
+		x.TellRound(now.Add(time.Hour + health.TellAfter + time.Second))
 		close(done)
 	}()
 	select {
@@ -275,47 +281,8 @@ func TestTellPrograms(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the message waits for the program that hangs")
 	}
-	x.mu.Unlock()
+	x.Mu.Unlock()
 	if all := strings.Join(box.take(), "\n"); !strings.Contains(all, "hasn't finished a round of its work") {
 		t.Fatalf("nothing about the program that hangs:\n%s", all)
-	}
-}
-
-// TestDailyCopyFails: a copy that can't be written, or can't be opened, is
-// tried again, shown, and warned about; it used to count as made.
-func TestDailyCopyFails(t *testing.T) {
-	dir := t.TempDir()
-	file := filepath.Join(dir, "exchange.json")
-	if err := os.WriteFile(file, []byte("one"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now()
-	var d dailyCopies
-	bad := errors.New("it can't be read")
-	d.copyDaily(file, now, nil, func(string) error { return bad })
-	if !d.made.IsZero() || !strings.Contains(d.err, "can't be opened") || !strings.Contains(d.view(file), "didn't work") {
-		t.Fatalf("a copy that can't be opened counts: %+v", d)
-	}
-	ws := computerWarnings("exchange", dir, d.made, d.err, "", now)
-	if len(ws) == 0 || !strings.Contains(warnTexts(ws)[len(ws)-1], "daily copy") {
-		t.Fatalf("no warning: %+v", ws)
-	}
-	tries := 0
-	good := func(string) error { tries++; return nil }
-	d.copyDaily(file, now.Add(time.Minute), nil, good)
-	if tries != 0 {
-		t.Fatal("tried again at once")
-	}
-	d.copyDaily(file, now.Add(61*time.Minute), nil, good)
-	if tries != 1 || d.made.IsZero() || d.err != "" {
-		t.Fatalf("not tried again: %+v", d)
-	}
-	// They stop working for days, for a reason the program can't know.
-	if ws := computerWarnings("exchange", dir, now.Add(-51*time.Hour), "", "", now); len(ws) == 0 || !strings.Contains(warnTexts(ws)[len(ws)-1], "old") {
-		t.Fatalf("no warning about an old copy: %+v", ws)
-	}
-	d.copyDaily(file, now.Add(26*time.Hour), func() ([]byte, error) { return nil, bad }, good)
-	if d.err == "" || d.made.IsZero() {
-		t.Fatalf("a file that can't be read: %+v", d)
 	}
 }

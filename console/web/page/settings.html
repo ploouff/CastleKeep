@@ -1,0 +1,17 @@
+  <!-- the settings, under the gear in the corner -->
+  <div class="drop" id="setDrop" role="group" aria-label="Settings" hidden>
+    <h2>Settings</h2>
+    <div class="setrow stack"><div><b>Colours</b><small class="tt">Auto follows your computer or phone.</small></div>
+      <div class="seg" role="group" aria-label="Colours" id="setTheme"><button type="button" data-pick="auto">Auto</button><button type="button" data-pick="light">Light</button><button type="button" data-pick="dark">Dark</button></div></div>
+    <label class="setrow"><span><b>Notifications</b><small id="setNoteHint"></small></span><input type="checkbox" id="setNote"></label>
+    <label class="setrow tt"><span><b>Getting-started guide</b><small>The five steps on the Home page.</small></span><input type="checkbox" id="setGuide"></label>
+    <label class="setrow"><span><b>Test tools</b><small><span class="tt">Explains everything on each page, and adds buttons that make the exchange go offline or cheat.</span><span class="plain">Explanations, and buttons for trying things out.</span></small></span><input type="checkbox" id="toolsOn"></label>
+    <div class="setrow" id="setAcctRow" hidden><div><b>Password and backups</b><small class="tt">On the Account page, with two-step sign-in.</small></div><button class="btn mini" type="button" id="setAcct">Open Account</button></div>
+    <!-- browser wallet only (boot.js): the PIN lock and deleting the account -->
+    <div class="setrow stack" id="setPinRow" hidden><div><b>PIN lock</b><small id="setPinHint"></small></div>
+      <div class="field" style="margin:0;flex-wrap:wrap"><button class="btn mini" type="button" id="pinSet">Set a PIN</button><button class="btn mini" type="button" id="pinLock" hidden>Lock now</button><button class="btn mini" type="button" id="pinOff" hidden>Turn off</button>
+        <label id="pinIdleBox" hidden>Lock <select id="pinIdle"><option value="0">only when it opens</option><option value="5">after 5 minutes</option><option value="15">after 15 minutes</option><option value="60">after an hour</option></select></label></div></div>
+    <div class="setrow" id="setDelRow" hidden><div><b>Delete account</b><small class="tt">Your username, password and the server's copy. It asks first.</small></div><button class="btn mini danger" type="button" id="setDel">Delete</button></div>
+    <div class="setrow papers" id="setPapers" hidden><a href="privacy">Privacy</a><a href="terms">Terms</a><a href="licences">Licences</a></div>
+    <div class="setrow" id="setOutRow" hidden><div><b>Sign out</b><small class="tt">Leaves this wallet. It asks first.</small></div><button class="btn mini" type="button" id="outBtn" hidden>Sign out</button></div> <!-- browser wallet only: boot.js -->
+  </div>

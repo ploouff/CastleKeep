@@ -72,7 +72,7 @@ chrome.notifications.onClicked.addListener(async id => {
   show({key: w.key, chain, at});
 });
 
-const money = p => "$" + Math.floor(p / 1e6).toLocaleString("en-US") + "." + String(p % 1e6).padStart(6, "0").replace(/0+$/, "").padEnd(2, "0"); // (as on the page)
+/*part shared/money.js*/
 // The price alerts, against the prices everyone can read at the exchange.
 async function alerts() {
   const w = await kept("watch");
@@ -118,7 +118,7 @@ async function wake() {
   await start("");
 }
 
-// regular: a regular buy is due (wallet_regular.go), and only the wallet can do it.
+// regular: a regular buy is due (wallet/regular.go), and only the wallet can do it.
 async function regular() {
   const w = await kept("watch");
   if (!w || !w.regular) return;
@@ -131,7 +131,7 @@ async function regular() {
 }
 
 // begun asks a chain's node one of the wallet's questions (Probe in
-// wallet_lookout.go): has somebody asked for an exit from this vault?
+// wallet/lookout.go): has somebody asked for an exit from this vault?
 const node = async (url, body) => (await fetch(url, {method: "POST", headers: {"Content-Type": "application/json"}, body, cache: "no-store", signal: AbortSignal.timeout(20000)})).json();
 async function begun(p) {
   const got = (await node(p.URL, p.Ask)).result;

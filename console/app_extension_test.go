@@ -21,6 +21,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"castlekeep-console/door"
+	"castlekeep-console/wallet"
 )
 
 // fakeWallet is a folder with stand-ins for what webBuild makes.
@@ -109,7 +112,7 @@ func TestExtension(t *testing.T) {
 	}
 	// The small window has the page's own colours, light and dark.
 	for _, want := range []string{"\n:root{\n", "\n:root[data-theme=dark]{\n", "--pine:", "--sel-bg:"} {
-		if small := string(files["small.html"]); !strings.Contains(small, want) || strings.Contains(small, "COLOURS") {
+		if small := string(files["small.html"]); !strings.Contains(small, want) || strings.Contains(small, "/*part ") {
 			t.Fatalf("the small window's colours aren't the page's (%q)", want)
 		}
 	}
@@ -167,8 +170,9 @@ func policyPart(policy, name string) string {
 func TestExtensionSource(t *testing.T) {
 	src := func(nl string) string {
 		dir := t.TempDir()
-		os.Mkdir(filepath.Join(dir, "web"), 0o755)
-		for n, s := range map[string]string{"go.mod": "module x\n", "a.go": "package main\n\nfunc main() {}\n", "web/index.html": "<html>\n</html>\n"} {
+		os.MkdirAll(filepath.Join(dir, "web", "page"), 0o755)
+		os.Mkdir(filepath.Join(dir, "contract"), 0o755)
+		for n, s := range map[string]string{"go.mod": "module x\n", "a.go": "package main\n\nfunc main() {}\n", "web/page/home.html": "<p>\n</p>\n", "contract/a.json": "{\n}\n"} {
 			if err := os.WriteFile(filepath.Join(dir, n), []byte(strings.ReplaceAll(s, "\n", nl)), 0o644); err != nil {
 				t.Fatal(err)
 			}
@@ -184,9 +188,6 @@ func TestExtensionSource(t *testing.T) {
 		t.Fatalf("the same source is %s and %s", a, b)
 	}
 	// The build reads the embedded files with the same line endings everywhere.
-	for _, dir := range []string{unix, windows} {
-		os.Mkdir(filepath.Join(dir, "contract"), 0o755)
-	}
 	os.WriteFile(filepath.Join(windows, "contract", "p.so"), []byte("\x00\r\n"), 0o644) // (not text: left alone)
 	if list, _, clean, err := webSources(unix); err != nil {
 		t.Fatal(err)
@@ -206,16 +207,20 @@ func TestExtensionSource(t *testing.T) {
 		t.Fatalf("%v: it changes %s", err, b)
 	}
 	for was, now := range o.Replace {
-		if b, _ := os.ReadFile(now); filepath.Base(was) != "index.html" || string(b) != "<html>\n</html>\n" {
+		if b, _ := os.ReadFile(now); filepath.Base(was) != "a.json" || string(b) != "{\n}\n" {
 			t.Fatalf("%s becomes %q", was, b)
 		}
 	}
 	if clean(); allExist(filepath.Dir(list), filepath.Base(list)) {
 		t.Fatal("its copies stay behind")
 	}
-	os.WriteFile(filepath.Join(unix, "a.go"), []byte("package main\n\nfunc main() { }\n"), 0o644)
-	if b, _ := sourceID(unix); a == b {
-		t.Fatal("changed source has the same name")
+	for n, s := range map[string]string{"a.go": "package main\n\nfunc main() { }\n", "web/page/home.html": "<p>.</p>\n"} {
+		os.WriteFile(filepath.Join(unix, n), []byte(s), 0o644)
+		b, _ := sourceID(unix)
+		if a == b {
+			t.Fatalf("with another %s the source has the same name", n)
+		}
+		a = b
 	}
 }
 
@@ -237,7 +242,7 @@ func TestExtensionFolder(t *testing.T) {
 func TestExtensionMayUse(t *testing.T) {
 	var got http.Header
 	prog := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = r.Header })
-	page, other := ownPagesAnd(extensionOrigin(), prog), ownPages(prog)
+	page, other := ownPagesAnd(extensionOrigin(), prog), door.OwnPages(prog)
 	try := func(h http.Handler, host, origin string) int {
 		r := httptest.NewRequest("POST", "http://"+host+"/chains/chains", strings.NewReader("{}"))
 		r.Header.Set("Origin", origin)
@@ -288,7 +293,8 @@ func aBrowser() string {
 
 // extensionDriver drives the browser: node ext.js <browser> <extension folder>
 // <profile folder> <server>. A test's own steps come after it, as an async
-// function run(out); what it leaves in out is the result.
+// function run(out); what it leaves in out is the result. Without an extension
+// folder ("") it opens the server's page.
 const extensionDriver = `
 "use strict";
 const {spawn} = require("child_process");
@@ -345,9 +351,15 @@ const gone = async (name, most) => { for (let i = 0; i < most * 10; i++) { if (!
 setImmediate(async () => {
   const out = {};
   try {
-    id = out.id = (await send("Extensions.loadUnpacked", {path: folder})).id;
-    await see("index.html");
-    await until("document.getElementById('bwServer') && !document.getElementById('bwServer').hidden", "the question which server");
+    if (folder) {
+      id = out.id = (await send("Extensions.loadUnpacked", {path: folder})).id;
+      await see("index.html");
+      await until("document.getElementById('bwServer') && !document.getElementById('bwServer').hidden", "the question which server");
+    } else {
+      const {targetId} = await send("Target.createTarget", {url: server + "/"});
+      page = (await send("Target.attachToTarget", {targetId, flatten: true})).sessionId;
+      await send("Runtime.enable", {}, page); await send("Log.enable", {}, page);
+    }
     await run(out);
     out.errors = errors;
     console.log("RESULT " + JSON.stringify(out));
@@ -807,7 +819,7 @@ func TestExtensionAlerts(t *testing.T) {
 		LTC                                                       int64
 		Watch                                                     struct {
 			Waiting, Pin, Off bool
-			Alerts            []wAlert
+			Alerts            []wallet.WAlert
 		}
 		Errors []string
 	}
@@ -845,8 +857,8 @@ func TestExtensionGuards(t *testing.T) {
 		Early                        bool
 		Before, Calm, Keeper, Asleep bool
 		Alarm                        float64
-		Asks                         Probe
-		Going                        []Probe
+		Asks                         wallet.Probe
+		Going                        []wallet.Probe
 		Errors                       []string
 	}
 	inExtension(t, extensionGuardSteps, &out)
@@ -897,8 +909,22 @@ func inExtension(t *testing.T, steps string, out any, more ...string) string {
 	// Nobody is there to press Allow when the browser asks, so this copy may
 	// talk to 127.0.0.1 from the start.
 	files["manifest.json"] = bytes.Replace(files["manifest.json"], []byte("{"), []byte(`{"host_permissions": ["http://127.0.0.1/*"],`), 1)
-	// The browser may hold on to its files a little longer than the test runs.
-	tmp, err := os.MkdirTemp("", "castlekeep-extension-")
+	tmp := browserFolder(t)
+	folder := filepath.Join(tmp, "extension")
+	os.Mkdir(folder, 0o755)
+	for n, b := range files {
+		if err := os.WriteFile(filepath.Join(folder, n), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	driveBrowser(t, tmp, steps, out, 2*time.Minute, node, browser, folder, s.site.URL)
+	return strings.TrimPrefix(s.site.URL, "http://")
+}
+
+// browserFolder is a folder for a browser's own files. It may hold on to them
+// a little longer than the test runs.
+func browserFolder(t *testing.T) string {
+	tmp, err := os.MkdirTemp("", "castlekeep-browser-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -907,20 +933,20 @@ func inExtension(t *testing.T, steps string, out any, more ...string) string {
 			time.Sleep(100 * time.Millisecond)
 		}
 	})
-	folder := filepath.Join(tmp, "extension")
-	os.Mkdir(folder, 0o755)
-	for n, b := range files {
-		if err := os.WriteFile(filepath.Join(folder, n), b, 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
+	return tmp
+}
+
+// driveBrowser runs steps in a new browser (extensionDriver) and reads what
+// they found into out.
+func driveBrowser(t *testing.T, tmp, steps string, out any, most time.Duration, node, browser, extension, server string) {
+	t.Helper()
 	script := filepath.Join(tmp, "ext.js")
 	if err := os.WriteFile(script, []byte(extensionDriver+steps), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(node, script, browser, folder, filepath.Join(tmp, "profile"), s.site.URL)
+	cmd := exec.Command(node, script, browser, extension, filepath.Join(tmp, "profile"), server)
 	cmd.Stderr = testLog{t}
-	timer := time.AfterFunc(2*time.Minute, func() { cmd.Process.Kill() })
+	timer := time.AfterFunc(most, func() { cmd.Process.Kill() })
 	defer timer.Stop()
 	b, err := cmd.Output()
 	_, res, ok := strings.Cut(string(b), "RESULT ")
@@ -930,5 +956,4 @@ func inExtension(t *testing.T, steps string, out any, more ...string) string {
 	if err := json.Unmarshal([]byte(res), out); err != nil {
 		t.Fatal(err)
 	}
-	return strings.TrimPrefix(s.site.URL, "http://")
 }

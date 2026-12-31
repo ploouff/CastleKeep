@@ -9,8 +9,6 @@
 package main
 
 import (
-	http "castlekeep-console/nethttp"
-	"embed"
 	"flag"
 	"fmt"
 	"go/build"
@@ -21,35 +19,23 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"castlekeep-console/basics"
+	"castlekeep-console/demo"
+	"castlekeep-console/door"
+	http "castlekeep-console/nethttp"
+	"castlekeep-console/nodes"
+	"castlekeep-console/talk"
 )
 
-//go:embed web/index.html
-var webFS embed.FS
-
-func freePort() int {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return 0
-	}
-	defer l.Close()
-	return l.Addr().(*net.TCPAddr).Port
-}
-
-func exe(name string) string {
-	if runtime.GOOS == "windows" {
-		return name + ".exe"
-	}
-	return name
-}
-
-func goBin(name string) string { return filepath.Join(build.Default.GOPATH, "bin", exe(name)) }
+func goBin(name string) string { return filepath.Join(build.Default.GOPATH, "bin", basics.Exe(name)) }
 
 func findAnvil() string {
-	if p, err := exec.LookPath(exe("anvil")); err == nil {
+	if p, err := exec.LookPath(basics.Exe("anvil")); err == nil {
 		return p
 	}
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".foundry", "bin", exe("anvil"))
+	return filepath.Join(home, ".foundry", "bin", basics.Exe("anvil"))
 }
 
 func openBrowser(url string) {
@@ -99,7 +85,7 @@ func main() {
 	ltcdPath := flag.String("ltcd", goBin("ltcd"), "path to ltcd (Litecoin)")
 	anvilPath := flag.String("anvil", findAnvil(), "path to anvil (Ethereum)")
 	ethRPC := flag.String("eth-rpc", "", "use an already-running Ethereum dev node instead of anvil, e.g. http://127.0.0.1:8545")
-	hardhat := flag.String("hardhat", defaultHardhatDir(), "folder with Hardhat installed, used to start the other EVM chains' test nodes")
+	hardhat := flag.String("hardhat", nodes.DefaultHardhatDir(), "folder with Hardhat installed, used to start the other EVM chains' test nodes")
 	only := flag.String("chains", "btc,ltc,eth,pol,base,bnb,avax", "chains to run, comma-separated")
 	port := flag.Int("port", 8080, "port for the web interface")
 	noBrowser := flag.Bool("no-browser", false, "don't open the browser automatically")
@@ -109,14 +95,14 @@ func main() {
 	for _, id := range strings.Split(*only, ",") {
 		want[strings.TrimSpace(id)] = true
 	}
-	var engines []Engine
+	var engines []talk.Engine
 	if want["btc"] {
-		engines = append(engines, NewUTXOEngine(btcConfig(*btcdPath)))
+		engines = append(engines, demo.NewUTXOEngine(nodes.BTCConfig(*btcdPath)))
 	}
 	if want["ltc"] {
-		engines = append(engines, NewUTXOEngine(ltcConfig(*ltcdPath)))
+		engines = append(engines, demo.NewUTXOEngine(nodes.LtcConfig(*ltcdPath)))
 	}
-	for _, c := range evmChains {
+	for _, c := range nodes.EVMChains {
 		if !want[c.ID] {
 			continue
 		}
@@ -124,15 +110,15 @@ func main() {
 		if c.ID == "eth" {
 			rpc = *ethRPC
 		}
-		engines = append(engines, NewEthEngine(evmConfig(c, *anvilPath, *hardhat, rpc)))
+		engines = append(engines, demo.NewEthDemo(nodes.EVMConfig(c, *anvilPath, *hardhat, rpc)))
 	}
 	if len(engines) == 0 {
 		fmt.Println("No chains picked. Use -chains btc,ltc,eth,pol,base,bnb,avax (or some of them).")
 		os.Exit(1)
 	}
 	// One test account: every chain shares its cash balance.
-	acct := NewAccount()
-	byID := map[string]Engine{}
+	acct := talk.NewAccount()
+	byID := map[string]talk.Engine{}
 	for _, e := range engines {
 		byID[e.Info().ID] = e
 		e.UseAccount(acct)
@@ -152,8 +138,8 @@ func main() {
 		os.Exit(0)
 	}()
 
-	mux := consoleMux(engines, func() AccountView { return accountView(acct, engines) },
-		func(from, to Engine, sats int64) error { return swap(acct, from, to, sats) })
+	mux := consoleMux(engines, func() talk.AccountView { return talk.ShowAccount(acct, engines) },
+		func(from, to talk.Engine, sats int64) error { return demo.Swap(acct, from, to, sats) })
 
 	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", *port))
 	if err != nil {
@@ -177,7 +163,7 @@ func main() {
 	if !*noBrowser {
 		openBrowser(url)
 	}
-	if err := http.Serve(ln, ownPages(mux)); err != nil {
+	if err := http.Serve(ln, door.OwnPages(mux)); err != nil {
 		stopAll()
 		panic(err)
 	}

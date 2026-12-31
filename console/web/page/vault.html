@@ -1,0 +1,16 @@
+<!-- Vault details, folded. (The vault's card is drawn by vault.js.) -->
+<details class="fold needcoin" data-on="trade" data-in="deal" id="vaultMore">
+  <summary>Vault details <span class="tt">states you've signed, scripts, what's exposed, your protection</span></summary>
+  <div class="vaultcols">
+    <div id="vaultInfo"></div>
+    <div class="side">
+      <section id="wtBox" aria-labelledby="p-h" hidden>
+        <h3 id="p-h"><span class="tt">Your protection</span><span class="plain">Watchtower</span></h3>
+        <label class="switch" style="margin-top:8px"><input type="checkbox" id="wt"> <span id="wtLabel">Your watchtower is on</span></label>
+        <p class="hint tt" id="wtHint">It watches exits for you and submits your newest signed state if an older one shows up.</p>
+        <p class="hint" id="towerNote" hidden></p>
+      </section>
+      <details class="expose tt" id="modelBox"><summary id="modelSum">How this vault works, in detail</summary><p class="small" id="model" style="margin:8px 0 0"></p></details>
+    </div>
+  </div>
+</details>

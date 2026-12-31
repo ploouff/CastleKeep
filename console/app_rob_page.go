@@ -5,16 +5,14 @@ package main
 // The page of "Try to rob it" (app_rob.go) on the website, at /rob.
 
 import (
-	_ "embed"
 	"net/http"
 	"strings"
+
+	"castlekeep-console/door"
+	"castlekeep-console/web"
 )
 
-//go:embed web/rob.html
-var robHTML string
-
-//go:embed web/rob.js
-var robJS string
+var robHTML, robJS = web.Page("rob.html"), web.Page("rob.js")
 
 const robHead = `
 <meta name="description" content="You run a crooked exchange. One bitcoin sits in a vault you share with a customer. Get more than your part.">
@@ -31,5 +29,5 @@ func (a *webApp) rob(w http.ResponseWriter, r *http.Request) {
 	}
 	v := a.version()
 	page := withVersion(robHTML, v, a.preload(v))
-	servePage(w, r, strings.Replace(page, "<title>", strings.TrimPrefix(robHead, "\n")+linkPicture(r, "rob", "rob-link.png", "Rob this vault: you run the exchange, Ann's bitcoin is inside. Practice coins only.")+"\n<title>", 1))
+	door.ServePage(w, r, strings.Replace(page, "<title>", strings.TrimPrefix(robHead, "\n")+linkPicture(r, "rob", "rob-link.png", "Rob this vault: you run the exchange, Ann's bitcoin is inside. Practice coins only.")+"\n<title>", 1))
 }

@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"castlekeep-console/nodes"
+	"castlekeep-console/rules"
 )
 
 // TestEarlierVault: a new vault opened before everything from the last one
@@ -30,9 +33,9 @@ func TestEarlierVault(t *testing.T) {
 		const next = oneCoin / 4 // locked into the new vault
 		free := func(s *splitEnv) {
 			t.Helper()
-			wc := s.w.chains[k.chain]
-			if len(wc.old) != 0 || s.w.oldNote(wc) != "" {
-				t.Fatalf("%d earlier vaults are still kept: %q", len(wc.old), s.w.oldNote(wc))
+			wc := s.w.Chains[k.chain]
+			if len(wc.Old) != 0 || s.w.OldNote(wc) != "" {
+				t.Fatalf("%d earlier vaults are still kept: %q", len(wc.Old), s.w.OldNote(wc))
 			}
 			if _, _, _, closed, _ := s.w.Vault(k.chain); closed != "" {
 				t.Fatalf("the new vault is %q", closed)
@@ -44,12 +47,12 @@ func TestEarlierVault(t *testing.T) {
 		}
 		told := func(s *splitEnv, text string) {
 			t.Helper()
-			for _, n := range s.w.notices {
+			for _, n := range s.w.NoticeList {
 				if strings.Contains(n.Text, text) {
 					return
 				}
 			}
-			t.Fatalf("no message about it: %+v", s.w.notices)
+			t.Fatalf("no message about it: %+v", s.w.NoticeList)
 		}
 
 		t.Run(k.name+"/OwnShare", func(t *testing.T) {
@@ -62,20 +65,20 @@ func TestEarlierVault(t *testing.T) {
 			s.ok(s.w.Admin(k.chain, "offline", 0)) // or the exchange would publish it
 			s.ok(s.w.Exit(k.chain))
 			s.mine(1) // the wallet's watchtower publishes the newest state: it pays more than the deposit
-			if v := s.vault(); v.closed != "published" || v.publishedBy != "user" {
-				t.Fatalf("the vault is %q by %q", v.closed, v.publishedBy)
+			if v := s.vault(); v.Closed != "published" || v.PublishedBy != "user" {
+				t.Fatalf("the vault is %q by %q", v.Closed, v.PublishedBy)
 			}
 			s.ok(s.w.Admin(k.chain, "honest", 0))
 			s.ok(s.lock(next)) // straight away
-			wc := s.w.chains[k.chain]
-			if note := s.w.oldNote(wc); len(wc.old) != 1 || !strings.Contains(note, "Still to come from an earlier vault: 1.49") {
-				t.Fatalf("%d earlier vaults, note %q", len(wc.old), note)
+			wc := s.w.Chains[k.chain]
+			if note := s.w.OldNote(wc); len(wc.Old) != 1 || !strings.Contains(note, "Still to come from an earlier vault: 1.49") {
+				t.Fatalf("%d earlier vaults, note %q", len(wc.Old), note)
 			}
 			again(s)
-			s.mine(int(s.vault().def.d2) + 2)
+			s.mine(int(s.vault().Def.D2) + 2)
 			told(s, "Collected your share of your earlier vault: 1.49")
 			free(s)
-			s.balance("both vaults back", oneCoin/2-next/2-capacityFee(oneCoin), 12_000)
+			s.balance("both vaults back", oneCoin/2-next/2-rules.CapacityFee(oneCoin), 12_000)
 		})
 
 		t.Run(k.name+"/OldState", func(t *testing.T) {
@@ -87,8 +90,8 @@ func TestEarlierVault(t *testing.T) {
 			s.ok(s.w.Exit(k.chain))
 			s.mine(1) // the exchange publishes old state #1
 			s.w.Tick()
-			if v := s.vault(); v.closed != "published" || v.publishedBy != "exchange" || v.sweepKind != "" {
-				t.Fatalf("the vault is %q by %q, sweep %q", v.closed, v.publishedBy, v.sweepKind)
+			if v := s.vault(); v.Closed != "published" || v.PublishedBy != "exchange" || v.SweepKind != "" {
+				t.Fatalf("the vault is %q by %q, sweep %q", v.Closed, v.PublishedBy, v.SweepKind)
 			}
 			s.ok(s.w.Admin(k.chain, "honest", 0))
 			s.ok(s.lock(next))
@@ -108,16 +111,16 @@ func TestEarlierVault(t *testing.T) {
 			copied, err := os.ReadFile(file)
 			s.ok(err)
 			// The settlement never reaches the node, and a new vault opens.
-			lc, err := dialChain(lostLine(t, s.eng, "sendrawtransaction", false))
+			lc, err := nodes.DialChain(lostLine(t, s.eng, "sendrawtransaction", false))
 			s.ok(err)
-			wc := s.w.chains[k.chain]
-			rpc := wc.c.rpc
-			wc.c.rpc = lc.rpc
+			wc := s.w.Chains[k.chain]
+			rpc := wc.C.RPC
+			wc.C.RPC = lc.RPC
 			s.ok(s.w.Settle(k.chain))
-			wc.c.rpc = rpc
+			wc.C.RPC = rpc
 			s.ok(s.w.Open(k.chain, next))
-			if len(wc.old) != 1 {
-				t.Fatalf("%d earlier vaults", len(wc.old))
+			if len(wc.Old) != 1 {
+				t.Fatalf("%d earlier vaults", len(wc.Old))
 			}
 			// Meanwhile an older copy of the wallet asks for an exit.
 			first := s.w
@@ -125,9 +128,9 @@ func TestEarlierVault(t *testing.T) {
 			s.ok(s.w.Exit(k.chain))
 			s.eng.Mine(1)
 			s.w = first
-			s.x.chains[k.chain].mode = "offline"
-			s.mine(int(s.vault().def.d2) + 4)
-			s.x.chains[k.chain].mode = "honest"
+			s.x.Chains[k.chain].Mode = "offline"
+			s.mine(int(s.vault().Def.D2) + 4)
+			s.x.Chains[k.chain].Mode = "honest"
 			told(s, "Collected your share of your earlier vault: 0.49")
 			free(s)
 			s.balance("both vaults back", -oneCoin/2-next/2, 12_000)

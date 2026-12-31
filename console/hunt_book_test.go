@@ -6,7 +6,7 @@ package main
 // orders at random prices, cancel them, and sign their fills or don't. The
 // coin's price stays where it is, so at no moment may the two together be
 // worth more than at the start, or the exchange gave something away
-// (exchange_book_pairs.go); and once everything is signed they have exactly
+// (exchange/book_pairs.go); and once everything is signed they have exactly
 // what they had.
 //
 // For longer: set CASTLEKEEP_HUNT_BOOK=5m
@@ -18,6 +18,11 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"castlekeep-console/basics"
+	"castlekeep-console/exchange"
+	"castlekeep-console/talk"
+	"castlekeep-console/wallet"
 )
 
 func TestHuntBook(t *testing.T) {
@@ -40,7 +45,7 @@ func TestHuntBook(t *testing.T) {
 func huntBook(t *testing.T, chain string, seed int64, long time.Duration) {
 	rnd := rand.New(rand.NewSource(seed))
 	e := newBookEnv(t, chain)
-	ws := []*Wallet{e.alice, e.bob}
+	ws := []*wallet.Wallet{e.alice, e.bob}
 	for _, w := range ws {
 		e.open(w)
 	}
@@ -52,10 +57,10 @@ func huntBook(t *testing.T, chain string, seed int64, long time.Duration) {
 		e.cash(w, 5_000_000)
 	}
 	x := e.x
-	x.mu.Lock()
-	x.feed.On, x.feed.live = true, map[string]bool{chain: true} // as with real-world prices: friends' trades don't move it
-	x.mu.Unlock()
-	b := x.bookFor(chain)
+	x.Mu.Lock()
+	x.Feed.On, x.Feed.Live = true, map[string]bool{chain: true} // as with real-world prices: friends' trades don't move it
+	x.Mu.Unlock()
+	b := x.BookFor(chain)
 	have := func() (coins, cash int64) {
 		for _, w := range ws {
 			coins, cash = coins+e.share(w), cash+x.Cash(w.Account)
@@ -65,7 +70,7 @@ func huntBook(t *testing.T, chain string, seed int64, long time.Duration) {
 	coins0, cash0 := have()
 	var log []string
 	say := func(f string, a ...any) { log = append(log, fmt.Sprintf(f, a...)) }
-	names := map[*Wallet]string{e.alice: "alice", e.bob: "bob"}
+	names := map[*wallet.Wallet]string{e.alice: "alice", e.bob: "bob"}
 	done, undone := map[string]int{}, 0
 	fail := func(f string, a ...any) {
 		t.Helper()
@@ -79,17 +84,17 @@ func huntBook(t *testing.T, chain string, seed int64, long time.Duration) {
 		coins, cash := have()
 		worth := cash - cash0
 		if d := coins - coins0; d > 0 {
-			worth += orderCost(d, e.price)
+			worth += basics.OrderCost(d, e.price)
 		} else {
-			worth -= orderCost(-d, e.price)
+			worth -= basics.OrderCost(-d, e.price)
 		}
 		if worth > 1 {
-			fail("the two are %s richer: %d coins and %d cents more", fmtUSD(worth), coins-coins0, cash-cash0)
+			fail("the two are %s richer: %d coins and %d cents more", basics.FmtUSD(worth), coins-coins0, cash-cash0)
 		}
 	}
 	unsigned := func() (n int) {
-		for _, l := range b.legs {
-			if !l.done {
+		for _, l := range b.Legs {
+			if !l.Done {
 				n++
 			}
 		}
@@ -108,12 +113,12 @@ func huntBook(t *testing.T, chain string, seed int64, long time.Duration) {
 		}
 		coins, cash := have()
 		// (A buyer pays the next whole cent, a seller gets the last one.)
-		if coins != coins0 || cash > cash0 || cash0-cash > int64(len(e.alice.hist)+len(e.bob.hist)) {
+		if coins != coins0 || cash > cash0 || cash0-cash > int64(len(e.alice.Hist)+len(e.bob.Hist)) {
 			fail("everything is signed, and together they have %d coins and %d cents more", coins-coins0, cash-cash0)
 		}
-		for _, o := range b.orders {
-			if o.left < 0 || o.left > o.sats || o.status == "filled" && o.left != 0 || o.live() && o.left == 0 {
-				fail("order #%d is %s with %d left of %d", o.id, o.status, o.left, o.sats)
+		for _, o := range b.Orders {
+			if o.Left < 0 || o.Left > o.Sats || o.Status == "filled" && o.Left != 0 || o.Live() && o.Left == 0 {
+				fail("order #%d is %s with %d left of %d", o.ID, o.Status, o.Left, o.Sats)
 			}
 		}
 	}
@@ -121,26 +126,26 @@ func huntBook(t *testing.T, chain string, seed int64, long time.Duration) {
 		w := ws[rnd.Intn(2)]
 		switch k := rnd.Intn(20); {
 		case k < 9:
-			s := OrderSpec{Side: []string{"buy", "sell"}[rnd.Intn(2)], Sats: 1000 + rnd.Int63n(oneCoin/10), Price: roundPrice(e.price * int64(90+rnd.Intn(21)) / 100)}
+			s := wallet.OrderSpec{Side: []string{"buy", "sell"}[rnd.Intn(2)], Sats: 1000 + rnd.Int63n(oneCoin/10), Price: basics.RoundPrice(e.price * int64(90+rnd.Intn(21)) / 100)}
 			switch rnd.Intn(8) {
 			case 0:
 				s.FillNow = true
 			case 1:
 				s.Until = time.Now().Unix() + 61
 			case 2: // (started below)
-				s.Trigger, s.Above = roundPrice(e.price*98/100), false
+				s.Trigger, s.Above = basics.RoundPrice(e.price*98/100), false
 			}
 			var id int
 			var err error
 			if rnd.Intn(2) == 0 { // its owner's wallet closes before it can sign
-				var r PlaceResp
-				v, _ := w.vaultID(chain)
-				r, err = x.place(PlaceReq{Account: w.Account, Chain: chain, VaultID: v, Side: s.Side, Price: s.Price, Sats: s.Sats, PriceUnit: perDollar, Proto: centProto,
+				var r talk.PlaceResp
+				v, _ := w.VaultID(chain)
+				r, err = x.Place(talk.PlaceReq{Account: w.Account, Chain: chain, VaultID: v, Side: s.Side, Price: s.Price, Sats: s.Sats, PriceUnit: basics.PerDollar, Proto: talk.CentProto,
 					Trigger: s.Trigger, Above: s.Above, Until: s.Until, FillNow: s.FillNow})
 				if id = r.OrderID; err == nil {
-					w.mu.Lock()
-					w.addOrder(id, chain, s, "open")
-					w.mu.Unlock()
+					w.Mu.Lock()
+					w.AddOrder(id, chain, s, "open")
+					w.Mu.Unlock()
 				}
 			} else {
 				id, err = w.Place(chain, s)
@@ -148,12 +153,12 @@ func huntBook(t *testing.T, chain string, seed int64, long time.Duration) {
 			say("%s places #%d %+v -> %v", names[w], id, s, err)
 			done["place"]++
 		case k < 11:
-			w.mu.Lock()
+			w.Mu.Lock()
 			var ids []int
-			for id := range w.orders {
+			for id := range w.Placed {
 				ids = append(ids, id)
 			}
-			w.mu.Unlock()
+			w.Mu.Unlock()
 			if len(ids) > 0 {
 				id := ids[0]
 				for _, i := range ids {
@@ -172,22 +177,22 @@ func huntBook(t *testing.T, chain string, seed int64, long time.Duration) {
 			x.Tick()
 		case k < 18:
 			was := unsigned()
-			x.mu.Lock()
-			x.undoWaiting(chain, b, time.Now().Add(fillWaitMost+time.Second))
-			x.mu.Unlock()
+			x.Mu.Lock()
+			x.UndoWaiting(chain, b, time.Now().Add(exchange.FillWaitMost+time.Second))
+			x.Mu.Unlock()
 			if n := was - unsigned(); n != 0 {
 				say("%d fills are undone or matched again", n)
 				undone++
 			}
 		case k < 19:
-			x.mu.Lock()
-			for _, o := range b.orders {
-				if o.status == "waiting" { // the price got there (without moving it: what it does between two signatures is the exchange's risk)
-					o.trigger = e.price
+			x.Mu.Lock()
+			for _, o := range b.Orders {
+				if o.Status == "waiting" { // the price got there (without moving it: what it does between two signatures is the exchange's risk)
+					o.Trigger = e.price
 				}
 			}
-			x.fireTriggers(chain)
-			x.mu.Unlock()
+			x.FireTriggers(chain)
+			x.Mu.Unlock()
 			say("stop orders start")
 		default:
 			check()
@@ -195,11 +200,11 @@ func huntBook(t *testing.T, chain string, seed int64, long time.Duration) {
 			say("--- rest")
 			done["rest"]++
 		}
-		if p, _, _ := x.priceOf(chain); p != e.price {
-			fail("the price moved to %s", fmtPrice(p))
+		if p, _, _ := x.PriceOf(chain); p != e.price {
+			fail("the price moved to %s", basics.FmtPrice(p))
 		}
 		check()
 	}
 	rest()
-	t.Logf("seed %d: done %v, %d times undone, %d trades", seed, done, undone, b.seq)
+	t.Logf("seed %d: done %v, %d times undone, %d trades", seed, done, undone, b.Seq)
 }

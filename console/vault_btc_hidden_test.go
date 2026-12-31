@@ -2,8 +2,8 @@
 
 package main
 
-// Tests for hidden-key vaults (vault_btc_hidden.go) and the wallet's one-use
-// addresses (wallet_addresses.go). Every scenario in runSplit also runs with
+// Tests for hidden-key vaults (rules/vault_btc_hidden.go) and the wallet's one-use
+// addresses (nodes/addresses.go). Every scenario in runSplit also runs with
 // hidden-key vaults, and after each one keysHidden checks the whole chain
 // since the test began. Test networks only.
 
@@ -15,7 +15,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/btcsuite/btcd/btcec/v2"
+	"castlekeep-console/basics"
+	"castlekeep-console/exchange"
+	"castlekeep-console/nodes"
+	"castlekeep-console/wallet"
+
 	"github.com/btcsuite/btcd/btcutil"
 	"github.com/btcsuite/btcd/txscript"
 	"github.com/btcsuite/btcd/wire"
@@ -39,18 +43,18 @@ func (s *splitEnv) keysHidden() {
 }
 
 func (s *splitEnv) keysHiddenErr() error {
-	wc, v := s.w.chains[s.chain], s.vault()
-	if v == nil || !v.def.hidden {
+	wc, v := s.w.Chains[s.chain], s.vault()
+	if v == nil || !v.Def.Hidden {
 		return fmt.Errorf("no hidden-key vault")
 	}
 	// Every vault script, by its P2WSH output script.
 	known := map[string][]byte{}
-	for _, g := range v.gens {
-		h := v.def.hgen(g.num)
-		known[string(h.vpk)], known[string(h.epk)] = h.vws, h.ews
+	for _, g := range v.Gens {
+		h := v.Def.Hgen(g.Num)
+		known[string(h.Vpk)], known[string(h.Epk)] = h.Vws, h.Ews
 	}
-	for _, st := range v.states {
-		known[string(st.R.pk)], known[string(st.U.pk)] = st.R.ws, st.U.ws
+	for _, st := range v.States {
+		known[string(st.R.Pk)], known[string(st.U.Pk)] = st.R.Ws, st.U.Ws
 	}
 	revealed := map[string]bool{} // compressed keys seen in witnesses
 	type out struct {
@@ -58,11 +62,11 @@ func (s *splitEnv) keysHiddenErr() error {
 		o  *wire.TxOut
 	}
 	var outs []out
-	top := wc.c.height()
+	top := wc.C.Height()
 	for h := s.from; h <= top; h++ {
-		hash, err := s.eng.rpc.GetBlockHash(h)
+		hash, err := s.eng.RPC.GetBlockHash(h)
 		s.ok(err)
-		blk, err := s.eng.rpc.GetBlock(hash)
+		blk, err := s.eng.RPC.GetBlock(hash)
 		s.ok(err)
 		for _, tx := range blk.Transactions {
 			for _, in := range tx.TxIn {
@@ -92,13 +96,13 @@ func (s *splitEnv) keysHiddenErr() error {
 	for _, o := range outs {
 		script := o.o.PkScript
 		ws, vaultOut := known[string(script)]
-		if !vaultOut && !wc.ours(script) {
+		if !vaultOut && !wc.Ours(script) {
 			continue // the exchange's, the miner's
 		}
 		if txscript.IsPayToTaproot(script) {
 			return fmt.Errorf("output %v of the wallet or vault is a Taproot output, which shows a key", o.op)
 		}
-		if _, ok := wc.c.unspent(o.op); !ok {
+		if _, ok := wc.C.Unspent(o.op); !ok {
 			continue
 		}
 		checked++
@@ -128,176 +132,30 @@ func TestKeysHiddenNoticesReuse(t *testing.T) {
 	s := newSplitKind(t, "btc", true)
 	s.open()
 	s.ok(s.keysHiddenErr())
-	wc := s.w.chains["btc"]
-	s.w.mu.Lock()
-	addr := wc.hd.fresh()
-	s.w.mu.Unlock()
-	op1, err := s.eng.Faucet(addr, unit)
+	wc := s.w.Chains["btc"]
+	s.w.Mu.Lock()
+	addr := wc.HD.Fresh()
+	s.w.Mu.Unlock()
+	op1, err := s.eng.Faucet(addr, basics.Unit)
 	s.ok(err)
-	op2, err := s.eng.Faucet(addr, unit)
+	op2, err := s.eng.Faucet(addr, basics.Unit)
 	s.ok(err)
 	s.mine(1)
 	// Spend only the first coin (the wallet itself would take both).
 	tx := wire.NewMsgTx(2)
 	tx.AddTxIn(wire.NewTxIn(&op1, nil, nil))
-	s.w.mu.Lock()
-	tx.AddTxOut(wire.NewTxOut(unit-txFee, wc.hd.fresh()))
-	s.ok(wc.signInputs(tx, map[wire.OutPoint]*wire.TxOut{op1: wire.NewTxOut(unit, addr)}))
-	s.w.mu.Unlock()
-	s.ok(wc.c.send(tx))
+	s.w.Mu.Lock()
+	tx.AddTxOut(wire.NewTxOut(basics.Unit-nodes.TxFee, wc.HD.Fresh()))
+	s.ok(wc.SignInputs(tx, map[wire.OutPoint]*wire.TxOut{op1: wire.NewTxOut(basics.Unit, addr)}))
+	s.w.Mu.Unlock()
+	s.ok(wc.C.Send(tx))
 	s.mine(1)
-	if _, ok := wc.c.unspent(op2); !ok {
+	if _, ok := wc.C.Unspent(op2); !ok {
 		t.Fatal("the second coin should still be there")
 	}
 	if err := s.keysHiddenErr(); err == nil || !strings.Contains(err.Error(), "already on the chain") {
 		t.Fatalf("the check didn't notice a key on the chain with a coin still at its address: %v", err)
 	}
-}
-
-// hiddenPair is a hidden-key vault definition as both sides build it.
-func hiddenPair(t *testing.T) (d *vaultDef, uk, xk *btcec.PrivateKey) {
-	uk, _ = btcec.NewPrivateKey()
-	xk, _ = btcec.NewPrivateKey()
-	uc, err := privateChain(uk)
-	if err != nil {
-		t.Fatal(err)
-	}
-	xc, err := privateChain(xk)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a, _ := btcec.NewPrivateKey()
-	b, _ := btcec.NewPrivateKey()
-	c, _ := btcec.NewPrivateKey()
-	pay := func(k *btcec.PrivateKey) []byte { return p2wpkh(k.PubKey().SerializeCompressed()) }
-	d, err = newHiddenDef(uc.public(), xc.public(), pay(a), pay(b), pay(c), walletScript(xk), 144, 6)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return d, uk, xk
-}
-
-// TestHiddenKeysAllDifferent: every output of a hidden-key vault has its own
-// keys, both sides derive the same ones, and the private keys match.
-func TestHiddenKeysAllDifferent(t *testing.T) {
-	d, uk, xk := hiddenPair(t)
-	seen := map[string]string{}
-	add := func(what string, k []byte) {
-		if prev, ok := seen[string(k)]; ok {
-			t.Fatalf("%s uses the same key as %s", what, prev)
-		}
-		seen[string(k)] = what
-	}
-	var gens []*vgen
-	for n := 0; n < 3; n++ {
-		g := d.buildGen(n, wire.OutPoint{Index: uint32(n)}, unit, unit, 0)
-		gens = append(gens, g)
-		h := d.hgen(n)
-		add("vault user", h.vu)
-		add("vault exch", h.vx)
-		add("exit user", h.eu)
-		add("exit exch", h.ex)
-	}
-	for i := 0; i < 5; i++ {
-		_, rh := newSecret()
-		_, uh := newSecret()
-		st, err := d.buildState(gens[0], i, 0, "", unit/2, unit/2, rh, uh)
-		if err != nil {
-			t.Fatal(err)
-		}
-		add("R owner", st.R.owner)
-		add("R other", st.R.other)
-		add("U owner", st.U.owner)
-		add("U other", st.U.other)
-		// Each side signs with the key the other side expects.
-		if p := st.R.ownPath(d, st.rAmt); !p.exchOK(st.etx, p.sign(st.etx, xk)) {
-			t.Fatal("the exchange's R key doesn't match")
-		}
-		if p := st.R.revPath(d, st.rAmt); !p.userOK(st.etx, p.sign(st.etx, uk)) {
-			t.Fatal("the user's R key doesn't match")
-		}
-		if p := st.U.ownPath(d, st.uAmt); !p.userOK(st.utx, p.sign(st.utx, uk)) {
-			t.Fatal("the user's U key doesn't match")
-		}
-		if p := st.U.revPath(d, st.uAmt); !p.exchOK(st.utx, p.sign(st.utx, xk)) {
-			t.Fatal("the exchange's U key doesn't match")
-		}
-	}
-	for _, g := range gens {
-		for _, p := range []spendPath{d.vaultPath(g), d.statePath(g), d.refundPath(g)} {
-			if !p.userOK(g.exitTx, p.sign(g.exitTx, uk)) || !p.exchOK(g.exitTx, p.sign(g.exitTx, xk)) {
-				t.Fatalf("generation %d: a side's key doesn't match", g.num)
-			}
-		}
-	}
-	// A side can't sign a way of spending that isn't its own.
-	defer func() {
-		if recover() == nil {
-			t.Fatal("the user signed the exchange's own path of R")
-		}
-	}()
-	_, rh := newSecret()
-	st, _ := d.buildState(gens[0], 9, 0, "", unit/2, unit/2, rh, rh)
-	st.R.ownPath(d, st.rAmt).sign(st.etx, uk)
-}
-
-// TestHiddenSignatureChecks: only a strict, low-S, SIGHASH_ALL signature by
-// the right key on the right transaction is accepted (anything else couldn't
-// be relayed, or isn't the agreed transaction).
-func TestHiddenSignatureChecks(t *testing.T) {
-	d, uk, xk := hiddenPair(t)
-	g := d.buildGen(0, wire.OutPoint{}, unit, unit, 0)
-	p := d.vaultPath(g)
-	sig := p.sign(g.exitTx, uk)
-	if !p.userOK(g.exitTx, sig) {
-		t.Fatal("a good signature was refused")
-	}
-	if p.exchOK(g.exitTx, sig) {
-		t.Fatal("the user's signature passed as the exchange's")
-	}
-	if p.userOK(g.refundTx, sig) {
-		t.Fatal("a signature passed for another transaction")
-	}
-	if d.refundPath(g).userOK(g.exitTx, sig) {
-		t.Fatal("a signature passed for another output")
-	}
-	other := append(append([]byte(nil), sig[:len(sig)-1]...), byte(txscript.SigHashSingle))
-	if p.userOK(g.exitTx, other) {
-		t.Fatal("a signature with another sighash type passed")
-	}
-	// The same signature with S replaced by N-S is valid ECDSA but not
-	// standard: nodes wouldn't relay a transaction carrying it.
-	high := highS(t, sig[:len(sig)-1])
-	if p.userOK(g.exitTx, append(high, byte(txscript.SigHashAll))) {
-		t.Fatal("a high-S signature passed")
-	}
-	_ = xk
-}
-
-// highS rewrites a DER signature with S replaced by N-S.
-func highS(t *testing.T, der []byte) []byte {
-	rLen := int(der[3])
-	r := der[4 : 4+rLen]
-	s := der[4+rLen+2:]
-	var sc btcec.ModNScalar
-	sc.SetByteSlice(s)
-	sc.Negate()
-	sb := sc.Bytes()
-	hs := sb[:]
-	for len(hs) > 1 && hs[0] == 0 && hs[1] < 0x80 {
-		hs = hs[1:]
-	}
-	if hs[0] >= 0x80 {
-		hs = append([]byte{0}, hs...)
-	}
-	out := []byte{0x30, byte(4 + len(r) + len(hs)), 0x02, byte(len(r))}
-	out = append(out, r...)
-	out = append(out, 0x02, byte(len(hs)))
-	out = append(out, hs...)
-	if bytes.Equal(out, der) {
-		t.Fatal("highS didn't change the signature")
-	}
-	return out
 }
 
 // TestHiddenVaultSavedAndLoaded: a hidden-key vault with a splice and trades
@@ -315,29 +173,29 @@ func TestHiddenVaultSavedAndLoaded(t *testing.T) {
 	s.w.SaveTo(wf)
 	s.x.SaveTo(xf)
 	before := s.vault()
-	cfgs := map[string]UTXOConfig{"btc": s.eng.cfg}
+	cfgs := map[string]nodes.UTXOConfig{"btc": s.eng.Cfg}
 	rpc := map[string]string{"btc": s.eng.RPCAddr()}
-	x2, err := NewExchange(cfgs, rpc)
+	x2, err := exchange.NewExchange(cfgs, rpc)
 	s.ok(err)
 	_, err = x2.Load(xf)
 	s.ok(err)
-	w2, err := NewWallet(s.w.base, cfgs, rpc)
+	w2, err := wallet.NewWallet(s.w.Base, cfgs, rpc)
 	s.ok(err)
 	_, err = w2.Load(wf)
 	s.ok(err)
-	after := w2.chains["btc"].vault
-	if !after.def.hidden || len(after.gens) != 2 || len(after.states) != len(before.states) {
-		t.Fatalf("the vault came back as hidden=%v with %d generations, %d states", after.def.hidden, len(after.gens), len(after.states))
+	after := w2.Chains["btc"].Vault
+	if !after.Def.Hidden || len(after.Gens) != 2 || len(after.States) != len(before.States) {
+		t.Fatalf("the vault came back as hidden=%v with %d generations, %d states", after.Def.Hidden, len(after.Gens), len(after.States))
 	}
-	for i, st := range before.states {
-		if after.states[i].etx.TxHash() != st.etx.TxHash() || after.states[i].utx.TxHash() != st.utx.TxHash() {
+	for i, st := range before.States {
+		if after.States[i].Etx.TxHash() != st.Etx.TxHash() || after.States[i].Utx.TxHash() != st.Utx.TxHash() {
 			t.Fatalf("state #%d rebuilt differently", i)
 		}
 	}
-	if after.gen().exitTx.TxHash() != before.gen().exitTx.TxHash() {
+	if after.Gen().ExitTx.TxHash() != before.Gen().ExitTx.TxHash() {
 		t.Fatal("the exit request rebuilt differently")
 	}
-	if !bytes.Equal(w2.chains["btc"].hd.seed, s.w.chains["btc"].hd.seed) || w2.chains["btc"].hd.next != s.w.chains["btc"].hd.next {
+	if !bytes.Equal(w2.Chains["btc"].HD.Seed, s.w.Chains["btc"].HD.Seed) || w2.Chains["btc"].HD.Next != s.w.Chains["btc"].HD.Next {
 		t.Fatal("the wallet's addresses weren't kept")
 	}
 	if b1, b2 := s.w.Balance("btc"), w2.Balance("btc"); b1 != b2 {
@@ -345,21 +203,21 @@ func TestHiddenVaultSavedAndLoaded(t *testing.T) {
 	}
 	// The loaded wallet's exit request and latest state still work: it
 	// publishes its own copy once the exchange doesn't answer.
-	xv := x2.vaults[after.id]
-	if xv == nil || !xv.def.hidden {
+	xv := x2.Vaults[after.ID]
+	if xv == nil || !xv.Def.Hidden {
 		t.Fatal("the exchange lost the vault")
 	}
-	w2.Tick() // it hears from the exchange that its latest state is the newest (wallet_catchup.go)
+	w2.Tick() // it hears from the exchange that its latest state is the newest (wallet/catchup.go)
 	s.ok(s.w.Admin("btc", "offline", 0))
 	s.w = w2
 	s.ok(w2.Exit("btc"))
 	s.mine(1)
-	if after.publishedBy != "user" {
-		t.Fatalf("published by %q", after.publishedBy)
+	if after.PublishedBy != "user" {
+		t.Fatalf("published by %q", after.PublishedBy)
 	}
-	s.mine(int(after.def.d2) + 1)
-	if after.sweepKind != "user" {
-		t.Fatalf("sweep %q, want user", after.sweepKind)
+	s.mine(int(after.Def.D2) + 1)
+	if after.SweepKind != "user" {
+		t.Fatalf("sweep %q, want user", after.SweepKind)
 	}
 	s.keysHidden()
 }
@@ -369,7 +227,7 @@ func TestHiddenVaultSavedAndLoaded(t *testing.T) {
 // (Taproot) address still spend.
 func TestWalletAddressesUsedOnce(t *testing.T) {
 	s := newSplit(t, "btc")
-	wc := s.w.chains["btc"]
+	wc := s.w.Chains["btc"]
 	a1 := s.w.WalletScript("btc")
 	if !txscript.IsPayToWitnessPubKeyHash(a1) {
 		t.Fatalf("the receive address isn't a SegWit v0 key-hash address: %s", hex.EncodeToString(a1))
@@ -377,24 +235,24 @@ func TestWalletAddressesUsedOnce(t *testing.T) {
 	if !bytes.Equal(a1, s.w.WalletScript("btc")) {
 		t.Fatal("the receive address changed before anything arrived")
 	}
-	op, err := s.eng.Faucet(a1, unit)
+	op, err := s.eng.Faucet(a1, basics.Unit)
 	s.ok(err)
-	s.w.AddCoins("btc", op, unit)
+	s.w.AddCoins("btc", op, basics.Unit)
 	if bytes.Equal(a1, s.w.WalletScript("btc")) {
 		t.Fatal("the receive address wasn't replaced once coins arrived")
 	}
 	// A coin at the first key's Taproot address (wallets made earlier) spends too.
-	op, err = s.eng.Faucet(wc.pay, unit)
+	op, err = s.eng.Faucet(wc.Pay, basics.Unit)
 	s.ok(err)
-	s.w.mu.Lock()
-	wc.addCoin(op, unit, wc.pay)
-	s.w.mu.Unlock()
+	s.w.Mu.Lock()
+	wc.AddCoin(op, basics.Unit, wc.Pay)
+	s.w.Mu.Unlock()
 	s.mine(1)
 	total := s.w.Balance("btc")
 	s.ok(s.w.Open("btc", total-5000)) // needs every coin, the Taproot one included
 	v := s.vault()
 	used := false
-	for _, in := range v.fund.TxIn {
+	for _, in := range v.Fund.TxIn {
 		used = used || in.PreviousOutPoint == op
 	}
 	if !used {
@@ -407,10 +265,10 @@ func TestWalletAddressesUsedOnce(t *testing.T) {
 	s.ok(s.w.Settle("btc"))
 	s.mine(1)
 	// The settlement paid the vault's own new address, which the wallet knows.
-	if !wc.ours(v.def.userPay) || bytes.Equal(v.def.userPay, a1) {
+	if !wc.Ours(v.Def.UserPay) || bytes.Equal(v.Def.UserPay, a1) {
 		t.Fatal("the vault's payout address isn't a new wallet address")
 	}
-	if got := s.w.Balance("btc"); got < total-5000-3*txFee {
+	if got := s.w.Balance("btc"); got < total-5000-3*nodes.TxFee {
 		t.Fatalf("after settling the wallet holds %d", got)
 	}
 }
