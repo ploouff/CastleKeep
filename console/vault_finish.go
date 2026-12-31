@@ -294,6 +294,9 @@ const droppedMost = 1000
 // freeToOffer: no offer is waiting on the vault. The exchange signs the
 // user's copy of a state when it offers it, so there's only ever one out.
 func (v *xVault) freeToOffer() error {
+	if v.settleOnly() {
+		return userErr(putBackOnly)
+	}
 	if v.pend != nil && v.pend.kind == "order" {
 		return userErr("An earlier offer on this vault was neither finished nor dropped. Your wallet does that by itself; if this doesn't go away, update the wallet, or settle this vault and open a new one.")
 	}

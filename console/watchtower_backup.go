@@ -230,7 +230,7 @@ func (t *Tower) backup(id, token string) (*backupRec, error) {
 		if a := t.accountFor(id); a != nil {
 			return nil, a.elsewhere(token) // watchtower_accounts.go
 		}
-		return nil, userErr("Wrong token for this backup.")
+		return nil, odd(oddOther, "", userErr("Wrong token for this backup."))
 	}
 	return b, nil
 }

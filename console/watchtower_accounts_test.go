@@ -189,9 +189,17 @@ func TestAccounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Elsewhere != "Phone" {
+	if c.Elsewhere != "Phone" || len(c.NewCode) != 23 || c.NewCode == code {
 		t.Fatalf("recovered: %+v", c)
 	}
+	// It works once: whoever finds the old one later can't use it.
+	_, err = AccountRecover(url, "Sam", code, "a finder's own password", "Finder")
+	expect(err, "Wrong recovery code")
+	code = c.NewCode
+	if c, err = AccountRecover(url, "Sam", code, "yet another password", "Phone"); err != nil {
+		t.Fatalf("the new recovery code: %v", err)
+	}
+	code = c.NewCode
 	_, err = AccountSignIn(url, "Sam", "a brand new password", "Laptop")
 	expect(err, "Wrong password")
 	c, err = AccountSignIn(url, "Sam", "yet another password", "Laptop")

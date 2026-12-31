@@ -161,6 +161,7 @@ type Wallet struct {
 	moved    atomic.Pointer[string]    // its address, if it isn't base
 	quiet    atomic.Pointer[exchQuiet] // it isn't answering
 	many     atomic.Bool               // there's more than one
+	showNow  atomic.Bool               // this one was put back from an older copy and asks what the wallet has (app_put_back.go)
 	list     exchangeList
 
 	// on the practice chain (app_rob.go) the exchange and the watchtower run in this program
@@ -984,6 +985,7 @@ func (w *Wallet) Tick() {
 func (w *Wallet) tick() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.showTick(time.Now()) // app_put_back.go
 	for _, wc := range w.chains {
 		w.resendDeposit(wc)
 		if w.main == nil { // the coins are the same at every exchange

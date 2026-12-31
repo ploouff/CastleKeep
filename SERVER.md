@@ -26,7 +26,9 @@ instead, step 8.) Everything they send the exchange is signed by their wallet.
   [1. Log in to the server](#1-log-in-to-the-server), [2. Install the tools](#2-install-the-tools), [3. Get Castlekeep and the Bitcoin node](#3-get-castlekeep-and-the-bitcoin-node),
   [4. Run the four programs as services](#4-run-the-four-programs-as-services), [5. HTTPS in front (Caddy)](#5-https-in-front-caddy), [6. Your admin page](#6-your-admin-page),
   [7. Give the exchange and watchtower test coins](#7-give-the-exchange-and-watchtower-test-coins), [8. What your friends do](#8-what-your-friends-do)
-- **Already running:** [Updating](#updating), [Daily copies and putting one back](#daily-copies-of-the-exchanges-and-watchtowers-files), [A second exchange](#a-second-exchange-on-the-same-server-optional)
+- **Already running:** [Updating](#updating), [Going back to the version before](#going-back-to-the-version-before), [Daily copies and putting one back](#daily-copies-of-the-exchanges-and-watchtowers-files), [A second exchange](#a-second-exchange-on-the-same-server-optional)
+- **Keeping strangers out:** [Log in with a key](#log-in-with-a-key-instead-of-a-password), [the server's own updates and a newer Go](#the-servers-own-updates-and-a-newer-go),
+  [when something looks wrong](#when-something-looks-wrong-messages-and-the-refused-list), [a leaked admin link](#if-an-admin-link-got-out)
 - **Good to know:** [What shared mode does, and what it doesn't](#what-shared-mode-does-and-what-it-doesnt)
 
 ## What you need
@@ -222,6 +224,8 @@ The exchange prints the admin page's address with a secret token when it starts:
 journalctl -u castlekeep-exchange | grep token
 ```
 
+If there are several lines, the last one counts: each new link replaces the one before it.
+
 Open it as `https://castlekeep.example.com/exchange/?token=...` (the part after `?token=`
 from that line). Keep the token to yourself: with it, anyone can switch the exchange to
 offline or malicious and change prices. The watchtower's page works the same way
@@ -396,6 +400,18 @@ programs and waits until the wallet page is back (a few minutes in all), then sa
 If the download or the build fails, it says why and the programs keep running the version
 they had. `-again` at the end builds and restarts even when there's nothing new.
 
+### Going back to the version before
+
+If a new version turns out to be bad, this puts the one from before it back, and restarts it (about two minutes):
+
+```
+sh /home/castlekeep/CastleKeep/update.sh -back
+```
+
+It works once per update, and only for updates made with this version of the script or a newer one. The exchange's and the
+watchtower's files stay as they are: nothing is lost, but settings that only the newer version knows are forgotten. The next
+`update.sh` goes to the newest version on GitHub again.
+
 The first time, the script isn't on the server yet: do the update by hand once (below), and
 the script comes with it. By hand, the same steps are:
 
@@ -507,6 +523,12 @@ says so. Those with the browser extension download it again: the holes on the wa
 watch over their vaults while it's closed. What's different afterwards: when the real-world prices haven't come in for five minutes, the
 exchange doesn't trade at its own price until they're back. Friends' limit orders go on meanwhile.
 
+**The update after going through the launch checklists** ([TESTING.md, BX](TESTING.md#bx-the-launch-checklists)) needs nothing done by hand,
+and everything saved carries over. New on both operator pages: **Refused lately**, **Messages to you** and **This page's link**, all on
+**Overview**. Do these yourself once, in this order: [log in with a key](#log-in-with-a-key-instead-of-a-password),
+[the server's own updates and a newer Go](#the-servers-own-updates-and-a-newer-go), and
+[messages to your phone](#when-something-looks-wrong-messages-and-the-refused-list).
+
 ## Daily copies of the exchange's and watchtower's files
 
 Once a day the exchange and the watchtower each copy their saved file into a `backups` folder
@@ -538,15 +560,108 @@ chown castlekeep:castlekeep exchange.json
 systemctl start castlekeep-exchange
 ```
 
-The same with `watchtower` instead of `exchange` for the watchtower. Anything that happened
-after the copy was made is not in it: wallets that traded since then hold newer states than
-the exchange remembers (if the exchange ever published one of its older states, the wallet's
-watchtower would treat it as cheating and take the exchange's share), so go back only if the
-file can't be used at all.
+The same with `watchtower` instead of `exchange` for the watchtower.
+
+The program checks each copy when it makes it, by opening it again. If that doesn't work, or no copy was made for two days,
+**Server health** says so.
+
+**What happens after going back.** Anything since the copy was made isn't in it. The program notices that it was started from a
+copy, and says so on its page:
+
+- **Vaults.** Wallets that traded since then hold newer balances, signed by both sides. Each wallet shows the exchange its newest one
+  by itself, as soon as it's open. Until then the exchange doesn't trade in that vault and doesn't send an old balance to the chain (which
+  the wallet would take for cheating). Vaults on the EVM networks and Solana then go on trading. A Bitcoin or Litecoin vault that
+  traded since the copy can only be settled: the exchange lost a secret it would need to go on. The friend presses **Settle** and opens a new vault.
+- **Limit orders** are all cancelled, with the reason on the friend's page.
+- **The watchtower** gets everything again from each open wallet within a minute or so.
+
+**What it can't bring back:** changes to the cash balances since the copy, vaults opened after it (their owners get
+their share out with **Request exit**), and accounts made after the watchtower's copy. So go back only if the file
+can't be used at all, and to the newest copy that works.
 
 (`exchange.json.changes`, beside the file while the program runs, holds the newest changes. It's gone after
 `systemctl stop`. If the server lost power instead, it may still be there: leave it. The program works out by itself
 whether it belongs to `exchange.json`, and moves it aside if it doesn't. The daily copies are complete without it.)
+
+## Keeping strangers out
+
+The parts of this only you can do, because they need your password or your key.
+
+### Log in with a key instead of a password
+
+A server that lets anyone try passwords gets thousands of tries a day. With a key there's nothing to guess. **On your PC**, in Command Prompt:
+
+```
+ssh-keygen -t ed25519 -C castlekeep
+```
+
+Press Enter for the place, and pick a passphrase (it protects the key if someone gets at your PC). It makes two files in
+`%USERPROFILE%\.ssh`: `id_ed25519` is the secret one, which never leaves your PC, and `id_ed25519.pub` is the lock, which goes on
+the server. This puts it there (it asks for the server's password one last time):
+
+```
+type "%USERPROFILE%\.ssh\id_ed25519.pub" | ssh root@YOUR.SERVER.IP "mkdir -p .ssh && chmod 700 .ssh && cat >> .ssh/authorized_keys && chmod 600 .ssh/authorized_keys"
+```
+
+Now log in from a **new** window (`ssh root@YOUR.SERVER.IP`). It should ask for the key's passphrase, not for the server's password. Only when
+that works, turn passwords off. On the server:
+
+```
+printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin prohibit-password\n' > /etc/ssh/sshd_config.d/00-castlekeep.conf
+sshd -t && systemctl restart ssh
+```
+
+Keep that window open, and check from another one that you still get in. If you ever lock yourself out, your hosting company's web page has a
+console for the server; deleting that file there and restarting `ssh` brings passwords back. Keep a copy of the secret file somewhere safe.
+
+### The server's own updates and a newer Go
+
+Ubuntu installs security updates by itself, but some only count after a restart, and the others wait. Every month or so:
+
+```
+apt update && apt upgrade
+reboot
+```
+
+The four programs start again by themselves. Ubuntu 24.04's usual Go is 1.22, which no longer gets fixes from Go's makers, and Castlekeep's web
+servers are built with it. Ubuntu also has a newer one, which can sit beside it:
+
+```
+apt install golang-1.26-go
+sh /home/castlekeep/CastleKeep/update.sh -again
+```
+
+`update.sh` uses the newest Go it finds, and says which. (`apt` may have a newer number by the time you read this.) This step was tried with a
+stand-in, not on a server yet. If `update.sh` still says it built with 1.22, nothing is broken: it just didn't find the newer one.
+
+### When something looks wrong: messages, and the Refused list
+
+**Messages to you**, on the **Overview** of the admin page and of the watchtower's page, sends a short message to your phone when something in
+**Server health** has been wrong for two minutes, and another when it's over:
+
+1. Install the **ntfy** app (it's free and needs no account), press **+** and subscribe to a name nobody would guess, such as
+   `castlekeep-` and a dozen random letters. Anyone who knows the name can read the messages, so treat it like a password.
+2. Type `https://ntfy.sh/` and that name into the box, and press **Save and try**. A message should arrive.
+
+A webhook address from Discord or Slack works too. The messages go through that service, so they hold no usernames, amounts, addresses or links. At
+most 20 a day.
+
+A program that doesn't run can't tell you so. For that, let something **outside** the server look at it: one of the free "uptime" services, set to
+open `https://castlekeep.example.com/version` every five minutes and write to you when it doesn't answer.
+
+**Refused lately**, on the same page, lists what the program turned away that could be someone trying something: wrong passwords, wrong admin
+links, requests for somebody else's vault, the same request twice. A few are normal (a mistyped password, a tab from yesterday). A long row
+from one address isn't: this shuts it out until you undo it with `ufw delete deny from 203.0.113.9`:
+
+```
+ufw insert 1 deny from 203.0.113.9
+```
+
+### If an admin link got out
+
+Whoever has the address with `?token=` in it can do everything on that page. If it may have been seen (a screenshot, a shared screen, somebody
+else's computer), press **Make a new link** under **This page's link** on **Overview**. The old one stops working at once, and the page moves to the new one: bookmark it
+again. The exchange and the watchtower each have their own.
 
 ### A second exchange on the same server (optional)
 
@@ -668,8 +783,8 @@ It does **not**:
   sees its users' vault transactions and amounts.
 - Protect a wallet's file on a friend's computer: keys are in plain text there unless they
   start the wallet with `-password`. In the browser wallet the keys are in the browser's
-  storage for your server's address, in plain text, without a password: anyone using that
-  browser can use the wallet.
+  storage for your server's address, in plain text unless they set a PIN (**Settings**): anyone
+  using that browser can use the wallet.
 - Make the browser wallet independent of your server. Each time a friend opens the page,
   your server sends them the wallet program. A server that sent a changed one (because
   someone broke into it, or its owner wanted to) could read their keys. The wallet program

@@ -146,7 +146,7 @@ func (a *webApp) handler(pass map[string]string) (http.Handler, error) {
 		if err != nil || u.Host == "" {
 			return nil, fmt.Errorf("%s isn't a web address (for %s)", to, prefix)
 		}
-		mux.Handle(prefix+"/", http.StripPrefix(prefix, httputil.NewSingleHostReverseProxy(u)))
+		mux.Handle(prefix+"/", http.StripPrefix(prefix, passOn(u)))
 	}
 	if chains, ok := pass["/chains"]; ok {
 		mux.Handle("/evm/", evmPass(chains))
@@ -229,7 +229,7 @@ func exchangePass(chains string) http.Handler {
 			writeErr(w, http.StatusBadGateway, "That exchange isn't running.")
 			return
 		}
-		http.StripPrefix(prefix, httputil.NewSingleHostReverseProxy(u)).ServeHTTP(w, r)
+		http.StripPrefix(prefix, passOn(u)).ServeHTTP(w, r)
 	})
 }
 
@@ -335,11 +335,27 @@ func (a *webApp) file(name, kind string) http.HandlerFunc {
 	}
 }
 
+// passOn hands requests on to another program on this computer. Its answers
+// come without the headers that securityHeaders adds to them: a browser that
+// finds one twice may take neither.
+func passOn(u *url.URL) http.Handler {
+	p := httputil.NewSingleHostReverseProxy(u)
+	p.ModifyResponse = func(r *http.Response) error {
+		twice := http.Header{}
+		pageHeaders(twice, r.Request)
+		for k := range twice {
+			r.Header.Del(k)
+		}
+		return nil
+	}
+	return p
+}
+
 // securityHeaders: the page holds keys, so it mustn't be framed by another
 // site or sniffed as another type.
 func securityHeaders(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		pageHeaders(w.Header())
+		pageHeaders(w.Header(), r)
 		h.ServeHTTP(w, r)
 	})
 }
@@ -545,13 +561,13 @@ func leaveOut(src, dir string, use map[string]string) (string, error) {
 	return at, os.WriteFile(filepath.Join(dir, "go.sum"), sum, 0o644)
 }
 
-// goTool is the go command: the one on the PATH, or the one this program was
-// built with.
+// goTool is the go command: the one this program was built with (a server can
+// have a newer Go beside the usual one, update.sh), or the one on the PATH.
 func goTool() string {
-	if p, err := exec.LookPath("go"); err == nil {
+	if p := filepath.Join(runtime.GOROOT(), "bin", exe("go")); runtime.GOROOT() != "" && allExist(filepath.Dir(p), filepath.Base(p)) {
 		return p
 	}
-	if p := filepath.Join(runtime.GOROOT(), "bin", exe("go")); allExist(filepath.Dir(p), filepath.Base(p)) {
+	if p, err := exec.LookPath("go"); err == nil {
 		return p
 	}
 	return "go"

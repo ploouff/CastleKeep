@@ -141,6 +141,7 @@ type FillOffer struct {
 	Priced  bool          `json:",omitempty"` // Cost and Fee are what it comes to, in cents (wOrder.agrees)
 	Cost    int64         `json:",omitempty"`
 	Fee     int64         `json:",omitempty"`
+	PutBack bool          `json:",omitempty"` // the wallet should show the exchange what it has (app_put_back.go)
 }
 
 // ------------------------------------------------------------------ exchange side
@@ -341,6 +342,8 @@ func (x *Exchange) vaultOver(chain, id string) (why string, out *fillLeg) {
 			return "its vault was settled", nil
 		case v.exiting:
 			return "an exit from its vault was requested", nil
+		case v.putBack:
+			return putBackWhy, nil
 		}
 		return "", nil
 	}
@@ -357,6 +360,8 @@ func (x *Exchange) vaultOver(chain, id string) (why string, out *fillLeg) {
 		why = "an exit from its vault was requested"
 	case v.closed != "":
 		why = "its vault is closed"
+	case v.putBack || v.settleOnly():
+		why = putBackWhy
 	}
 	if v.pend != nil && v.closed == "" {
 		out = v.pend.leg
@@ -580,6 +585,9 @@ func (x *Exchange) vaultShares(chain, vault, account string) (user, exch int64, 
 	}
 	if err := x.tradable(v, xc); err != nil {
 		return 0, 0, err
+	}
+	if v.settleOnly() {
+		return 0, 0, userErr(putBackOnly)
 	}
 	l := v.latest()
 	user, exch = l.UserSats, l.ExchSats
@@ -1093,6 +1101,9 @@ func (x *Exchange) bookView(r BookReq) (BookResp, error) {
 func (x *Exchange) nextFill(r FillReq) (FillOffer, error) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	if x.asksToShow(r.Account, r.Chain) {
+		return FillOffer{PutBack: true}, nil
+	}
 	b := x.bookFor(r.Chain)
 	for _, l := range b.legs {
 		if l.done || l.waits() || l.order.account != r.Account {
@@ -1497,6 +1508,9 @@ func (w *Wallet) signFills(chain string) error {
 			for usd := range purses {
 				w.dropNow(usd)
 			}
+		}
+		if f.PutBack {
+			w.showNow.Store(true)
 		}
 		if f.Leg == nil {
 			*offered = false

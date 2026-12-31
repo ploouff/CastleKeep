@@ -223,6 +223,19 @@ func TestPagePolicy(t *testing.T) {
 		if rec.Header().Get("X-Frame-Options") != "DENY" || rec.Header().Get("Referrer-Policy") != "no-referrer" {
 			t.Errorf("%s: headers %v", name, rec.Header())
 		}
+		if rec.Header().Get("Cross-Origin-Opener-Policy") != "same-origin" || !strings.Contains(rec.Header().Get("Permissions-Policy"), "camera=()") {
+			t.Errorf("%s: headers %v", name, rec.Header())
+		}
+		// Only a page that came over HTTPS says to come back that way: on one's own computer there's none.
+		if s := rec.Header().Get("Strict-Transport-Security"); s != "" {
+			t.Errorf("%s asks for HTTPS on this computer: %s", name, s)
+		}
+		over, r := httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil)
+		r.Header.Set("X-Forwarded-Proto", "https")
+		servePage(over, r, page)
+		if s := over.Header().Get("Strict-Transport-Security"); !strings.HasPrefix(s, "max-age=") || strings.Contains(s, "includeSubDomains") {
+			t.Errorf("%s over HTTPS: %q", name, s)
+		}
 		with := pagePolicy(withVersion(page, "x", "\n<script src=\"boot.js\"></script>"))
 		if !strings.Contains(with, "'wasm-unsafe-eval'") {
 			t.Errorf("%s with the wallet in it: %s", name, with)

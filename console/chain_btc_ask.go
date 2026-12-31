@@ -87,8 +87,9 @@ type noAnswer struct{ error }
 
 func (e noAnswer) Unwrap() error { return e.error }
 
-func (c *btcRPC) once(ask []byte) (json.RawMessage, error) {
-	r, err := http.NewRequest(http.MethodPost, c.url, bytes.NewReader(ask))
+// post sends the node (or its gateway) a question, or many at once.
+func (c *btcRPC) post(body []byte) (*http.Response, error) {
+	r, err := http.NewRequest(http.MethodPost, c.url, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
@@ -97,6 +98,14 @@ func (c *btcRPC) once(ask []byte) (json.RawMessage, error) {
 	resp, err := btcClient.Do(r)
 	if err != nil {
 		return nil, noAnswer{err}
+	}
+	return resp, nil
+}
+
+func (c *btcRPC) once(ask []byte) (json.RawMessage, error) {
+	resp, err := c.post(ask)
+	if err != nil {
+		return nil, err
 	}
 	defer resp.Body.Close()
 	b, err := io.ReadAll(resp.Body)

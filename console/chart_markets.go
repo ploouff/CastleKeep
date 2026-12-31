@@ -38,7 +38,7 @@ func (x *Exchange) marketsAt(now time.Time) MarketsResp {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	ids := x.makerChains()
-	sort.Slice(ids, func(i, j int) bool { return chainOrder(ids[i]) < chainOrder(ids[j]) })
+	sortChains(ids)
 	out := MarketsResp{Coins: []MarketCoin{}}
 	for _, id := range ids {
 		price, _, err := x.priceOf(id)

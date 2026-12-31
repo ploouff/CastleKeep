@@ -19,7 +19,6 @@ package main
 // Test networks only. Not audited.
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -211,15 +210,9 @@ func (c *btcRPC) many(asks []btcAsk) ([]btcSaid, error) {
 }
 
 func (c *btcRPC) manyOnce(body []byte, n int) ([]btcSaid, error) {
-	r, err := http.NewRequest(http.MethodPost, c.url, bytes.NewReader(body))
+	resp, err := c.post(body)
 	if err != nil {
 		return nil, err
-	}
-	r.Header.Set("Content-Type", "application/json")
-	r.Header.Set("Authorization", btcAuth)
-	resp, err := btcClient.Do(r)
-	if err != nil {
-		return nil, noAnswer{err}
 	}
 	defer resp.Body.Close()
 	b, err := io.ReadAll(resp.Body)
@@ -384,6 +377,6 @@ func (s *nodeSame) batch(w http.ResponseWriter, body []byte, may func(n int) boo
 		}
 		out[i].ID, _ = json.Marshal(c.ID)
 	}
-	w.Header().Set("Content-Type", "application/json")
+	jsonHead(w)
 	json.NewEncoder(w).Encode(out)
 }

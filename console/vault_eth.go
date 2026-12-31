@@ -140,6 +140,8 @@ type xEthVault struct {
 	rec     *xEthVaultRec
 	mark    ethVaultMark
 	touched bool // asked for since the record was made
+
+	putBack bool // as xVault.putBack
 }
 
 type xEthPend struct {
@@ -329,6 +331,9 @@ func (x *Exchange) ethTradable(xe *xEth, v *xEthVault) error {
 	}
 	if v.settling {
 		return userErr("A settlement was signed for this vault, so it can't trade any more.")
+	}
+	if v.putBack {
+		return userErr(askShow)
 	}
 	if v.pend != nil && v.pend.kind == "fund" {
 		return userErr("The exchange's deposit is waiting for a block.")

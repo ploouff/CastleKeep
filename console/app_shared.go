@@ -87,6 +87,7 @@ func (w *Wallet) call(path string, req, resp any) error {
 	}
 	err := callHeaders("the exchange", client, w.url(), path, req, resp, signedHeaders(w.Account, w.acctKey))
 	w.heard(err)
+	w.heardShow(err)
 	w.reads.sent(path)
 	return err
 }
@@ -120,7 +121,7 @@ func newToken() string {
 }
 
 func writeErr(w http.ResponseWriter, code int, msg string) {
-	w.Header().Set("Content-Type", "application/json")
+	jsonHead(w)
 	w.WriteHeader(code)
 	json.NewEncoder(w).Encode(apiErr{msg})
 }
@@ -185,9 +186,10 @@ func authedH[Req any](x *Exchange, inner http.Handler) http.HandlerFunc {
 		}
 		if err != nil {
 			code := http.StatusForbidden
-			if _, ok := err.(limitErr); ok {
+			if isLimit(err) {
 				code = http.StatusTooManyRequests
 			}
+			noteOdd(w, err) // app_odd.go
 			writeErr(w, code, err.Error())
 			return
 		}
@@ -203,7 +205,7 @@ func (x *Exchange) checkSigned(r *http.Request, body []byte) (string, error) {
 	acct, keyHex, ts, sigHex := r.Header.Get(hdrAccount), r.Header.Get(hdrKey), r.Header.Get(hdrTime), r.Header.Get(hdrSig)
 	nonce := r.Header.Get(hdrNonce)
 	if acct == "" || sigHex == "" {
-		return "", userErr("This exchange is shared, so your wallet must sign every request. Update your wallet program.")
+		return "", odd(oddSignature, "", userErr("This exchange is shared, so your wallet must sign every request. Update your wallet program."))
 	}
 	if !validAccount(acct) {
 		return "", userErr("Bad account name.")
@@ -211,25 +213,25 @@ func (x *Exchange) checkSigned(r *http.Request, body []byte) (string, error) {
 	t, err := strconv.ParseInt(ts, 10, 64)
 	now := time.Now().Unix()
 	if err != nil || t < now-requestWindow || t > now+requestWindow {
-		return "", userErr("Your request's time is more than 5 minutes off the exchange's. Check your computer's clock.")
+		return "", odd(oddTime, acct, userErr("Your request's time is more than 5 minutes off the exchange's. Check your computer's clock."))
 	}
 	kb, err1 := hex.DecodeString(keyHex)
 	sb, err2 := hex.DecodeString(sigHex)
 	if err1 != nil || err2 != nil {
-		return "", userErr("Your request's signature can't be read.")
+		return "", odd(oddSignature, acct, userErr("Your request's signature can't be read."))
 	}
 	pk, err1 := schnorr.ParsePubKey(kb)
 	sig, err2 := schnorr.ParseSignature(sb)
 	if err1 != nil || err2 != nil || len(nonce) > 64 || !sig.Verify(requestDigest(r.URL.Path, ts, nonce, body), pk) {
-		return "", userErr("Your request's signature doesn't check out.")
+		return "", odd(oddSignature, acct, userErr("Your request's signature doesn't check out."))
 	}
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	if known, ok := x.acctKeys[acct]; ok && known != keyHex {
-		return "", userErr("That account belongs to another wallet (a different key).")
+		return "", odd(oddOther, acct, userErr("That account belongs to another wallet (a different key)."))
 	}
 	if _, dup := x.seen[sigHex]; dup {
-		return "", userErr("This request was already used once.")
+		return "", odd(oddTwice, acct, userErr("This request was already used once."))
 	}
 	if len(x.seen) > 1000 {
 		for k, at := range x.seen {
@@ -240,7 +242,7 @@ func (x *Exchange) checkSigned(r *http.Request, body []byte) (string, error) {
 	}
 	x.seen[sigHex] = now
 	if x.guard != nil && !x.guard.acct.allow(acct) {
-		return "", limitErr(tooManyWallet)
+		return "", odd(oddMany, acct, limitErr(tooManyWallet))
 	}
 	if _, ok := x.acctKeys[acct]; !ok {
 		if x.guard != nil {
@@ -260,7 +262,7 @@ func (x *Exchange) checkSigned(r *http.Request, body []byte) (string, error) {
 func (x *Exchange) authorize(acct string, req any) error {
 	if r, ok := req.(PageReq); ok {
 		if r.Account != acct {
-			return userErr("That account isn't yours.")
+			return odd(oddOther, acct, userErr("That account isn't yours."))
 		}
 		return x.mayRead(acct, r) // each of them comes back here
 	}
@@ -268,7 +270,7 @@ func (x *Exchange) authorize(acct string, req any) error {
 	defer x.mu.Unlock()
 	mine := func(a string) error {
 		if a != acct {
-			return userErr("That account isn't yours.")
+			return odd(oddOther, acct, userErr("That account isn't yours."))
 		}
 		return nil
 	}
@@ -317,6 +319,8 @@ func (x *Exchange) authorize(acct string, req any) error {
 		if r.VaultID == "" {
 			return mine(r.Account)
 		}
+		return both(mine(r.Account), leg(r.Chain, r.VaultID))
+	case ShowReq:
 		return both(mine(r.Account), leg(r.Chain, r.VaultID))
 	case CapacityReq:
 		return vault(r.VaultID)
@@ -388,7 +392,13 @@ func (x *Exchange) adminOK(r *http.Request) bool {
 func adminOnly(ok func(*http.Request) bool, h http.Handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !ok(r) {
-			writeErr(w, http.StatusForbidden, "Only the operator can do this on a shared server (it needs the admin token).")
+			kind := oddNoLink // app_odd.go
+			if r.Header.Get(hdrAdmin) != "" {
+				kind = oddWrongLink
+			}
+			err := odd(kind, "", userErr("Only the operator can do this on a shared server (it needs the admin token)."))
+			noteOdd(w, err)
+			writeErr(w, http.StatusForbidden, err.Error())
 			return
 		}
 		h.ServeHTTP(w, r)
@@ -471,6 +481,7 @@ func rpcGateway(addr func() string, g *guard) http.HandlerFunc {
 			return
 		}
 		if !several && !gatewayMethods[strings.ToLower(call.Method)] {
+			noteOdd(w, odd(oddNode, "", errUser)) // app_odd.go
 			http.Error(w, "The gateway doesn't pass on "+call.Method+".", http.StatusForbidden)
 			return
 		}
@@ -498,7 +509,7 @@ func rpcGateway(addr func() string, g *guard) http.HandlerFunc {
 			return
 		}
 		defer resp.Body.Close()
-		w.Header().Set("Content-Type", "application/json")
+		jsonHead(w)
 		w.WriteHeader(resp.StatusCode)
 		io.Copy(w, io.LimitReader(resp.Body, 64<<20))
 	}

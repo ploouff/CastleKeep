@@ -427,7 +427,7 @@ func (e *UTXOEngine) Do(r ActionReq) error {
 	case "lock":
 		return e.lock(r.Sats)
 	case "order":
-		return e.order(r.Side, r.Sats)
+		return demoOrder(e, &e.tradeBook, r.Side, r.Sats) // wallet_both.go
 	case "settle":
 		return e.settle()
 	case "exit":
@@ -773,27 +773,6 @@ func (e *UTXOEngine) recordTrade(side string, sats int64, label string) {
 		fmt.Sprintf("Yours: %s, owed to buyers: %s. The exchange now holds your signature, so this trade can't be undone. It sent you the hash of revocation secret #%d.", e.fmt(user), e.fmt(exch), s.Index), "")
 	e.log("sign", fmt.Sprintf("The exchange handed you revocation secret #%d", s.Index-1),
 		fmt.Sprintf("State #%d is now revoked. If the exchange ever publishes it, your watchtower can use this secret to take the exchange's share of it.", s.Index-1), "")
-}
-
-func (e *UTXOEngine) order(side string, sats int64) error {
-	if err := e.canTrade(side, sats); err != nil {
-		return err
-	}
-	cost := orderCost(sats, e.price)
-	var cash int64
-	label := fmt.Sprintf("Sold %s at %s", e.fmt(sats), fmtPrice(e.price))
-	if side == "buy" {
-		var err error
-		if cash, err = e.acct.spend(cost); err != nil {
-			return err
-		}
-		label = fmt.Sprintf("Bought %s at %s", e.fmt(sats), fmtPrice(e.price))
-	} else {
-		cash = e.acct.add(cost)
-	}
-	e.recordTrade(side, sats, label)
-	e.log("ok", label, fmt.Sprintf("Filled instantly on the order book. Cash balance: %s.", fmtUSD(cash)), "")
-	return nil
 }
 
 func (e *UTXOEngine) settle() error {

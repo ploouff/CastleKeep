@@ -368,6 +368,7 @@ type xVaultRec struct {
 	Pend               *xPendRec  `json:",omitempty"` // a trade waiting for the wallet's signature (vault_finish.go)
 	Dropped            []stateRec `json:",omitempty"` // offers the wallet gave up on
 	Regained           bool       `json:",omitempty"` // what it paid the exchange is among its coins again
+	PutBack            bool       `json:",omitempty"` // app_put_back.go
 }
 
 type xEthRec struct {
@@ -440,6 +441,7 @@ type xEthVaultRec struct {
 	Events            []string
 	Pend              *xEthPendRec `json:",omitempty"` // a state waiting for the wallet's signature (vault_finish.go)
 	FundAsk           []byte       `json:",omitempty"` // the wallet's signature on the last buying capacity it asked for
+	PutBack           bool         `json:",omitempty"` // app_put_back.go
 }
 
 type orderRec struct {
@@ -497,6 +499,7 @@ type xSave struct {
 	OrderSeq   int
 	Accounts   map[string]string    `json:",omitempty"` // shared mode: each account's key (app_shared.go)
 	AdminToken string               `json:",omitempty"` // shared mode: the operator's token
+	Tell       string               `json:",omitempty"` // where messages to the operator go (app_tell.go)
 	Starter    *starterRec          `json:",omitempty"` // starter coins: the setting and what was given (exchange_starter.go)
 	Firsts     []firstPay           `json:",omitempty"` // first coins sold lately (exchange_first.go)
 	Fees       *feeCfg              `json:",omitempty"` // the trading fee (exchange_fee.go)
@@ -509,6 +512,8 @@ type xSave struct {
 	ID, Name   string               `json:",omitempty"` // what it calls itself (exchange_list.go)
 	Announce   *Announcement        `json:",omitempty"` // the operator's message (exchange_announce.go)
 	Changes    string               `json:",omitempty"` // the changes file that goes with it (app_save_changes.go)
+	Copy       int64                `json:",omitempty"` // this file is a daily copy, made then (app_put_back.go)
+	PutBack    int64                `json:",omitempty"` // the exchange was started from one made then
 }
 
 // SaveTo makes the exchange save itself to path after every change.
@@ -728,12 +733,12 @@ func (x *Exchange) record() xSave { return x.parts(true).save() }
 // their record was made keep it; all makes every record again.
 func (x *Exchange) parts(all bool) *xParts {
 	s := xSave{Version: saveVersion, Chains: map[string]xChainRec{}, Cash: maps.Clone(x.cash), Books: map[string]bookRec{}, OrderSeq: x.orderSeq,
-		PriceUnit: perDollar, Prices: x.feedRecord(), Stats: x.statsRecord(), ID: x.id, Name: x.name, Announce: x.notice}
+		PriceUnit: perDollar, PutBack: x.putBackAt, Prices: x.feedRecord(), Stats: x.statsRecord(), ID: x.id, Name: x.name, Announce: x.notice}
 	p := &xParts{Vaults: make(map[string]*xVaultRec, len(x.vaults)), EVM: map[string]map[string]*xEthVaultRec{}, Orders: map[string]map[int]*orderRec{}}
 	if len(x.acctKeys) > 0 {
 		s.Accounts = maps.Clone(x.acctKeys)
 	}
-	s.AdminToken = x.adminToken
+	s.AdminToken, s.Tell = x.adminToken, x.tell.addr()
 	s.Starter, s.Firsts = x.starterRecord(), x.firsts
 	s.Maker = x.makerRecord()
 	if x.fees.Set {
@@ -854,7 +859,7 @@ func (x *Exchange) vaultRecord(v *xVault, all bool) *xVaultRec {
 	r := &xVaultRec{ID: v.id, Account: v.account, Chain: v.chain, Key: keyRec(v.key),
 		Vault: saveVault(v.def, v.gens, v.states), Opened: v.opened, SpliceTx: txRec(v.spliceTx), SpliceFinished: v.spliceFinished,
 		SettleTx: txRec(v.settleTx), Settling: v.settling, Published: stateIndex(v.states, v.published), PublishedBy: v.publishedBy,
-		Closed: v.closed, SweepKind: v.sweepKind, Events: v.events, Pend: x.pendRecord(v), Dropped: droppedRecs(v.dropped), Regained: v.regained}
+		Closed: v.closed, SweepKind: v.sweepKind, Events: v.events, Pend: x.pendRecord(v), Dropped: droppedRecs(v.dropped), Regained: v.regained, PutBack: v.putBack}
 	if !all {
 		v.rec, v.mark, v.touched = r, m, false
 	}
@@ -889,7 +894,7 @@ func (x *Exchange) ethVaultRecord(chain string, v *xEthVault, all bool) *xEthVau
 		return v.rec
 	}
 	r := &xEthVaultRec{ethVaultKey(v.pq != nil, v.id), v.account, v.user, pqSideRecOf(v.pq), ethStateRecs(v.states), v.fundTx, v.fundAmt,
-		v.settling, v.exchLast, v.exchPend, v.closed, v.events, x.ethPendRecord(chain, v), v.fundAsk}
+		v.settling, v.exchLast, v.exchPend, v.closed, v.events, x.ethPendRecord(chain, v), v.fundAsk, v.putBack}
 	if !all {
 		v.rec, v.mark, v.touched = r, m, false
 	}
@@ -983,7 +988,7 @@ func (x *Exchange) Load(path string) (bool, error) {
 		}
 		v := &xVault{id: vr.ID, account: vr.Account, chain: vr.Chain, key: k, def: def, gens: gens, states: states,
 			opened: vr.Opened, spliceFinished: vr.SpliceFinished, settling: vr.Settling,
-			published: stateAt(states, vr.Published), publishedBy: vr.PublishedBy, closed: vr.Closed, sweepKind: vr.SweepKind, events: vr.Events, regained: vr.Regained}
+			published: stateAt(states, vr.Published), publishedBy: vr.PublishedBy, closed: vr.Closed, sweepKind: vr.SweepKind, events: vr.Events, regained: vr.Regained, putBack: vr.PutBack}
 		if v.spliceTx, err = txLoad(vr.SpliceTx); err != nil {
 			return false, err
 		}
@@ -1035,7 +1040,7 @@ func (x *Exchange) Load(path string) (bool, error) {
 			}
 			v := &xEthVault{id: id, pq: vr.PQ.load(), account: vr.Account, user: vr.User, states: ethStatesLoad(vr.States),
 				fundTx: vr.FundTx, fundAmt: vr.FundAmt, fundAsk: vr.FundAsk, settling: vr.Settling, exchLast: vr.ExchLast, exchPend: vr.ExchPend,
-				closed: vr.Closed, events: vr.Events, pend: vr.Pend.load()}
+				closed: vr.Closed, events: vr.Events, pend: vr.Pend.load(), putBack: vr.PutBack}
 			if vr.Pend != nil && vr.Pend.Leg > 0 {
 				chain, leg := chain, vr.Pend.Leg
 				fills = append(fills, func(legs map[string][]*fillLeg) { v.pend.leg = legAt(legs[chain], leg) })
@@ -1106,6 +1111,7 @@ func (x *Exchange) Load(path string) (bool, error) {
 	x.starterLoad(s.Starter)
 	x.firsts = s.Firsts
 	x.notice = s.Announce
+	x.tell.load(s.Tell)
 	x.feedLoad(s.Prices) // before the maker, so its quotes know which prices follow the real market
 	x.loadCandles(path)
 	x.makerLoad(s.Maker)
@@ -1117,6 +1123,9 @@ func (x *Exchange) Load(path string) (bool, error) {
 	}
 	x.stats = s.Stats
 	x.reservesLoad(s.Reserves)
+	if x.putBackAt = s.PutBack; s.Copy != 0 {
+		x.putBackFrom(s.Copy)
+	}
 	return true, nil
 }
 

@@ -152,24 +152,20 @@ func chainCode(bin string) string {
 
 func (e *EthEngine) pqCodeOK(addr string) bool { return e.codeIs(addr, castleVaultPQBin) }
 
-// deployPQ puts CastleVaultPQ on a local test node from its faucet account,
-// unless a kept one (cfg.PQContract) is still there. (Called from Start.)
-func (e *EthEngine) deployPQ() error {
-	if e.cfg.PQContract != "" && e.pqCodeOK(e.cfg.PQContract) {
-		e.pqContract = e.cfg.PQContract
-		return nil
-	}
+// deployLocal puts a contract on a local test node from its faucet account,
+// and answers its address.
+func (e *EthEngine) deployLocal(bin, gas, what string) (string, error) {
 	hash, err := e.callStr("eth_sendTransaction", map[string]string{
-		"from": e.faucetAddr, "data": "0x" + strings.TrimSpace(castleVaultPQBin), "gas": "0x2dc6c0"})
+		"from": e.faucetAddr, "data": "0x" + strings.TrimSpace(bin), "gas": gas})
 	if err != nil {
-		return fmt.Errorf("couldn't deploy the quantum-resistant contract: %v", err)
+		return "", fmt.Errorf("couldn't deploy %s: %v", what, err)
 	}
 	if _, err := e.call("evm_mine"); err != nil {
-		return err
+		return "", err
 	}
 	rr, err := e.call("eth_getTransactionReceipt", hash)
 	if err != nil {
-		return err
+		return "", err
 	}
 	var rc struct {
 		ContractAddress string `json:"contractAddress"`
@@ -177,8 +173,19 @@ func (e *EthEngine) deployPQ() error {
 	}
 	json.Unmarshal(rr, &rc)
 	if rc.Status != "0x1" || rc.ContractAddress == "" {
-		return errors.New("deploying the quantum-resistant contract failed")
+		return "", fmt.Errorf("deploying %s failed", what)
 	}
-	e.pqContract = rc.ContractAddress
-	return nil
+	return rc.ContractAddress, nil
+}
+
+// deployPQ puts CastleVaultPQ on a local test node from its faucet account,
+// unless a kept one (cfg.PQContract) is still there. (Called from Start.)
+func (e *EthEngine) deployPQ() error {
+	if e.cfg.PQContract != "" && e.pqCodeOK(e.cfg.PQContract) {
+		e.pqContract = e.cfg.PQContract
+		return nil
+	}
+	var err error
+	e.pqContract, err = e.deployLocal(castleVaultPQBin, "0x2dc6c0", "the quantum-resistant contract")
+	return err
 }

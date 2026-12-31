@@ -23,6 +23,7 @@ package main
 import (
 	http "castlekeep-console/nethttp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net"
@@ -99,12 +100,18 @@ type limitErr string
 
 func (e limitErr) Error() string { return string(e) }
 
+func isLimit(err error) bool {
+	var l limitErr
+	return errors.As(err, &l)
+}
+
 // perAddress refuses an address's requests beyond its allowance. g gives the
 // program's guard (nil: not shared, no limits).
 func perAddress(g func() *guard, h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if gd := g(); gd != nil {
 			if a := addrOf(r); a != "" && !gd.addr.allow(a) {
+				noteOdd(w, odd(oddMany, "", limitErr(tooMany))) // app_odd.go
 				writeErr(w, http.StatusTooManyRequests, tooMany)
 				return
 			}
@@ -120,7 +127,7 @@ func (g *guard) newAddress(addr string, have int, what string) error {
 		return userErr("This server already has the most %ss it takes (%d). Ask its operator.", what, g.Accounts)
 	}
 	if addr != "" && !g.fresh.allow(addr) {
-		return limitErr(fmt.Sprintf("Too many new %ss from your address today (at most %d a day). Use one you already made, or try again tomorrow.", what, g.NewPerAddressPerDay))
+		return odd(oddNew, "", limitErr(fmt.Sprintf("Too many new %ss from your address today (at most %d a day). Use one you already made, or try again tomorrow.", what, g.NewPerAddressPerDay)))
 	}
 	return nil
 }

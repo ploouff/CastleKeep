@@ -175,7 +175,7 @@ async function accounts(out) {
   } else if (phase === "acct-out") {
     try { await W().signIn("Sara", PASS, origin, "Test C", p); } catch (e) { out.oldPassword = e.message; }
     const r = await W().recover("SARA", extra.toLowerCase(), PASS3, origin, "Test C", p);
-    out.recovered = r.name; out.elsewhere = r.elsewhere;
+    out.recovered = r.name; out.elsewhere = r.elsewhere; out.nextCode = r.code;
     const s = await state();
     out.states = s.vault ? s.vault.states.length : 0;
     await synced();
@@ -280,7 +280,7 @@ func newBrowserSite(t *testing.T, more ...string) *browserSite { // more: chains
 		}
 		x.AddCoins(id, op, 10*unit)
 	}
-	exch := httptest.NewServer(x.Handler())
+	exch := httptest.NewServer(exchangeSite(x))
 	t.Cleanup(exch.Close)
 	// The chains service, as the chains program answers on a shared server.
 	cm := http.NewServeMux()
@@ -372,7 +372,7 @@ func TestBrowserWallet(t *testing.T) {
 	}
 
 	t.Run("Page", func(t *testing.T) {
-		for path, want := range map[string]string{"/": `<script src="boot.js">`, "/boot.js": "castlekeepWallet", "/wasm_exec.js": "Go"} {
+		for path, want := range map[string]string{"/exchange/": "Castlekeep exchange", "/": `<script src="boot.js">`, "/boot.js": "castlekeepWallet", "/wasm_exec.js": "Go"} {
 			r, err := http.Get(site.URL + path)
 			if err != nil {
 				t.Fatal(err)
@@ -384,6 +384,9 @@ func TestBrowserWallet(t *testing.T) {
 			}
 			if r.Header.Get("X-Frame-Options") != "DENY" {
 				t.Fatalf("%s may be framed by another site", path)
+			}
+			if v := r.Header.Values("Cross-Origin-Opener-Policy"); len(v) != 1 {
+				t.Fatalf("%s: a header came %d times", path, len(v))
 			}
 		}
 		req, _ := http.NewRequest("GET", site.URL+"/castlekeep.wasm", nil)
@@ -533,6 +536,9 @@ func TestBrowserWallet(t *testing.T) {
 	rec := run("acct-out", "browser-c", asString(up["code"]))
 	if !strings.Contains(asString(rec["oldPassword"]), "Wrong password") || rec["recovered"] != "Sara" || rec["elsewhere"] != "Test B" {
 		t.Fatalf("the recovery code: %v", rec)
+	}
+	if next := asString(rec["nextCode"]); len(next) != 23 || next == asString(up["code"]) {
+		t.Fatalf("no new recovery code after using the old one: %q", next)
 	}
 	if rec["states"] != up["states"] || fmtList(rec["accountsAfter"]) != "" {
 		t.Fatalf("after recovering and signing out: %v", rec)

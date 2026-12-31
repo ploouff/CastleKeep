@@ -361,7 +361,7 @@ func (t *Tower) tryAuth(a *accountRec, auth, rec string) error {
 // waitErr: the account is waiting after wrong tries.
 func (a *accountRec) waitErr() error {
 	if wait := time.Until(time.Unix(a.Wait, 0)); wait > 0 {
-		return limitErr(fmt.Sprintf("Too many wrong tries for %s: wait %s before the next one.", a.User, waitText(wait)))
+		return odd(oddWaiting, a.User, limitErr(fmt.Sprintf("Too many wrong tries for %s: wait %s before the next one.", a.User, waitText(wait))))
 	}
 	return nil
 }
@@ -384,7 +384,11 @@ func (t *Tower) wrongTry(a *accountRec, what, more string) error {
 		msg += fmt.Sprintf(" %d more wrong and the account waits a minute between tries.", left)
 	}
 	t.save()
-	return userErr("%s", msg)
+	kind := map[string]string{"password": oddPassword, "recovery code": oddRecovery}[what] // app_odd.go
+	if kind == "" {
+		kind = oddCode
+	}
+	return odd(kind, a.User, userErr("%s", msg))
 }
 
 func waitText(d time.Duration) string {
@@ -489,7 +493,7 @@ func (t *Tower) acctSignIn(r AcctSignInReq) (AcctSignInResp, error) {
 	defer t.mu.Unlock()
 	a, _, err := t.accountOf(r.User)
 	if err != nil {
-		return AcctSignInResp{}, err
+		return AcctSignInResp{}, odd(oddNoUser, "", err)
 	}
 	off, err := t.signInAuth(a, r) // watchtower_twostep.go
 	if err != nil {
@@ -789,6 +793,7 @@ type AccountCopy struct {
 	Since     string
 	// TwoStepOff: signing in with the recovery code turned two-step sign-in off.
 	TwoStepOff bool
+	NewCode    string // the recovery code that takes the place of the one just used
 	rec        wBackupRec
 	run        string // where that copy came from
 }
@@ -809,7 +814,9 @@ func AccountSignInCode(towerURL, user, password, code, device string) (*AccountC
 }
 
 // AccountRecover signs in with the recovery code, sets a new password and
-// fetches the wallet.
+// fetches the wallet. A recovery code works once: the same request puts a new
+// one in its place (NewCode, to show the user). If the answer is lost, the new
+// password signs in, and the Account page makes another code.
 func AccountRecover(towerURL, user, code, newPassword, device string) (*AccountCopy, error) {
 	rk, err := recoveryKeys(user, code)
 	if err != nil {
@@ -827,7 +834,17 @@ func AccountRecover(towerURL, user, code, newPassword, device string) (*AccountC
 	if err != nil {
 		return nil, err
 	}
-	if err := backupCall(towerURL, "/v1/account/change", AcctChangeReq{User: user, Session: c.rec.Token, Rec: rk.Auth, NewAuth: pk.Auth, NewWrapP: wrapP}, nil); err != nil {
+	c.NewCode = newRecoveryCode()
+	nk, err := recoveryKeys(user, c.NewCode)
+	if err != nil {
+		return nil, err
+	}
+	wrapR, err := nk.lockKey(user, c.rec.Key)
+	if err != nil {
+		return nil, err
+	}
+	if err := backupCall(towerURL, "/v1/account/change", AcctChangeReq{User: user, Session: c.rec.Token, Rec: rk.Auth,
+		NewAuth: pk.Auth, NewWrapP: wrapP, NewRec: nk.Auth, NewWrapR: wrapR}, nil); err != nil {
 		return nil, userErr("The recovery code worked, but the new password couldn't be set: %v", err)
 	}
 	return c, nil

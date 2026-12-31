@@ -368,10 +368,11 @@ func handle[Req, Resp any](fn func(Req) (Resp, error)) http.HandlerFunc {
 			return
 		}
 		resp, err := fn(req)
-		w.Header().Set("Content-Type", "application/json")
+		jsonHead(w)
 		if err != nil {
 			code := http.StatusBadRequest
-			if _, ok := err.(limitErr); ok { // app_limits.go
+			noteOdd(w, err)   // app_odd.go
+			if isLimit(err) { // app_limits.go
 				code = http.StatusTooManyRequests
 			} else if down := downErr(""); errors.As(err, &down) { // app_look_ahead.go
 				code = http.StatusInternalServerError

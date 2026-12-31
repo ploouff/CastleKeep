@@ -81,6 +81,8 @@ type LookResp struct {
 	EVM  []ethStateRec `json:",omitempty"`
 	Fund int64         `json:",omitempty"` // buying capacity the exchange has sent to this vault that isn't in a state yet
 	Exch []byte        `json:",omitempty"` // a quantum-resistant vault: the exchange's one-time key
+	// The exchange was put back from an older copy and asks what the wallet has (app_put_back.go)
+	PutBack bool `json:",omitempty"`
 }
 
 // ------------------------------------------------------------------ the exchange's side
@@ -116,7 +118,7 @@ func (x *Exchange) lookVault(r LookReq) (LookResp, error) {
 		return LookResp{}, userErr(unknownVault)
 	}
 	rec := saveVault(v.def, v.gens, v.states)
-	out := LookResp{Index: v.latest().Index}
+	out := LookResp{Index: v.latest().Index, PutBack: v.putBack}
 	if r.Have < 0 {
 		out.Def = &rec.Def
 	}
@@ -170,6 +172,7 @@ func (x *Exchange) lookEVM(r LookReq) (LookResp, error) {
 	if v == nil || v.account != r.Account {
 		return LookResp{}, userErr(unknownVault)
 	}
+	out.PutBack = v.putBack
 	if v.pq != nil {
 		out.Exch = v.pq.book.Key()
 	}
@@ -499,6 +502,7 @@ type looks struct {
 	looked  time.Time
 	lookErr error
 	held    string    // why it doesn't publish its state, as last logged
+	shown   time.Time // when it last asked whether the exchange needs to be shown its state (app_put_back.go)
 	copied  bool      // the server's copy may hold a state that wasn't agreed after all (saveSafe)
 	behind  bool      // the file was from before the newest state; the wallet has caught up since
 	taken   int       // the last state it took over from the exchange, plus 1 (0: none); saved

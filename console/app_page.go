@@ -79,7 +79,14 @@ func consoleMux(engines []Engine, account func() AccountView, swapFn func(from, 
 }
 
 func writeJSON(w http.ResponseWriter, v any) {
-	w.Header().Set("Content-Type", "application/json")
+	jsonHead(w)
 	w.Header().Set("Cache-Control", "no-store")
 	json.NewEncoder(w).Encode(v)
+}
+
+// jsonHead says that an answer is data, and not to be opened as a page
+// whatever is in it.
+func jsonHead(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 }
