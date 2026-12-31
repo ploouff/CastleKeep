@@ -511,6 +511,7 @@ type xSave struct {
 	Stats      map[string]*dayStats `json:",omitempty"` // trades and active wallets per UTC day (exchange_health.go)
 	ID, Name   string               `json:",omitempty"` // what it calls itself (exchange_list.go)
 	Announce   *Announcement        `json:",omitempty"` // the operator's message (exchange_announce.go)
+	Contact    string               `json:",omitempty"` // who runs the server (exchange_announce.go)
 	Changes    string               `json:",omitempty"` // the changes file that goes with it (app_save_changes.go)
 	Copy       int64                `json:",omitempty"` // this file is a daily copy, made then (app_put_back.go)
 	PutBack    int64                `json:",omitempty"` // the exchange was started from one made then
@@ -733,7 +734,7 @@ func (x *Exchange) record() xSave { return x.parts(true).save() }
 // their record was made keep it; all makes every record again.
 func (x *Exchange) parts(all bool) *xParts {
 	s := xSave{Version: saveVersion, Chains: map[string]xChainRec{}, Cash: maps.Clone(x.cash), Books: map[string]bookRec{}, OrderSeq: x.orderSeq,
-		PriceUnit: perDollar, PutBack: x.putBackAt, Prices: x.feedRecord(), Stats: x.statsRecord(), ID: x.id, Name: x.name, Announce: x.notice}
+		PriceUnit: perDollar, PutBack: x.putBackAt, Prices: x.feedRecord(), Stats: x.statsRecord(), ID: x.id, Name: x.name, Announce: x.notice, Contact: x.contact}
 	p := &xParts{Vaults: make(map[string]*xVaultRec, len(x.vaults)), EVM: map[string]map[string]*xEthVaultRec{}, Orders: map[string]map[int]*orderRec{}}
 	if len(x.acctKeys) > 0 {
 		s.Accounts = maps.Clone(x.acctKeys)
@@ -1110,7 +1111,7 @@ func (x *Exchange) Load(path string) (bool, error) {
 	}
 	x.starterLoad(s.Starter)
 	x.firsts = s.Firsts
-	x.notice = s.Announce
+	x.notice, x.contact = s.Announce, s.Contact
 	x.tell.load(s.Tell)
 	x.feedLoad(s.Prices) // before the maker, so its quotes know which prices follow the real market
 	x.loadCandles(path)

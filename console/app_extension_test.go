@@ -288,7 +288,8 @@ func aBrowser() string {
 
 // extensionDriver drives the browser: node ext.js <browser> <extension folder>
 // <profile folder> <server>. A test's own steps come after it, as an async
-// function run(out); what it leaves in out is the result.
+// function run(out); what it leaves in out is the result. Without an extension
+// folder ("") it opens the server's page.
 const extensionDriver = `
 "use strict";
 const {spawn} = require("child_process");
@@ -345,9 +346,15 @@ const gone = async (name, most) => { for (let i = 0; i < most * 10; i++) { if (!
 setImmediate(async () => {
   const out = {};
   try {
-    id = out.id = (await send("Extensions.loadUnpacked", {path: folder})).id;
-    await see("index.html");
-    await until("document.getElementById('bwServer') && !document.getElementById('bwServer').hidden", "the question which server");
+    if (folder) {
+      id = out.id = (await send("Extensions.loadUnpacked", {path: folder})).id;
+      await see("index.html");
+      await until("document.getElementById('bwServer') && !document.getElementById('bwServer').hidden", "the question which server");
+    } else {
+      const {targetId} = await send("Target.createTarget", {url: server + "/"});
+      page = (await send("Target.attachToTarget", {targetId, flatten: true})).sessionId;
+      await send("Runtime.enable", {}, page); await send("Log.enable", {}, page);
+    }
     await run(out);
     out.errors = errors;
     console.log("RESULT " + JSON.stringify(out));
@@ -897,8 +904,22 @@ func inExtension(t *testing.T, steps string, out any, more ...string) string {
 	// Nobody is there to press Allow when the browser asks, so this copy may
 	// talk to 127.0.0.1 from the start.
 	files["manifest.json"] = bytes.Replace(files["manifest.json"], []byte("{"), []byte(`{"host_permissions": ["http://127.0.0.1/*"],`), 1)
-	// The browser may hold on to its files a little longer than the test runs.
-	tmp, err := os.MkdirTemp("", "castlekeep-extension-")
+	tmp := browserFolder(t)
+	folder := filepath.Join(tmp, "extension")
+	os.Mkdir(folder, 0o755)
+	for n, b := range files {
+		if err := os.WriteFile(filepath.Join(folder, n), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	driveBrowser(t, tmp, steps, out, 2*time.Minute, node, browser, folder, s.site.URL)
+	return strings.TrimPrefix(s.site.URL, "http://")
+}
+
+// browserFolder is a folder for a browser's own files. It may hold on to them
+// a little longer than the test runs.
+func browserFolder(t *testing.T) string {
+	tmp, err := os.MkdirTemp("", "castlekeep-browser-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -907,20 +928,20 @@ func inExtension(t *testing.T, steps string, out any, more ...string) string {
 			time.Sleep(100 * time.Millisecond)
 		}
 	})
-	folder := filepath.Join(tmp, "extension")
-	os.Mkdir(folder, 0o755)
-	for n, b := range files {
-		if err := os.WriteFile(filepath.Join(folder, n), b, 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
+	return tmp
+}
+
+// driveBrowser runs steps in a new browser (extensionDriver) and reads what
+// they found into out.
+func driveBrowser(t *testing.T, tmp, steps string, out any, most time.Duration, node, browser, extension, server string) {
+	t.Helper()
 	script := filepath.Join(tmp, "ext.js")
 	if err := os.WriteFile(script, []byte(extensionDriver+steps), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(node, script, browser, folder, filepath.Join(tmp, "profile"), s.site.URL)
+	cmd := exec.Command(node, script, browser, extension, filepath.Join(tmp, "profile"), server)
 	cmd.Stderr = testLog{t}
-	timer := time.AfterFunc(2*time.Minute, func() { cmd.Process.Kill() })
+	timer := time.AfterFunc(most, func() { cmd.Process.Kill() })
 	defer timer.Stop()
 	b, err := cmd.Output()
 	_, res, ok := strings.Cut(string(b), "RESULT ")
@@ -930,5 +951,4 @@ func inExtension(t *testing.T, steps string, out any, more ...string) string {
 	if err := json.Unmarshal([]byte(res), out); err != nil {
 		t.Fatal(err)
 	}
-	return strings.TrimPrefix(s.site.URL, "http://")
 }

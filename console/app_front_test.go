@@ -88,10 +88,10 @@ func TestFrontPageInBrowser(t *testing.T) {
 		t.Fatalf("%d of its 3 pictures are there", out.Pictures)
 	case out.Pick != "alone true":
 		t.Fatalf("choosing how the vault opens: %q", out.Pick)
-	case out.Up != "false bwUp" || out.Inert != 0:
-		t.Fatalf("New account leads to %q, with %d parts still switched off", out.Up, out.Inert)
-	case out.Local != "false open":
-		t.Fatalf("trying it without an account leads to %q", out.Local)
+	case out.Up != "false bwUp":
+		t.Fatalf("New account leads to %q", out.Up)
+	case out.Local != "false open" || out.Inert != 0:
+		t.Fatalf("trying it without an account leads to %q, with %d parts still switched off", out.Local, out.Inert)
 	case out.Again != "false open":
 		t.Fatalf("with a wallet here the site starts with %q", out.Again)
 	case out.Left != "false bwIn":
@@ -115,11 +115,11 @@ async function run(out) {
   out.pictures = await ev("[...document.querySelectorAll('#fpPage img')].filter(i => i.naturalWidth > 0).length");
   await click("#fpPage button[data-now=alone]");
   out.pick = await ev("document.getElementById('fpDraw').dataset.now + ' ' + document.querySelector('#fpPage button[data-now=alone]').getAttribute('aria-checked')");
-  await click("#fpPage [data-fp=up]"); out.up = await at(); out.inert = await ev("document.querySelectorAll('[inert]').length");
+  await click("#fpPage [data-fp=up]"); out.up = await at(); out.inert = await ev("document.querySelectorAll('[inert]:has(#bwShade), #bwShade[inert]').length"); // (what's behind that box stays off until the wallet opens)
   await click("#bwAboutGo"); await click("#fpPage [data-fp=local]");
   await until("!!window.castlekeepWallet", "the wallet");
   await type("bwName", "Tiny"); await ev("document.getElementById('bwName').form.requestSubmit()", true);
-  await until(opened + " && !!localStorage.getItem('ck-notice')", "the wallet to open"); out.local = await at();
+  await until(opened + " && !!localStorage.getItem('ck-notice')", "the wallet to open"); out.local = await at(); out.inert += await ev("document.querySelectorAll('[inert]').length");
   await send("Page.reload", {}, page); await sleep(500);
   await until(opened, "the wallet to open again"); out.again = await at();
   await click("#outBtn"); await click("#bwOutGo"); await sleep(500);

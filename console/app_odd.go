@@ -16,8 +16,9 @@ package main
 // watchOdd gives them. The same thing from the same address goes on one line
 // with a count, so one address can't push the others off the list. Passwords,
 // codes and links are never written down. The list holds addresses, so it stays
-// in memory (it's empty again after a restart); the program's output gets a
-// short line too, but not one for each.
+// in memory (it's empty again after a restart); the program's output, which the
+// server's log keeps, gets a short line too, but not one for each, and only
+// with the first part of the address.
 //
 // Test networks only. Not audited.
 
@@ -25,6 +26,7 @@ import (
 	http "castlekeep-console/nethttp"
 	"errors"
 	"fmt"
+	"net"
 	"sort"
 	"strings"
 	"sync"
@@ -154,7 +156,23 @@ func (l *oddLog) print(o *oddLine, now time.Time) {
 		return
 	}
 	l.printed = append(l.printed, now)
-	fmt.Println(l.name + " refused: " + o.text())
+	v := o.OddView
+	v.From = partOf(v.From)
+	fmt.Println(l.name + " refused: " + v.text())
+}
+
+// partOf is an address without the part that says which computer it is there:
+// 203.0.113.x, or the first 48 bits.
+func partOf(addr string) string {
+	host, _, _ := strings.Cut(addr, "/")
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return addr
+	}
+	if v4 := ip.To4(); v4 != nil {
+		return fmt.Sprintf("%d.%d.%d.x", v4[0], v4[1], v4[2])
+	}
+	return ip.Mask(net.CIDRMask(48, 128)).String() + "/48"
 }
 
 // text is a line in words.

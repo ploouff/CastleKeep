@@ -133,6 +133,7 @@ func (a *webApp) handler(pass map[string]string) (http.Handler, error) {
 	})
 	mux.HandleFunc("/version", versionHandler(a.version, a.sourceName)) // app_version.go
 	frontRoutes(mux)
+	paperRoutes(mux)              // app_papers.go
 	mux.HandleFunc("/rob", a.rob) // app_rob_page.go
 	mux.HandleFunc("/rob.js", func(w http.ResponseWriter, r *http.Request) {
 		serveText(w, r, "text/javascript; charset=utf-8", robJS)

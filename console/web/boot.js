@@ -100,7 +100,7 @@
 .bw-card h2{font-size:15px;margin:18px 0 8px}
 .bw-lede{margin:0 0 14px;color:var(--steel)}
 .bw-card label{display:block;font-weight:600;margin:14px 0 6px}
-.bw-card input[type=text],.bw-card input[type=password]{flex:1;min-width:0;font:inherit;color:inherit;background:var(--card);border:1px solid var(--rule);border-radius:6px;padding:8px 10px}
+.bw-card input[type=text],.bw-card input[type=password]{flex:1;min-width:0;font:inherit;color:inherit;background:var(--card);border:1px solid var(--field);border-radius:6px;padding:8px 10px}
 .bw-list{display:flex;flex-direction:column;gap:6px}
 .bw-list .btn{text-align:left}
 .bw-status{min-height:1.4em;margin:12px 0 0;font-size:14px}
@@ -126,6 +126,14 @@
   .bw-code{font-size:19px}
 }`;
 
+  // cover puts the start screen over the page, which the keyboard and screen
+  // readers can't reach meanwhile; uncover takes it away again.
+  let covered = [];
+  function uncover() {
+    $("bwShade").remove();
+    for (const e of covered) e.inert = false;
+    covered = [];
+  }
   function screen() {
     if (!$("bwCss")) {
       const st = document.createElement("style");
@@ -140,9 +148,9 @@
   <p class="bw-lede plain">Test networks only: the coins have no value.</p>
   <p id="bwAsk" style="margin:0 0 14px;overflow-wrap:anywhere" hidden></p>
   <div class="seg bw-tabs" role="tablist" aria-label="How to open a wallet" id="bwTabs">
-    <button type="button" role="tab" data-bwtab="in" aria-selected="true" aria-pressed="true">Sign in</button>
-    <button type="button" role="tab" data-bwtab="up" aria-selected="false" aria-pressed="false">New account</button>
-    <button type="button" role="tab" data-bwtab="local" aria-selected="false" aria-pressed="false">No account</button>
+    <button type="button" role="tab" data-bwtab="in" aria-selected="true">Sign in</button>
+    <button type="button" role="tab" data-bwtab="up" aria-selected="false" tabindex="-1">New account</button>
+    <button type="button" role="tab" data-bwtab="local" aria-selected="false" tabindex="-1">No account</button>
   </div>
   <form id="bwServer" data-bwpane="server" novalidate hidden>
     <h2>Which server?</h2>
@@ -228,12 +236,23 @@
   </div>
   <p class="bw-status" id="bwStatus" role="status" aria-live="polite"></p>
   <p class="hint" id="bwOther" hidden><button class="link" type="button" id="bwOtherGo">Sign in to an account instead</button></p>
+  <p class="hint" id="bwAgree" hidden>By making one you accept the <a data-paper="terms">terms</a>. See also <a data-paper="privacy">privacy</a>.</p>
   <p class="hint" id="bwAbout" hidden><button class="link" type="button" id="bwAboutGo">What is Castlekeep?</button></p>
   <p class="hint" id="bwAt" hidden>Server: <b id="bwAtHost"></b> · <button class="link" type="button" id="bwAtGo">Use another</button></p>
   <p class="hint tt bw-keys">Your wallet runs inside this page. Its keys are made here and never sent to the server unlocked, so the exchange can't move your coins on its own.</p>
 </div>`;
+    covered = [...document.body.children].filter(e => !e.inert && e.id !== "toast");
+    for (const e of covered) e.inert = true;
     document.body.appendChild(d);
-    for (const b of document.querySelectorAll("[data-bwtab]")) b.onclick = () => tab(b.dataset.bwtab);
+    const tabs = [...document.querySelectorAll("[data-bwtab]")];
+    tabs.forEach((b, i) => {
+      b.onclick = () => tab(b.dataset.bwtab);
+      b.onkeydown = e => {
+        const step = {ArrowRight: 1, ArrowLeft: -1}[e.key], next = step && tabs[(i + step + tabs.length) % tabs.length];
+        if (next) { e.preventDefault(); tab(next.dataset.bwtab, true); next.focus(); }
+      };
+    });
+    papers(d);
     askedFor($("bwAsk"), "");
     if (EXT) {
       $("bwServer").onsubmit = e => { e.preventDefault(); pickServer(); };
@@ -262,20 +281,25 @@
   // opening: a wallet that opens by itself, with nothing to fill in meanwhile
   // (an empty sign-in form there looks like being signed out).
   function opening(name) { tab("open"); $("bwOpening").textContent = name; }
+  // papers points links at the server's own pages (app_papers.go), in a new tab.
+  function papers(el) {
+    for (const a of el.querySelectorAll("a[data-paper]")) { a.href = (EXT ? SERVER + "/" : "") + a.dataset.paper; a.target = "_blank"; a.rel = "noopener"; }
+  }
   // tab shows one of the start screen's panes: in, up, rec, local, pin, server, open.
-  function tab(t) {
+  function tab(t, stay) { // stay: the keyboard stays where it is
     for (const b of document.querySelectorAll("[data-bwtab]")) {
       const on = b.dataset.bwtab === t || (t === "rec" && b.dataset.bwtab === "in");
-      b.setAttribute("aria-selected", String(on)); b.setAttribute("aria-pressed", String(on));
+      b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1;
     }
     for (const p of document.querySelectorAll("[data-bwpane]")) p.hidden = p.dataset.bwpane !== t;
     if (t === "local") showPick();
     say("");
     $("bwTabs").hidden = /^(pin|server|open)$/.test(t);
     $("bwAt").hidden = !EXT || t === "server" || !!openName;
+    $("bwAgree").hidden = !/^(up|local)$/.test(t) || !SERVER || !!openName;
     $("bwAbout").hidden = !!EXT || !$("ckFront") || !/^(in|up|local)$/.test(t) || !!openName;
     const first = {server: "bwServerIn", in: $("bwUser").value ? "bwPass" : "bwUser", up: "bwNUser", local: "bwName", pin: "bwPinIn"}[t];
-    if (first) setTimeout(() => $(first).focus(), 0);
+    if (first && !stay) setTimeout(() => $(first).focus(), 0);
   }
 
   // ------------------------------------------------------------ the front page
@@ -423,7 +447,7 @@
   function opened(name, acct) {
     openName = name; openAcct = !!acct; handed = "";
     document.title = "Castlekeep: " + name;
-    $("bwShade").remove();
+    uncover();
     showBox();
     // (the extension first takes alerts off the list that went off while no page was open)
     if (EXT) Promise.race([EXT.watch(window.castlekeepWallet, () => held), new Promise(r => setTimeout(r, 2000))]).then(started);
@@ -515,14 +539,11 @@
     await window.castlekeepWallet.pin("lock");
     unlocked = new Promise(r => { setUnlocked = r; });
     for (const d of document.querySelectorAll("dialog[open]")) d.close();
-    const others = [...document.body.children].filter(el => !el.inert);
-    for (const el of others) el.inert = true;
     screen();
     unlockNow = async pin => {
       await window.castlekeepWallet.pin("unlock", pin);
       unlockNow = null;
-      for (const el of others) el.inert = false;
-      $("bwShade").remove();
+      uncover();
       used = Date.now();
       setUnlocked();
       tellNow();

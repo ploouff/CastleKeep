@@ -4,7 +4,11 @@ package main
 // writes a short message on the admin page's Overview, and every wallet using
 // that exchange shows it at the top of its page until its owner closes it.
 // There's one at a time: posting another replaces it. It's plain text, public
-// (/v1/announce, unsigned) and saved with the exchange. Test networks only.
+// (/v1/announce, unsigned) and saved with the exchange.
+//
+// Under it the operator says who runs the server and how to reach them, which
+// the privacy page and the terms show (web/paper.html, from /v1/about). Empty
+// until then: nothing is made up. Test networks only.
 
 import (
 	http "castlekeep-console/nethttp"
@@ -15,6 +19,7 @@ import (
 const (
 	announcePath = "/v1/announce"
 	announceMost = 400 // characters
+	contactMost  = 160
 )
 
 // Announcement is the exchange's message now; ID 0: none.
@@ -25,15 +30,40 @@ type Announcement struct {
 
 type AnnounceSetReq struct{ Text string } // "" takes it down
 
-func (x *Exchange) announceSet(r AnnounceSetReq) (empty, error) {
+// operatorText is a text the operator typed for everyone, at most most
+// characters: nothing but text, without marks that turn it round.
+func operatorText(s string, most int) (string, error) {
 	text := strings.Map(func(c rune) rune {
-		if c < ' ' && c != '\n' || c == 0x7f || c >= 0x202a && c <= 0x202e || c >= 0x2066 && c <= 0x2069 { // (nor marks that turn text round)
+		if c < ' ' && c != '\n' || c == 0x7f || c >= 0x202a && c <= 0x202e || c >= 0x2066 && c <= 0x2069 {
 			return -1
 		}
 		return c
-	}, strings.ReplaceAll(strings.TrimSpace(r.Text), "\r\n", "\n"))
-	if n := len([]rune(text)); n > announceMost {
-		return empty{}, userErr("Keep it to %d characters (it has %d).", announceMost, n)
+	}, strings.ReplaceAll(strings.TrimSpace(s), "\r\n", "\n"))
+	if n := len([]rune(text)); n > most {
+		return "", userErr("Keep it to %d characters (it has %d).", most, n)
+	}
+	return text, nil
+}
+
+// ContactSetReq says who runs the server and how to reach them; "" is nobody.
+type ContactSetReq struct{ Text string }
+
+func (x *Exchange) contactSet(r ContactSetReq) (empty, error) {
+	text, err := operatorText(strings.ReplaceAll(r.Text, "\n", " "), contactMost)
+	if err != nil {
+		return empty{}, err
+	}
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	x.contact = text
+	x.save()
+	return empty{}, nil
+}
+
+func (x *Exchange) announceSet(r AnnounceSetReq) (empty, error) {
+	text, err := operatorText(r.Text, announceMost)
+	if err != nil {
+		return empty{}, err
 	}
 	x.mu.Lock()
 	defer x.mu.Unlock()

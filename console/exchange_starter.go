@@ -17,6 +17,7 @@ package main
 
 import (
 	http "castlekeep-console/nethttp"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -37,8 +38,15 @@ const (
 	starterMost       = unit    // the most the operator can set per wallet (1 coin)
 	starterGasRoom    = 100_000 // EVM: kept back for the exchange's own gas (0.001)
 	starterDayMost    = 1000    // the most wallets a day the operator can set
-	starterSalt       = "castlekeep-starter-address"
 )
+
+// starterSalt scrambles internet addresses (addrHash). It's made anew each time
+// the program starts and never saved.
+var starterSalt = func() string {
+	b := make([]byte, 16)
+	rand.Read(b)
+	return string(b)
+}()
 
 // starterLocal lets tests, or a try by hand with CASTLEKEEP_STARTER_LOCAL=1,
 // use starter coins on private test chains (which have their own faucet, so
@@ -50,13 +58,29 @@ type starterCfg struct {
 	sats   map[string]int64 // per chain; 0 or missing: off
 	perDay int              // wallets a day on each network
 	given  []starterGift
+	day    string // starterTrim's last
+}
+
+// starterTrim forgets the addresses of the days before (x.mu held).
+func (x *Exchange) starterTrim(day string) {
+	if x.starter.day == day {
+		return
+	}
+	x.starter.day = day
+	for i := range x.starter.given {
+		if x.starter.given[i].Day != day {
+			x.starter.given[i].Addr = ""
+		}
+	}
 }
 
 // starterGift is one payment. Addr is a hash of the connection's address
-// ("" for a program on the same computer).
+// ("" for a program on the same computer): it's needed until the day is over,
+// so it isn't saved, and goes then (starterTrim).
 type starterGift struct {
-	Chain, Account, Addr, Day, Tx string
-	Sats                          int64
+	Chain, Account, Day, Tx string
+	Addr                    string `json:"-"`
+	Sats                    int64
 }
 
 // Messages.
@@ -194,6 +218,7 @@ func (x *Exchange) starterGive(r StarterReq, addr string) (StarterResp, error) {
 		return StarterResp{}, userErr("Today's starter coins on %s have all been given out. Try again tomorrow, or use a faucet.", name)
 	}
 	h, d := addrHash(addr), today()
+	x.starterTrim(d)
 	if h != "" {
 		wallets := map[string]bool{}
 		for _, g := range x.starter.given {

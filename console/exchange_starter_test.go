@@ -8,7 +8,9 @@ package main
 // off (starterLocal) to use the private test chains. Test networks only.
 
 import (
+	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/btcsuite/btcd/btcec/v2"
@@ -98,6 +100,16 @@ func TestStarterCoins(t *testing.T) {
 		for _, g := range x.starter.given {
 			if g.Addr == addr || g.Addr == "198.51.100.7" {
 				t.Fatal("an internet address was saved as it is")
+			}
+		}
+		// Not in the file at all, and tomorrow nowhere.
+		if b, _ := json.Marshal(x.starterRecord()); strings.Contains(string(b), addrHash(addr)) {
+			t.Fatal("the scrambled address is in the file")
+		}
+		x.starterTrim("tomorrow")
+		for _, g := range x.starter.given {
+			if g.Addr != "" {
+				t.Fatal("the scrambled address is still there the day after")
 			}
 		}
 	})

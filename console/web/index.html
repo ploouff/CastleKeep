@@ -21,6 +21,7 @@
 <style>
 :root{
   --paper:#E8ECF0; --panel:#F6F8F9; --ink:#17212B; --steel:#55636F; --rule:#C3CCD5; --rule-soft:#D8DEE4;
+  --field:#7A8794; /* the edge of a box to type in: at least 3 to 1 on every background */
   --pine:#2D5D4C; --pine-tint:#DAE7E0; --slate:#3E5878; --slate-tint:#DCE3EC;
   --amber:#AD7210; --amber-tint:#F3E5C9; --red:#A3322A; --red-tint:#F2DAD6;
   --display:"Bahnschrift","DIN Alternate","DIN 2014","Barlow","Roboto Condensed","Arial Narrow",sans-serif;
@@ -34,7 +35,7 @@
 /* Dark colours: the computer's own setting, or the page's light/dark button (ck-theme). */
 :root[data-theme=dark]{
   color-scheme:dark;
-  --paper:#11171D; --panel:#182028; --ink:#E3E8ED; --steel:#9BA8B4; --rule:#34414D; --rule-soft:#29343E;
+  --paper:#11171D; --panel:#182028; --ink:#E3E8ED; --steel:#9BA8B4; --rule:#34414D; --rule-soft:#29343E; --field:#66778A;
   --pine:#5BAA8C; --pine-tint:#1E372E; --slate:#93AFD0; --slate-tint:#223140;
   --amber:#D69D3E; --amber-tint:#3A2D16; --red:#E26F64; --red-tint:#3C2220;
   --card:#1F2830; --vault-bg:#1B242C; --bad-bg:#2D1E1D; --amber-ink:#E3BC6E; --over:#E26F64;
@@ -43,7 +44,7 @@
 }
 a{color:var(--slate)}
 *{box-sizing:border-box}
-html{background:var(--paper);scrollbar-gutter:stable} /* no sideways jump between a long page and a short one */
+html{background:var(--paper);scrollbar-gutter:stable;scroll-padding:62px 0 16px} /* no sideways jump between a long page and a short one; what the Tab key reaches stays clear of the bars */
 body{margin:0;font:15px/1.5 var(--body);color:var(--ink);font-variant-numeric:tabular-nums}
 button,input{font:inherit;color:inherit}
 :focus-visible{outline:2px solid var(--slate);outline-offset:2px}
@@ -51,6 +52,8 @@ button,input{font:inherit;color:inherit}
 .mono{font-family:var(--mono);font-size:12.5px;word-break:normal;overflow-wrap:anywhere}
 .muted{color:var(--steel)}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap} /* read aloud, not shown */
+.skip{position:fixed;left:12px;top:-60px;z-index:30;padding:10px 14px;border:0;border-radius:6px;background:var(--sel-bg);color:var(--sel-ink);cursor:pointer} /* the first press of the Tab key shows it */
+.skip:focus{top:8px}
 .nowrap{white-space:nowrap}
 .small{font-size:13px}
 
@@ -119,6 +122,9 @@ label.setrow{cursor:pointer}
 .setrow .seg button{padding:6px 12px}
 .setrow.stack{flex-direction:column;align-items:stretch;gap:8px}
 .setrow.stack .seg button{flex:1 1 0}
+.setrow.papers{justify-content:flex-start;gap:18px;font-size:14px}
+.setrow.papers[hidden]{display:none}
+.setrow.papers a{padding:3px 0}
 .pages a{position:relative;display:flex;align-items:center;justify-content:center;padding:3px 16px 0;font:600 16px var(--display);letter-spacing:.02em;color:var(--steel);text-decoration:none;border-bottom:3px solid transparent;margin-bottom:-1px;white-space:nowrap}
 .pages a[hidden]{display:none}
 .pages a:hover{color:var(--ink)}
@@ -156,7 +162,7 @@ section,.fold,#vaultActions,#lockBox{scroll-margin-top:62px} /* clear of the men
 .figure small{font-size:15px;color:var(--steel);font-weight:500}
 label{display:block;font-size:13.5px;color:var(--steel);margin-bottom:5px}
 .field{display:flex;gap:8px}
-.field input{flex:1;min-width:0;width:100%;border:1px solid var(--rule);border-radius:6px;padding:7px 10px;background:var(--card)}
+.field input{flex:1;min-width:0;width:100%;border:1px solid var(--field);border-radius:6px;padding:7px 10px;background:var(--card)}
 .field input.over{border-color:var(--over);box-shadow:0 0 0 1px var(--over)}
 .hint{font-size:13px;color:var(--steel);margin:6px 0 0}
 .resList{list-style:none;padding:0;margin:8px 0 0;font-size:13px}
@@ -307,7 +313,7 @@ body.loading .side,body.loading #chartPanel,body.loading #bookPanel{opacity:.55;
 .seg{display:flex;border:1px solid var(--rule);border-radius:7px;overflow:hidden;background:var(--card)}
 .seg button{flex:1;border:0;background:transparent;padding:7px 8px;cursor:pointer}
 .seg button+button{border-left:1px solid var(--rule)}
-.seg button[aria-pressed="true"]{background:var(--sel-bg);color:var(--sel-ink)}
+.seg button[aria-pressed="true"],.seg button[aria-selected="true"]{background:var(--sel-bg);color:var(--sel-ink)}
 .mode-desc{font-size:13px;color:var(--steel);margin:7px 0 0;min-height:2.6em}
 
 /* order book (separate programs only) */
@@ -320,6 +326,7 @@ body.loading .side,body.loading #chartPanel,body.loading #bookPanel{opacity:.55;
 .bt tr.ask td:first-child{color:var(--red)} .bt tr.bid td:first-child{color:var(--pine)}
 .bt tr.mid td{background:var(--card);font-weight:600;text-align:center}
 .bt tr.pick{cursor:pointer}
+.bt tr.pick button{border:0;background:none;padding:0;min-height:24px;color:inherit;cursor:pointer}
 .bt tr.pick:hover td{background:var(--slate-tint)}
 .btn.mini{padding:4px 9px;font-size:13px;align-self:center}
 .bt .house{font-size:11px;font-weight:600;color:var(--steel);border:1px solid var(--rule);border-radius:4px;padding:0 4px;margin-left:6px;vertical-align:1px}
@@ -328,7 +335,7 @@ body.loading .side,body.loading #chartPanel,body.loading #bookPanel{opacity:.55;
 .edrow td{background:var(--card)}
 .edrow .edf{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:flex-end}
 .edrow label{display:flex;flex-direction:column;font-size:12.5px;color:var(--steel)}
-.edrow input{width:120px;border:1px solid var(--rule);border-radius:6px;padding:6px 8px;background:var(--card)}
+.edrow input{width:120px;border:1px solid var(--field);border-radius:6px;padding:6px 8px;background:var(--card)}
 @media (max-width:1100px){.bookp{grid-template-columns:1fr}}
 
 /* markets list (separate programs only) */
@@ -340,16 +347,16 @@ body.loading .side,body.loading #chartPanel,body.loading #bookPanel{opacity:.55;
 .mt tr{cursor:pointer}
 .mt tbody tr:hover td{background:var(--slate-tint)}
 .mt tr[aria-current] td{background:var(--pine-tint)}
-.mt .go{background:none;border:0;padding:0;cursor:pointer;display:inline-flex;align-items:center;gap:6px;font-weight:600;text-align:left}
+.mt .go{background:none;border:0;padding:0;min-height:26px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;font-weight:600;text-align:left}
 .mt svg.spark{display:block}
 .chg{font-size:12.5px;white-space:nowrap}
 .chg.up{color:var(--pine)} .chg.down{color:var(--red)} .chg.flat{color:var(--steel)}
 .acct .d .chg{margin-left:4px;font-size:11.5px;white-space:nowrap}
 .mt .cc{display:flex;align-items:center}
-.mt .star{flex:none;background:none;border:0;padding:2px 4px;margin:-2px 2px -2px -4px;cursor:pointer;font-size:16px;line-height:1;color:var(--steel);display:inline-flex;align-items:center;justify-content:center;height:24px}
+.mt .star{flex:none;background:none;border:0;padding:2px 4px;margin:-2px 2px -2px -4px;cursor:pointer;font-size:16px;line-height:1;color:var(--steel);display:inline-flex;align-items:center;justify-content:center;height:24px;min-width:24px}
 .mt .star[aria-pressed="true"]{color:var(--amber)}
 .mt .star:hover{color:var(--amber)}
-.mt th .sortb{background:none;border:0;padding:0;color:inherit;cursor:pointer;white-space:nowrap}
+.mt th .sortb{background:none;border:0;padding:0;min-width:26px;min-height:26px;color:inherit;cursor:pointer;white-space:nowrap}
 .mt th .sortb:hover,.mt th[aria-sort] .sortb{color:var(--ink)}
 .mt th[aria-sort] .sortb{font-weight:600}
 .mt tr.lastfav td{border-bottom:1px solid var(--rule)}
@@ -360,7 +367,7 @@ body.loading .side,body.loading #chartPanel,body.loading #bookPanel{opacity:.55;
 .ordp{margin:0 28px 22px}
 .ordp .bt td{vertical-align:middle}
 .ordp .bt tr[aria-current] td{background:var(--pine-tint)}
-.ordp .go{background:none;border:0;padding:0;cursor:pointer;display:inline-flex;align-items:center;gap:6px;font-weight:600;text-align:left}
+.ordp .go{background:none;border:0;padding:0;min-height:26px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;font-weight:600;text-align:left}
 .ordp .sub2{display:block;font-size:12px;color:var(--steel)}
 .ordp .ph{display:none}
 /* On a phone each order is a small block: coin, order and price; how much is filled; then its buttons. */
@@ -502,7 +509,7 @@ body.loading .side,body.loading #chartPanel,body.loading #bookPanel{opacity:.55;
 .news h2{font:600 16px var(--display);margin:0;letter-spacing:.02em}
 .news ul{margin:6px 0 8px;padding-left:20px}
 .news li{margin:2px 0}
-.news summary{cursor:pointer;font-weight:600}
+.news summary{cursor:pointer;font-weight:600;padding:3px 0}
 .news.brief{padding:9px 16px}
 .news.brief ul{margin-top:8px}
 .news .when{color:var(--steel);font-size:13px;font-weight:400;margin-left:6px}
@@ -600,7 +607,7 @@ body.usd [data-side=sell]{border-left:1px solid var(--rule)}
 .acct .total{border-right:0;margin-right:0}
 .acct .total .v{color:var(--pine)}
 .acct .more{display:none}
-select{max-width:100%;font:inherit;color:inherit;border:1px solid var(--rule);border-radius:6px;padding:7px 8px;background:var(--card)}
+select{max-width:100%;font:inherit;color:inherit;border:1px solid var(--field);border-radius:6px;padding:7px 8px;background:var(--card)}
 @media (max-width:900px){
   .acct{flex-direction:column;padding:0 12px}
   .acct .sums{order:-1;border-left:0;padding-left:0;border-bottom:1px solid var(--rule-soft);align-items:center}
@@ -613,6 +620,7 @@ select{max-width:100%;font:inherit;color:inherit;border:1px solid var(--rule);bo
 /* phones: one column, the menu at the bottom, Trade in three parts, nothing
    wider than the screen */
 @media (max-width:680px){
+  html{scroll-padding-bottom:calc(76px + env(safe-area-inset-bottom))}
   body{padding-bottom:calc(58px + env(safe-area-inset-bottom))}
   input,select,textarea{font-size:16px} /* smaller makes phones zoom in on the box */
   .panel{padding:16px 14px}
@@ -683,6 +691,7 @@ window.ckPayLink = t => {
   return l.to && /^[a-z0-9]+$/.test(l.coin) ? l : null;
 };
 </script>
+<button class="skip" type="button" id="skip">Skip the menu</button>
 <header class="topbar">
 <h1>Castlekeep</h1>
 <span class="nettag" title="The coins and dollars here are for testing and have no value.">Test<span> network</span></span>
@@ -714,6 +723,7 @@ window.ckPayLink = t => {
       <div class="field" style="margin:0;flex-wrap:wrap"><button class="btn mini" type="button" id="pinSet">Set a PIN</button><button class="btn mini" type="button" id="pinLock" hidden>Lock now</button><button class="btn mini" type="button" id="pinOff" hidden>Turn off</button>
         <label id="pinIdleBox" hidden>Lock <select id="pinIdle"><option value="0">only when it opens</option><option value="5">after 5 minutes</option><option value="15">after 15 minutes</option><option value="60">after an hour</option></select></label></div></div>
     <div class="setrow" id="setDelRow" hidden><div><b>Delete account</b><small class="tt">Your username, password and the server's copy. It asks first.</small></div><button class="btn mini danger" type="button" id="setDel">Delete</button></div>
+    <div class="setrow papers" id="setPapers" hidden><a href="privacy">Privacy</a><a href="terms">Terms</a><a href="licences">Licences</a></div>
     <div class="setrow" id="setOutRow" hidden><div><b>Sign out</b><small class="tt">Leaves this wallet. It asks first.</small></div><button class="btn mini" type="button" id="outBtn" hidden>Sign out</button></div> <!-- browser wallet only: boot.js -->
   </div>
 </div>
@@ -738,7 +748,7 @@ window.ckPayLink = t => {
   <div class="box" id="overlayBox"></div>
 </section>
 
-<div id="app">
+<main id="app" tabindex="-1">
 <div class="banner needcoin" id="exchDown" role="alert" hidden></div>
 
 <!-- Home: getting started, every coin, every order (your coins and cash are the bar above) -->
@@ -800,8 +810,8 @@ window.ckPayLink = t => {
     <div class="charttip" id="chartTip" hidden></div>
   </div>
   <div id="rsiBox" hidden>
-    <div class="rsihead"><h3 id="r-h">RSI</h3><span id="rsiNow"></span></div>
-    <div class="chartwrap rsiwrap"><canvas id="rsi" role="img" aria-labelledby="r-h" aria-describedby="rsiNow"></canvas></div>
+    <div class="rsihead"><h3 id="rsi-h">RSI</h3><span id="rsiNow"></span></div>
+    <div class="chartwrap rsiwrap"><canvas id="rsi" role="img" aria-labelledby="rsi-h" aria-describedby="rsiNow"></canvas></div>
   </div>
   <p class="small muted tt" id="indWhat" style="margin:8px 0 0" hidden></p>
   <p class="small muted" style="margin:8px 0 0"><span class="tt">Each candle is one stretch of time: its body runs from the first price to the last (green if it went up, red if down), the thin line from the highest to the lowest. Bars at the bottom: how much was traded on this exchange. ▲ your buys, ▼ your sells; dashed amber lines: your stop orders' triggers. Drag the chart (or use the arrow keys) to look further back; All fits everything in.</span><button class="link" type="button" id="chartLatest" hidden>Back to now</button></p>
@@ -1241,7 +1251,7 @@ window.ckPayLink = t => {
 </div>
 <p class="muted pageempty" id="pageEmpty" hidden></p>
 
-</div>
+</main>
 
 <div class="toast" id="toast" role="status" hidden></div>
 
@@ -1872,6 +1882,12 @@ $("bkOff").onclick = async () => {
 };
 document.addEventListener("keydown", e => { if (e.key === "Escape" && bkMode === "change") { bkMode = "on"; renderBackup(); } });
 if (window.castlekeepBrowser) pollBackup();
+// The server's privacy page, terms and licences (app_papers.go).
+if (window.castlekeepBrowser) {
+  const ext = window.castlekeepExtension;
+  $("setPapers").hidden = false;
+  for (const a of $("setPapers").querySelectorAll("a")) { a.href = (ext ? ext.server + "/" : "") + a.getAttribute("href"); a.target = "_blank"; a.rel = "noopener"; }
+}
 
 // The account a browser wallet belongs to (watchtower_accounts.go): its state from
 // /api/user, changing the password, a new recovery code. Signing out is
@@ -2744,7 +2760,7 @@ function renderStatic() {
   $("gloss").innerHTML = glossary(c).map(([k, d]) => `<dt>${esc(k)}</dt><dd>${esc(d)}</dd>`).join("");
   $("mineBtns").innerHTML = c.mineButtons.map((b, i) => `<button class="btn" data-mi="${i}" ${b.title ? `title="${esc(b.title)}"` : ""}>${esc(b.label)}</button>`).join("");
   $("mineBtns").querySelectorAll("button").forEach(b => b.onclick = () => { const m = c.mineButtons[+b.dataset.mi]; act({action: "mine", n: m.n || 0, secs: m.secs || 0}); });
-  $("recipes").innerHTML = recipes(c).map(([h, p]) => `<div><h4>${esc(h)}</h4><p>${esc(p)}</p></div>`).join("");
+  $("recipes").innerHTML = recipes(c).map(([h, p]) => `<div><h3>${esc(h)}</h3><p>${esc(p)}</p></div>`).join("");
   $("faucet").textContent = isPublic(c) ? say("Check for coins sent to your address", "Check for new coins") : `Get 1 test ${c.ticker}`;
   $("recvText").textContent = isUSD(c.id) ? `Your address${say(`, the same as for ${c.net || "Ethereum"}.`, ` (the same as for ${c.net || "Ethereum"})`)}${say(" Someone else with a Castlekeep wallet on this network can send you dollars here.")}` : !tools ? "Your address" : c.public
     ? `Your ${c.name} address. Get free test ${c.ticker} from a faucet for this network and send them here. They have no value.`
@@ -3111,7 +3127,7 @@ function renderBook() {
   const row = (cls, l) => {
     const s = cls === "ask" ? "buy" : "sell";
     const who = l.House ? (l.House === l.Sats ? "the exchange" : "the exchange and other wallets") : s === "buy" ? "this seller" : "this buyer";
-    return `<tr class="${cls} pick" data-bookprice="${l.Price}" data-bookside="${s}" title="${s === "buy" ? "Buy from" : "Sell to"} ${who} at ${money(l.Price)}: fills in a limit order"><td>${money(l.Price)}${l.House ? `<span class="house">exchange</span>` : ""}</td><td class="r">${esc(coin(l.Sats, 6))}</td><td class="r">${usd(l.Price / PD * l.Sats / 1e8)}</td></tr>`;
+    return `<tr class="${cls} pick" data-bookprice="${l.Price}" data-bookside="${s}" title="${s === "buy" ? "Buy from" : "Sell to"} ${who} at ${money(l.Price)}: fills in a limit order"><td><button type="button" data-at="${l.Price}">${money(l.Price)}<span class="vh">, ${s === "buy" ? "buy from" : "sell to"} ${who}</span></button>${l.House ? `<span class="house">exchange</span>` : ""}</td><td class="r">${esc(coin(l.Sats, 6))}</td><td class="r">${usd(l.Price / PD * l.Sats / 1e8)}</td></tr>`;
   };
   setHTML("bookTable", `<tr><th>Price</th><th class="r">Amount</th><th class="r">Total</th></tr>` +
     (asks.length ? asks.map(l => row("ask", l)).join("") : `<tr><td colspan="3" class="muted small">No sell orders</td></tr>`) +
@@ -3690,7 +3706,7 @@ document.addEventListener("keydown", e => {
   const b = e.key === "Escape" && document.querySelector("#corner [aria-expanded=true]");
   if (b) { openDrop(""); b.focus(); }
 });
-$("corner").addEventListener("focusout", e => { if (e.relatedTarget && !$("corner").contains(e.relatedTarget)) openDrop(""); });
+document.addEventListener("focusin", e => { if (!$("corner").contains(e.target)) openDrop(""); });
 
 // Settings: what this browser remembers about the page. Colours are ckTheme's
 // (the script at the top of the page).
@@ -3880,6 +3896,10 @@ const signedDollars = c => (c > 0 ? "+" : c < 0 ? "−" : "") + dollarsOf(c);
 // (until they press Got it). The newest entry first; id goes up with each.
 // Someone opening the page for the first time sees none of it.
 const NEWS = [
+  {id: 25, when: "December 2026", items: [
+    "<b>What the server keeps about you.</b> The new pages <b>Privacy</b> and <b>Terms</b> say it in plain words. They are in the settings.",
+    "<b>Easier without a mouse, or with weak eyes.</b> The Tab key now reaches everything, also the prices in the order book, and stays where you are when the page changes. Boxes to type in have a clearer edge.",
+  ]},
   {id: 24, when: "December 2026", items: [
     "<b>Recovery codes work once.</b> If you ever sign in with your recovery code, you get a new one straight away, and the old one stops working. The one you have now still works.",
     "<b>Trades carry on after a server problem.</b> If the exchange has to go back to an older copy of its records, your wallet shows it your newest balance by itself.",
@@ -4539,6 +4559,30 @@ $("tabs").addEventListener("keydown", e => {
   setTimeout(() => { const t = document.querySelector(`[data-chain="${next}"]`); if (t) t.focus(); }, 0);
 });
 $("toast").onclick = () => $("toast").hidden = true;
+$("skip").onclick = () => $("app").focus();
+// Whatever has the keyboard keeps it when its part of the page is drawn again,
+// or when it was off while an action ran; if it's gone, its part gets it (never
+// another button, which the next press would then use).
+(() => {
+  let at = null, soon = 0;
+  addEventListener("pointerdown", () => { at = null; }, true);
+  addEventListener("focusin", e => {
+    const el = e.target, boxes = [];
+    for (let b = el; (b = b.parentElement && b.parentElement.closest("[id]")); ) boxes.push(b);
+    at = boxes.length ? {el, boxes, is: [el.localName, el.id && "#" + CSS.escape(el.id), ...[...el.attributes].filter(a => a.name.startsWith("data-") && a.name !== "data-h").map(a => `[${a.name}="${CSS.escape(a.value)}"]`)].filter(Boolean).join("")} : null;
+  });
+  const back = () => {
+    soon = 0;
+    if (!at || busy || document.activeElement !== document.body || document.querySelector("[inert] #app, #app[inert]")) return;
+    const {el, boxes, is} = at, box = boxes.map(b => b.isConnected ? b : $(b.id)).find(b => b); // (its part can be new too)
+    if (el.isConnected ? el.disabled || !el.checkVisibility() : !box || !box.checkVisibility()) return;
+    let to = el.isConnected ? el : is && box.querySelector(is);
+    if (!to || to.disabled) { to = box; if (!box.hasAttribute("tabindex")) box.tabIndex = -1; }
+    to.focus({preventScroll: true});
+  };
+  // (A moment later: while the Tab key moves on, nothing has the keyboard either.)
+  new MutationObserver(() => { if (at && !soon && document.activeElement === document.body) soon = setTimeout(back, 0); }).observe(document.body, {childList: true, subtree: true, attributes: true, attributeFilter: ["disabled", "class"]});
+})();
 document.addEventListener("keydown", e => { if (e.key === "Escape") $("toast").hidden = true; });
 $("toBook").onclick = () => showMe("bookPanel");
 $("copyAddr").onclick = async () => {

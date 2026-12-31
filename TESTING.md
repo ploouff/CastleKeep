@@ -18,7 +18,7 @@ Each part stands on its own: pick what you want to try.
 | **The page** | [AQ. Pages](#aq-pages-every-version-of-the-wallet)<br>[AB. On a phone](#ab-on-a-phone)<br>[AG. Light or dark colours](#ag-light-or-dark-colours)<br>[AW. Your dollars and Settings](#aw-your-dollars-and-settings-every-version-of-the-wallet)<br>[AH. What's new](#ah-whats-new-wallet-page)<br>[AL. "Castlekeep was updated" bar](#al-castlekeep-was-updated-bar-wallet-page) |
 | **Networks** | [G. The other EVM chains](#g-the-other-evm-chains-polygon-base-bnb-chain-avalanche)<br>[F. Bitcoin signet](#f-bitcoin-signet-public-test-network)<br>[H. Public EVM test networks](#h-public-evm-test-networks-sepolia-amoy-base-sepolia-bnb-chain-testnet-fuji)<br>[O. Starter coins](#o-starter-coins-public-test-networks)<br>[BC. Solana](#bc-solana-separate-programs-and-browser-wallet) |
 | **When something goes wrong** | [J. The separate watchtower](#j-the-separate-watchtower-while-your-wallet-is-closed)<br>[AR. Trades that get interrupted](#ar-trades-that-get-interrupted-separate-programs-and-browser-wallet)<br>[AU. Deposits, and networks that don't answer](#au-deposits-and-networks-that-dont-answer-separate-programs-and-browser-wallet)<br>[AY. The bug hunt](#ay-the-bug-hunt-separate-programs)<br>[BE. The attack review](#be-the-attack-review-separate-programs) |
-| **A server and its admin pages** | [K. Shared mode](#k-shared-mode-a-server-friends-use)<br>[AI. Server health and activity](#ai-server-health-and-activity-admin-page)<br>[AJ. Accounts on the watchtower's page](#aj-accounts-on-the-watchtowers-page)<br>[AT. Pages on the admin and watchtower pages](#at-pages-on-the-admin-and-watchtower-pages)<br>[R. Proof of reserves](#r-proof-of-reserves-separate-programs-and-browser-wallet)<br>[W. Daily copies of the exchange's and watchtower's files](#w-daily-copies-of-the-exchanges-and-watchtowers-files)<br>[AK. Updating a server with one command](#ak-updating-a-server-with-one-command)<br>[BF. Many friends at once](#bf-many-friends-at-once-separate-programs)<br>[BG. The front page](#bg-the-front-page-browser-wallet)<br>[BQ. Rob this vault](#bq-rob-this-vault-browser-wallet)<br>[BX. The launch checklists](#bx-the-launch-checklists) |
+| **A server and its admin pages** | [K. Shared mode](#k-shared-mode-a-server-friends-use)<br>[AI. Server health and activity](#ai-server-health-and-activity-admin-page)<br>[AJ. Accounts on the watchtower's page](#aj-accounts-on-the-watchtowers-page)<br>[AT. Pages on the admin and watchtower pages](#at-pages-on-the-admin-and-watchtower-pages)<br>[R. Proof of reserves](#r-proof-of-reserves-separate-programs-and-browser-wallet)<br>[W. Daily copies of the exchange's and watchtower's files](#w-daily-copies-of-the-exchanges-and-watchtowers-files)<br>[AK. Updating a server with one command](#ak-updating-a-server-with-one-command)<br>[BF. Many friends at once](#bf-many-friends-at-once-separate-programs)<br>[BG. The front page](#bg-the-front-page-browser-wallet)<br>[BQ. Rob this vault](#bq-rob-this-vault-browser-wallet)<br>[BX. The launch checklists](#bx-the-launch-checklists)<br>[BY. Privacy, terms, licences, and pages everyone can use](#by-privacy-terms-licences-and-pages-everyone-can-use) |
 
 At the end: [What a failure looks like](#what-a-failure-looks-like).
 
@@ -1728,6 +1728,40 @@ By hand, on a server:
 2. Type a wrong password for your account five times: it says how long to wait. The watchtower's page lists it under **Refused lately**.
 3. **Make a new link** on the admin page: the old address stops working in every other tab.
 4. **Forgot your password?** with your recovery code: a new code comes up, and the old one is refused from then on.
+
+## BY. Privacy, terms, licences, and pages everyone can use
+
+A list of things that get websites into legal trouble went round: privacy page, terms, cookies, claims, licences, pages that some people can't use.
+This part says what came of it. It is not legal advice, and it doesn't make Castlekeep fit for real money.
+
+Automatic tests (about three minutes; the ones with "ForEveryone" need Node, and Edge or Chrome):
+```
+go test -run "TestPapers|TestPrivacyPage|TestLicences|TestContact|ForEveryone" -v -timeout 10m
+```
+
+| Point | Now |
+| --- | --- |
+| Privacy page | `/privacy`, in plain words. `TestPrivacyPageIsTrue` fails when a program starts to keep something the page doesn't know about |
+| Terms, and agreeing to them | `/terms`, with a link under **New account** and **No account** |
+| Refunds | Nobody pays anything, and the terms say so |
+| Who runs the server | Typed on the admin page, shown on both pages |
+| Cookies, tracking, outside files | There are none, and a test looks for them |
+| Only what's needed | The exchange no longer saves anything about the internet addresses that got starter coins, and the log shows them without their last part |
+| Other people's code | `/licences`, and `LICENCES.txt` in the extension. A test compares it with what is built in |
+| Pages everyone can use | Every page is opened in a real browser, light and dark, wide and at 320 pixels, and walked through with the Tab key |
+
+That last test found, and these are fixed: boxes to type in with an edge too faint to see; prices in the order book that only a mouse could press; the page behind
+the sign-in box reachable with the Tab key; the keyboard's place lost when a part of the page was drawn again; things hidden behind the phone's bottom
+menu; market and order buttons too small for a finger; parts without a name for screen readers.
+
+**What it can't tell:** whether the names and the order make sense to someone who listens to the page. Nobody has tried it with a screen reader yet.
+
+By hand:
+
+1. Put the mouse away. On **Trade**, press Tab: **Skip the menu** comes first, then everything in order, each with a clear ring. Enter on a price in the order
+   book fills in the order form.
+2. On your admin page, **Overview**: type something under **Who runs this server** and press **Save**. It's on `/privacy` and `/terms` after a reload.
+3. **New account** has a line with the terms. They open in a new tab, so nothing you typed is lost.
 
 ## What a failure looks like
 

@@ -250,6 +250,7 @@ type browserSite struct {
 	dir  string
 	app  *webApp
 	e    *UTXOEngine
+	x    *Exchange
 	tw   *Tower
 	site *httptest.Server
 }
@@ -318,7 +319,7 @@ func newBrowserSite(t *testing.T, more ...string) *browserSite { // more: chains
 	if err != nil {
 		t.Fatal(err)
 	}
-	tower := httptest.NewServer(tw.Handler())
+	tower := httptest.NewServer(towerSite(tw))
 	t.Cleanup(tower.Close)
 	// One address for the page and the programs, as Caddy gives on a server.
 	h, err := app.handler(map[string]string{"/chains": chains.URL, "/exchange": exch.URL, "/tower": tower.URL})
@@ -357,7 +358,7 @@ func newBrowserSite(t *testing.T, more ...string) *browserSite { // more: chains
 		}
 	}))
 	t.Cleanup(site.Close)
-	return &browserSite{dir, app, e, tw, site}
+	return &browserSite{dir, app, e, x, tw, site}
 }
 
 func TestBrowserWallet(t *testing.T) {

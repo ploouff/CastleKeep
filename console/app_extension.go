@@ -63,7 +63,7 @@ var (
 )
 
 const (
-	extensionVersion = "1.5.0"
+	extensionVersion = "1.6.0"
 	extensionZip     = "castlekeep-extension.zip"
 
 	// extensionKey is a public key that only gives the extension its name to
@@ -174,6 +174,8 @@ Removing the extension first would remove them.
 
 Before you remove the extension: sign out of your account in it, or download a
 backup of your wallet. Removing it removes the wallets kept in it.
+
+LICENCES.txt has the licences of the other people's code inside.
 `
 
 // extensionFiles are the extension's files. dir has the wallet built by
@@ -196,6 +198,7 @@ func extensionFiles(dir, source string) (map[string][]byte, error) {
 		"keeper.js":     unix(extensionKeeperJS),
 		"boot.js":       unix(bootJS),
 		"README.txt":    []byte(strings.ReplaceAll(extensionReadme, "\n", "\r\n")),
+		"LICENCES.txt":  []byte(strings.ReplaceAll(paper("licences.txt"), "\n", "\r\n")), // app_papers.go
 	}
 	for name, s := range scripts {
 		files[name] = []byte(s)
@@ -412,7 +415,7 @@ h1{font-size:28px;margin:0 0 .3em}h2{font-size:18px;margin:1.6em 0 .4em}li{margi
 .btn{display:inline-block;background:#2D5D4C;color:#fff;text-decoration:none;padding:10px 16px;border-radius:7px;font-weight:600}
 .s{font-size:14px;color:#4B5A68}code{font:13px ui-monospace,Consolas,monospace;overflow-wrap:anywhere}
 @media(prefers-color-scheme:dark){body{color:#DCE3EA;background:#12181E}.s{color:#9AA8B5}a{color:#8CC0EA}.btn{color:#fff}}
-</style></head><body>
+</style></head><body><main>
 <h1>Castlekeep browser extension</h1>
 <p>The wallet, kept on your own computer. A web page is sent again by the server at every visit, so whoever runs the server could change it. The extension's code changes only when you change it. Test networks only: the coins have no value.</p>
 {{GET}}
@@ -432,7 +435,7 @@ h1{font-size:28px;margin:0 0 .3em}h2{font-size:18px;margin:1.6em 0 .4em}li{margi
 <h2>Before you remove it</h2>
 <p>Sign out of your account in it, or download a backup. Removing the extension removes the wallets kept in it.</p>
 <p><a href="./">Back to the wallet</a></p>
-</body></html>`
+</main></body></html>`
 
 // ------------------------------------------------------------ on this computer
 

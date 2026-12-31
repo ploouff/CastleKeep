@@ -152,6 +152,7 @@ type Exchange struct {
 	saved         *xParts       // what's in the file and its changes (app_save.go)
 	log           changeLog     // app_save_changes.go
 	notice        *Announcement // the operator's message to the wallets (exchange_announce.go); saved
+	contact       string        // who runs the server, and how to reach them (exchange_announce.go); saved
 	seal          *sealKey      // password for the file (app_save_password.go); nil: plain text
 	kept          xSave         // saved chains this run doesn't use, written back unchanged
 
@@ -265,6 +266,7 @@ func (x *Exchange) Handler() http.Handler {
 	m.Handle(marketsPath, handle(x.markets))
 	m.Handle(announcePath, handle(x.announced)) // exchange_announce.go
 	m.Handle("/v1/admin/announce", adminOnly(x.adminOK, handle(x.announceSet)))
+	m.Handle("/v1/admin/contact", adminOnly(x.adminOK, handle(x.contactSet)))
 	m.HandleFunc(reservesPath, func(w http.ResponseWriter, r *http.Request) { writeJSON(w, x.Reserves()) }) // public: anyone may look
 	m.Handle(reservesProof, authed(x, x.reservesProofFor))
 	m.Handle("/v1/state", adminOnly(x.adminOK, handle(x.state)))
@@ -926,6 +928,7 @@ func (x *Exchange) Tick() {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	use()
+	x.starterTrim(today())
 	x.spareLook(time.Now())
 	for _, xc := range x.chains {
 		if xc.due == nil {

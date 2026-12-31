@@ -33,15 +33,16 @@ var announceEvery = 20 * time.Second
 // AboutResp is what an exchange calls itself. The ID is made once and kept in
 // its file, so a wallet knows it again at another address.
 type AboutResp struct {
-	ID   string
-	Name string
+	ID      string
+	Name    string
+	Contact string `json:",omitempty"` // who runs it, and how to reach them (exchange_announce.go)
 }
 
 // About answers aboutPath: public and unsigned, the same for everyone.
 func (x *Exchange) About() AboutResp {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	return AboutResp{x.id, x.name}
+	return AboutResp{x.id, x.name, x.contact}
 }
 
 // SetName names the exchange.

@@ -181,6 +181,7 @@ type XStateResp struct {
 	Prices   *XPricesView   `json:",omitempty"` // real-world or test prices (chart_prices.go)
 	Daily    string         `json:",omitempty"` // its daily copies (app_save_daily.go)
 	Announce *Announcement  `json:",omitempty"` // its message to the wallets (exchange_announce.go)
+	Contact  string         `json:",omitempty"` // who runs the server, for the privacy page and the terms
 }
 
 func (x *Exchange) info(r InfoReq) (InfoResp, error) {
@@ -240,7 +241,7 @@ func (x *Exchange) state(empty) (XStateResp, error) {
 	out.Reserves = &rv
 	out.Prices = x.pricesView(time.Now())
 	out.Daily = strings.TrimSpace(x.putBackNote() + " " + x.daily.view(x.file))
-	out.Announce = x.notice
+	out.Announce, out.Contact = x.notice, x.contact
 	sort.Slice(out.Vaults, func(i, j int) bool { return out.Vaults[i].ID < out.Vaults[j].ID })
 	return out, nil
 }
