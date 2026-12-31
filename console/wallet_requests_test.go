@@ -4,7 +4,6 @@ package main
 
 import (
 	"fmt"
-	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -15,6 +14,7 @@ import (
 	"castlekeep-console/talk"
 	"castlekeep-console/wallet"
 	"castlekeep-console/watchtower"
+	"castlekeep-console/web"
 )
 
 // payer pays sam by username and says who it is, the way the page does.
@@ -304,27 +304,13 @@ func whoPaid(t *testing.T, chain string) {
 	}
 }
 
-// TestPayLinkRead runs what reads a payment link, on the page and in the
-// extension's small window, in Node: both take the same links.
+// TestPayLinkRead runs what reads a payment link (web/shared/paylink.js) in Node.
 func TestPayLinkRead(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("Node isn't installed")
 	}
-	cut := func(file, from, to string) string {
-		page, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, code, ok := strings.Cut(string(page), from)
-		code, _, ok2 := strings.Cut(code, to)
-		if !ok || !ok2 {
-			t.Fatalf("%s reads no payment links", file)
-		}
-		return code
-	}
-	cmd := exec.Command(node, "-e", "const a = t => {"+cut("web/index.html", "window.ckPayLink = t => {", "\n};")+"\n}, b = t => {"+cut("web/extension-small.js", "function payLink(t) {", "\n  }")+`
-};
+	cmd := exec.Command(node, "-e", web.Page("shared/paylink.js")+`
 const long = "x".repeat(300), asks = [
   ["#/pay?to=plouf&coin=eth&amount=0.01&for=Pizza+%26+drinks&code=K7QM-2XRD-9TFB", {to: "plouf", coin: "eth", amount: "0.01", text: "Pizza & drinks", code: "K7QM-2XRD-9TFB"}],
   ["Look: https://castlekeep.duckdns.org/#/pay?to=0x12&coin=usdbase ok?", {to: "0x12", coin: "usdbase", amount: "", text: "", code: ""}],
@@ -334,7 +320,7 @@ const long = "x".repeat(300), asks = [
   ["#/pay?to=" + long + "&coin=btc&for=" + long, {to: long.slice(0, 100), coin: "btc", amount: "", text: long.slice(0, 80), code: ""}],
   ["#/pay?coin=btc&amount=1", null], ["#/pay?to=a&amount=1", null], ["#/pay?to=a&coin=%3Cb%3E", null], ["#/pay", null], ["#/wallet", null], ["", null], ["plouf", null],
 ];
-for (const [text, want] of asks) for (const f of [a, b]) if (JSON.stringify(f(text)) !== JSON.stringify(want)) { console.log(text.slice(0, 80), JSON.stringify(f(text))); process.exitCode = 1; }`)
+for (const [text, want] of asks) if (JSON.stringify(payLink(text)) !== JSON.stringify(want)) { console.log(text.slice(0, 80), JSON.stringify(payLink(text))); process.exitCode = 1; }`)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}

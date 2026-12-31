@@ -3,10 +3,7 @@
 package exchange
 
 import (
-	"io/fs"
-	"os"
 	"reflect"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -17,7 +14,8 @@ import (
 
 // What the privacy page was written against. If this fails, something is kept
 // that wasn't then, or for longer: see whether the page still tells the truth,
-// and change it and its date, before changing the list here.
+// and change it and its date, before changing the list here. (No cookies, nothing
+// from other sites: TestNothingFromElsewhere, app_pages_test.go.)
 func TestPrivacyPageIsTrue(t *testing.T) {
 	fields := func(v any) string {
 		var out []string
@@ -48,23 +46,4 @@ func TestPrivacyPageIsTrue(t *testing.T) {
 			t.Errorf("the log gets %s for %s, not %s", got, addr, want)
 		}
 	}
-	// No cookies, and nothing from other sites: neither in the pages nor sent along.
-	outside := regexp.MustCompile(`(?i)(?:src|action)\s*=\s*["']?(?:https?:)?//|<link[^>]+href=["']?(?:https?:)?//|url\(["']?(?:https?:)?//|@import|<iframe|document\.cookie|sendBeacon|google-analytics|gtag\(`)
-	fs.WalkDir(os.DirFS("."), ".", func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return nil
-		}
-		b, _ := os.ReadFile(p)
-		switch {
-		case strings.HasPrefix(p, "web/") && (strings.HasSuffix(p, ".html") || strings.HasSuffix(p, ".js")):
-			if m := outside.FindString(string(b)); m != "" {
-				t.Errorf("%s has %q; the privacy page says there's no such thing", p, m)
-			}
-		case strings.HasSuffix(p, ".go") && !strings.HasSuffix(p, "_test.go"):
-			if strings.Contains(string(b), "Set-Cookie") || strings.Contains(string(b), "SetCookie(") {
-				t.Errorf("%s sets a cookie", p)
-			}
-		}
-		return nil
-	})
 }

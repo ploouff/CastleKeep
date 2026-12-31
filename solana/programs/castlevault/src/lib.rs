@@ -45,7 +45,7 @@ const TAG: &[u8; 8] = b"CKVAULT1";
 const MIN_DELAY: u64 = 60; // seconds
 const MAX_DELAY: u64 = 30 * 24 * 3600;
 
-/// Why something was refused. The console knows these numbers (nodes/sol.go).
+/// Why something was refused. The console knows these numbers (chain_sol.go).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum No {

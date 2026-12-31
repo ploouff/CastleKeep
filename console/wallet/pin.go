@@ -35,7 +35,7 @@ const (
 	pinMax       = 64
 	PinFree      = 5 // wrong tries in a row before waiting
 	pinTriesFile = "pin-tries"
-	// What an error that asks for the PIN starts with (web/boot.js looks for it).
+	// What an error that asks for the PIN starts with (web/start/pin.js looks for it).
 	PinAsk = "pin:"
 )
 

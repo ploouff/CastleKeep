@@ -58,7 +58,7 @@ func mapTable(t *testing.T, heading string) (rows [][]string) {
 	return rows[1:] // (without the column names)
 }
 
-var ticked = regexp.MustCompile("`([^`]+)`")
+var ticked = regexp.MustCompile("`([^`\n]+)`")
 
 // named are the words in `these` in a text.
 func named(s string) (out []string) {
@@ -89,7 +89,7 @@ func TestWalls(t *testing.T) {
 	lower := map[string]bool{"contract": true, "nethttp": true}
 	for _, r := range mapTable(t, "The parts") {
 		part := strings.Trim(r[0], "`")
-		may := strings.Fields(r[len(r)-1])
+		may := strings.Fields(strings.TrimPrefix(r[len(r)-1], "nothing"))
 		if uses[part] == nil {
 			t.Errorf("MAP.md has a part %s that isn't there", part)
 		}
@@ -208,18 +208,23 @@ func TestMap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, list, _ := strings.Cut(string(raw), "\n## Every file")
 	has := map[string]bool{}
 	for _, n := range named(string(raw)) {
-		if !strings.HasSuffix(n, ".go") {
+		if has[n] = true; !strings.HasSuffix(n, ".go") && !(strings.HasPrefix(n, "web/") && path.Ext(n) != "" && !strings.Contains(n, "*")) {
 			continue
 		}
 		if _, err := os.Stat(n); err != nil {
 			t.Errorf("MAP.md names %s, which isn't there", n)
 		}
 	}
-	for _, n := range named(list) {
-		has[n] = true
+	pieces, _ := filepath.Glob("web/*/*")
+	if len(pieces) < 70 {
+		t.Errorf("found only %d pieces of the pages", len(pieces))
+	}
+	for _, f := range pieces {
+		if f = filepath.ToSlash(f); !has[f] {
+			t.Errorf("MAP.md doesn't say what %s is for", f)
+		}
 	}
 	for _, f := range files {
 		if !has[f] {

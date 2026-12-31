@@ -30,6 +30,7 @@ import (
 	"castlekeep-console/talk"
 	"castlekeep-console/wallet"
 	"castlekeep-console/watchtower"
+	"castlekeep-console/web"
 
 	"github.com/btcsuite/btcd/btcec/v2"
 	"github.com/btcsuite/btcd/wire"
@@ -204,12 +205,8 @@ func TestAttackOtherWebsite(t *testing.T) {
 
 // Text that finds its way into a page can't run there: only our own scripts do.
 func TestPagePolicy(t *testing.T) {
-	for _, name := range []string{"web/index.html", "web/exchange.html", "web/tower.html", "web/reserves.html"} {
-		b, err := os.ReadFile(name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		page := string(b)
+	for _, name := range []string{"index.html", "exchange.html", "tower.html", "reserves.html"} {
+		page := web.Page(name)
 		rec := httptest.NewRecorder()
 		door.ServePage(rec, httptest.NewRequest("GET", "/", nil), page)
 		p := rec.Header().Get("Content-Security-Policy")

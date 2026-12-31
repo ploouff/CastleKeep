@@ -3,11 +3,10 @@
 // programs in castlekeep.wasm (app_rob.go); this only shows it.
 (() => {
   "use strict";
-  const $ = id => document.getElementById(id);
+/*part shared/base.js*/
   const still = matchMedia("(prefers-reduced-motion: reduce)");
   const wait = ms => new Promise(r => setTimeout(r, still.matches ? 0 : ms));
   const coins = n => (n / 1e8).toFixed(2);
-  const esc = s => String(s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
   const WHO = {you: "You", ann: "Ann", tower: "Watchtower", net: "The network"};
   const buttons = [...document.querySelectorAll("[data-move]")];
   let busy = true, block = 0;

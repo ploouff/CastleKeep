@@ -112,7 +112,7 @@ func TestExtension(t *testing.T) {
 	}
 	// The small window has the page's own colours, light and dark.
 	for _, want := range []string{"\n:root{\n", "\n:root[data-theme=dark]{\n", "--pine:", "--sel-bg:"} {
-		if small := string(files["small.html"]); !strings.Contains(small, want) || strings.Contains(small, "COLOURS") {
+		if small := string(files["small.html"]); !strings.Contains(small, want) || strings.Contains(small, "/*part ") {
 			t.Fatalf("the small window's colours aren't the page's (%q)", want)
 		}
 	}
@@ -170,8 +170,9 @@ func policyPart(policy, name string) string {
 func TestExtensionSource(t *testing.T) {
 	src := func(nl string) string {
 		dir := t.TempDir()
-		os.Mkdir(filepath.Join(dir, "web"), 0o755)
-		for n, s := range map[string]string{"go.mod": "module x\n", "a.go": "package main\n\nfunc main() {}\n", "web/index.html": "<html>\n</html>\n"} {
+		os.MkdirAll(filepath.Join(dir, "web", "page"), 0o755)
+		os.Mkdir(filepath.Join(dir, "contract"), 0o755)
+		for n, s := range map[string]string{"go.mod": "module x\n", "a.go": "package main\n\nfunc main() {}\n", "web/page/home.html": "<p>\n</p>\n", "contract/a.json": "{\n}\n"} {
 			if err := os.WriteFile(filepath.Join(dir, n), []byte(strings.ReplaceAll(s, "\n", nl)), 0o644); err != nil {
 				t.Fatal(err)
 			}
@@ -187,9 +188,6 @@ func TestExtensionSource(t *testing.T) {
 		t.Fatalf("the same source is %s and %s", a, b)
 	}
 	// The build reads the embedded files with the same line endings everywhere.
-	for _, dir := range []string{unix, windows} {
-		os.Mkdir(filepath.Join(dir, "contract"), 0o755)
-	}
 	os.WriteFile(filepath.Join(windows, "contract", "p.so"), []byte("\x00\r\n"), 0o644) // (not text: left alone)
 	if list, _, clean, err := webSources(unix); err != nil {
 		t.Fatal(err)
@@ -209,16 +207,20 @@ func TestExtensionSource(t *testing.T) {
 		t.Fatalf("%v: it changes %s", err, b)
 	}
 	for was, now := range o.Replace {
-		if b, _ := os.ReadFile(now); filepath.Base(was) != "index.html" || string(b) != "<html>\n</html>\n" {
+		if b, _ := os.ReadFile(now); filepath.Base(was) != "a.json" || string(b) != "{\n}\n" {
 			t.Fatalf("%s becomes %q", was, b)
 		}
 	}
 	if clean(); allExist(filepath.Dir(list), filepath.Base(list)) {
 		t.Fatal("its copies stay behind")
 	}
-	os.WriteFile(filepath.Join(unix, "a.go"), []byte("package main\n\nfunc main() { }\n"), 0o644)
-	if b, _ := sourceID(unix); a == b {
-		t.Fatal("changed source has the same name")
+	for n, s := range map[string]string{"a.go": "package main\n\nfunc main() { }\n", "web/page/home.html": "<p>.</p>\n"} {
+		os.WriteFile(filepath.Join(unix, n), []byte(s), 0o644)
+		b, _ := sourceID(unix)
+		if a == b {
+			t.Fatalf("with another %s the source has the same name", n)
+		}
+		a = b
 	}
 }
 

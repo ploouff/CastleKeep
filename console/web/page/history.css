@@ -1,0 +1,25 @@
+/* History. */
+.histp{margin:22px 28px}
+.histp h3{font:600 16px var(--display);margin:0 0 6px}
+.hstats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:4px 0 16px}
+.hstats>div{border:1px solid var(--rule-soft);border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:2px}
+.hlabel{font-size:13px;color:var(--steel)}
+.hgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:22px}
+.valwrap{height:220px}
+.hscroll{max-height:420px;overflow:auto}
+.up{color:var(--pine)} .down{color:var(--red)}
+@media (max-width:900px){.hgrid,.hstats{grid-template-columns:1fr}}
+.hgrid>div{min-width:0}
+@media (max-width:680px){
+  .histp{margin:16px}
+  .hstats{grid-template-columns:1fr 1fr;gap:8px}
+  .hstats>div:first-child{grid-column:1/-1}
+  #valIvs{display:flex;width:100%;margin-left:0}
+  #valIvs button{padding-left:4px;padding-right:4px}
+  #histCoins td,#histPanel .bt td{white-space:normal}
+  #histPanel .bt td.r{white-space:nowrap}
+  #histRows td:first-child{white-space:normal!important;min-width:62px}
+  #histCoins td.r{white-space:normal}
+  #histCoins .avgword{display:none}
+  .hscroll .bt th:nth-child(5),.hscroll .bt td:nth-child(5){display:none} /* the price: under "What" would be too much, and the CSV has it */
+}

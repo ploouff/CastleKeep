@@ -7,26 +7,17 @@
      (privacy.html), the terms (terms.html) and other people's licences
      (licences.txt) are put in here. -->
 <script>
-// Light or dark colours, as on the other pages ("ck-theme" in this browser).
-(() => {
-  const dark = matchMedia("(prefers-color-scheme: dark)");
-  const apply = () => { let t = ""; try { t = localStorage.getItem("ck-theme"); } catch (e) {} document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : dark.matches ? "dark" : "light"; };
-  apply();
-  dark.addEventListener("change", apply);
-  addEventListener("storage", e => { if (e.key === "ck-theme") apply(); });
-})();
+/*part shared/theme.js*/
 </script>
 <title>{{TITLE}}: Castlekeep</title>
 <meta name="description" content="{{ABOUT}}">
 <style>
-:root{--paper:#E8ECF0;--panel:#F6F8F9;--ink:#17212B;--steel:#55636F;--rule:#C3CCD5;--pine:#2D5D4C;--link:#2B5C86;--card:#fff;color-scheme:light;
-  --display:"Bahnschrift","DIN Alternate","Roboto Condensed","Arial Narrow",sans-serif;--body:"Segoe UI",system-ui,Arial,sans-serif}
-:root[data-theme=dark]{--paper:#11171D;--panel:#182028;--ink:#E3E8ED;--steel:#9BA8B4;--rule:#34414D;--pine:#5BAA8C;--link:#93AFD0;--card:#1F2830;color-scheme:dark}
+/*part shared/colours.css*/
 *{box-sizing:border-box}
 html{background:var(--paper);scroll-padding-top:16px}
 body{margin:0;font:16.5px/1.6 var(--body);color:var(--ink);overflow-wrap:break-word}
-a{color:var(--link)}
-:focus-visible{outline:2px solid var(--link);outline-offset:2px}
+a{color:var(--slate)}
+:focus-visible{outline:2px solid var(--slate);outline-offset:2px}
 .in{width:min(720px,100% - 36px);margin:0 auto}
 header{background:var(--panel);border-bottom:1px solid var(--rule)}
 header .in{display:flex;align-items:center;gap:10px;min-height:58px}

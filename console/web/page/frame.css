@@ -1,0 +1,88 @@
+/* The bar at the top with the menu and the corner, the pages, the coins' tabs. */
+/* header: the bar at the top (name, menu, the corner) stays; the row under it scrolls away */
+.under{display:flex;align-items:center;gap:14px 24px;flex-wrap:wrap;padding:12px 28px;border-bottom:1px solid var(--rule);background:var(--panel)}
+.brand{flex:1 1 300px;min-width:260px;margin:0;color:var(--steel);font-size:13px;line-height:1.4}
+.brand b{font:600 16px var(--display);color:var(--ink);margin-right:6px}
+.chain{display:flex;align-items:center;gap:18px;flex-wrap:wrap}
+.height{display:flex;flex-direction:column;line-height:1.1}
+.height b{font:600 26px/1 var(--display)}
+.height span{font-size:12.5px;color:var(--steel)}
+.mine{display:flex;gap:6px}
+
+/* Pages: the menu picks one (body's data-page, from the address: #/trade).
+   Anything with data-on shows only on the pages it names. */
+body[data-page=home] [data-on]:not([data-on~=home]),
+body[data-page=trade] [data-on]:not([data-on~=trade]),
+body[data-page=wallet] [data-on]:not([data-on~=wallet]),
+body[data-page=history] [data-on]:not([data-on~=history]),
+body[data-page=account] [data-on]:not([data-on~=account]),
+body.nocoin .needcoin{display:none!important} /* the chosen coin isn't running (yet) */
+.topbar{display:flex;align-items:center;gap:8px 28px;padding:0 28px;min-height:54px;background:var(--panel);border-bottom:1px solid var(--rule);position:sticky;top:0;z-index:12}
+.pages{display:flex;gap:4px;align-self:stretch}
+.topbar h1{font:600 26px/1 var(--display);margin:0;letter-spacing:.02em}
+.nettag{font:600 11.5px/1 var(--body);letter-spacing:.02em;color:var(--amber-ink);background:var(--amber-tint);border-radius:999px;padding:5px 9px;margin-left:-16px;white-space:nowrap}
+/* the corner: your money and the settings, two buttons that drop down */
+.corner{display:flex;align-items:center;gap:8px;margin-left:auto;position:relative}
+.dropbtn{display:flex;align-items:center;gap:8px;padding:6px 10px;min-height:38px}
+.dropbtn svg{width:19px;height:19px;flex:none}
+.dropbtn .chev{width:11px;height:11px;color:var(--steel);transition:transform .15s}
+.dropbtn b{font:600 18px/1 var(--display)}
+.dropbtn[aria-expanded=true]{border-color:var(--steel);background:var(--rule-soft)}
+.dropbtn[aria-expanded=true] .chev{transform:rotate(180deg)}
+.drop{position:absolute;top:calc(100% + 8px);right:0;width:min(370px,calc(100vw - 24px));max-height:calc(100vh - 80px);max-height:calc(100dvh - 80px);overflow:auto;padding:14px 16px;border:1px solid var(--rule);border-radius:10px;background:var(--panel);color:var(--ink);box-shadow:0 12px 36px rgba(0,0,0,.28)}
+.drop h2{margin:0 0 8px;font:600 18px var(--display)}
+.drop.money{width:min(280px,calc(100vw - 24px))}
+.money span{font-size:13px;color:var(--steel)}
+.money b{display:block;margin:2px 0 12px;font:600 32px/1.1 var(--display)}
+.money .btn{padding:10px 13px;font-weight:600}
+.money .hint{margin:10px 0 0}
+@media (max-width:900px) and (min-width:681px){
+  .topbar{gap:8px 12px;padding:0 16px}
+  .topbar .pages a{padding-left:9px;padding-right:9px;font-size:15px}
+  .topbar h1{font-size:22px}
+  .nettag{margin-left:-4px}
+  .nettag span{display:none}
+}
+/* settings */
+.setrow{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 0;border-top:1px solid var(--rule-soft)}
+.setrow b{font-weight:600;color:var(--ink)}
+.drop h2+.setrow{border-top:0;padding-top:2px}
+.setrow small{display:block;margin:2px 0 0;font-size:13px;color:var(--steel)}
+.setrow>:last-child{flex:none}
+.setrow input[type=checkbox]{width:20px;height:20px;accent-color:var(--pine)}
+label.setrow{cursor:pointer}
+.setrow .seg button{padding:6px 12px}
+.setrow.stack{flex-direction:column;align-items:stretch;gap:8px}
+.setrow.stack .seg button{flex:1 1 0}
+.setrow.papers{justify-content:flex-start;gap:18px;font-size:14px}
+.setrow.papers[hidden]{display:none}
+.setrow.papers a{padding:3px 0}
+.pages a{position:relative;display:flex;align-items:center;justify-content:center;padding:3px 16px 0;font:600 16px var(--display);letter-spacing:.02em;color:var(--steel);text-decoration:none;border-bottom:3px solid transparent;margin-bottom:-1px;white-space:nowrap}
+.pages a[hidden]{display:none}
+.pages a:hover{color:var(--ink)}
+.pages a[aria-current=page]{color:var(--ink);border-bottom-color:var(--pine)}
+.pages .mark{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--amber);margin-left:6px;vertical-align:2px}
+.seg.parts{display:none}
+.pageempty{padding:22px 28px;margin:0}
+@media (min-width:1101px){.under{min-height:64px}} /* the same on pages without the block height */
+
+.usdnets{display:flex;align-items:center;gap:10px;padding:10px 28px 0;flex-wrap:wrap}
+.usdnets[hidden]{display:none}
+.usdnets .seg{flex:0 1 auto}.usdnets .seg button{padding:7px 14px;white-space:nowrap}.usdnets .seg small{display:block;font-weight:400;opacity:.75}
+
+/* chains */
+.tabs{display:flex;gap:8px;padding:16px 28px 0;flex-wrap:wrap}
+.tab{display:flex;align-items:center;gap:8px;border:1px solid var(--rule);border-radius:999px;background:var(--panel);padding:6px 14px 6px 12px;cursor:pointer;font:600 14.5px var(--display);letter-spacing:.02em;color:var(--steel)}
+.tab:hover{border-color:var(--steel);color:var(--ink)}
+.tab[aria-selected="true"]{color:var(--ink);border-color:var(--pine);background:var(--pine-tint)}
+.tab .dot{width:8px;height:8px;border-radius:50%;background:var(--rule)}
+.tab .dot.ready{background:var(--pine)} .tab .dot.starting{background:var(--amber)} .tab .dot.missing{background:var(--rule);outline:1px solid var(--steel)}
+.tab small{font:400 12.5px var(--body);color:var(--steel)}
+.missing-box{max-width:620px}
+.missing-box pre{background:var(--card);border:1px solid var(--rule-soft);border-radius:6px;padding:10px 12px;white-space:pre-wrap;word-break:normal;overflow-wrap:anywhere}
+@media (max-width:680px){
+  .tabs{padding:12px 16px 2px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+  .usdnets{padding:8px 16px 0}
+  .tab{flex:none}
+  .brand p{font-size:13px}
+}

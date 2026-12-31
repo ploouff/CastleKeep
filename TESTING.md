@@ -31,7 +31,7 @@ At the end: [What a failure looks like](#what-a-failure-looks-like).
 2. In a Command Prompt window:
    ```
    cd console
-   go test -v -timeout 30m
+   go test -v -timeout 30m ./...
    ```
 3. It takes about five minutes. The last lines should say `PASS` and `ok castlekeep-console`.
    Every `--- PASS` line is one scenario; a `--- FAIL` line is followed by what was expected
@@ -182,7 +182,7 @@ go run . wallet -name bob -port 9301
      **Real-world prices** (section S) the orders follow the real price instead.
    - Untick a coin, or press **On** to turn it **Off**, and its orders disappear.
 
-   Automatic tests: `go test -run Maker -v` (Bitcoin, Litecoin, Ethereum, hidden-key and
+   Automatic tests: `go test -run Maker -v ./...` (Bitcoin, Litecoin, Ethereum, hidden-key and
    quantum-resistant vaults).
 
 Works the same on Litecoin and on every EVM chain (there, Bob asks the exchange to lock that
@@ -265,7 +265,7 @@ node that behaves like a public network (it mines by itself and can't send for a
 
 ## I. MuSig2 settlements (Bitcoin and Litecoin)
 
-`go test -run MuSig2 -v` checks that settlements and splices on new vaults are a single
+`go test -run MuSig2 -v ./...` checks that settlements and splices on new vaults are a single
 64-byte signature on the chain, that a damaged partial signature from the exchange is refused
 (and settling again then works), that a nonce can't sign twice, that nothing about a half-done
 signing is saved, and that vaults opened without MuSig2 still use the script. By hand:
@@ -279,7 +279,7 @@ signing is saved, and that vaults opened without MuSig2 still use the script. By
 
 ## J. The separate watchtower (while your wallet is closed)
 
-`go test -run Tower -v` checks the following on Bitcoin, Litecoin, Ethereum and Base:
+`go test -run Tower -v ./...` checks the following on Bitcoin, Litecoin, Ethereum and Base:
 - With the wallet closed, the watchtower takes the exchange's share when the exchange
   publishes an old state.
 - It publishes your newest state when an exit confirms and nobody else does.
@@ -317,7 +317,7 @@ By hand:
   the same computer.
 - A wallet that reaches the chain only through the gateway can lock, trade and settle.
 - A shared watchtower's page needs the token.
-- `go test -run "Limit|AddrOf|GatewayNodeCalls" -v` checks the limits: requests a second
+- `go test -run "Limit|AddrOf|GatewayNodeCalls" -v ./...` checks the limits: requests a second
   from one address and one account (429 Too Many Requests), new accounts a day from one
   address and in all, vaults (unfinished ones make room), open orders, the "Add test funds"
   ceiling, request size, what the watchtower keeps per wallet, and calls to the node at once.
@@ -335,7 +335,7 @@ By hand on your own PC (no server needed), with the public test networks:
 
 For a real server, follow [SERVER.md](SERVER.md).
 
-`go test -run "ServerAddress|SavedServer|TowerAnswers|StartHelpers|FilesPerNetwork" -v` checks
+`go test -run "ServerAddress|SavedServer|TowerAnswers|StartHelpers|FilesPerNetwork" -v ./...` checks
 the wallet's `-server` option (the three addresses on a server, remembered in the wallet's
 file, a watchtower only when one really answers there), the helpers of `go run . start`, and
 that the public test networks keep their files in `castlekeep-data\testnets`.
@@ -402,7 +402,7 @@ payouts still use ordinary Ethereum keys.
 
 Automatic tests, from `console`:
 ```
-go test -run "PQ|Quantum" -v
+go test -run "PQ|Quantum" -v ./...
 ```
 They check that the contract accepts good signatures and refuses forged, edited or reused
 ones, print the gas each step takes next to an ordinary vault, run a full open, trade,
@@ -467,7 +467,7 @@ change. Not audited; test networks only.
 
 Automatic tests, from `console`:
 ```
-go test -run "Hidden|WalletAddresses|KeysHidden" -v
+go test -run "Hidden|WalletAddresses|KeysHidden" -v ./...
 ```
 They run every Bitcoin and Litecoin scenario (trade and settle, exit and claim alone, the
 exchange publishing an old state, the user cheating, buying capacity, speeding up the exit,
@@ -534,7 +534,7 @@ it is counted with the right amounts. Our own design, not audited; test networks
 
 Automatic tests, from `console`:
 ```
-go test -run Reserves -v
+go test -run Reserves -v ./...
 ```
 `TestReservesTree` checks the tree by itself: every path leads to the root, a changed entry, a
 branch with a negative total and other totals are refused, and the digest changes when any
@@ -574,7 +574,7 @@ prices are on.
 
 Automatic tests, from `console` (they use a made-up price source, never the real sites):
 ```
-go test -run "Price|Candles" -v
+go test -run "Price|Candles" -v ./...
 ```
 `TestPriceUnits` checks the arithmetic (cost of an order, coins for some cash, rounding,
 writing and reading prices). `TestOldPricesConverted`: an exchange file and a wallet file from
@@ -617,7 +617,7 @@ kept in the wallet's own file (not at the exchange), so an account wallet has th
 device it signs in on. Alerts made before this was the case (kept in the browser) move into
 the wallet the first time the page opens.
 
-Automatic test: `go test -run TestAlerts -v` (add, remove, at most 20, each goes off once,
+Automatic test: `go test -run TestAlerts -v ./...` (add, remove, at most 20, each goes off once,
 the old browser alerts moved in, saved and loaded).
 
 1. Type a price above the current one (for example 1% higher) and press **Add alert**. The
@@ -675,7 +675,7 @@ exchange, every coin: trades (with what each cost or brought in), test cash adde
 locked, settled, exited and claimed, buying capacity and starter coins. It's kept in the
 wallet's own file, never at the exchange.
 
-Automatic test: `go test -run "TestHistoryResult|TestPricesBitcoin" -v` (the result per coin,
+Automatic test: `go test -run "TestHistoryResult|TestPricesBitcoin" -v ./...` (the result per coin,
 thinning of the value chart, and the history written by real trades, saved and loaded).
 
 1. Trade a little (Trade now, a limit order, a swap). Each trade appears at the top of the
@@ -692,7 +692,7 @@ thinning of the value chart, and the history written by real trades, saved and l
 
 ## W. Daily copies of the exchange's and watchtower's files
 
-Automatic test: `go test -run TestDailyCopies -v` (a copy a day, named after the day, the
+Automatic test: `go test -run TestDailyCopies -v ./...` (a copy a day, named after the day, the
 newest 14 kept, the time of the newest read back after a restart).
 
 By hand: start the exchange (or `go run . start`). The admin page says under the status
@@ -784,7 +784,7 @@ from the transactions waiting in the node's mempool, and else uses 2 sat/vB. A l
 rate for its real size (a wallet with many small coins pays more). The lock box says the rate
 and where it came from, and **Max** leaves room for the fee.
 
-Automatic test: `go test -run "TestFeeRateFromWaiting|TestDepositFeeBySize" -v`.
+Automatic test: `go test -run "TestFeeRateFromWaiting|TestDepositFeeBySize" -v ./...`.
 
 By hand: on the Bitcoin tab, the hint under the lock box says "Network fee: N sat/vB (…)".
 Press **Max**, then lock: it goes through, with the fee left over (the box won't take more
@@ -803,7 +803,7 @@ sideways moves the chart. The start screen, the admin page and the watchtower's 
 
 ## AC. Markets and the 24-hour change (separate programs and browser wallet)
 
-Automatic test: `go test -run TestMarkets -v` (the open 24 hours ago from the 15-minute
+Automatic test: `go test -run TestMarkets -v ./...` (the open 24 hours ago from the 15-minute
 candles, high and low, volume here, the small chart, a coin with no history).
 
 By hand: **Markets** on the **Home** page lists every coin with its price, the
@@ -866,7 +866,7 @@ them); it shows again only when a later update adds to the list.
 
 ## AI. Server health and activity (admin page)
 
-Automatic test: `go test -run TestHealth -v` (the counts per day, wallets this week, saving
+Automatic test: `go test -run TestHealth -v ./...` (the counts per day, wallets this week, saving
 them, warnings for an unreachable node, a public network with no new blocks, an old daily
 copy).
 
@@ -932,7 +932,7 @@ stops have only Cancel. With no open or waiting orders the panel isn't shown; on
 
 ## AN. Favourites and sorting in Markets (separate programs and browser wallet)
 
-Automatic test: `go test -run TestFavourites -v` (added once, removed, an unknown coin
+Automatic test: `go test -run TestFavourites -v ./...` (added once, removed, an unknown coin
 refused, saved with the wallet).
 
 By hand: in **Markets**, press ☆ beside a coin: it turns into ★ and the coin moves to the top
@@ -944,7 +944,7 @@ are kept in the wallet, so an account shows them on another device too.
 
 ## AO. Sending coins out (separate programs and browser wallet)
 
-Automatic tests: `go test -run "TestSendAddresses|TestSendBitcoin|TestSendEthereum|TestLockKeepsFee" -v`
+Automatic tests: `go test -run "TestSendAddresses|TestSendBitcoin|TestSendEthereum|TestLockKeepsFee" -v ./...`
 (which addresses are taken or refused, a payment and Max on Bitcoin, the fee, the history; on
 Ethereum, Max with a vault open keeps back enough to leave the vault alone, then exits).
 
@@ -961,7 +961,7 @@ amount hides the quote, so Send always sends what was just checked.
 
 ## AP. Two-step sign-in (browser wallet with an account)
 
-Automatic tests: `go test -run "TestTwoStep|TestQR" -v` (RFC 6238's codes, the QR code reads
+Automatic tests: `go test -run "TestTwoStep|TestQR" -v ./...` (RFC 6238's codes, the QR code reads
 back, setting up and turning off, a code needed at sign-in, wrong and reused codes counted,
 the recovery code turning it off, the operator turning it off).
 
@@ -1110,7 +1110,7 @@ No automatic test covers the page's layout; check it by hand.
 
 Automatic tests, from `console`:
 ```
-go test -run "TestTwoExchanges|TestExchangeList|TestExchangePass" -v
+go test -run "TestTwoExchanges|TestExchangeList|TestExchangePass" -v ./...
 ```
 They run two exchanges against one wallet: locking, trading, orders and saving at both, picking
 the best price, one of them hanging or gone (with an exit there), each exchange only taking its
@@ -1279,7 +1279,7 @@ prints the link again.
 
 Automatic tests:
 ```
-go test -run "TestSolana|Solana$" -v -timeout 20m
+go test -run "TestSolana|Solana$" -v -timeout 20m ./...
 ```
 `TestSolanaSame`, `TestSolanaVault` and `TestSolanaPublic` need Solana's own tools in WSL (`solana/README.md`) and are
 skipped without them. The rest runs anywhere. With `CASTLEKEEP_SOLANA_LIKE=devnet` set, those three run on a private chain
@@ -1308,7 +1308,7 @@ The chain behind it is a stand-in for Solana (`console/README.md`, "About the pr
 
 Automatic tests (some open Edge or Chrome, hidden, with an empty profile of their own):
 ```
-go test -run "TestExtension|TestWalletBusy|TestQRAddress" -v
+go test -run "TestExtension|TestWalletBusy|TestQRAddress" -v ./...
 ```
 
 1. Build it, in the `console` folder: `go run . extension`. It prints a folder and a fingerprint.
@@ -1353,7 +1353,7 @@ A round of trying to cheat Castlekeep on purpose, on private test chains: as a u
 the network, as another website and as another wallet. What was found is fixed, and each fix has a test that tries
 the attack again:
 ```
-go test -run "TestAttack" -v -timeout 20m
+go test -run "TestAttack" -v -timeout 20m ./...
 ```
 That doesn't make Castlekeep safe for real money: it's a prototype, and nobody independent has checked it.
 
@@ -1361,7 +1361,7 @@ That doesn't make Castlekeep safe for real money: it's a prototype, and nobody i
 
 Automatic tests:
 ```
-go test -run "TestManyWallets|TestNodeDown|TestTurns|TestTowerAsks|TestTidyBooks|TestChanges" -v
+go test -run "TestManyWallets|TestNodeDown|TestTurns|TestTowerAsks|TestTidyBooks|TestChanges" -v ./...
 ```
 To see how long things take with 300 wallets that trade without a break for 20 seconds (it needs about a minute;
 Command Prompt):
@@ -1423,7 +1423,7 @@ A private test chain gives a new wallet 2 coins, so empty it first to see this:
 
 Automatic tests:
 ```
-go test -run "TestFeeMaths|TestFeeTrades|TestFeeOrders|TestFeeDollars|TestFeeBuy|TestFeeAgreed|TestFeeSetting" -v -timeout 10m
+go test -run "TestFeeMaths|TestFeeTrades|TestFeeOrders|TestFeeDollars|TestFeeBuy|TestFeeAgreed|TestFeeSetting" -v -timeout 10m ./...
 ```
 
 1. Start the programs (part C), open a wallet and press **Add test funds**.
@@ -1454,7 +1454,7 @@ go test -run "TestDollars.*(Base|Solana)|TestDollarsTwoNetworks|TestSolanaSameDo
 
 Automatic tests:
 ```
-go test -run "TestFriendCard|TestPayFriendBitcoin|TestPayFriendEthereum|TestFriendsLimit" -v -timeout 10m
+go test -run "TestFriendCard|TestPayFriendBitcoin|TestPayFriendEthereum|TestFriendsLimit" -v -timeout 10m ./...
 ```
 
 1. Start the programs (part C) and the browser wallet. Make two accounts, for example `sam1` in one browser window and `ann1` in a private one.
@@ -1470,7 +1470,7 @@ go test -run "TestFriendCard|TestPayFriendBitcoin|TestPayFriendEthereum|TestFrie
 
 Automatic tests:
 ```
-go test -run "TestPointTable|TestTextChecks|TestPageSentOnce|TestNodeAskedAgain" -v -timeout 5m
+go test -run "TestPointTable|TestTextChecks|TestPageSentOnce|TestNodeAskedAgain" -v -timeout 5m ./...
 ```
 
 1. Start the browser wallet (`go run . web`) and open it with the browser's developer tools (F12) on **Network**.
@@ -1481,7 +1481,7 @@ go test -run "TestPointTable|TestTextChecks|TestPageSentOnce|TestNodeAskedAgain"
 
 Automatic tests:
 ```
-go test -run "TestWhoPaid|TestPayLinkRead|TestShortText|TestQRAddress" -v -timeout 10m
+go test -run "TestWhoPaid|TestPayLinkRead|TestShortText|TestQRAddress" -v -timeout 10m ./...
 ```
 
 1. Start the programs (part C) and the browser wallet, and make two accounts, for example `sam1` in one browser window and `ann1` in a private
@@ -1498,7 +1498,7 @@ go test -run "TestWhoPaid|TestPayLinkRead|TestShortText|TestQRAddress" -v -timeo
 
 Automatic tests: one made-up crowd of 30 people, and the parts that make it bearable.
 ```
-go test -run "TestCrowd|TestPage|TestPace|TestSaveSoon|TestTowerNearlyFull|TestSameRecords|TestNodeKept|TestGateway" -v -timeout 10m
+go test -run "TestCrowd|TestPage|TestPace|TestSaveSoon|TestTowerNearlyFull|TestSameRecords|TestNodeKept|TestGateway" -v -timeout 10m ./...
 ```
 
 With 1,000 people (about a minute). The exchange, the watchtower and the chains program's gateway run in a program of their own that may use one
@@ -1629,7 +1629,7 @@ By hand: open a vault in the extension, close every Castlekeep page, set the exc
 
 Automatic tests (about 15 seconds):
 ```
-go test -run "TestRegular" -v -timeout 10m
+go test -run "TestRegular" -v -timeout 10m ./...
 ```
 
 - `TestRegularDates`: every day, week, two weeks and month, also from the 31st, and after months with the wallet closed.
@@ -1657,7 +1657,7 @@ Every file was read once more as an attacker would, after the parts above were a
 
 Automatic tests (about a minute):
 ```
-go test -run "TestAttack|TestOldBookFoundAgain|TestBookNumbers|TestHistoryFile|TestWorstPrice" -v -timeout 10m
+go test -run "TestAttack|TestOldBookFoundAgain|TestBookNumbers|TestHistoryFile|TestWorstPrice" -v -timeout 10m ./...
 ```
 
 | Who cheats | What went wrong before | Test |
@@ -1680,7 +1680,7 @@ running. This part says where Castlekeep stands on each point. It is not an audi
 
 Automatic tests (about two minutes):
 ```
-go test -run "TestLaunch|TestNoSecretsInSources|TestNodeAddress|TestOddLog|TestRefused|TestNewLink|TestTell|TestDailyCopyFails|TestPutBack|TestUpdateScript|TestCopiedOnce|TestNoCopiedCode|TestPagePolicy" -v -timeout 10m
+go test -run "TestLaunch|TestNoSecretsInSources|TestNodeAddress|TestOddLog|TestRefused|TestNewLink|TestTell|TestDailyCopyFails|TestPutBack|TestUpdateScript|TestOnePlace|TestNoCopiedCode|TestPagePolicy" -v -timeout 10m ./...
 ```
 
 **Tricks to try on your own site**
@@ -1736,7 +1736,7 @@ This part says what came of it. It is not legal advice, and it doesn't make Cast
 
 Automatic tests (about three minutes; the ones with "ForEveryone" need Node, and Edge or Chrome):
 ```
-go test -run "TestPapers|TestPrivacyPage|TestLicences|TestContact|ForEveryone" -v -timeout 10m
+go test -run "TestPapers|TestPrivacyPage|TestLicences|TestContact|ForEveryone" -v -timeout 10m ./...
 ```
 
 | Point | Now |

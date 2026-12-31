@@ -1,0 +1,15 @@
+/* Wallet: receiving, sending, payment requests. */
+.sendbox label,.askbox label{display:block;margin-top:8px;color:var(--ink);font-weight:600;font-size:14px}
+.sendbox .hint.bad{color:var(--red);margin:8px 0 0}
+.askbox{margin-top:10px;padding-top:2px}
+.linkbox{flex:1;min-width:0;word-break:break-all;background:var(--card);border:1px solid var(--rule-soft);border-radius:6px;padding:6px 8px;margin:0;user-select:all}
+.tellbox{display:flex;gap:8px;align-items:center;margin:10px 0 0;font-size:14px;font-weight:400;color:var(--ink)}
+.sendq{margin-top:12px;padding:12px 14px;background:var(--card);border:1px dashed var(--pine);border-radius:8px}
+.sendq dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;margin:0;font-size:14px}
+.sendq dt{color:var(--steel)}
+.sendq dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+.sendq dd.addr{text-align:left;word-break:break-all;font-family:var(--mono);font-size:12.5px}
+.sendq dd.big{font-weight:600}
+.pals{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 2px}
+.pals button{border:1px solid var(--rule);background:var(--card);border-radius:999px;padding:3px 11px;font:600 13px var(--body);color:var(--ink);cursor:pointer}
+.pals button:hover{border-color:var(--pine)}

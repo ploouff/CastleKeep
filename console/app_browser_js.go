@@ -4,7 +4,7 @@ package main
 
 // The browser wallet: this same wallet program, built for the browser
 // (GOOS=js GOARCH=wasm, see app_web.go) and run inside the wallet page by
-// web/boot.js. Its keys are made and kept in the browser's own storage
+// web/boot.js and web/start. Its keys are made and kept in the browser's own storage
 // (localStorage) and never sent anywhere. It talks only to the server the
 // page came from (in the browser extension, the one picked there): the chains service's gateway, the exchange and the
 // watchtower, at /chains, /exchange and /tower. The page's /api/... calls

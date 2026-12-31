@@ -1,0 +1,7 @@
+/* Trade: things to try with the test tools. */
+/* guide */
+.guide{background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:12px 20px}
+.guide summary{font:600 16px var(--display);color:var(--ink);letter-spacing:.02em}
+.recipes{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:18px;margin:12px 0 6px}
+.recipes h4{margin:0 0 4px;font-size:14.5px}
+.recipes p{margin:0;font-size:13.5px;color:var(--steel)}

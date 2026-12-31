@@ -9,7 +9,6 @@
 package main
 
 import (
-	"embed"
 	"flag"
 	"fmt"
 	"go/build"
@@ -28,9 +27,6 @@ import (
 	"castlekeep-console/nodes"
 	"castlekeep-console/talk"
 )
-
-//go:embed web/index.html
-var webFS embed.FS
 
 func goBin(name string) string { return filepath.Join(build.Default.GOPATH, "bin", basics.Exe(name)) }
 

@@ -29,7 +29,6 @@ import (
 	"archive/zip"
 	"bytes"
 	"crypto/sha256"
-	_ "embed"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -50,19 +49,7 @@ import (
 
 	"castlekeep-console/door"
 	"castlekeep-console/store"
-)
-
-var (
-	//go:embed web/extension.js
-	extensionJS string
-	//go:embed web/extension-button.js
-	extensionButtonJS string
-	//go:embed web/extension-keeper.js
-	extensionKeeperJS string
-	//go:embed web/extension-small.html
-	extensionSmallHTML string
-	//go:embed web/extension-small.js
-	extensionSmallJS string
+	"castlekeep-console/web"
 )
 
 const (
@@ -126,8 +113,7 @@ func extensionManifest(source string) ([]byte, error) {
 // extensionPage is the wallet page with its scripts taken out into files (an
 // extension's page may not have any inside), and the extension's own added.
 func extensionPage(source string) (page string, scripts map[string]string) {
-	b, _ := webFS.ReadFile("web/index.html")
-	page, scripts = strings.ReplaceAll(string(b), "\r\n", "\n"), map[string]string{}
+	page, scripts = web.Page("index.html"), map[string]string{}
 	for _, s := range door.InlineScripts(page) {
 		name := fmt.Sprintf("page-%d.js", len(scripts)+1)
 		scripts[name] = s
@@ -136,14 +122,9 @@ func extensionPage(source string) (page string, scripts map[string]string) {
 	return withVersion(page, source, "\n<script src=\"extension.js\"></script>\n<script src=\"boot.js\"></script>"), scripts
 }
 
-var pageColours = regexp.MustCompile(`(?ms)^:root(\[data-theme=dark\])?\{.*?^\}\n`)
-
-// extensionSmall is the small window's page, in the wallet page's colours.
+// extensionSmall is the small window's page.
 func extensionSmall(source string) string {
-	b, _ := webFS.ReadFile("web/index.html")
-	colours := pageColours.FindAllString(strings.ReplaceAll(string(b), "\r\n", "\n"), -1)
-	page := strings.Replace(strings.ReplaceAll(extensionSmallHTML, "\r\n", "\n"), "/*COLOURS*/\n", strings.Join(colours, ""), 1)
-	return withVersion(page, source, "")
+	return withVersion(web.Page("extension-small.html"), source, "")
 }
 
 // extensionKeeper is the hidden page the wallet runs in while only the small
@@ -189,19 +170,18 @@ func extensionFiles(dir, source string) (map[string][]byte, error) {
 		return nil, err
 	}
 	page, scripts := extensionPage(source)
-	unix := func(s string) []byte { return []byte(strings.ReplaceAll(s, "\r\n", "\n")) }
 	files := map[string][]byte{
 		"manifest.json": append(manifest, '\n'),
 		"index.html":    []byte(page),
-		"extension.js":  unix(extensionJS),
-		"button.js":     unix(extensionButtonJS),
+		"extension.js":  []byte(web.Page("extension.js")),
+		"button.js":     []byte(web.Page("extension-button.js")),
 		"small.html":    []byte(extensionSmall(source)),
-		"small.js":      unix(extensionSmallJS),
+		"small.js":      []byte(web.Page("extension-small.js")),
 		"keeper.html":   []byte(extensionKeeper),
-		"keeper.js":     unix(extensionKeeperJS),
-		"boot.js":       unix(bootJS),
+		"keeper.js":     []byte(web.Page("extension-keeper.js")),
+		"boot.js":       []byte(bootJS),
 		"README.txt":    []byte(strings.ReplaceAll(extensionReadme, "\n", "\r\n")),
-		"LICENCES.txt":  []byte(strings.ReplaceAll(paper("licences.txt"), "\n", "\r\n")), // app_papers.go
+		"LICENCES.txt":  []byte(strings.ReplaceAll(web.Page("licences.txt"), "\n", "\r\n")),
 	}
 	for name, s := range scripts {
 		files[name] = []byte(s)
@@ -322,21 +302,21 @@ func zipBeside(out string) string { return filepath.Join(filepath.Dir(out), exte
 
 // buildExtension builds the wallet (into web, unless it's there) and the
 // extension's folder and zip, and answers the zip's fingerprint.
-func buildExtension(src, web, out, loader string, say func(string)) (string, error) {
+func buildExtension(src, built, out, loader string, say func(string)) (string, error) {
 	if old, err := os.ReadDir(out); err == nil && len(old) > 0 {
 		b, err := os.ReadFile(filepath.Join(out, "manifest.json"))
 		if err != nil || !strings.Contains(string(b), extensionKey) {
 			return "", fmt.Errorf("%s has other files in it: pick an empty folder with -out", out)
 		}
 	}
-	if err := webBuild(src, web, loader, say); err != nil {
+	if err := webBuild(src, built, loader, say); err != nil {
 		return "", err
 	}
 	id, err := sourceID(src)
 	if err != nil {
 		return "", err
 	}
-	files, err := extensionFiles(web, id)
+	files, err := extensionFiles(built, id)
 	if err != nil {
 		return "", err
 	}

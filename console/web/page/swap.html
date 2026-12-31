@@ -1,0 +1,16 @@
+    <!-- Swapping one coin for another. -->
+    <div class="nousd" id="swapBox">
+    <hr class="divider">
+    <label for="swapTo">Swap into another coin</label>
+    <p class="hint tt" style="margin:0 0 8px">One order: sell <span id="swapFrom"></span> from this vault and buy another coin with the money, at the prices shown. No cash is used.</p>
+    <div class="field">
+      <input id="swapAmt" type="number" min="0" step="0.01" value="0.04" inputmode="decimal" aria-label="Amount to swap">
+      <span class="muted" style="align-self:center" id="swapUnit"></span>
+      <button class="btn mini" type="button" data-max="swapAmt" title="All of your share of the vault that's free">Max</button>
+    </div>
+    <div class="field" style="margin-top:8px"><select id="swapTo" aria-label="Coin to buy" style="flex:1"></select></div>
+    <p class="hint" id="swapEst"></p>
+    <div class="buyplan" id="swapPlan" hidden></div>
+    <button class="btn primary block" id="swap" style="margin-top:10px"><span class="tt">Sign and swap</span><span class="plain">Swap</span></button>
+    <p class="hint tt" id="swapHint">The exchange signs the new state for the coin you buy first. Only then do you sign the sale, so you never give up one coin without already holding the other.</p>
+    </div>

@@ -6,7 +6,6 @@ package main
 // wallet.
 
 import (
-	"embed"
 	"flag"
 	"fmt"
 	"net"
@@ -30,10 +29,8 @@ import (
 	"castlekeep-console/talk"
 	"castlekeep-console/wallet"
 	"castlekeep-console/watchtower"
+	"castlekeep-console/web"
 )
-
-//go:embed web/exchange.html web/reserves.html
-var exchangeFS embed.FS
 
 func listen(port int) (net.Listener, string) {
 	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
@@ -491,22 +488,17 @@ func exchangeSite(x *exchange.Exchange) http.Handler {
 	m.Handle("/v1/", x.Handler())
 	m.HandleFunc("/reserves", reservesPage)
 	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		b, _ := exchangeFS.ReadFile("web/exchange.html")
-		door.ServePage(w, r, string(b))
+		door.ServePage(w, r, web.Page("exchange.html"))
 	})
 	return m
 }
-
-//go:embed web/tower.html
-var towerFS embed.FS
 
 // towerSite is all the watchtower serves.
 func towerSite(t *watchtower.Tower) http.Handler {
 	m := http.NewServeMux()
 	m.Handle("/v1/", t.Handler())
 	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		b, _ := towerFS.ReadFile("web/tower.html")
-		door.ServePage(w, r, string(b))
+		door.ServePage(w, r, web.Page("tower.html"))
 	})
 	return m
 }
@@ -745,6 +737,5 @@ func nodesToShare(shared bool, nodes map[string]string) error {
 
 // reservesPage serves the public page.
 func reservesPage(w http.ResponseWriter, r *http.Request) {
-	b, _ := exchangeFS.ReadFile("web/reserves.html")
-	door.ServePage(w, r, string(b))
+	door.ServePage(w, r, web.Page("reserves.html"))
 }

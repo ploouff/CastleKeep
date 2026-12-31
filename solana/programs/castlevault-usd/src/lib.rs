@@ -52,7 +52,7 @@ const PURSE_LEN: usize = 165;
 const MIN_DELAY: u64 = 60; // seconds
 const MAX_DELAY: u64 = 30 * 24 * 3600;
 
-/// Why something was refused. The console knows these numbers (nodes/sol.go);
+/// Why something was refused. The console knows these numbers (chain_sol.go);
 /// up to 22 they're castlevault's. (1 isn't used here: a vault may start empty,
 /// and adding nothing to one is refused with it.)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

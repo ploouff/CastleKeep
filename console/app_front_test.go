@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"castlekeep-console/web"
 )
 
 // TestFrontPage: the website has its front page and the pictures on it, light
@@ -67,7 +69,7 @@ func TestFrontPage(t *testing.T) {
 	if p, _ := extensionPage("x"); strings.Contains(p, "ckFront") {
 		t.Fatal("the extension carries the website's front page")
 	}
-	if b, _ := webFS.ReadFile("web/index.html"); strings.Contains(string(b), "ckFront") {
+	if strings.Contains(web.Page("index.html"), "ckFront") {
 		t.Fatal("the front page is in the wallet's own page")
 	}
 }

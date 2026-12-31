@@ -21,10 +21,11 @@ From the bottom up. A part may use the ones in the last column, and no others.
 | `rules` | **What's safe to sign or to take from the other side**, and how vaults are built | basics nodes talk |
 | `health` | How the computer and the networks are doing, and telling the operator | basics nodes |
 | `demo` | The all-in-one console: both sides in one program | basics nodes rules store talk |
+| `web` | The pages, put together from their pieces | nothing |
 | `watchtower` | The watchtower, and the accounts and copies it keeps | basics door health nethttp nodes rules store talk |
 | `exchange` | The exchange | basics door health nethttp nodes rules store talk |
 | `wallet` | Your wallet | basics door nethttp nodes rules store talk |
-| `.` | This folder: starting the programs and showing the pages. The only one that knows all of them | basics demo door exchange health nethttp nodes store talk wallet watchtower |
+| `.` | This folder: starting the programs and showing the pages. The only one that knows all of them | basics demo door exchange health nethttp nodes store talk wallet watchtower web |
 
 The exchange, the wallet and the watchtower can't use each other: what one knows of another
 is what came over the line, and the rules decide whether to believe it.
@@ -62,6 +63,74 @@ set CASTLEKEEP_DOORS=
 | Accounts, sessions, two-step sign-in | `watchtower/accounts.go`, `watchtower/twostep.go`; the wallet's side: `wallet/accounts.go` | `-run "TestAccounts\|TestTwoStep" .` |
 | What leaves the browser extension, and what it may do | `app_extension.go`, `web/extension*.js` | `-run TestExtension .` |
 
+## To change something on the pages
+
+Every page is put together from pieces (`web/web.go`): a line like `<!--part page/home.html-->`
+or `/*part page/home.js*/` in a page is that file. A new piece needs such a line, and a row
+here. `go test ./web` checks that every piece is used, that nothing is written twice, and that
+every script can be read. `go test -run ForEveryone .` opens the pages in a real browser and
+checks colours, names, the keyboard and narrow screens.
+
+The wallet's page (`web/index.html` is only its frame):
+
+| What | Go to |
+| --- | --- |
+| The bar at the top, the menu, the coins' tabs, the red and green bars | `web/page/top.html`, `web/page/frame.css`, `web/page/pages.js`, `web/page/address.js` |
+| Settings, the money menu, the PIN's row | `web/page/settings.html`, `web/page/settings.js` |
+| Asking the wallet for what's new, drawing it, messages, "Castlekeep was updated" | `web/page/live.js`, `web/page/start.js` |
+| Buttons, panels, boxes, tables; names and amounts of coins | `web/page/base.css`, `web/page/base.js` |
+| Home: getting started, your coins and cash | `web/page/home.html`, `web/page/home.js`, `web/page/home.css` |
+| Home: Markets, all your orders | `web/page/markets.js` |
+| Home: What's new | `web/page/news.js` |
+| Trade: buying and selling now | `web/page/trade.html`, `web/page/trade.js`, `web/page/trade.css` |
+| Trade: which exchange | `web/page/exchanges.js` |
+| Trade: swapping, buying regularly | `web/page/swap.html`, `web/page/swap.js`, `web/page/regular.html`, `web/page/regular.js`, `web/page/regular.css` |
+| Trade: the vault's card, Vault details | `web/page/vault.html`, `web/page/vault.js`, `web/page/vault.css` |
+| Trade: the order book and limit orders | `web/page/book.html`, `web/page/book.js` |
+| Trade: the chart, the depth picture, price alerts | `web/page/chart.html`, `web/page/chart.js`, `web/page/depth.js`, `web/page/alerts.js`, `web/page/chart.css` |
+| Trade: activity and transactions | `web/page/activity.html`, `web/page/activity.js`, `web/page/activity.css` |
+| Trade: the test tools | `web/page/tools.html`, `web/page/tools.js`, `web/page/tools.css` |
+| Wallet: receiving and sending | `web/page/wallet.html`, `web/page/wallet.js`, `web/page/wallet.css` |
+| Wallet: friends, payment links | `web/page/friends.js` |
+| History | `web/page/history.html`, `web/page/history.js`, `web/page/history.css` |
+| Account: password, two-step sign-in, backups | `web/page/account.html`, `web/page/account.js`, `web/page/account.css` |
+| Account: checking the exchange, watchtowers | `web/page/checks.html`, `web/page/checks.js` |
+| Phones and fingers | `web/page/phone.css` |
+
+The browser wallet's start (`web/boot.js` is only its frame):
+
+| What | Go to |
+| --- | --- |
+| Loading the wallet's program, and what this browser remembers | `web/start/program.js` |
+| The sign-in screen | `web/start/screen.js` |
+| The website's front page | `web/front.html`, `web/start/front.js` |
+| One tab per wallet | `web/start/tabs.js` |
+| Signing in, a new account, the recovery code | `web/start/accounts.js` |
+| The PIN | `web/start/pin.js`, `web/start/box.js` |
+| Opening a wallet without an account, putting a backup in | `web/start/open.js` |
+| Signing out, and what happens when the page opens | `web/start/page.js` |
+
+The extension's small window (`web/extension-small.html`, `web/extension-small.js`):
+
+| What | Go to |
+| --- | --- |
+| What's known, and asking the wallet | `web/small/wallet.js`, `web/small/reach.js`, `web/small/fresh.js` |
+| Its pages | `web/small/views.js`, `web/small/frame.js`, `web/small/clicks.js` |
+| Buying, selling, sending | `web/small/trade.js` |
+| Charts and numbers | `web/small/charts.js`, `web/small/numbers.js` |
+
+What several pages have:
+
+| What | Go to |
+| --- | --- |
+| Writing text so that it can't become part of the page's code (`esc`) | `web/shared/base.js` |
+| Colours and fonts, light and dark | `web/shared/colours.css`, `web/shared/theme.js` |
+| The coins' logos | `web/shared/logos.js`, `web/shared/logos.html` |
+| Prices and dollars as text | `web/shared/money.js` |
+| Reading a payment link | `web/shared/paylink.js` |
+| The exchange's and the watchtower's pages (`web/exchange.html`, `web/tower.html`) | `web/shared/operator.html`, `web/shared/operator.js`, `web/shared/operator.css`, `web/shared/operator-phone.css` |
+| Their headers, panels and tables, also on `web/reserves.html` | `web/shared/sheet.css`, `web/shared/sheet-phone.css` |
+
 ## Only in one place
 
 Some things are only done in the files named here. `TestMap` looks for them everywhere else.
@@ -82,7 +151,7 @@ Some things are only done in the files named here. `TestMap` looks for them ever
 
 ## Every file
 
-A file ending in `_test.go` holds tests. The ones in a part's folder test that part alone;
+A file ending in _test.go holds tests. The ones in a part's folder test that part alone;
 the ones in this folder start real programs and let them talk to each other.
 
 ### This folder: starting the programs and showing the pages
@@ -269,11 +338,17 @@ the ones in this folder start real programs and let them talk to each other.
 | `wallet/evm_public.go`, `wallet/evm_versions.go`, `wallet/sol_engine.go` | Finding the contracts, and the older ones |
 | `wallet/page.go`, `wallet/page_engine.go`, `wallet/programs.go`, `wallet/programs_eth.go` | What the page shows and can ask |
 
+### `web`
+
+| File | What it does |
+| --- | --- |
+| `web/web.go` | Puts the pages together (`web/none_js.go`: in the browser there's nothing to do) |
+| `web/index.html` and the rest | See [the pages](#to-change-something-on-the-pages) |
+
 ### Other folders
 
 | Folder | What's in it |
 | --- | --- |
-| `web` | The pages |
 | `contract` | The vault contracts and Solana programs, and their compiled code (`contract/contract.go`) |
 | `nethttp` | Go's web client and server in one name, so the browser wallet can leave most of it out (`nethttp/other.go`, `nethttp/js.go`) |
 | `bot` | An example trading robot that uses a wallet ([BOTS.md](../BOTS.md)) |

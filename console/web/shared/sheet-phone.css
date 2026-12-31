@@ -1,0 +1,7 @@
+/* On a phone the edges are narrower, and a wide table scrolls inside its panel. */
+@media (max-width:680px){
+  header{padding:14px 14px;overflow-wrap:anywhere}
+  main{padding:14px;gap:14px}
+  .panel{padding:14px 12px;overflow-x:auto}
+  input,select{font-size:16px}
+}

@@ -18,7 +18,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
-	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -45,10 +44,11 @@ import (
 	"castlekeep-console/nodes"
 	"castlekeep-console/store"
 	"castlekeep-console/talk"
+	"castlekeep-console/web"
 )
 
-//go:embed web/boot.js
-var bootJS string
+// bootJS runs the wallet in the page.
+var bootJS = web.Page("boot.js")
 
 // The browser wallet's files, in the web folder of the data folder.
 const (
@@ -276,9 +276,8 @@ func (a *webApp) page(w http.ResponseWriter, r *http.Request) {
 <body><h1>Castlekeep</h1><p>%s</p><p>Test networks only: the coins have no value.</p></body></html>`, refresh, msg)
 		return
 	}
-	b, _ := webFS.ReadFile("web/index.html")
 	v := a.version()
-	door.ServePage(w, r, withFront(withVersion(string(b), v, a.preload(v)+"\n<script src=\"boot.js\"></script>"), r)) // door/pages.go, app_front.go, app_version.go
+	door.ServePage(w, r, withFront(withVersion(web.Page("index.html"), v, a.preload(v)+"\n<script src=\"boot.js\"></script>"), r)) // door/pages.go, app_front.go, app_version.go
 }
 
 // preload has the browser start getting the wallet's program along with a page.
@@ -446,10 +445,10 @@ func webBuild(src, dir, loader string, say func(string)) error {
 
 // webSources lists what the build reads instead of what's in src: for go build
 // -overlay, and a go.mod for -modfile ("" = the usual one). It lets the build
-// read the embedded pages and contracts with Linux's line endings also when
-// this copy of the source has Windows' (git gives it those there): the wallet
-// then comes out the same, byte for byte, everywhere (app_extension.go). And
-// it leaves out what a browser can do without.
+// read the embedded contracts with Linux's line endings also when this copy of
+// the source has Windows' (git gives it those there): the wallet then comes out
+// the same, byte for byte, everywhere (app_extension.go). And it leaves out what
+// a browser can do without.
 func webSources(src string) (list, mod string, clean func(), err error) {
 	tmp, err := os.MkdirTemp("", "castlekeep-build-")
 	if err != nil {
@@ -463,28 +462,26 @@ func webSources(src string) (list, mod string, clean func(), err error) {
 		}
 	}()
 	use := map[string]string{}
-	for _, folder := range []string{"web", "contract"} {
-		files, err := os.ReadDir(filepath.Join(src, folder))
+	files, err := os.ReadDir(filepath.Join(src, "contract")) // (the pages stay out of the wallet: web/none_js.go)
+	if err != nil {
+		return "", "", nil, err
+	}
+	for _, f := range files {
+		if f.IsDir() {
+			continue
+		}
+		at, err := filepath.Abs(filepath.Join(src, "contract", f.Name()))
 		if err != nil {
 			return "", "", nil, err
 		}
-		for _, f := range files {
-			if f.IsDir() {
-				continue
-			}
-			at, err := filepath.Abs(filepath.Join(src, folder, f.Name()))
-			if err != nil {
+		b, err := os.ReadFile(at)
+		if err != nil {
+			return "", "", nil, err
+		}
+		if u := bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n")); len(u) != len(b) && !bytes.Contains(b, []byte{0}) {
+			use[at] = filepath.Join(tmp, "contract-"+f.Name())
+			if err := os.WriteFile(use[at], u, 0o644); err != nil {
 				return "", "", nil, err
-			}
-			b, err := os.ReadFile(at)
-			if err != nil {
-				return "", "", nil, err
-			}
-			if u := bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n")); len(u) != len(b) && !bytes.Contains(b, []byte{0}) {
-				use[at] = filepath.Join(tmp, folder+"-"+f.Name())
-				if err := os.WriteFile(use[at], u, 0o644); err != nil {
-					return "", "", nil, err
-				}
 			}
 		}
 	}
@@ -627,7 +624,7 @@ func sourceStamp(src, goVersion string) (string, error) {
 		rel, _ := filepath.Rel(src, p)
 		rel = filepath.ToSlash(rel)
 		if d.IsDir() {
-			if rel != "." && !slices.Contains(sourceFolders, rel) {
+			if rel != "." && !slices.Contains(sourceFolders, rel) && !strings.HasPrefix(rel, "web/") {
 				return filepath.SkipDir
 			}
 			return nil

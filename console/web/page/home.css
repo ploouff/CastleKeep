@@ -1,0 +1,110 @@
+/* Home: your coins and cash, getting started, news, markets, all your orders. */
+.elsewhere{display:flex;flex-wrap:wrap;gap:4px 18px;padding:7px 28px;background:var(--panel);border-bottom:1px solid var(--rule);font-size:13.5px;color:var(--steel)}
+.elsewhere b{color:var(--ink);font-weight:600}
+
+/* markets list (separate programs only) */
+.mktp{margin:22px 28px}
+.mt{width:100%;border-collapse:collapse;font-size:14px}
+.mt th{font-weight:500;color:var(--steel);text-align:left;font-size:12.5px;padding:4px 8px;border-bottom:1px solid var(--rule)}
+.mt td{padding:6px 8px;border-bottom:1px solid var(--rule-soft);vertical-align:middle}
+.mt td.r,.mt th.r{text-align:right;white-space:nowrap}
+.mt tr{cursor:pointer}
+.mt tbody tr:hover td{background:var(--slate-tint)}
+.mt tr[aria-current] td{background:var(--pine-tint)}
+.mt .go{background:none;border:0;padding:0;min-height:26px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;font-weight:600;text-align:left}
+.mt svg.spark{display:block}
+.chg{font-size:12.5px;white-space:nowrap}
+.chg.up{color:var(--pine)} .chg.down{color:var(--red)} .chg.flat{color:var(--steel)}
+.acct .d .chg{margin-left:4px;font-size:11.5px;white-space:nowrap}
+.mt .cc{display:flex;align-items:center}
+.mt .star{flex:none;background:none;border:0;padding:2px 4px;margin:-2px 2px -2px -4px;cursor:pointer;font-size:16px;line-height:1;color:var(--steel);display:inline-flex;align-items:center;justify-content:center;height:24px;min-width:24px}
+.mt .star[aria-pressed="true"]{color:var(--amber)}
+.mt .star:hover{color:var(--amber)}
+.mt th .sortb{background:none;border:0;padding:0;min-width:26px;min-height:26px;color:inherit;cursor:pointer;white-space:nowrap}
+.mt th .sortb:hover,.mt th[aria-sort] .sortb{color:var(--ink)}
+.mt th[aria-sort] .sortb{font-weight:600}
+.mt tr.lastfav td{border-bottom:1px solid var(--rule)}
+@media (max-width:680px){.mktp{margin:16px}.mt .wide{display:none}.mt td,.mt th{padding:6px 4px}.mt svg.spark{width:64px;height:24px}}
+@media (max-width:400px){.mt td,.mt th{padding:6px 3px}.mt svg.spark{width:48px}}
+@media (pointer:coarse){.mt .star{height:36px;padding:0 8px;margin:-6px 0 -6px -8px}}
+/* all your orders, on every coin (separate programs only) */
+.ordp{margin:0 28px 22px}
+.ordp .bt td{vertical-align:middle}
+.ordp .bt tr[aria-current] td{background:var(--pine-tint)}
+.ordp .go{background:none;border:0;padding:0;min-height:26px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;font-weight:600;text-align:left}
+.ordp .sub2{display:block;font-size:12px;color:var(--steel)}
+.ordp .ph{display:none}
+/* On a phone each order is a small block: coin, order and price; how much is filled; then its buttons. */
+@media (max-width:680px){
+  .ordp{margin:0 16px 16px}
+  .ordp .bt,.ordp .bt tbody{display:block}
+  .ordp .bt tr:first-child,.ordp .wide{display:none}
+  .ordp .bt tr{display:grid;grid-template-columns:auto 1fr auto;gap:6px 10px;align-items:start;padding:9px 6px;border-bottom:1px solid var(--rule-soft)}
+  .ordp .bt tr[aria-current]{background:var(--pine-tint)}
+  .ordp .bt tr[aria-current] td{background:none}
+  .ordp .bt td{padding:0;border:0}
+  .ordp .bt td:nth-child(1){grid-area:1/1}
+  .ordp .bt td:nth-child(2){grid-area:1/2}
+  .ordp .bt td:nth-child(3){grid-area:1/3}
+  .ordp .bt td:nth-child(4){grid-area:2/2/3/4;text-align:left;font-size:13px;color:var(--steel)}
+  .ordp .bt td.acts{grid-area:3/2/4/4;text-align:left}
+  .ordp .bt td.acts .btn{margin-right:6px}
+  .ordp .ph{display:inline}
+  .ordp td:nth-child(4) .sub2{display:inline;font-size:inherit;color:inherit}
+}
+
+/* getting started */
+.start{margin:22px 28px 0;background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:16px 20px}
+.start-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}
+.start h2{font:600 20px/1.2 var(--display);margin:0;letter-spacing:.02em}
+.start .intro{margin:6px 0 14px;color:var(--steel);font-size:14px;max-width:95ch}
+.steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px}
+.steps li{border:1px solid var(--rule-soft);border-radius:8px;padding:8px 10px;background:var(--card)}
+.steps li.now{border-color:var(--pine);box-shadow:0 0 0 1px var(--pine)}
+.steps h3{font:600 14.5px/1.25 var(--display);margin:0;display:flex;align-items:center;gap:8px;letter-spacing:.01em}
+.steps .n{flex:none;display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:50%;background:var(--rule-soft);font:600 12.5px var(--display)}
+.steps li.done .n{background:var(--pine-btn);color:#fff}
+.steps li.done h3{color:var(--steel)}
+.step-now{margin-top:10px;padding:12px 14px;border:1px solid var(--pine);border-radius:8px;background:var(--card);display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.step-now p{margin:0;flex:1 1 380px;font-size:14px;color:var(--steel)}
+.step-now p b{color:var(--ink);font-weight:600}
+.start-done{margin:14px 0 0;font-size:14px;padding:10px 12px;background:var(--pine-tint);border-radius:8px}
+.gloss{margin-top:14px}
+.gloss dl{display:grid;grid-template-columns:minmax(110px,max-content) 1fr;gap:7px 16px;font-size:13.5px;margin:10px 0 4px}
+.gloss dt{font-weight:600}
+.gloss dd{margin:0;color:var(--steel)}
+.reopen{margin:12px 28px 0}
+.news{margin:16px 28px 0;padding:12px 16px;border:1px solid var(--slate);background:var(--slate-tint);border-radius:10px;font-size:14px}
+.news h2{font:600 16px var(--display);margin:0;letter-spacing:.02em}
+.news ul{margin:6px 0 8px;padding-left:20px}
+.news li{margin:2px 0}
+.news summary{cursor:pointer;font-weight:600;padding:3px 0}
+.news.brief{padding:9px 16px}
+.news.brief ul{margin-top:8px}
+.news .when{color:var(--steel);font-size:13px;font-weight:400;margin-left:6px}
+@media (max-width:680px){.news{margin:12px 16px 0}}
+@media (max-width:680px){.banner,.banner.upd{margin:16px 16px 0}}
+/* one account across every chain */
+.acct{display:flex;align-items:stretch;padding:0 28px;background:var(--panel);border-bottom:1px solid var(--rule)}
+.acct .coins{display:grid;grid-template-columns:repeat(auto-fit,minmax(106px,1fr));flex:1 1 auto;min-width:0}
+.acct .cell{padding:8px 12px 8px 0;margin-right:12px;border-right:1px solid var(--rule-soft);min-width:0}
+.acct .coins .cell{background:none;border-top:0;border-bottom:0;border-left:0;text-align:left;cursor:pointer;font:inherit;color:inherit}
+.acct .coins .cell:hover .v{color:var(--slate)}
+.acct .coins .cell[aria-current="true"] .k{color:var(--ink);font-weight:600}
+.acct .k{font-size:12px;color:var(--steel);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.acct .v{font:600 17px/1.25 var(--display);white-space:nowrap}
+.acct .d{font-size:12px;color:var(--steel);line-height:1.35}
+.acct .sums{display:flex;flex:none;border-left:1px solid var(--rule);padding-left:14px}
+.acct .sums .cell:last-child{border-right:0;margin-right:0}
+.acct .total{border-right:0;margin-right:0}
+.acct .total .v{color:var(--pine)}
+.acct .more{display:none}
+@media (max-width:900px){
+  .acct{flex-direction:column;padding:0 12px}
+  .acct .sums{order:-1;border-left:0;padding-left:0;border-bottom:1px solid var(--rule-soft);align-items:center}
+  .acct .more{display:block;margin-left:auto}
+  .acct:not(.open) .coins{display:none}
+  .acct .sums .cell{flex:1 1 0}
+  .acct .sums .k,.acct .sums .d{white-space:normal}
+  .elsewhere{padding:7px 12px}
+}

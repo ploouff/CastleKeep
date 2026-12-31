@@ -1,0 +1,125 @@
+/* What every part uses: buttons, panels, boxes to type in, tables, banners, and
+   what only shows with the test tools (tt) or without them (plain). */
+a{color:var(--slate)}
+*{box-sizing:border-box}
+html{background:var(--paper);scrollbar-gutter:stable;scroll-padding:62px 0 16px} /* no sideways jump between a long page and a short one; what the Tab key reaches stays clear of the bars */
+body{margin:0;font:15px/1.5 var(--body);color:var(--ink);font-variant-numeric:tabular-nums}
+button,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--slate);outline-offset:2px}
+.num{font-family:var(--display);font-weight:600;letter-spacing:.01em}
+.mono{font-family:var(--mono);font-size:12.5px;word-break:normal;overflow-wrap:anywhere}
+.muted{color:var(--steel)}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap} /* read aloud, not shown */
+.skip{position:fixed;left:12px;top:-60px;z-index:30;padding:10px 14px;border:0;border-radius:6px;background:var(--sel-bg);color:var(--sel-ink);cursor:pointer} /* the first press of the Tab key shows it */
+.skip:focus{top:8px}
+.nowrap{white-space:nowrap}
+.small{font-size:13px}
+
+/* buttons */
+.btn{border:1px solid var(--rule);background:var(--card);border-radius:6px;padding:7px 13px;cursor:pointer;white-space:nowrap}
+.btn:hover:not(:disabled){border-color:var(--steel)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn.primary{background:var(--pine-btn);border-color:var(--pine-btn);color:#fff}
+.btn.primary:hover:not(:disabled){background:var(--pine-hover)}
+.btn.amber{border-color:var(--amber);color:var(--amber-ink)}
+.btn.danger{border-color:var(--red);color:var(--red)}
+.btn.block{width:100%;white-space:normal}
+
+/* layout */
+section,.fold,#vaultActions,#lockBox{scroll-margin-top:62px} /* clear of the menu */
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr));gap:22px;padding:22px 28px;align-items:start}
+.two>.panel{max-width:760px}
+.cashline{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
+.cashline b{color:var(--ink)}
+.panel{background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:18px 20px}
+.panel h2{font:600 19px/1.2 var(--display);margin:0 0 4px;letter-spacing:.02em}
+.panel .sub{margin:0 0 14px;color:var(--steel);font-size:13.5px}
+.stack>*+*{margin-top:14px}
+.divider{border:0;border-top:1px solid var(--rule-soft);margin:16px 0}
+.figure{font:600 30px/1.1 var(--display)}
+.figure small{font-size:15px;color:var(--steel);font-weight:500}
+label{display:block;font-size:13.5px;color:var(--steel);margin-bottom:5px}
+.field{display:flex;gap:8px}
+.field input{flex:1;min-width:0;width:100%;border:1px solid var(--field);border-radius:6px;padding:7px 10px;background:var(--card)}
+.field input.over{border-color:var(--over);box-shadow:0 0 0 1px var(--over)}
+.hint{font-size:13px;color:var(--steel);margin:6px 0 0}
+a.btn{text-decoration:none;display:inline-block}
+.bar{display:flex;height:16px;border-radius:4px;overflow:hidden;background:var(--rule-soft)}
+.bar i{display:block;height:100%;transition:width .35s ease}
+.bar .you{background:var(--pine)} .bar .buy{background:var(--slate)}
+.legend{display:flex;gap:22px;margin-top:9px;font-size:13.5px;flex-wrap:wrap}
+.legend span::before{content:"";display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:7px;vertical-align:-1px;background:var(--c)}
+.legend span span::before{content:none}
+details summary{cursor:pointer;color:var(--slate);font-size:14px}
+details pre{background:var(--card);border:1px solid var(--rule-soft);border-radius:6px;padding:10px;white-space:pre-wrap;margin:8px 0 0}
+.btn.working:disabled{opacity:1}
+.btn.working::after{content:"";display:inline-block;width:11px;height:11px;margin-left:8px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .7s linear infinite;vertical-align:-1px}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* exchange */
+.price{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.price .figure{min-width:6ch}
+.seg{display:flex;border:1px solid var(--rule);border-radius:7px;overflow:hidden;background:var(--card)}
+.seg button{flex:1;border:0;background:transparent;padding:7px 8px;cursor:pointer}
+.seg button+button{border-left:1px solid var(--rule)}
+.seg button[aria-pressed="true"],.seg button[aria-selected="true"]{background:var(--sel-bg);color:var(--sel-ink)}
+.mode-desc{font-size:13px;color:var(--steel);margin:7px 0 0;min-height:2.6em}
+
+/* order book (separate programs only) */
+.bookp{margin:0 28px 22px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(260px,320px);gap:22px}
+.bookp h3{font:600 16px var(--display);margin:0 0 6px}
+.bt{width:100%;border-collapse:collapse;font-size:14px}
+.bt th{font-weight:500;color:var(--steel);text-align:left;font-size:12.5px;padding:4px 6px;border-bottom:1px solid var(--rule)}
+.bt td{padding:5px 6px;border-bottom:1px solid var(--rule-soft)}
+.bt td.r,.bt th.r{text-align:right}
+.bt tr.ask td:first-child{color:var(--red)} .bt tr.bid td:first-child{color:var(--pine)}
+.bt tr.mid td{background:var(--card);font-weight:600;text-align:center}
+.bt tr.pick{cursor:pointer}
+.bt tr.pick button{border:0;background:none;padding:0;min-height:24px;color:inherit;cursor:pointer}
+.bt tr.pick:hover td{background:var(--slate-tint)}
+.btn.mini{padding:4px 9px;font-size:13px;align-self:center}
+.bt .house{font-size:11px;font-weight:600;color:var(--steel);border:1px solid var(--rule);border-radius:4px;padding:0 4px;margin-left:6px;vertical-align:1px}
+.bt td.acts{white-space:nowrap}
+.bt td.acts .btn+.btn{margin-left:4px}
+.edrow td{background:var(--card)}
+.edrow .edf{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:flex-end}
+.edrow label{display:flex;flex-direction:column;font-size:12.5px;color:var(--steel)}
+.edrow input{width:120px;border:1px solid var(--field);border-radius:6px;padding:6px 8px;background:var(--card)}
+@media (max-width:1100px){.bookp{grid-template-columns:1fr}}
+.link{background:none;border:0;padding:0;color:var(--slate);text-decoration:underline;cursor:pointer;font-size:12.5px}
+.banner{margin:22px 28px 0;padding:12px 16px;border:1px solid var(--amber);background:var(--amber-tint);border-radius:10px;font-size:14px}
+.banner b{display:block;font:600 16px var(--display);margin-bottom:2px}
+.banner.lost{margin:12px 28px;border-color:var(--red);background:var(--red-tint)}
+.banner.upd{margin:12px 28px 0;border-color:var(--pine);background:var(--pine-tint);display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.banner.upd > span{flex:1 1 260px}
+.flash{animation:flash 1.8s ease-out}
+@keyframes flash{0%,45%{box-shadow:0 0 0 3px var(--amber)}100%{box-shadow:0 0 0 0 rgba(173,114,16,0)}}
+/* test tools: hidden until switched on in Settings */
+body:not(.tools) .tt,body.tools .plain{display:none!important}
+/* without them, the row under the menu is only there for the Mine buttons */
+body:not(.tools):not(.mines) .under,body:not(.tools)[data-page=history] .under,body:not(.tools)[data-page=account] .under{display:none}
+body:not(.tools) .under{min-height:0;padding-top:10px;padding-bottom:10px;justify-content:flex-end}
+body:not(.tools) .panel h2{margin-bottom:12px}
+body:not(.tools) .charthead h2,body:not(.tools) .vault h2,body:not(.tools) .drop h2{margin-bottom:0}
+body:not(.tools) .steps{margin-top:12px}
+body:not(.tools) .lower{grid-template-columns:minmax(0,1fr)}
+.hint:empty,.sub:empty,.small:empty{display:none}
+/* dollars (wallet/dollars.go) have no price, swaps or most of a coin's buttons; .usdonly is theirs */
+body.usd .nousd,body:not(.usd) .usdonly{display:none!important}
+
+/* overlay + toast */
+.overlay{display:flex;align-items:center;justify-content:center;padding:80px 24px;min-height:60vh}
+.overlay .box{max-width:460px}
+.overlay h2{font:600 30px/1.15 var(--display);margin:0 0 10px}
+.loading{height:6px;background:var(--rule-soft);border-radius:3px;overflow:hidden;margin-top:18px}
+.loading i{display:block;height:100%;width:30%;background:var(--pine);animation:slide 1.4s ease-in-out infinite}
+@keyframes slide{0%{transform:translateX(-100%)}100%{transform:translateX(340%)}}
+.toast{position:fixed;right:24px;bottom:24px;max-width:380px;background:var(--toast-bg);color:var(--toast-ink);padding:12px 16px;border-radius:8px;font-size:14px;z-index:20;box-shadow:0 6px 24px rgba(23,33,43,.25)}
+.toast.err{background:var(--red-strong);color:#fff}
+[hidden]{display:none!important}
+.busy{cursor:progress}
+.coin{flex:none;vertical-align:-3px}
+.switch{display:flex;align-items:center;gap:10px;cursor:pointer;font-size:14px}
+.switch input{width:18px;height:18px;accent-color:var(--pine)}
+.best{font-size:13px;margin:8px 0 0}
+select{max-width:100%;font:inherit;color:inherit;border:1px solid var(--field);border-radius:6px;padding:7px 8px;background:var(--card)}

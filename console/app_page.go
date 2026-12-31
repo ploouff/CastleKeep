@@ -11,6 +11,7 @@ import (
 	http "castlekeep-console/nethttp"
 	"castlekeep-console/talk"
 	"castlekeep-console/wallet"
+	"castlekeep-console/web"
 )
 
 // ownPagesOrExtension is OwnPagesUnless for the web program (app_extension.go).
@@ -30,8 +31,7 @@ func consoleMux(engines []talk.Engine, account func() talk.AccountView, swapFn f
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		b, _ := webFS.ReadFile("web/index.html")
-		door.ServePage(w, r, withVersion(string(b), pageVersion(), "")) // door/pages.go, app_version.go
+		door.ServePage(w, r, withVersion(web.Page("index.html"), pageVersion(), "")) // door/pages.go, app_version.go
 	})
 	mux.HandleFunc("/version", versionHandler(pageVersion, nil))
 	mux.HandleFunc("/api/chains", func(w http.ResponseWriter, r *http.Request) {

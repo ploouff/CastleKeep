@@ -21,6 +21,7 @@ import (
 	"castlekeep-console/rules"
 	"castlekeep-console/talk"
 	"castlekeep-console/wallet"
+	"castlekeep-console/web"
 )
 
 // lyingLine is a connection to the exchange that answers some questions
@@ -529,8 +530,7 @@ func TestHistoryFile(t *testing.T) {
 	if err != nil {
 		t.Skip("Node isn't installed")
 	}
-	page, _ := webFS.ReadFile("web/index.html")
-	_, code, ok := strings.Cut(string(page), "// csv:start")
+	_, code, ok := strings.Cut(web.Page("index.html"), "// csv:start")
 	code, _, ok2 := strings.Cut(code, "// csv:end")
 	if !ok || !ok2 {
 		t.Fatal("the page has no function for a cell")

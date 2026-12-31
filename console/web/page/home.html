@@ -1,0 +1,24 @@
+<!-- Home: getting started, every coin, every order (your coins and cash are the bar above) -->
+<section class="start needcoin" data-on="home" id="start" aria-labelledby="s-h">
+  <div class="start-head"><h2 id="s-h">Get started</h2><button class="link" id="startHide">Hide<span class="tt"> this guide</span></button></div>
+  <p class="intro tt" id="startIntro">Castlekeep lets you trade on an exchange while your coins stay in a vault that needs your signature to move.
+  If the exchange disappears or cheats, you can still take your coins back on your own after a waiting period.
+  Everything here uses test coins with no value.</p>
+  <ol class="steps" id="steps"></ol>
+  <div class="step-now" id="stepNow"></div>
+  <p class="start-done" id="startDone" hidden></p>
+  <details class="gloss tt"><summary>What the words mean</summary><dl id="gloss"></dl></details>
+</section>
+<p class="reopen small needcoin tt" data-on="home" id="startShow" hidden><button class="link" id="startShowBtn">Show the getting-started guide</button></p>
+<section data-on="home" class="panel mktp" id="mktPanel" aria-labelledby="m-h" hidden>
+  <h2 id="m-h">Markets<span class="atex"></span></h2>
+  <p class="sub tt">Every coin's last 24 hours. Pick one to see its chart and order book. ☆ makes a coin a favourite, kept at the top; a column's name sorts by it.</p>
+  <table class="mt" id="mktTable"></table>
+</section>
+
+<section data-on="home" class="panel ordp" id="ordPanel" aria-labelledby="o-h" hidden>
+  <h2 id="o-h">All your orders</h2>
+  <p class="sub tt">Your open and waiting orders on every coin. Edit opens the order in its coin's order book.</p>
+  <p class="hint" id="ordNote" hidden></p>
+  <table class="bt" id="ordTable"></table>
+</section>

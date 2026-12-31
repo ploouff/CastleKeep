@@ -1,0 +1,36 @@
+<!-- History: every coin -->
+<section data-on="history" class="panel histp" id="histPanel" aria-labelledby="h-h" hidden>
+  <div class="charthead">
+    <h2 id="h-h">History</h2>
+    <button class="btn mini" type="button" id="histCsv" style="margin-left:auto">Download<span class="tt"> as a spreadsheet</span> (CSV)</button>
+  </div>
+  <p class="sub tt" style="margin-top:6px">Everything this wallet did, on every coin, kept in the wallet's own file. In test dollars: the coins and cash are test-only and worth nothing.</p>
+  <div class="hstats">
+    <div><span class="hlabel">Account value now</span><span class="figure" id="histValue">–</span><span class="hint tt">coins in your wallet and vaults at today's prices, plus cash</span></div>
+    <div><span class="hlabel">Trading result</span><span class="figure" id="histResult">–</span><span class="hint tt">what your trades made compared with keeping the coins you had, at today's prices</span></div>
+    <div><span class="hlabel">Trades</span><span class="figure" id="histTrades">0</span><span class="hint" id="histSince"></span></div>
+  </div>
+  <div class="hgrid">
+    <div>
+      <h3>By coin</h3>
+      <table class="bt"><thead><tr><th>Coin</th><th class="r">Bought</th><th class="r">Sold</th><th class="r">Result</th></tr></thead><tbody id="histCoins"></tbody></table>
+      <p class="hint tt">Bought and sold: how much, and the average price. Coins from a faucet or starter coins don't count as bought.</p>
+    </div>
+    <div>
+      <div class="charthead">
+        <h3 style="margin:0">Account value</h3>
+        <div class="seg" role="group" aria-label="How far back" id="valIvs">
+          <button type="button" data-vr="1">1 day</button><button type="button" data-vr="7">1 week</button><button type="button" data-vr="30">1 month</button><button type="button" data-vr="0">All</button>
+        </div>
+      </div>
+      <div class="chartwrap valwrap">
+        <canvas id="valChart" tabindex="0" role="img" aria-label="Account value over time"></canvas>
+        <div class="charttip" id="valTip" hidden></div>
+      </div>
+      <p class="small muted tt" style="margin:6px 0 0">Noted every 5 minutes while a page of this wallet is open, so it has gaps when none is.</p>
+    </div>
+  </div>
+  <h3 style="margin-top:18px"><span class="tt">Everything, newest first</span><span class="plain">All activity</span></h3>
+  <div class="hscroll"><table class="bt"><thead><tr><th>When</th><th>What</th><th>Coin</th><th class="r">Amount</th><th class="r">Price</th><th class="r">Dollars</th></tr></thead><tbody id="histRows"></tbody></table></div>
+  <button class="btn mini" type="button" id="histMore" style="margin-top:8px" hidden>Show more</button>
+</section>

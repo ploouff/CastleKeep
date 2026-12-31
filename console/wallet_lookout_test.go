@@ -10,7 +10,6 @@ package main
 import (
 	"encoding/json"
 	"net/http/httptest"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -20,6 +19,7 @@ import (
 	"castlekeep-console/nodes"
 	"castlekeep-console/talk"
 	"castlekeep-console/wallet"
+	"castlekeep-console/web"
 )
 
 // begunAt asks as the extension does: has an exit begun? punishAt has it
@@ -33,11 +33,7 @@ func extensionDoes(t *testing.T, what string, list []wallet.Probe) (yes []bool) 
 	if err != nil {
 		t.Skip("Node isn't installed")
 	}
-	js, err := os.ReadFile("web/extension-button.js")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, code, ok := strings.Cut(strings.ReplaceAll(string(js), "\r\n", "\n"), "\nconst node = ")
+	_, code, ok := strings.Cut(web.Page("extension-button.js"), "\nconst node = ")
 	code, _, ok2 := strings.Cut(code, "\nasync function guard() {")
 	if !ok || !ok2 {
 		t.Fatal("the extension asks no questions")

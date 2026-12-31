@@ -4,67 +4,32 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <script>
-// Light or dark colours: "ck-theme" in this browser (light, dark, or none =
-// follow the computer's own setting). Set before the page draws.
-(() => {
-  const root = document.documentElement, dark = matchMedia("(prefers-color-scheme: dark)");
-  const pick = () => { let t = ""; try { t = localStorage.getItem("ck-theme") || ""; } catch (e) {} return t === "light" || t === "dark" ? t : "auto"; };
-  const apply = () => { const t = pick(); root.dataset.theme = t === "auto" ? (dark.matches ? "dark" : "light") : t; dispatchEvent(new Event("ck-theme")); };
-  apply();
-  dark.addEventListener("change", apply);
-  addEventListener("storage", e => { if (e.key === "ck-theme") apply(); });
-  window.ckTheme = {pick, set(t) { try { if (t === "auto") localStorage.removeItem("ck-theme"); else localStorage.setItem("ck-theme", t); } catch (e) {} apply(); }};
-})();
+/*part shared/theme.js*/
 </script>
 <title>Castlekeep exchange (admin)</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='2' y='4' width='28' height='24' rx='5' fill='%233E5878'/%3E%3Ccircle cx='16' cy='16' r='5.5' fill='none' stroke='white' stroke-width='2.5'/%3E%3Cpath d='M16 7.5v3M16 21.5v3M7.5 16h3M21.5 16h3' stroke='white' stroke-width='2.5'/%3E%3C/svg%3E">
 <style>
-:root{--paper:#E8ECF0;--panel:#F6F8F9;--ink:#17212B;--steel:#55636F;--rule:#C3CCD5;--field:#7A8794;--pine:#2D5D4C;--red:#A3322A;--amber:#AD7210;
-  --display:"Bahnschrift","DIN Alternate","Roboto Condensed","Arial Narrow",sans-serif;--body:"Segoe UI",system-ui,Arial,sans-serif;--mono:"Cascadia Mono",Consolas,monospace}
-:root{--link:#3E5878;--card:#fff;--sel-bg:#17212B;--sel-ink:#fff;color-scheme:light}
-:root[data-theme=dark]{color-scheme:dark;--link:#93AFD0;--paper:#11171D;--panel:#182028;--ink:#E3E8ED;--steel:#9BA8B4;--rule:#34414D;--field:#66778A;--pine:#5BAA8C;--red:#E26F64;--amber:#D69D3E;--card:#1F2830;--sel-bg:#E3E8ED;--sel-ink:#11171D}
-a{color:var(--link)}
-*{box-sizing:border-box}
-[hidden]{display:none!important}
-html{background:var(--paper)}
-body{margin:0;font:15px/1.5 var(--body);color:var(--ink);font-variant-numeric:tabular-nums}
-header{padding:18px 28px;border-bottom:1px solid var(--rule);background:var(--panel)}
-h1{font:600 26px/1 var(--display);margin:0 0 4px;letter-spacing:.02em}
-header p{margin:0;color:var(--steel);font-size:14px}
-main{padding:22px 28px;display:grid;gap:22px}
-.panel{background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:18px 20px}
-h2{font:600 19px var(--display);margin:0 0 10px;letter-spacing:.02em}
+/*part shared/colours.css*/
+/*part shared/sheet.css*/
+/*part shared/operator.css*/
+header p{max-width:none}
 .chains{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:16px}
 .btn{border:1px solid var(--rule);background:var(--card);color:inherit;border-radius:6px;padding:6px 12px;cursor:pointer;font:inherit}
 .btn[aria-pressed="true"]{background:var(--sel-bg);color:var(--sel-ink);border-color:var(--sel-bg)}
 input,textarea{font:inherit;border:1px solid var(--field);background:var(--card);color:inherit;border-radius:6px;padding:6px 10px;width:120px}
 textarea{width:100%;box-sizing:border-box;margin:6px 0 0;resize:vertical}
 select{font:inherit;border:1px solid var(--field);background:var(--card);color:inherit;border-radius:6px;padding:5px 8px}
-.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}
 .big{font:600 24px var(--display)}
-.muted{color:var(--steel);font-size:13.5px}
-table{width:100%;border-collapse:collapse;font-size:14px}
-th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--rule);vertical-align:top}
-th{color:var(--steel);font-weight:600;font-size:13px}
-.mono{font-family:var(--mono);font-size:12.5px}
 .ev{color:var(--steel);font-size:12.5px;margin:0;padding-left:16px}
-.err{color:var(--red)}
 .summary{margin-top:8px!important;color:var(--ink)!important;font-size:15px!important}
 .btn[data-mode="malicious"][aria-pressed="true"]{background:var(--red);border-color:var(--red)}
 .btn[data-mode="offline"][aria-pressed="true"]{background:var(--amber);border-color:var(--amber)}
 .btn.sm{padding:1px 8px;font-size:12.5px}
 .warn{color:var(--amber)}
-.ok{color:var(--pine)}
-.scroll{overflow-x:auto}
 .amt{font:600 16px var(--display);white-space:nowrap}
-.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:10px 22px;margin-top:10px}
-.facts>div{min-width:0}
-.facts b{display:block;font:600 13px var(--body);color:var(--steel)}
 .meter{height:6px;border-radius:3px;background:var(--rule);margin-top:4px;overflow:hidden}
 .meter i{display:block;height:100%;background:var(--pine);border-radius:3px}
 .meter.low i{background:var(--red)}
-.warnlist{margin:0;padding:0;list-style:none}
-.warnlist li{color:var(--red);margin:2px 0}
 .dbar{display:inline-block;height:8px;border-radius:2px;background:var(--pine);vertical-align:middle;margin-right:6px}
 /* Pages: the menu picks one (body's data-page, from the address: #/funds).
    Anything with data-on shows only on that page. */
@@ -73,37 +38,17 @@ body[data-page=funds] [data-on]:not([data-on=funds]),
 body[data-page=prices] [data-on]:not([data-on=prices]),
 body[data-page=vaults] [data-on]:not([data-on=vaults]),
 body[data-page=orders] [data-on]:not([data-on=orders]){display:none!important}
-.pages{display:flex;gap:4px;padding:0 28px;background:var(--panel);border-bottom:1px solid var(--rule);position:sticky;top:0;z-index:12}
-.pages a{padding:11px 16px 12px;font:600 16px var(--display);letter-spacing:.02em;color:var(--steel);text-decoration:none;border-bottom:3px solid transparent;margin-bottom:-1px;white-space:nowrap}
-.pages a:hover{color:var(--ink)}
-.pages a[aria-current=page]{color:var(--ink);border-bottom-color:var(--pine)}
 .pages .mark{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--red);margin-left:6px;vertical-align:2px}
-.bar{padding:9px 28px;border-bottom:1px solid var(--rule);background:var(--panel);font-size:14px}
 .bar p{margin:0} .bar p+p{margin-top:3px}
-.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr));gap:12px}
-.tile{display:block;border:1px solid var(--rule);border-radius:8px;background:var(--card);padding:10px 14px;color:inherit;text-decoration:none}
-a.tile:hover{border-color:var(--steel)}
-.tile b{display:block;font:600 22px/1.25 var(--display)}
-.tile span{color:var(--steel);font-size:13px}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .empty{margin:0}
-/* phones: narrower edges; a wide table scrolls inside its panel; the menu sits at the bottom */
-@media (max-width:680px){header{padding:14px 14px;overflow-wrap:anywhere}main{padding:14px;gap:14px}.panel{padding:14px 12px;overflow-x:auto}input,select{font-size:16px}
-  body{padding-bottom:calc(58px + env(safe-area-inset-bottom))}
-  html{scroll-padding:60px 0 calc(76px + env(safe-area-inset-bottom))} /* what the Tab key reaches stays clear of the bars */
-  .bar{padding:9px 14px}
-  .tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .pages{position:fixed;top:auto;bottom:0;left:0;right:0;padding:6px 6px calc(6px + env(safe-area-inset-bottom));border-bottom:0;border-top:1px solid var(--rule);gap:2px}
-  .pages a{flex:1 1 0;min-width:0;text-align:center;padding:10px 2px;font-size:14px;border-bottom:0;margin:0;border-radius:8px}
-  .pages a[aria-current=page]{background:var(--rule)}
-  .pages a{position:relative} .pages .mark{position:absolute;top:5px;right:6px;margin:0}
-}
+/*part shared/sheet-phone.css*/
+/*part shared/operator-phone.css*/
 @media (pointer:coarse){.btn{min-height:40px}.btn.sm{min-height:32px}}
 </style>
 </head>
 <body>
-<!-- the colours of Solana's logo (LOGOS) -->
-<svg width="0" height="0" style="position:absolute" aria-hidden="true"><linearGradient id="solG" gradientUnits="userSpaceOnUse" x1="6.6" y1="17.9" x2="17" y2="6"><stop offset=".08" stop-color="#9945FF"/><stop offset=".3" stop-color="#8752F3"/><stop offset=".5" stop-color="#5497D5"/><stop offset=".6" stop-color="#43B4CA"/><stop offset=".72" stop-color="#28E0B9"/><stop offset=".97" stop-color="#19FB9B"/></linearGradient></svg>
+<!--part shared/logos.html-->
 <header>
   <button class="btn sm" type="button" id="themeBtn" style="float:right;margin:0 0 6px 12px"></button>
   <h1>Castlekeep exchange<span id="exName"></span></h1>
@@ -138,22 +83,7 @@ a.tile:hover{border-color:var(--steel)}
     <div class="scroll"><table style="margin-top:12px"><thead><tr><th>Network</th><th>Newest block</th><th>New blocks</th></tr></thead><tbody id="heights"></tbody></table></div>
     <p class="muted" id="healthNote" style="margin:8px 0 0"></p>
   </section>
-  <section class="panel" id="oddPanel" data-on="overview" hidden><h2>Refused lately</h2>
-    <p class="muted">What the exchange turned away that could be someone trying something. Most of it is harmless: a mistyped password, an old tab, a wrong clock. A long row from one address isn't. Kept only until the program restarts.</p>
-    <div class="scroll"><table><thead><tr><th>Last</th><th>What</th><th>Times</th><th>Account</th><th>From</th></tr></thead><tbody id="odd"></tbody></table></div>
-    <p style="margin:8px 0 0"><button class="btn" id="oddMore" hidden>Show all</button></p>
-  </section>
-  <section class="panel" id="tellPanel" data-on="overview" hidden><h2>Messages to you</h2>
-    <p class="muted">The exchange can send you a short message when something looks wrong here. Install the <b>ntfy</b> app on your phone, subscribe to a name nobody would guess, and type <span class="mono">https://ntfy.sh/</span> and that name. (A Discord or Slack webhook works too.) The messages pass through that service, so they hold no usernames, addresses or links.</p>
-    <div class="row"><label for="tellTo">Send to</label><input id="tellTo" type="url" autocomplete="off" spellcheck="false" placeholder="https://ntfy.sh/..." style="width:min(360px,100%)">
-      <button class="btn" id="tellSet">Save and try</button><button class="btn" id="tellTest" hidden>Send a test</button><button class="btn" id="tellOff" hidden>Turn off</button></div>
-    <p class="muted" id="tellNow" style="margin:6px 0 0"></p>
-  </section>
-  <section class="panel" id="linkPanel" data-on="overview" hidden><h2>This page's link</h2>
-    <p class="muted">Anyone with this page's address can do everything here. If it may have got out (a screenshot, a shared screen, someone else's computer), make a new one: the old link stops working at once, and this page moves to the new one. Bookmark it again afterwards.</p>
-    <div class="row"><button class="btn" id="linkNew">Make a new link</button></div>
-    <p class="muted" id="linkNow" style="margin:6px 0 0"></p>
-  </section>
+<!--part shared/operator.html-->
   <section class="panel" id="statsPanel" data-on="overview" hidden><h2>Activity</h2>
     <p id="statsSum" style="margin:0"></p>
     <div class="scroll"><table style="margin-top:10px"><thead><tr><th>Day (UTC)</th><th>Trades</th><th>Traded</th><th>Wallets</th><th>By coin</th></tr></thead><tbody id="statsDays"></tbody></table></div>
@@ -221,70 +151,18 @@ a.tile:hover{border-color:var(--steel)}
   </section>
 </main>
 <script>
-const $ = id => document.getElementById(id);
-const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+/*part shared/base.js*/
+/*part shared/logos.js*/
+/*part shared/money.js*/
+/*part shared/operator.js*/
 const coin = (u, t) => t === "USD" ? "$" + (u / 1e8).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2}) : (u / 1e8).toFixed(8).replace(/0+$/, "").replace(/\.$/, "") + " " + t;
-const usd = n => "$" + (Math.abs(n) < 100 ? n.toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2}) : Math.round(n).toLocaleString("en-US"));
-// Prices are millionths of a dollar per coin (basics/price.go). money() writes one
-// with as many decimals as it has, at least two ("$47,589.02", "$0.06091").
-const PD = 1e6;
-const money = p => {
-  const neg = p < 0;
-  p = Math.abs(Math.round(p || 0));
-  const frac = String(p % PD).padStart(6, "0").replace(/0+$/, "").padEnd(2, "0");
-  return (neg ? "-$" : "$") + Math.floor(p / PD).toLocaleString("en-US") + "." + frac;
-};
 const modes = {honest: "Honest", offline: "Offline", malicious: "Malicious"};
-// The coins' logos, 32 by 32: the same lines in index.html, exchange.html and extension-small.js.
-const LOGOS = {
-  btc: '<circle cx="16" cy="16" r="16" fill="#F7931A"/><path fill="#fff" d="M23.189 14.02c.314-2.096-1.283-3.223-3.465-3.975l.708-2.84-1.728-.43-.69 2.765c-.454-.114-.92-.22-1.385-.326l.695-2.783L15.596 6l-.708 2.839c-.376-.086-.746-.17-1.104-.26l.002-.009-2.384-.595-.46 1.846s1.283.294 1.256.312c.7.175.826.638.805 1.006l-.806 3.235c.048.012.11.03.18.057l-.183-.045-1.13 4.532c-.086.212-.303.531-.793.41.018.025-1.256-.313-1.256-.313l-.858 1.978 2.25.561c.418.105.828.215 1.231.318l-.715 2.872 1.727.43.708-2.84c.472.127.93.245 1.378.357l-.706 2.828 1.728.43.715-2.866c2.948.558 5.164.333 6.097-2.333.752-2.146-.037-3.385-1.588-4.192 1.13-.26 1.98-1.003 2.207-2.538zm-3.95 5.538c-.533 2.147-4.148.986-5.32.695l.95-3.805c1.172.293 4.929.872 4.37 3.11zm.535-5.569c-.487 1.953-3.495.96-4.47.717l.86-3.45c.975.243 4.118.696 3.61 2.733z"/>',
-  ltc: '<circle cx="16" cy="16" r="16" fill="#345D9D"/><path fill="#fff" d="M10.427 19.214L9 19.768l.688-2.759 1.444-.58L13.213 8h5.129l-1.519 6.196 1.41-.571-.68 2.75-1.427.571-.848 3.483H23L22.127 24H9.252z"/>',
-  eth: '<circle cx="16" cy="16" r="16" fill="#627EEA"/><g fill="#fff"><path fill-opacity=".602" d="M16.498 4v8.87l7.497 3.35z"/><path d="M16.498 4L9 16.22l7.498-3.35z"/><path fill-opacity=".602" d="M16.498 21.968v6.027L24 17.616z"/><path d="M16.498 27.995v-6.028L9 17.616z"/><path fill-opacity=".2" d="M16.498 20.573l7.497-4.353-7.497-3.348z"/><path fill-opacity=".602" d="M9 16.22l7.498 4.353v-7.701z"/></g>',
-  pol: '<circle cx="16" cy="16" r="16" fill="#8247E5"/><path fill="#fff" d="M21.092 12.693c-.369-.215-.848-.215-1.254 0l-2.879 1.654-1.955 1.078-2.879 1.653c-.369.216-.848.216-1.254 0l-2.288-1.294c-.369-.215-.627-.61-.627-1.042V12.19c0-.431.221-.826.627-1.042l2.25-1.258c.37-.216.85-.216 1.256 0l2.25 1.258c.37.216.628.611.628 1.042v1.654l1.955-1.115v-1.653a1.16 1.16 0 00-.627-1.042l-4.17-2.372c-.369-.216-.848-.216-1.254 0l-4.244 2.372A1.16 1.16 0 006 11.076v4.78c0 .432.221.827.627 1.043l4.244 2.372c.369.215.849.215 1.254 0l2.879-1.618 1.955-1.114 2.879-1.617c.369-.216.848-.216 1.254 0l2.251 1.258c.37.215.627.61.627 1.042v2.552c0 .431-.22.826-.627 1.042l-2.25 1.294c-.37.216-.85.216-1.255 0l-2.251-1.258c-.37-.216-.628-.611-.628-1.042v-1.654l-1.955 1.115v1.653c0 .431.221.827.627 1.042l4.244 2.372c.369.216.848.216 1.254 0l4.244-2.372c.369-.215.627-.61.627-1.042v-4.78a1.16 1.16 0 00-.627-1.042l-4.28-2.409z"/>',
-  base: '<circle cx="16" cy="16" r="16" fill="#0052FF"/><path fill="#fff" transform="translate(6.6 6.5) scale(.171)" d="M54.921 110.034c30.438 0 55.113-24.632 55.113-55.017S85.359 0 54.921 0C26.043 0 2.353 22.171 0 50.392h72.847v9.25H0c2.353 28.22 26.043 50.392 54.921 50.392z"/>',
-  bnb: '<circle cx="16" cy="16" r="16" fill="#F3BA2F"/><path fill="#fff" d="M12.116 14.404L16 10.52l3.886 3.886 2.26-2.26L16 6l-6.144 6.144 2.26 2.26zM6 16l2.26-2.26L10.52 16l-2.26 2.26L6 16zm6.116 1.596L16 21.48l3.886-3.886 2.26 2.259L16 26l-6.144-6.144-.003-.003 2.263-2.257zM21.48 16l2.26-2.26L26 16l-2.26 2.26L21.48 16zm-3.188-.002h.002V16L16 18.294l-2.291-2.29-.004-.004.004-.003.401-.402.195-.195L16 13.706l2.293 2.293z"/>',
-  avax: '<circle cx="16" cy="16" r="16" fill="#E84142"/><path fill="#fff" transform="scale(.02128)" d="M538.7 1050.9H392.9c-30.6 0-45.7 0-55-5.9-9.9-6.5-16-17.2-16.7-29-.6-10.900 7-24.200 22.100-50.700l359.900-634.400c15.300-26.900 23-40.400 32.800-45.300 10.500-5.400 23.100-5.400 33.600 0 9.800 4.900 17.500 18.400 32.800 45.300l74 129.200.400.700c16.500 28.900 24.900 43.500 28.600 58.900 4 16.800 4 34.500 0 51.300-3.700 15.500-12 30.300-28.800 59.600L687.600 964.700l-.5.900c-16.600 29.100-25.100 43.900-36.800 55-12.700 12.200-28 21-44.800 26-15.300 4.300-32.500 4.300-66.800 4.300zM906.800 1050.900h208.800c30.800 0 46.300 0 55.500-6.100 10-6.500 16.300-17.400 16.800-29.200.5-10.500-6.900-23.300-21.400-48.300l-1.500-2.600-104.600-178.900-1.200-2c-14.700-24.900-22.100-37.400-31.600-42.300-10.500-5.400-22.900-5.400-33.400 0-9.600 5-17.300 18.100-32.700 44.500L857.300 964.900l-.4.600c-15.200 26.300-22.900 39.500-22.300 50.300.7 11.800 6.800 22.700 16.800 29.200 9 5.900 24.500 5.900 55.400 5.900z"/>',
-  sol: '<circle cx="16" cy="16" r="16" fill="#000"/><path transform="scale(1.3333)" d="M7.7 6.1h11l-2.4 2.6h-11zM5.3 10.7h11l2.4 2.6h-11zM7.7 15.3h11l-2.4 2.6h-11z" fill="url(#solG)" stroke="url(#solG)" stroke-width=".5" stroke-linejoin="round"/>',
-};
-function coinIcon(c, size) {
-  if (c && LOGOS[c.ID]) return `<svg width="${size || 18}" height="${size || 18}" viewBox="0 0 32 32" aria-hidden="true" style="vertical-align:-3px;flex:none">${LOGOS[c.ID]}</svg>`;
-  // A coin without a logo here (dollars): a coloured disc with a letter.
-  const s = size || 18, txt = (c && c.Badge) || String((c && c.Ticker) || "?").slice(0, 1);
-  const fs = txt.length > 2 ? s * 0.32 : txt.length > 1 ? s * 0.42 : s * 0.6;
-  const col = (c && c.Color) || "#8a8f98", rgb = parseInt(col.slice(1), 16);
-  const light = 0.299 * (rgb >> 16) + 0.587 * ((rgb >> 8) & 255) + 0.114 * (rgb & 255) > 170;
-  return `<svg width="${s}" height="${s}" viewBox="0 0 ${s} ${s}" aria-hidden="true" style="vertical-align:-3px;flex:none"><circle cx="${s / 2}" cy="${s / 2}" r="${s / 2}" fill="${esc(col)}"/><text x="50%" y="52%" dominant-baseline="central" text-anchor="middle" fill="${light ? "#1d1d1b" : "#fff"}" font-family="system-ui,Segoe UI,sans-serif" font-weight="700" font-size="${fs.toFixed(1)}">${esc(txt)}</text></svg>`;
-}
+const coinIcon = (c, size) => coinDrawing({id: c.ID, badge: c.Badge, ticker: c.Ticker, color: c.Color}, size, ' style="vertical-align:-3px;flex:none"');
 let byChain = {};
 const tick = id => (byChain[id] && byChain[id].Ticker) || id.toUpperCase();
 const label = id => (byChain[id] ? `${coinIcon(byChain[id], 16)} ${esc(byChain[id].Name || tick(id))}` : esc(tick(id)));
-// On a shared server the page's address carries the operator's token
-// (?token=...), and the page may sit under a path (/exchange/), so the
-// requests go relative to it.
-const adminToken = new URLSearchParams(location.search).get("token") || "";
-async function post(path, body) {
-  const r = await fetch(path.replace(/^\//, ""), {method: "POST", headers: {"Content-Type": "application/json", "X-Castlekeep-Admin": adminToken}, body: JSON.stringify(body || {})});
-  const j = await r.json();
-  if (!r.ok) { const e = new Error(j.Error || r.statusText); e.answered = true; e.link = r.status === 403; throw e; }
-  return j;
-}
-// ---- pages: the end of the address says which one is open (#/funds), so Back,
-// a reload and a bookmark keep the place (and the token before it).
-const PAGES = ["overview", "funds", "prices", "vaults", "orders"];
-let pageNow = "";
-function showPage() {
-  const p = (location.hash.match(/^#\/(\w+)$/) || [])[1], page = PAGES.includes(p) ? p : "overview";
-  document.body.dataset.page = page;
-  for (const a of document.querySelectorAll("#pages a"))
-    if (a.dataset.page === page) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
-  renderBar();
-  if (page !== pageNow) scrollTo(0, 0);
-  pageNow = page;
-}
-addEventListener("hashchange", showPage);
 // The bar under the menu, on every page: lost contact, what looks wrong on the
 // server, and coins the exchange is set to misbehave on.
-const setHTML = (id, html) => { const el = $(id); if (el.dataset.h !== html) { el.innerHTML = html; el.dataset.h = html; } }; // only when it changed, so a redraw doesn't swallow a click
 let lost = "", said = "", warnings = [], odd = [];
 function renderBar() {
   const line = (id, html) => { setHTML(id, html); $(id).hidden = !html; return !!html; };
@@ -301,22 +179,12 @@ function say(msg) { // what a button couldn't do, for 8 seconds
   said = msg; clearTimeout(sayUntil); sayUntil = setTimeout(() => { said = ""; renderBar(); }, 8000);
   renderBar();
 }
-// longList draws a list of any length: 50 rows, then "Show more", and its Find
-// box picks the rows that have those words in them (the same code in
-// exchange.html and tower.html).
-const rowsShown = {}; // how many rows of each list, once Show more was pressed
-const longList = (id, all, words, row, none) => {
-  const find = $(id + "Find"), ask = find.value.trim().toLowerCase(), most = rowsShown[id] || 50;
-  const list = ask ? all.filter(x => words(x).toLowerCase().includes(ask)) : all;
-  find.parentElement.hidden = all.length < 10 && !ask;
-  setHTML(id, list.slice(0, most).map(row).join("") || (!ask ? none : none.startsWith("<tr") ? `<tr><td colspan="9" class="muted">Nothing in this list has that in it.</td></tr>` : `<p class="muted">Nothing in this list has that in it.</p>`));
-  setHTML(id + "More", list.length > most ? `<button class="btn" data-more="${id}">Show more</button> <span class="muted">${most} of ${list.length}</span>` : "");
-};
 let vaultsShown = "open"; // the Vaults page's list: open or closed ones
 let bookShown = "";       // the coin whose order book is shown
-let drawVaults = () => {};  // draws the Vaults page's list from the last answer
-$("vaultsFind").addEventListener("input", () => drawVaults());
-showPage();
+let drawLists = () => {};  // draws the Vaults page's list from the last answer
+$("vaultsFind").addEventListener("input", () => drawLists());
+addEventListener("hashchange", renderBar); // (it leaves out what the open page shows itself)
+renderBar();
 let editing = false;
 let maker = null; // the market maker's setting, as last shown
 let reserves = null; // the proof of reserves setting, as last shown
@@ -463,13 +331,13 @@ async function refresh() {
         : `Snapshot #${l.N}, ${esc(new Date(l.Time).toLocaleString())}: ${l.Accounts} account${l.Accounts === 1 ? "" : "s"}, ${usd(l.Sums[0] / 100)} of cash owed. ${rec}`)
         + (rv.Next ? ` Next look: ${esc(rv.Next)}.` : "");
     }
-    drawVaults = () => longList("vaults", s.Vaults.filter(v => isOpen(v) === (vaultsShown === "open")), v => `${v.ID} ${v.Account} ${v.Chain} ${(byChain[v.Chain] || {}).Name || ""} ${v.Status}`, v => {
+    drawLists = () => longList("vaults", s.Vaults.filter(v => isOpen(v) === (vaultsShown === "open")), v => `${v.ID} ${v.Account} ${v.Chain} ${(byChain[v.Chain] || {}).Name || ""} ${v.Status}`, v => {
       const t = tick(v.Chain);
       return `<tr><td class="mono">${esc(v.ID.slice(0, 8))}</td><td class="mono">${esc(v.Account)}</td><td>${label(v.Chain)}</td><td>${esc(v.Status)}</td>
         <td>${esc(coin(v.UserSats, t))}</td><td>${esc(coin(v.ExchSats, t))}</td><td>${v.States}</td>
         <td><ul class="ev">${(v.Events || []).slice(-3).map(e => `<li>${esc(e)}</li>`).join("")}</ul></td></tr>`;
     }, `<tr><td colspan="8" class="muted">${vaultsShown === "open" ? "No open vaults. One opens when a wallet locks coins." : "No closed vaults yet."}</td></tr>`);
-    drawVaults();
+    drawLists();
     // One coin's order book at a time; to start with, one with friends' orders.
     const friends = b => (b.Orders || []).filter(o => !o.House && (o.Status === "open" || o.Status === "waiting")).length;
     if (!s.Books.some(b => b.Chain === bookShown)) bookShown = (s.Books.find(friends) || s.Books[0] || {}).Chain || "";
@@ -495,7 +363,6 @@ document.addEventListener("click", async e => {
   const b = e.target.closest("button");
   if (!b) return;
   if (b.dataset.vaults) vaultsShown = b.dataset.vaults;
-  if (b.dataset.more) { rowsShown[b.dataset.more] = (rowsShown[b.dataset.more] || 50) + 50; drawVaults(); return; }
   if (b.dataset.book) bookShown = b.dataset.book;
   try {
     if (b.dataset.copy) {
@@ -580,46 +447,6 @@ const longAgo = s => {
   return `${Math.round(s / 86400)} days`;
 };
 const when = s => new Date(s * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"});
-// Refused lately, messages to the operator, and this page's link
-// (door/odd.go, health/tell.go): the same code in exchange.html and tower.html.
-let oddAll = false, linkSure = 0;
-function renderOperator(v) {
-  const at = s => new Date(s * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"});
-  const odd = v.Refused || [], t = v.Tell || {};
-  $("oddPanel").hidden = $("tellPanel").hidden = false;
-  $("linkPanel").hidden = !v.Shared;
-  setHTML("odd", odd.slice(0, oddAll ? odd.length : 10).map(o => `<tr><td style="white-space:nowrap">${esc(at(o.Last))}</td><td style="min-width:150px">${esc(o.What)}</td><td>${o.Times.toLocaleString("en-US")}</td>
-    <td class="mono">${esc((o.Who || []).join(", "))}${o.More ? ` and ${o.More} more` : ""}</td><td class="mono">${o.From ? esc(o.From) : "this computer"}</td></tr>`).join("")
-    || `<tr><td colspan="5" class="muted">Nothing.</td></tr>`);
-  $("oddMore").hidden = oddAll || odd.length <= 10;
-  $("tellTest").hidden = $("tellOff").hidden = !t.On;
-  $("tellNow").textContent = !t.On ? "Off." : `On, through ${t.Where}.${t.Last ? ` Last message: ${at(t.Last)}.` : ""}${t.Err ? ` The last try didn't get through: ${t.Err}.` : ""}`;
-}
-document.addEventListener("click", async e => {
-  const b = e.target.closest("button");
-  if (!b || !/^(oddMore|tell(Set|Test|Off)|linkNew)$/.test(b.id)) return;
-  if (b.id === "oddMore") { oddAll = true; refreshOperator(); return; }
-  if (b.id === "linkNew" && linkSure < Date.now()) { // a second click within 4 s
-    linkSure = Date.now() + 4000;
-    b.textContent = "Click again: the old link stops working";
-    setTimeout(() => { b.textContent = "Make a new link"; }, 4000);
-    return;
-  }
-  const out = $(b.id === "linkNew" ? "linkNow" : "tellNow");
-  b.disabled = true;
-  out.textContent = b.id === "tellOff" ? "" : "Working…";
-  try {
-    if (b.id === "linkNew") {
-      const r = await operator("newlink", {});
-      location.replace("?token=" + encodeURIComponent(r.Token) + location.hash);
-      return;
-    }
-    await operator("tell", {Op: b.id.slice(4).toLowerCase(), To: $("tellTo").value});
-    $("tellTo").value = "";
-    refreshOperator();
-  } catch (err) { out.textContent = err.message; }
-  b.disabled = false;
-});
 const operator = (what, body) => post("/v1/admin/" + what, body), refreshOperator = () => refreshHealth();
 async function refreshHealth() {
   let h;
@@ -651,16 +478,6 @@ async function refreshHealth() {
     <td class="muted">${(d.Coins || []).map(c => `${esc(tick(c.Chain))} ${c.Trades} (${esc(coin(c.Sats, tick(c.Chain)))})`).join(", ")}</td></tr>`).join("");
 }
 setTimeout(refreshHealth, 1000); lookingHealth = setInterval(refreshHealth, 15000); // after the first refresh, which names the coins
-// The light/dark button (ckTheme is the script at the top of the page).
-const themeWords = {auto: ["◐", "Auto", "Colours follow your computer's setting. Click for light."], light: ["☀", "Light", "Light colours. Click for dark."], dark: ["☾", "Dark", "Dark colours. Click to follow your computer's setting again."]};
-function renderTheme() {
-  const b = $("themeBtn"), [icon, name, what] = themeWords[ckTheme.pick()];
-  b.innerHTML = `<span aria-hidden="true">${icon}</span> ${name}`;
-  b.title = what; b.setAttribute("aria-label", "Colours: " + what);
-}
-$("themeBtn").onclick = () => ckTheme.set({auto: "light", light: "dark", dark: "auto"}[ckTheme.pick()]);
-addEventListener("ck-theme", renderTheme);
-renderTheme();
 </script>
 </body>
 </html>

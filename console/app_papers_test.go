@@ -15,6 +15,7 @@ import (
 	"castlekeep-console/exchange"
 	"castlekeep-console/nodes"
 	"castlekeep-console/talk"
+	"castlekeep-console/web"
 )
 
 // The privacy page, the terms and the licences.
@@ -36,8 +37,8 @@ func TestPapers(t *testing.T) {
 			t.Errorf("%s: %v\n%.300s", path, r.Header, b)
 		}
 	}
-	page := webPage(t, "web/index.html") + paper("privacy.html")
-	for from, b := range map[string]string{"the front page": frontHTML, "the settings": webPage(t, "web/index.html")} {
+	page := web.Page("index.html") + web.Page("privacy.html")
+	for from, b := range map[string]string{"the front page": frontHTML, "the settings": web.Page("index.html")} {
 		for _, p := range []string{`href="privacy"`, `href="terms"`, `href="licences"`} {
 			if !strings.Contains(b, p) {
 				t.Errorf("%s has no %s", from, p)
@@ -55,19 +56,10 @@ func TestPapers(t *testing.T) {
 	}
 }
 
-func webPage(t *testing.T, name string) string {
-	t.Helper()
-	b, err := webFS.ReadFile(name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(b)
-}
-
 // The licences of everything that's built in go along with it.
 func TestLicences(t *testing.T) {
 	flat := func(s string) string { return strings.Join(strings.Fields(s), " ") }
-	have, parts := flat(paper("licences.txt")), 0
+	have, parts := flat(web.Page("licences.txt")), 0
 	check := func(what, file string) {
 		b, err := os.ReadFile(file)
 		if err != nil {

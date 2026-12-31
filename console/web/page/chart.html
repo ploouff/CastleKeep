@@ -1,0 +1,50 @@
+<!-- The price chart, its indicators, the depth picture and price alerts. -->
+<section data-on="trade" data-in="chart" class="panel chartp" id="chartPanel" aria-labelledby="c-h" hidden>
+  <div class="charthead">
+    <h2 id="c-h"><span class="tt">Price chart</span><span class="plain" id="chartPair"></span><span class="atex"></span></h2>
+    <div class="seg" role="group" aria-label="Length of each candle" id="chartIvs">
+      <button type="button" data-iv="1m" title="One candle per minute (the last day)">1m</button>
+      <button type="button" data-iv="15m" title="One candle per 15 minutes (the last two weeks)">15m</button>
+      <button type="button" data-iv="1h" title="One candle per hour (the last two months)">1h</button>
+      <button type="button" data-iv="1d" title="One candle per day (UTC)">1d</button>
+      <button type="button" data-iv="1w" title="One candle per week (UTC, from Monday)">1w</button>
+      <button type="button" data-iv="1mo" title="One candle per month">1mo</button>
+      <button type="button" data-iv="all" title="Everything since the coin's first price, on one screen">All</button>
+    </div>
+  </div>
+  <p class="hint" id="chartNote" style="margin:6px 0 0"></p>
+  <div class="indrow" role="group" aria-label="Indicators on the chart" id="indBtns">
+    <span class="lead" aria-hidden="true">Indicators</span>
+    <button type="button" data-ind="a20" aria-pressed="false" title="The average closing price of the last 20 candles">Average 20</button>
+    <button type="button" data-ind="a50" aria-pressed="false" title="The average closing price of the last 50 candles">Average 50</button>
+    <button type="button" data-ind="bb" aria-pressed="false" title="A band around the average of the last 20 candles, wider when the price moves more">Bollinger bands</button>
+    <button type="button" data-ind="rsi" aria-pressed="false" title="How strongly the price has been rising or falling lately, from 0 to 100">RSI</button>
+  </div>
+  <p class="indline" id="indLine" hidden></p>
+  <div class="chartwrap">
+    <canvas id="chart" tabindex="0" role="img" aria-label="Price chart"></canvas>
+    <div class="charttip" id="chartTip" hidden></div>
+  </div>
+  <div id="rsiBox" hidden>
+    <div class="rsihead"><h3 id="rsi-h">RSI</h3><span id="rsiNow"></span></div>
+    <div class="chartwrap rsiwrap"><canvas id="rsi" role="img" aria-labelledby="rsi-h" aria-describedby="rsiNow"></canvas></div>
+  </div>
+  <p class="small muted tt" id="indWhat" style="margin:8px 0 0" hidden></p>
+  <p class="small muted" style="margin:8px 0 0"><span class="tt">Each candle is one stretch of time: its body runs from the first price to the last (green if it went up, red if down), the thin line from the highest to the lowest. Bars at the bottom: how much was traded on this exchange. ▲ your buys, ▼ your sells; dashed amber lines: your stop orders' triggers. Drag the chart (or use the arrow keys) to look further back; All fits everything in.</span><button class="link" type="button" id="chartLatest" hidden>Back to now</button></p>
+  <div class="depthhead"><h3 id="d-h">Depth</h3>
+    <span class="legend"><span><i class="sw bid" aria-hidden="true"></i>Bids<span class="tt">: buyers waiting (added up from the middle, leftward)</span></span><span><i class="sw ask" aria-hidden="true"></i>Asks<span class="tt">: sellers waiting (rightward)</span></span></span></div>
+  <div class="chartwrap depthwrap">
+    <canvas id="depth" role="img" aria-labelledby="d-h" aria-describedby="depthSum"></canvas>
+    <div class="charttip" id="depthTip" hidden></div>
+  </div>
+  <p class="small muted tt" id="depthSum" style="margin:6px 0 0"></p>
+  <div class="alertbox">
+    <label for="alertPrice" id="alertLabel">Price alert: tell me when the price reaches</label>
+    <div class="field">
+      <input id="alertPrice" type="number" min="0.000001" step="any" placeholder="Price in dollars" style="max-width:200px">
+      <button class="btn" type="button" id="alertAdd">Add alert</button>
+    </div>
+    <p class="hint tt" id="alertHint" style="margin:6px 0 0"></p>
+    <ul class="alertlist" id="alertList"></ul>
+  </div>
+</section>

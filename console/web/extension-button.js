@@ -72,7 +72,7 @@ chrome.notifications.onClicked.addListener(async id => {
   show({key: w.key, chain, at});
 });
 
-const money = p => "$" + Math.floor(p / 1e6).toLocaleString("en-US") + "." + String(p % 1e6).padStart(6, "0").replace(/0+$/, "").padEnd(2, "0"); // (as on the page)
+/*part shared/money.js*/
 // The price alerts, against the prices everyone can read at the exchange.
 async function alerts() {
   const w = await kept("watch");

@@ -1,0 +1,61 @@
+<!-- Wallet: one coin's own coins, receiving and sending -->
+<div class="two needcoin" data-on="wallet">
+  <section class="panel" aria-labelledby="w-h">
+    <h2 id="w-h">Your wallet</h2>
+    <p class="sub tt">Coins only you control.</p>
+    <div class="figure" id="wallet">–</div>
+    <p class="hint" id="walletPending"></p>
+    <p class="hint tt" id="walletGas"></p>
+    <p class="hint" id="walletVault" hidden></p>
+    <div id="recvBox" hidden>
+      <p class="hint" style="margin:8px 0 4px" id="recvText">Your signet address. Get free signet coins from a public signet faucet (search "signet faucet") and send them here. They have no value.</p>
+      <div class="field"><p class="mono small" id="recvAddr" style="flex:1;min-width:0;word-break:break-all;background:var(--card);border:1px solid var(--rule-soft);border-radius:6px;padding:6px 8px;margin:0;user-select:all"></p>
+        <button class="btn mini" type="button" id="copyAddr" title="Copy the address, to paste into a faucet">Copy</button></div>
+      <p class="small" id="recvLink" style="margin:4px 0 0"></p>
+      <p class="hint" id="nameLine" style="margin:8px 0 0" hidden></p>
+      <button class="btn block" type="button" id="askOpen" aria-expanded="false" aria-controls="askBox" style="margin-top:12px">Request a payment</button>
+      <div id="askBox" class="askbox" hidden>
+        <p class="sub tt">Makes a link with the amount filled in. Whoever opens it still checks it and presses Send.</p>
+        <label for="askAmt">Amount <span class="muted small" id="askUnit"></span></label>
+        <div class="field"><input id="askAmt" type="number" min="0" step="any" inputmode="decimal"></div>
+        <label for="askFor">What for <span class="muted small">(optional)</span></label>
+        <div class="field"><input id="askFor" type="text" maxlength="80" autocomplete="off"></div>
+        <div id="askOut" hidden>
+          <div class="twoqr" id="askQR" hidden></div>
+          <div class="field" style="margin-top:10px"><p class="mono small linkbox" id="askLink"></p><button class="btn mini" type="button" id="askCopy">Copy</button></div>
+        </div>
+      </div>
+    </div>
+    <button class="btn block primary" id="starter" hidden style="margin-top:12px">Get starter coins</button>
+    <p class="hint" id="starterNote" hidden style="margin:8px 0 0"></p>
+    <button class="btn block nousd" id="faucet" style="margin-top:12px">Get 1 test coin</button>
+    <p class="hint usdonly tt">Dollars come here when you settle or leave your dollar vault, or when someone sends you some. <a href="#/trade">Go to your dollar vault</a></p>
+    <div id="bumpBox" hidden style="margin-top:10px">
+      <button class="btn block" id="speedup">Speed up waiting transactions</button>
+      <p class="hint" id="feeNote" style="margin:6px 0 0"></p>
+    </div>
+  </section>
+
+  <section class="panel sendbox" id="sendBox" aria-labelledby="sd-h" hidden>
+      <h2 id="sd-h">Send coins out</h2>
+      <p class="sub tt">To a friend, <span class="nousd">back to a faucet, </span>or to another wallet of yours. Only <span class="nousd">the coins</span><span class="usdonly">the dollars</span> in your wallet move; your vault stays as it is. A payment can't be taken back, so check the address.</p>
+      <label for="sendAddr" id="sendAddrL">To address</label>
+      <div class="field"><input id="sendAddr" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="sendErr"></div>
+      <div class="pals" id="sendPals" role="group" aria-label="Friends you paid before" hidden></div>
+      <label for="sendAmt">Amount <span class="muted small" id="sendUnit"></span></label>
+      <div class="field"><input id="sendAmt" type="number" min="0" step="any" inputmode="decimal" aria-describedby="sendErr">
+        <button class="btn mini" type="button" id="sendMax" title="All your wallet can send, less the network fee">Max</button>
+        <button class="btn" type="button" id="sendCheck">Check</button></div>
+      <label for="sendFor">What for <span class="muted small">(optional)</span></label>
+      <div class="field"><input id="sendFor" type="text" maxlength="80" autocomplete="off"></div>
+      <p class="hint" id="sendLink" hidden>Filled in from a payment link. Check it before you send.</p>
+      <p class="hint bad" id="sendErr" role="alert" hidden></p>
+      <div class="sendq" id="sendQuote" role="status" aria-live="polite" hidden>
+        <dl id="sendQList"></dl>
+        <div class="newkey" id="sendNew" hidden><span id="sendNewText"></span><label><input type="checkbox" id="sendTrust"><span id="sendTrustText"></span></label></div>
+        <label class="tellbox" id="sendTellBox" hidden><input type="checkbox" id="sendTell" checked><span id="sendTellText"></span></label>
+        <p class="hint" id="sendQNote" style="margin:8px 0 0"></p>
+        <div class="field" style="margin-top:10px;flex-wrap:wrap"><button class="btn primary" type="button" id="sendGo">Send</button><button class="btn" type="button" id="sendCancel">Change something</button></div>
+      </div>
+  </section>
+</div>

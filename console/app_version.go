@@ -1,7 +1,7 @@
 package main
 
 // The page's version, so a page left open notices an update and offers a
-// reload (index.html's "Castlekeep was updated" bar). The page is served with
+// reload (web/page/live.js: the "Castlekeep was updated" bar). The page is served with
 // its version in <meta name="ck-version">, and asks /version every few
 // minutes, when its tab is shown again and when it reconnects after losing
 // contact. Another answer means the program serving it has changed since.
@@ -23,6 +23,7 @@ import (
 
 	"castlekeep-console/door"
 	http "castlekeep-console/nethttp"
+	"castlekeep-console/web"
 )
 
 // VersionResp is /version's answer.
@@ -32,8 +33,7 @@ type VersionResp struct {
 }
 
 var pageVer = sync.OnceValue(func() string {
-	b, _ := webFS.ReadFile("web/index.html")
-	h := sha256.Sum256(b)
+	h := sha256.Sum256([]byte(web.Page("index.html")))
 	return hex.EncodeToString(h[:8])
 })
 

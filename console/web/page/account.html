@@ -1,0 +1,89 @@
+  <!-- Making the wallet an account, its password, two-step sign-in, backups. -->
+  <section class="panel" id="browserBox" aria-labelledby="bwKeptTitle" hidden>
+    <h2 id="bwKeptTitle">Kept in this browser</h2>
+      <p class="hint" id="bwKeptHint"><span class="tt">This wallet's keys are only in this browser. If you clear its data, or use another browser or computer, you get a different, empty wallet: keep a backup. Anyone with the backup file can use this wallet.</span><span class="plain">Only in this browser: keep a backup.</span></p>
+      <div id="acctMakeBox" hidden>
+        <p class="hint tt">Or make it an account: with a username and password the server keeps this wallet locked with your password, so you can sign in to it on any device (one at a time), and signing out removes it from this browser. The coins and vaults stay as they are.</p>
+        <div class="field" style="margin-top:8px"><button class="btn mini" type="button" id="acctMake">Make this wallet an account</button></div>
+        <form id="acctMakeForm" novalidate hidden>
+          <label for="amUser" style="display:block;margin-top:8px">Username <span class="muted small">(3 to 24 letters, digits, - and _)</span></label>
+          <div class="field"><input id="amUser" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="24"></div>
+          <label for="amPass" style="display:block;margin-top:6px">Password <span class="muted small">(at least 12 characters)</span></label>
+          <div class="field"><input id="amPass" type="password" autocomplete="new-password" spellcheck="false"></div>
+          <label for="amPass2" style="display:block;margin-top:6px">The same password again</label>
+          <div class="field"><input id="amPass2" type="password" autocomplete="new-password" spellcheck="false"></div>
+          <div class="field" style="margin-top:8px"><button class="btn mini primary" type="submit" id="amGo">Make account</button><button class="btn mini" type="button" id="amCancel">Cancel</button></div>
+          <p class="hint tt">Use a long password, for example four random words: anyone who copies the server's data can try passwords on their own computer. If this wallet's backup on the server is on, the account's copies replace it.</p>
+        </form>
+      </div>
+      <div id="acctBox" hidden>
+        <p class="hint" id="acctStatus" role="status" aria-live="polite"></p>
+        <form id="acctForm" novalidate hidden>
+          <label for="acctCur" style="display:block;margin-top:6px">Your password now</label>
+          <div class="field"><input id="acctCur" type="password" autocomplete="current-password" spellcheck="false"></div>
+          <div id="acctNewBox">
+            <label for="acctNew" style="display:block;margin-top:6px">New password <span class="muted small">(at least 12 characters)</span></label>
+            <div class="field"><input id="acctNew" type="password" autocomplete="new-password" spellcheck="false"></div>
+            <label for="acctNew2" style="display:block;margin-top:6px">The new password again</label>
+            <div class="field"><input id="acctNew2" type="password" autocomplete="new-password" spellcheck="false"></div>
+          </div>
+          <div class="field" style="margin-top:8px"><button class="btn mini primary" type="submit" id="acctGo">Change password</button><button class="btn mini" type="button" id="acctCancel">Cancel</button></div>
+        </form>
+        <div id="acctCodeBox" hidden>
+          <p class="hint" id="acctCodeIntro">Your new recovery code. The old one no longer works. Keep this one somewhere safe: it's shown only now.</p>
+          <p id="acctCode" style="font:600 18px ui-monospace,Consolas,monospace;letter-spacing:.04em;user-select:all;margin:6px 0"></p>
+          <div class="field"><button class="btn mini" type="button" id="acctCodeCopy">Copy</button><button class="btn mini" type="button" id="acctCodeDone">Done</button></div>
+        </div>
+        <div class="field" id="acctBtns" style="margin-top:8px;flex-wrap:wrap"><button class="btn mini" type="button" id="acctPw">Change password</button><button class="btn mini" type="button" id="acctRec">New recovery code</button><button class="btn mini" type="button" id="acctOut">Sign out</button></div>
+        <div class="twobox" id="nameBox" hidden>
+          <h3>Payments by username</h3>
+          <p class="hint" id="nameStatus" role="status" aria-live="polite"></p>
+          <div class="field" style="margin-top:6px"><button class="btn mini" type="button" id="nameOn">Turn on</button><button class="btn mini" type="button" id="nameOff">Turn off</button></div>
+          <div id="palBox" hidden><p class="hint" style="margin:12px 0 0">Friends you paid</p><ul class="resList" id="palList"></ul></div>
+        </div>
+        <div class="twobox" id="twoBox">
+          <h3>Two-step sign-in</h3>
+          <p class="hint" id="twoStatus" role="status" aria-live="polite"></p>
+          <div id="twoSetup" hidden>
+            <ol>
+              <li class="tt">On your phone, open an authenticator app (Google Authenticator, Microsoft Authenticator, Authy, 2FAS...) and add an account.</li>
+              <li class="tt">Scan this QR code with it, or type the setup key instead.</li>
+              <li class="tt">Type the 6-digit code it shows for Castlekeep, and your password.</li>
+              <li class="plain">Scan this with your authenticator app.</li>
+              <li class="plain">Type the code it shows, and your password.</li>
+            </ol>
+            <div class="twoqr" id="twoQR"></div>
+            <p class="small" style="margin:4px 0 0">Setup key: <span class="twokey" id="twoKey"></span> <button class="btn mini" type="button" id="twoKeyCopy">Copy</button></p>
+            <form id="twoForm" novalidate>
+              <label for="twoCode">The 6-digit code from the app</label>
+              <div class="field"><input id="twoCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" spellcheck="false" placeholder="6 digits"></div>
+              <label for="twoPass">Your password</label>
+              <div class="field"><input id="twoPass" type="password" autocomplete="current-password" spellcheck="false"></div>
+              <div class="field" style="margin-top:8px"><button class="btn mini primary" type="submit" id="twoGo">Turn on</button><button class="btn mini" type="button" id="twoCancel">Cancel</button></div>
+            </form>
+            <p class="hint tt">Keep your recovery code: if you lose the phone, it still signs you in. That turns two-step sign-in off. Two-step sign-in stops someone who learns your password from signing in; it doesn't stop someone who copies the server's files from trying passwords on their own computer, so a long password still matters.</p>
+          </div>
+          <form id="twoOffForm" novalidate hidden>
+            <label for="twoOffPass">Your password</label>
+            <div class="field"><input id="twoOffPass" type="password" autocomplete="current-password" spellcheck="false"></div>
+            <div class="field" style="margin-top:8px"><button class="btn mini danger" type="submit" id="twoOffGo">Turn off</button><button class="btn mini" type="button" id="twoOffCancel">Cancel</button></div>
+          </form>
+          <div class="field" id="twoBtns" style="margin-top:6px"><button class="btn mini" type="button" id="twoOn">Set up two-step sign-in</button><button class="btn mini" type="button" id="twoOff">Turn off two-step sign-in</button></div>
+        </div>
+      </div>
+      <div class="field" style="margin-top:8px;flex-wrap:wrap"><button class="btn mini" type="button" id="bwBackup">Download a backup</button><button class="btn mini" type="button" id="bwSwitch">Sign out</button></div>
+      <p class="hint" id="extLine" hidden></p>
+      <div id="bkBox" hidden>
+        <h3 style="font:600 15px var(--display);margin:16px 0 4px">Backup on the server</h3>
+        <p class="hint" id="bkStatus" role="status" aria-live="polite"></p>
+        <form id="bkForm" novalidate>
+          <label for="bkPass" style="display:block;margin-top:6px">Password <span class="muted small">(at least 12 characters)</span></label>
+          <div class="field"><input id="bkPass" type="password" autocomplete="new-password" spellcheck="false"></div>
+          <label for="bkPass2" style="display:block;margin-top:6px">The same password again</label>
+          <div class="field"><input id="bkPass2" type="password" autocomplete="new-password" spellcheck="false"><button class="btn mini" type="submit" id="bkGo">Back up</button></div>
+        </form>
+        <div class="field" id="bkOnBtns" style="margin-top:8px;flex-wrap:wrap"><button class="btn mini" type="button" id="bkChange">Change password</button><button class="btn mini" type="button" id="bkResume" hidden>Send from here again</button><button class="btn mini" type="button" id="bkOff">Stop backing up</button></div>
+        <p class="hint plain">If you forget this password, the backup can't be opened.</p>
+        <p class="hint tt" id="bkHelp">The server's watchtower keeps a copy of this wallet, locked with a password only you know, and gets a new copy a few seconds after every change. To get the wallet back on another device, or after clearing this browser, choose <b>Restore from the server</b> on the start screen and type the wallet's name and the password. The server never sees the password. Use a long one, for example four random words: anyone who copies the server's data can try passwords on their own computer, and a short or common one could be guessed. Whoever guesses it has this wallet's keys. If you forget it, the backup can't be opened.</p>
+      </div>
+  </section>

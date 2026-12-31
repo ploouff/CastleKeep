@@ -4,14 +4,18 @@ package main
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
 	"castlekeep-console/basics"
 	"castlekeep-console/nodes"
+	"castlekeep-console/web"
 )
 
 // The exchange's admin page and the watchtower's page show one page at a time
@@ -20,22 +24,18 @@ import (
 // panels, and that no page is empty: a panel without data-on would show on all
 // of them, and one with a mistyped name on none.
 func TestAdminPages(t *testing.T) {
-	for _, file := range []string{"web/exchange.html", "web/tower.html"} {
-		raw, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		html := string(raw)
-		m := regexp.MustCompile(`const PAGES = \[([^\]]*)\]`).FindStringSubmatch(html)
-		if m == nil {
-			t.Fatalf("%s: no list of pages", file)
-		}
+	for _, file := range []string{"exchange.html", "tower.html"} {
+		html := web.Page(file)
 		panels := map[string]int{}
-		for _, p := range strings.Split(m[1], ",") {
-			p = strings.Trim(p, ` "`)
+		menu := regexp.MustCompile(`<a href="#/(\w+)" data-page="(\w+)">`).FindAllStringSubmatch(html, -1)
+		if len(menu) < 3 {
+			t.Fatalf("%s: found only %d links in the menu", file, len(menu))
+		}
+		for _, m := range menu {
+			p := m[1]
 			panels[p] = 0
-			if !strings.Contains(html, `<a href="#/`+p+`" data-page="`+p+`">`) {
-				t.Errorf("%s: the menu has no link to %q", file, p)
+			if m[2] != p {
+				t.Errorf("%s: the link to %q says it's %q", file, p, m[2])
 			}
 			if !strings.Contains(html, `body[data-page=`+p+`] [data-on]:not([data-on=`+p+`])`) {
 				t.Errorf("%s: page %q doesn't hide the other pages' panels", file, p)
@@ -69,85 +69,54 @@ func TestAdminPages(t *testing.T) {
 	}
 }
 
-// TestCoinLogos: every coin has its logo, and the wallet's page, the admin page
-// and the extension's small window draw the same ones.
+// TestCoinLogos: every coin has its logo (web/shared/logos.js), and Solana's
+// colours are defined once in every page that draws it.
 func TestCoinLogos(t *testing.T) {
-	var first map[string]string
-	for _, file := range []string{"web/index.html", "web/exchange.html", "web/extension-small.js"} {
-		raw, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
+	logos := map[string]bool{}
+	for _, m := range regexp.MustCompile(`(?m)^\s*(\w+): '.+',$`).FindAllStringSubmatch(web.Page("shared/logos.js"), -1) {
+		logos[m[1]] = true
+	}
+	ids := []string{"btc", "ltc", basics.SolID}
+	for _, c := range nodes.EVMChains {
+		ids = append(ids, c.ID)
+	}
+	for _, id := range ids {
+		if !logos[id] {
+			t.Errorf("no logo for %s", id)
 		}
-		_, rest, ok := strings.Cut(string(raw), "const LOGOS = {")
-		if !ok {
-			t.Fatalf("%s: no logos", file)
-		}
-		list, _, _ := strings.Cut(rest, "};")
-		logos := map[string]string{}
-		for _, m := range regexp.MustCompile(`(?m)^\s*(\w+): '(.*)',\r?$`).FindAllStringSubmatch(list, -1) {
-			logos[m[1]] = m[2]
-		}
-		ids := []string{"btc", "ltc", basics.SolID}
-		for _, c := range nodes.EVMChains {
-			ids = append(ids, c.ID)
-		}
-		for _, id := range ids {
-			if logos[id] == "" {
-				t.Errorf("%s: no logo for %s", file, id)
-			}
-		}
-		if first == nil {
-			first = logos
-		}
-		for id := range logos {
-			if logos[id] != first[id] {
-				t.Errorf("%s: %s isn't the logo web/index.html has", file, id)
-			}
-		}
-		// Solana's colours are defined once in the page itself.
-		page := strings.Replace(file, ".js", ".html", 1)
-		if raw, err = os.ReadFile(page); err != nil || !strings.Contains(string(raw), `id="solG"`) {
-			t.Errorf("%s: Solana's colours are missing (%v)", page, err)
+	}
+	for _, page := range []string{"index.html", "exchange.html", "extension-small.html"} {
+		if n := strings.Count(web.Page(page), `id="solG"`); n != 1 {
+			t.Errorf("%s has Solana's colours %d times", page, n)
 		}
 	}
 }
 
-// TestCopiedOnce: each page is one file, so a few small pieces of script are in
-// several of them on purpose. They have to stay the same: a fix to one that
-// misses the others is how a hole comes back.
-func TestCopiedOnce(t *testing.T) {
-	read := func(file string) string {
-		raw, err := os.ReadFile(file)
+// TestNothingFromElsewhere: as the privacy page says, there are no cookies, and
+// nothing in the pages comes from other sites or is sent to them.
+func TestNothingFromElsewhere(t *testing.T) {
+	outside := regexp.MustCompile(`(?i)(?:src|action)\s*=\s*["']?(?:https?:)?//|<link[^>]+href=["']?(?:https?:)?//|url\(["']?(?:https?:)?//|@import|<iframe|document\.cookie|sendBeacon|google-analytics|gtag\(`)
+	pages := 0
+	err := fs.WalkDir(os.DirFS("web"), ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !slices.Contains([]string{".html", ".js", ".css"}, path.Ext(p)) || strings.HasSuffix(p, "_test.js") {
+			return err
+		}
+		b, err := os.ReadFile("web/" + p)
+		if pages++; outside.Match(b) {
+			t.Errorf("web/%s has %q; the privacy page says there's no such thing", p, outside.Find(b))
+		}
+		return err
+	})
+	if err != nil || pages < 80 {
+		t.Errorf("looked at only %d files: %v", pages, err)
+	}
+	for _, p := range sourceFiles(t) {
+		b, err := os.ReadFile(p)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return strings.ReplaceAll(string(raw), "\r\n", "\n")
-	}
-	for _, p := range []struct {
-		from, to string
-		files    []string
-	}{
-		{"const esc = ", ";\n", []string{"web/index.html", "web/exchange.html", "web/tower.html", "web/reserves.html"}},
-		{"const usd = ", ";\n", []string{"web/index.html", "web/exchange.html"}},
-		{"const money = p => {", "\n};\n", []string{"web/index.html", "web/exchange.html"}},
-		{"const setHTML = ", "}; ", []string{"web/exchange.html", "web/tower.html"}},
-		{"const themeWords = ", "};\n", []string{"web/exchange.html", "web/tower.html"}},
-		{"const longList = ", "\n};\n", []string{"web/exchange.html", "web/tower.html"}},
-		{"function renderOperator(v) {", "\n}\n", []string{"web/exchange.html", "web/tower.html"}},
-	} {
-		first := ""
-		for i, file := range p.files {
-			_, rest, ok := strings.Cut(read(file), p.from)
-			body, _, ok2 := strings.Cut(rest, p.to)
-			if !ok || !ok2 {
-				t.Errorf("%s: no %q", file, p.from)
-				continue
-			}
-			if i == 0 {
-				first = body
-			} else if body != first {
-				t.Errorf("%s: its %q isn't the one %s has", file, p.from, p.files[0])
-			}
+		if strings.Contains(string(b), "Set-Cookie") || strings.Contains(string(b), "SetCookie(") {
+			t.Errorf("%s sets a cookie", p)
 		}
 	}
 }

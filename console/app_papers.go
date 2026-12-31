@@ -13,31 +13,22 @@ package main
 // date (TestPapers holds some of it against the code).
 
 import (
-	"embed"
 	"html"
 	"net/http"
 	"strings"
 
 	"castlekeep-console/door"
+	"castlekeep-console/web"
 )
-
-//go:embed web/paper.html web/privacy.html web/terms.html web/licences.txt
-var papers embed.FS
-
-// paper is one of these texts as it's in the program.
-func paper(name string) string {
-	b, _ := papers.ReadFile("web/" + name)
-	return strings.ReplaceAll(string(b), "\r\n", "\n")
-}
 
 // paperPages are the pages by their path.
 var paperPages = func() map[string]string {
 	page := func(title, about, body string) string {
-		return strings.NewReplacer("{{TITLE}}", title, "{{ABOUT}}", about, "{{BODY}}", body).Replace(paper("paper.html"))
+		return strings.NewReplacer("{{TITLE}}", title, "{{ABOUT}}", about, "{{BODY}}", body).Replace(web.Page("paper.html"))
 	}
 	return map[string]string{
-		"/privacy":  page("Privacy", "What this Castlekeep server keeps about you, who else sees something, and how to take it away.", paper("privacy.html")),
-		"/terms":    page("Terms", "The terms for using this Castlekeep server. Test networks only: the coins have no value.", paper("terms.html")),
+		"/privacy":  page("Privacy", "What this Castlekeep server keeps about you, who else sees something, and how to take it away.", web.Page("privacy.html")),
+		"/terms":    page("Terms", "The terms for using this Castlekeep server. Test networks only: the coins have no value.", web.Page("terms.html")),
 		"/licences": page("Licences", "Other people's code inside Castlekeep, and its licences.", licencesBody()),
 	}
 }()
@@ -46,7 +37,7 @@ var paperPages = func() map[string]string {
 func licencesBody() string {
 	var b strings.Builder
 	b.WriteString("<h1>Licences</h1>\n<p class=\"lede\">Castlekeep is built on other people's work. These are the parts inside it, each with its licence.</p>\n")
-	for _, p := range strings.Split(paper("licences.txt"), "\n==== ")[1:] {
+	for _, p := range strings.Split(web.Page("licences.txt"), "\n==== ")[1:] {
 		name, text, _ := strings.Cut(p, "\n")
 		b.WriteString("<details><summary>" + html.EscapeString(name) + "</summary><pre>" + html.EscapeString(strings.TrimSpace(text)) + "</pre></details>\n")
 	}

@@ -1,0 +1,12 @@
+    <!-- Buying regularly, folded. -->
+    <details class="fold nousd" id="regBox" hidden>
+      <summary>Buy regularly<span id="regCount"></span></summary>
+      <ul class="reglist" id="regList"></ul>
+      <p class="hint tt">Your wallet buys by itself while it's open, with your cash on the exchange. One that's due while it's closed is bought once you open it. If you close your vault, it stops.</p>
+      <form id="regForm">
+        <div class="field"><label for="regUSD">Dollars</label><input id="regUSD" type="number" min="1" step="any" inputmode="decimal" placeholder="50">
+          <select id="regEvery" aria-label="How often"><option value="day">every day</option><option value="week" selected>every week</option><option value="2weeks">every two weeks</option><option value="month">every month</option></select></div>
+        <div class="field"><label for="regMost">Price limit</label><input id="regMost" type="number" min="0" step="any" inputmode="decimal" placeholder="none" style="max-width:160px"></div>
+        <button class="btn block" type="submit" id="regGo">Buy now and every week</button>
+      </form>
+    </details>

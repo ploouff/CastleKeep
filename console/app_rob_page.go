@@ -5,18 +5,14 @@ package main
 // The page of "Try to rob it" (app_rob.go) on the website, at /rob.
 
 import (
-	_ "embed"
 	"net/http"
 	"strings"
 
 	"castlekeep-console/door"
+	"castlekeep-console/web"
 )
 
-//go:embed web/rob.html
-var robHTML string
-
-//go:embed web/rob.js
-var robJS string
+var robHTML, robJS = web.Page("rob.html"), web.Page("rob.js")
 
 const robHead = `
 <meta name="description" content="You run a crooked exchange. One bitcoin sits in a vault you share with a customer. Get more than your part.">

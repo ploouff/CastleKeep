@@ -4,35 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <script>
-// Light or dark colours: "ck-theme" in this browser (light, dark, or none =
-// follow the computer's own setting). Set before the page draws.
-(() => {
-  const root = document.documentElement, dark = matchMedia("(prefers-color-scheme: dark)");
-  const pick = () => { let t = ""; try { t = localStorage.getItem("ck-theme") || ""; } catch (e) {} return t === "light" || t === "dark" ? t : "auto"; };
-  const apply = () => { const t = pick(); root.dataset.theme = t === "auto" ? (dark.matches ? "dark" : "light") : t; };
-  apply();
-  dark.addEventListener("change", apply);
-  addEventListener("storage", e => { if (e.key === "ck-theme") apply(); });
-})();
+/*part shared/theme.js*/
 </script>
 <title>Rob this vault: Castlekeep</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='2' y='4' width='28' height='24' rx='5' fill='%232D5D4C'/%3E%3Ccircle cx='16' cy='16' r='5.5' fill='none' stroke='white' stroke-width='2.5'/%3E%3Cpath d='M16 7.5v3M16 21.5v3M7.5 16h3M21.5 16h3' stroke='white' stroke-width='2.5'/%3E%3C/svg%3E">
 <style>
-:root{
-  --paper:#E8ECF0; --panel:#F6F8F9; --ink:#17212B; --steel:#55636F; --rule:#C3CCD5; --rule-soft:#D8DEE4;
-  --pine:#2D5D4C; --pine-tint:#DAE7E0; --slate:#3E5878; --slate-tint:#DCE3EC; --amber:#AD7210; --amber-tint:#F3E5C9; --amber-ink:#7a4f08;
-  --card:#fff; --pine-btn:#2D5D4C; --pine-hover:#244c3e;
-  --display:"Bahnschrift","DIN Alternate","DIN 2014","Barlow","Roboto Condensed","Arial Narrow",sans-serif;
-  --body:"Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;
-  --mono:"Cascadia Mono",Consolas,"SF Mono",ui-monospace,monospace;
-  color-scheme:light;
-}
-:root[data-theme=dark]{
-  color-scheme:dark;
-  --paper:#11171D; --panel:#182028; --ink:#E3E8ED; --steel:#9BA8B4; --rule:#34414D; --rule-soft:#29343E;
-  --pine:#5BAA8C; --pine-tint:#1E372E; --slate:#93AFD0; --slate-tint:#223140; --amber:#D69D3E; --amber-tint:#3A2D16; --amber-ink:#E3BC6E;
-  --card:#1F2830; --pine-btn:#2F6E57; --pine-hover:#38806A;
-}
+/*part shared/colours.css*/
 *{box-sizing:border-box}
 html{background:var(--paper)}
 body{margin:0;font:16px/1.55 var(--body);color:var(--ink);font-variant-numeric:tabular-nums}
