@@ -57,7 +57,7 @@ func TestTidyBooks(t *testing.T) {
 		ws[1].Tick()
 	}
 	a, b := ws[0], ws[1]
-	ok(b.EthOrder("eth", "sell", unit)) // so it can buy
+	ok(b.Order("eth", "sell", unit)) // so it can buy
 	p := x.evm["eth"].price
 	place := func(w *Wallet, side string, price int64) int {
 		t.Helper()

@@ -228,7 +228,7 @@ func TestCrowd(t *testing.T) {
 			gone.Add(1)
 			return
 		}
-		engines := []Engine{&walletEngine{w: w, id: "btc", info: cfg.Info}}
+		engines := []Engine{newWalletEngine(w, "btc", cfg.Info, "")}
 		page := pageMux(w, engines)
 		ask := func(path string) error {
 			r := httptest.NewRecorder()

@@ -114,7 +114,7 @@ func (e *bookEnv) open(w *Wallet) {
 func (e *bookEnv) capacity(w *Wallet) {
 	e.t.Helper()
 	if isEVM(e.chain) {
-		e.ok(w.EthCapacity(e.chain, oneCoin))
+		e.ok(w.Capacity(e.chain, oneCoin))
 	} else {
 		e.ok(w.Capacity(e.chain, oneCoin))
 	}

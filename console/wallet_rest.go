@@ -37,13 +37,8 @@ func (w *Wallet) busyHere() bool {
 	if w.swap != nil || len(w.asked) > 0 || w.regularNow() {
 		return true
 	}
-	for _, wc := range w.chains {
-		if v := wc.vault; v != nil && v.closed == "" && !v.stuck() && (v.wait != nil || len(v.splices) > 0) {
-			return true
-		}
-	}
-	for _, we := range w.evm {
-		if v := we.vault; v != nil && v.closed == "" && v.exitTx == "" && (v.wait != nil || v.capPending || len(v.states) == 0) {
+	for _, v := range w.vaultsHere() {
+		if v.busy() {
 			return true
 		}
 	}

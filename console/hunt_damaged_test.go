@@ -78,7 +78,7 @@ func TestDamagedFiles(t *testing.T) {
 	e.ok(e.w.Swap("btc", "eth", unit/100))
 	if rand.New(rand.NewSource(seed)).Intn(2) == 0 {
 		e.ok(e.w.Exit("ltc"))
-		e.ok(e.w.EthSettle("eth"))
+		e.ok(e.w.Settle("eth"))
 	}
 	e.x.Tick()
 	tw.Tick()

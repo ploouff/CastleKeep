@@ -47,7 +47,7 @@ func (w *Wallet) watchOld(wc *wChain) {
 			continue
 		}
 		before := v.sweepKind
-		w.sureOf(wc, v, false)
+		w.sureOf(btcHeld{w, wc, v}, false)
 		w.watch(wc, v)
 		if v.closed == "" {
 			w.closeOld(wc, v)

@@ -349,7 +349,7 @@ func runPrices(t *testing.T, chain string) {
 	t.Run("TradeNowOnTheChart", func(t *testing.T) {
 		e.t = t
 		if isEVM(chain) {
-			e.ok(e.alice.EthOrder(chain, "sell", lot))
+			e.ok(e.alice.Order(chain, "sell", lot))
 		} else {
 			e.ok(e.alice.Order(chain, "sell", lot))
 		}

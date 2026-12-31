@@ -271,16 +271,16 @@ func TestPublicEVMNetwork(t *testing.T) {
 	if _, _, n, _ := s.w.EthVault("eth"); n != 1 {
 		t.Fatalf("state #0 not agreed (%d states)", n)
 	}
-	s.ok(s.w.EthOrder("eth", "sell", 4_000_000))
-	s.ok(s.w.EthCapacity("eth", 5_000_000))
+	s.ok(s.w.Order("eth", "sell", 4_000_000))
+	s.ok(s.w.Capacity("eth", 5_000_000))
 	s.tick()
-	s.ok(s.w.EthCapacity("eth", 1_000_000))
+	s.ok(s.w.Capacity("eth", 1_000_000))
 	s.tick()
 	u, e, _, _ := s.w.EthVault("eth")
 	if want := int64(6_000_000) - capacityFee(5_000_000) - capacityFee(1_000_000); u != want || e != 16_000_000-u {
 		t.Fatalf("split after two top-ups: %d / %d (want yours %d)", u, e, want)
 	}
-	s.ok(s.w.EthSettle("eth"))
+	s.ok(s.w.Settle("eth"))
 	s.tick()
 	if _, _, _, closed := s.w.EthVault("eth"); closed != "settled" {
 		t.Fatalf("not settled: %q", closed)
@@ -300,12 +300,12 @@ func TestPublicEVMNetwork(t *testing.T) {
 	s.ok(s.w.EthOpen("eth", 10_000_000, false))
 	s.tick()
 	s.ok(s.w.Admin("eth", "offline", 0))
-	s.ok(s.w.EthExit("eth"))
+	s.ok(s.w.Exit("eth"))
 	s.tick()
-	s.refused(s.w.EthClaim("eth"), "window is still running")
+	s.refused(s.w.Claim("eth"), "window is still running")
 	nodeCall(t, s.url, "evm_increaseTime", 121)
 	nodeCall(t, s.url, "evm_mine")
-	s.ok(s.w.EthClaim("eth"))
+	s.ok(s.w.Claim("eth"))
 	s.tick()
 	if _, _, _, closed := s.w.EthVault("eth"); closed != "finalized" {
 		t.Fatalf("not paid out: %q", closed)
@@ -319,8 +319,8 @@ func TestPublicEVMNetwork(t *testing.T) {
 	if _, _, n, _ := s.w.EthVault("eth"); n != 1 || s.we.vault.pq == nil {
 		t.Fatalf("quantum-resistant state #0 not agreed (%d states)", n)
 	}
-	s.ok(s.w.EthOrder("eth", "sell", 3_000_000))
-	s.ok(s.w.EthSettle("eth"))
+	s.ok(s.w.Order("eth", "sell", 3_000_000))
+	s.ok(s.w.Settle("eth"))
 	s.tick()
 	if _, _, _, closed := s.w.EthVault("eth"); closed != "settled" {
 		t.Fatalf("quantum-resistant vault not settled: %q", closed)

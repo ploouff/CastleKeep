@@ -267,77 +267,16 @@ func (w *Wallet) heardShow(err error) {
 // it doesn't ask by itself: then the wallet looks now and then. (w.mu held.)
 func (w *Wallet) showTick(now time.Time) {
 	asked := w.showNow.Swap(false)
+	for _, v := range w.vaultsHere() {
+		if asked {
+			w.show(v)
+		}
+	}
 	for _, wc := range w.chains {
 		for _, v := range wc.vaults() {
-			if !asked && (v.closed != "" || !v.exitSeen || now.Sub(v.shown) < showEvery) {
-				continue
+			if again := v.closed == "" && v.exitSeen && now.Sub(v.shown) >= showEvery; asked && v != wc.vault || !asked && again {
+				w.show(btcHeld{w, wc, v})
 			}
-			v.shown = now
-			w.showUTXO(wc, v)
 		}
 	}
-	for _, we := range w.evm {
-		if v := we.vault; asked && v != nil && v.mined && len(v.states) > 0 {
-			w.showEVM(we, v)
-		}
-	}
-}
-
-func (w *Wallet) showUTXO(wc *wChain, v *wVault) {
-	if len(v.states) == 0 {
-		return
-	}
-	var r LookResp
-	if w.call("/v1/vault/look", LookReq{Account: w.Account, Chain: wc.id, VaultID: v.id, Have: v.latest().Index, Gens: len(v.gens)}, &r) != nil || !r.PutBack {
-		return
-	}
-	if r.Index > v.latest().Index { // this wallet's file is even older
-		v.sure = false
-		w.showNow.Store(true)
-		return
-	}
-	rec := saveVault(v.def, v.gens, v.states)
-	req := ShowReq{Account: w.Account, Chain: wc.id, VaultID: v.id, Gens: rec.Gens, States: rec.States[max(0, r.Index):]}
-	for i := range req.States {
-		if !req.States[i].Revoked {
-			req.States[i].USecret = nil // ours until the exchange has given up its own
-		}
-		if i < len(req.States)-1 { // (a request has a size limit, and only the newest one's count)
-			req.States[i].UserSigE, req.States[i].ExchSigU = nil, nil
-		}
-	}
-	if v.spliceTx != nil && !v.spliceFinished {
-		req.Splice = txRec(v.spliceTx)
-	}
-	w.shownTo(wc.id, req, v.log)
-}
-
-func (w *Wallet) showEVM(we *wEth, v *wEthVault) {
-	var r LookResp
-	if w.call("/v1/vault/look", LookReq{Account: w.Account, Chain: we.id, VaultID: v.key(), Have: v.latest().Index}, &r) != nil || !r.PutBack {
-		return
-	}
-	if r.Index > v.latest().Index {
-		v.sure = false
-		w.showNow.Store(true)
-		return
-	}
-	w.shownTo(we.id, ShowReq{Account: w.Account, Chain: we.id, VaultID: v.key(), EVM: wEthStateRecs(v.states[max(0, r.Index):])}, v.log)
-}
-
-func (w *Wallet) shownTo(chain string, req ShowReq, log func(string, ...any)) {
-	var r ShowResp
-	if err := w.call("/v1/vault/show", req, &r); err != nil {
-		log("The exchange was put back from an older copy of its records and didn't take what your wallet has: %v", err)
-		return
-	}
-	if r.Took == 0 {
-		return
-	}
-	msg := "The exchange was put back from an older copy of its records. Your wallet gave it your newest balance in this vault. Cash from trades since that copy may be missing."
-	if r.SettleOnly {
-		msg += " This vault can't trade any more: press Settle to get your share back, then lock your coins again."
-	}
-	log("%s", msg)
-	w.notify(chain, msg)
 }

@@ -104,7 +104,7 @@ func TestSplitSwap(t *testing.T) {
 	s.ok(s.w.Open("ltc", oneCoin))
 	s.ok(s.w.EthOpen("eth", oneCoin, false))
 	s.mineAll()
-	s.ok(s.w.EthCapacity("eth", oneCoin))
+	s.ok(s.w.Capacity("eth", oneCoin))
 	s.ok(s.w.Capacity("ltc", oneCoin))
 	s.mineAll()
 	ethShare := oneCoin - capacityFee(oneCoin)
@@ -214,7 +214,7 @@ func TestSplitSwap(t *testing.T) {
 		s.ok(s.w.Order("ltc", "sell", 1_000_000))
 		s.ok(s.w.Settle("btc"))
 		s.ok(s.w.Settle("ltc"))
-		s.ok(s.w.EthSettle("eth"))
+		s.ok(s.w.Settle("eth"))
 		s.mineAll()
 		for _, c := range []string{"btc", "ltc"} {
 			if _, _, _, closed, _ := s.w.Vault(c); closed != "settled" {

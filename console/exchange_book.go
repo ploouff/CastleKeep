@@ -1114,21 +1114,6 @@ func (o *wOrder) over(rest int64, now time.Time) {
 	o.Rest = max(o.Rest, rest)
 }
 
-func (w *Wallet) vaultID(chain string) (string, error) {
-	if isEVM(chain) {
-		_, v, err := w.ethVault(chain)
-		if err != nil {
-			return "", err
-		}
-		return v.key(), nil
-	}
-	_, v, err := w.openVault(chain)
-	if err != nil {
-		return "", err
-	}
-	return v.id, nil
-}
-
 // PlaceOrder puts a limit order in the book. Anything that matches straight
 // away is signed at once; the rest is signed as it fills (see Tick).
 func (w *Wallet) PlaceOrder(chain, side string, price, sats int64) (int, error) {
@@ -1349,48 +1334,32 @@ func (w *Wallet) signFills(chain string) error {
 		}
 	}
 	for i := 0; i < 50; i++ {
-		var uh []byte
-		var before int64
-		var offered *bool
-		if isEVM(chain) {
-			we, v, err := w.ethVault(chain)
-			if err != nil || len(v.states) == 0 || v.exchFault != "" {
-				return nil
-			}
-			if v.offered { // a trade that was never finished: its cash is free again
-				if err := w.dropEVM(we, v); err != nil {
+		v, err := w.here(chain)
+		if err != nil || mayTrade(v) != nil {
+			return nil
+		}
+		hash, err := v.nextHash() // (a trade that was never finished: its cash is free again)
+		if err != nil {
+			return err
+		}
+		if isUSD(chain) {
+			return nil // no order book, so no fills
+		}
+		offered := &v.held().offered
+		purses := map[string]*heldBase{} // the dollar vaults the next one may be paid from
+		share := map[string]int64{}      // the user's side of each
+		for _, usd := range payable {
+			if p, err := w.here(usd); err == nil && mayTrade(p) == nil && quiet(p) {
+				if _, err := p.nextHash(); err != nil {
 					return err
 				}
-			}
-			if isUSD(chain) {
-				return nil // no order book, so no fills
-			}
-			before, offered = v.latest().UserSats, &v.offered
-		} else {
-			_, v, err := w.openVault(chain)
-			if err != nil || v.exchFault != "" {
-				return nil
-			}
-			if uh, err = w.nextHash(chain, v); err != nil {
-				return err
-			}
-			before, offered = v.latest().UserSats, &v.offered
-		}
-		purses := map[string]*wEthVault{} // the dollar vaults the next one may be paid from
-		for _, usd := range payable {
-			if we, v, err := w.ethVault(usd); err == nil && len(v.states) > 0 && v.exchFault == "" && v.wait == nil {
-				if v.offered {
-					if err := w.dropEVM(we, v); err != nil {
-						return err
-					}
-				}
-				purses[usd], v.offered = v, true
+				purses[usd], share[usd], p.held().offered = p.held(), p.now().User, true
 			}
 		}
 		var f FillOffer
-		if err := w.ask(offered, "/v1/fills/next", FillReq{Account: w.Account, Chain: chain, UHash: uh, Proto: centProto}, &f); err != nil {
-			for _, v := range purses {
-				v.offered = *offered
+		if err := w.ask(offered, "/v1/fills/next", FillReq{Account: w.Account, Chain: chain, UHash: hash, Proto: centProto}, &f); err != nil {
+			for _, p := range purses {
+				p.offered = *offered
 			}
 			return err
 		}
@@ -1398,8 +1367,8 @@ func (w *Wallet) signFills(chain string) error {
 		if o := w.orders[f.OrderID]; f.Pay != nil && o != nil {
 			with = o.With
 		}
-		for usd, v := range purses { // (one that isn't known: any of them)
-			v.offered = f.Pay != nil && (with == usd || purses[with] == nil)
+		for usd, p := range purses { // (one that isn't known: any of them)
+			p.offered = f.Pay != nil && (with == usd || purses[with] == nil)
 		}
 		giveUp := func() {
 			w.dropNow(chain)
@@ -1454,21 +1423,18 @@ func (w *Wallet) signFills(chain string) error {
 			giveUp()
 			return userErr("The exchange offered a fill that doesn't match any order of yours. Not signing it.")
 		}
-		want := before - f.Sats
-		if f.Side == "buy" {
-			want = before + f.Sats
-		}
+		want := v.now().after(f.Side, f.Sats).User
 		if f.Pay != nil {
 			pays := (cost + fee) * usdCent
 			err := w.swapStart(&wSwap{From: with, To: chain, Sats: pays, Got: f.Sats, PriceFrom: perDollar, PriceTo: f.Price, Fee: fee,
-				Sell: *f.Pay, Want: purses[with].latest().UserSats - pays, Buy: *f.Leg, WantBuy: want, SellFirst: true, Order: o.ID, Priced: true, Over: over})
+				Sell: *f.Pay, Want: share[with] - pays, Buy: *f.Leg, WantBuy: want, SellFirst: true, Order: o.ID, Priced: true, Over: over})
 			if err != nil {
 				return err
 			}
 			continue
 		}
 		// (The order's rest, the history and the message follow once it's finished: tradeDone.)
-		if err := w.swapAgree(chain, *f.Leg, want, tradeNote{Kind: "fill", Side: f.Side, Price: f.Price, Sats: f.Sats, Fee: fee, Order: o.ID, Priced: true, Cost: cost, Over: over}); err != nil {
+		if err := w.agreeTo(chain, *f.Leg, want, tradeNote{Kind: "fill", Side: f.Side, Price: f.Price, Sats: f.Sats, Fee: fee, Order: o.ID, Priced: true, Cost: cost, Over: over}); err != nil {
 			w.dropNow(chain) // (only an offer that wasn't signed)
 			return err
 		}

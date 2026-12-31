@@ -247,7 +247,7 @@ func TestBuyInterrupted(t *testing.T) {
 				e.w.notices = nil
 				// Out again, for the next round's new vault.
 				if chain == "eth" {
-					e.ok(e.w.EthSettle(chain))
+					e.ok(e.w.Settle(chain))
 				} else {
 					e.ok(e.w.Settle(chain))
 				}
@@ -301,7 +301,7 @@ func TestBuyWaitsAndStops(t *testing.T) {
 	settle := func(chain string) {
 		t.Helper()
 		if isEVM(chain) {
-			e.ok(e.w.EthSettle(chain))
+			e.ok(e.w.Settle(chain))
 		} else {
 			e.ok(e.w.Settle(chain))
 		}
@@ -339,7 +339,7 @@ func TestBuyWaitsAndStops(t *testing.T) {
 		} else {
 			e.ee.MineEth(1, 0)
 			e.w.tick()
-			e.ok(e.w.EthExit(chain))
+			e.ok(e.w.Exit(chain))
 		}
 		n, _ := e.histOf("buy")
 		ends(chain, "you requested an exit", false)

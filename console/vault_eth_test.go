@@ -82,7 +82,7 @@ func (s *splitEth) within(what string, want int64) {
 func (s *splitEth) open() {
 	s.t.Helper()
 	s.ok(s.w.EthOpen(s.chain, oneCoin, s.pq))
-	s.refused(s.w.EthOrder(s.chain, "sell", 1000), "hasn't confirmed")
+	s.refused(s.w.Order(s.chain, "sell", 1000), "hasn't confirmed")
 	s.mine(1) // the deposit confirms; the wallet agrees state #0 with the exchange
 	if _, _, n, _ := s.w.EthVault(s.chain); n != 1 {
 		s.t.Fatalf("state #0 wasn't agreed (%d states)", n)
@@ -92,7 +92,7 @@ func (s *splitEth) open() {
 func (s *splitEth) finish() {
 	s.t.Helper()
 	s.skipDay()
-	s.ok(s.w.EthClaim(s.chain))
+	s.ok(s.w.Claim(s.chain))
 	s.mine(1)
 }
 
@@ -116,8 +116,8 @@ func runSplitEVM(t *testing.T, chain string, pq bool) {
 	t.Run("NormalTradeAndSettle", func(t *testing.T) {
 		s := newSplitEth(t, chain)
 		s.open()
-		s.ok(s.w.EthOrder(s.chain, "sell", 60_000_000))
-		s.ok(s.w.EthSettle(s.chain))
+		s.ok(s.w.Order(s.chain, "sell", 60_000_000))
+		s.ok(s.w.Settle(s.chain))
 		s.mine(1)
 		s.within("after settling", -60_000_000)
 	})
@@ -131,17 +131,17 @@ func runSplitEVM(t *testing.T, chain string, pq bool) {
 		us, err := s.w.ethSign(we, v, forSettle, v.latest().split())
 		s.ok(err)
 		s.ok(call(s.w.base, "/v1/eth/settle", EthSettleReq{v.key(), us, s.chain}, &EthSettleResp{}))
-		s.refused(s.w.EthOrder(s.chain, "sell", 10_000_000), "settlement was signed")
+		s.refused(s.w.Order(s.chain, "sell", 10_000_000), "settlement was signed")
 	})
 
 	t.Run("ExchangeOfflineExitAndPayout", func(t *testing.T) {
 		s := newSplitEth(t, chain)
 		s.open()
 		s.ok(s.w.Admin(s.chain, "offline", 0))
-		s.refused(s.w.EthSettle(s.chain), "offline")
-		s.ok(s.w.EthExit(s.chain))
+		s.refused(s.w.Settle(s.chain), "offline")
+		s.ok(s.w.Exit(s.chain))
 		s.mine(1)
-		s.refused(s.w.EthClaim(s.chain), "still running")
+		s.refused(s.w.Claim(s.chain), "still running")
 		s.finish()
 		s.within("deposit back", 0)
 	})
@@ -149,8 +149,8 @@ func runSplitEVM(t *testing.T, chain string, pq bool) {
 	t.Run("ReversalAttackExchangeSubmits", func(t *testing.T) {
 		s := newSplitEth(t, chain)
 		s.open()
-		s.ok(s.w.EthOrder(s.chain, "sell", 60_000_000))
-		s.ok(s.w.EthExit(s.chain))
+		s.ok(s.w.Order(s.chain, "sell", 60_000_000))
+		s.ok(s.w.Exit(s.chain))
 		s.mine(2) // the exit confirms, then the exchange's submission does
 		s.finish()
 		s.within("the sale stands", -60_000_000)
@@ -159,15 +159,15 @@ func runSplitEVM(t *testing.T, chain string, pq bool) {
 	t.Run("MaliciousOldStateWatchtowerWins", func(t *testing.T) {
 		s := newSplitEth(t, chain)
 		s.open()
-		s.ok(s.w.EthOrder(s.chain, "sell", 50_000_000))
+		s.ok(s.w.Order(s.chain, "sell", 50_000_000))
 		for s.x.Cash(s.w.Account) < orderCost(50_000_000, s.x.evm[s.chain].price) {
 			_, err := s.w.AddCash()
 			s.ok(err)
 		}
-		s.ok(s.w.EthOrder(s.chain, "buy", 50_000_000))
+		s.ok(s.w.Order(s.chain, "buy", 50_000_000))
 		s.ok(s.w.Admin(s.chain, "malicious", 0))
-		s.refused(s.w.EthSettle(s.chain), "won't co-sign")
-		s.ok(s.w.EthExit(s.chain))
+		s.refused(s.w.Settle(s.chain), "won't co-sign")
+		s.ok(s.w.Exit(s.chain))
 		s.mine(3) // exit; the exchange submits old #1; the wallet submits #2
 		s.finish()
 		s.within("whole vault back", 0)
@@ -176,14 +176,14 @@ func runSplitEVM(t *testing.T, chain string, pq bool) {
 	t.Run("BuyNewETHAndKeepItWhenExchangeVanishes", func(t *testing.T) {
 		s := newSplitEth(t, chain)
 		s.open()
-		s.ok(s.w.EthCapacity(s.chain, oneCoin))
+		s.ok(s.w.Capacity(s.chain, oneCoin))
 		s.mine(1) // deposit confirms; the wallet agrees the new split
 		if u, e, _, _ := s.w.EthVault(s.chain); u != oneCoin-capacityFee(oneCoin) || e != oneCoin+capacityFee(oneCoin) {
 			t.Fatalf("split after the exchange's deposit: %d / %d", u, e)
 		}
 		// Ask again for more; a second request waits for the first.
-		s.ok(s.w.EthCapacity(s.chain, oneCoin/2))
-		s.refused(s.w.EthCapacity(s.chain, oneCoin/2), "still waiting for a block")
+		s.ok(s.w.Capacity(s.chain, oneCoin/2))
+		s.refused(s.w.Capacity(s.chain, oneCoin/2), "still waiting for a block")
 		s.mine(1)
 		if u, _, _, _ := s.w.EthVault(s.chain); u != oneCoin-capacityFee(oneCoin)-capacityFee(oneCoin/2) {
 			t.Fatalf("your share after a second top-up: %d", u)
@@ -192,9 +192,9 @@ func runSplitEVM(t *testing.T, chain string, pq bool) {
 			_, err := s.w.AddCash()
 			s.ok(err)
 		}
-		s.ok(s.w.EthOrder(s.chain, "buy", 80_000_000))
+		s.ok(s.w.Order(s.chain, "buy", 80_000_000))
 		s.ok(s.w.Admin(s.chain, "offline", 0))
-		s.ok(s.w.EthExit(s.chain))
+		s.ok(s.w.Exit(s.chain))
 		s.mine(2) // the exit confirms; the wallet submits its latest state
 		s.finish()
 		s.within("kept the bought ETH (less two capacity fees)", 79_800_000-capacityFee(oneCoin/2))
@@ -215,8 +215,8 @@ func runSplitEVM(t *testing.T, chain string, pq bool) {
 		s.refused(err, "doesn't check out")
 		// A bad exchange signature: the wallet stops trading.
 		s.x.SetTamper()
-		s.refused(s.w.EthOrder(s.chain, "sell", 10_000_000), "doesn't check out")
-		s.refused(s.w.EthOrder(s.chain, "sell", 10_000_000), "Not trading")
+		s.refused(s.w.Order(s.chain, "sell", 10_000_000), "doesn't check out")
+		s.refused(s.w.Order(s.chain, "sell", 10_000_000), "Not trading")
 		if _, _, n, _ := s.w.EthVault(s.chain); n != 1 {
 			t.Fatalf("%d states; the tampered one must not count", n)
 		}

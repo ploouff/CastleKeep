@@ -1179,10 +1179,10 @@ func (vr *wVaultRec) load() (*wVault, error) {
 		return nil, errors.New("its saved states are missing")
 	}
 	v := &wVault{id: vr.ID, key: vk, def: def, gens: gens, states: states, spliceFinished: vr.SpliceFinished,
-		exchFault: vr.ExchFault, exitSent: vr.ExitSent, published: stateAt(states, vr.Published),
-		publishedBy: vr.PublishedBy, closed: vr.Closed, sweepKind: vr.SweepKind, Events: vr.Events,
-		looks: looks{taken: vr.Taken, copied: len(vr.Next) > 0}, settling: vr.Settling,
-		next: vr.Next, offered: len(vr.Next) > 0, towerOffer: len(vr.Next) > 0, towerHigh: len(vr.Next) > 0, wait: vr.Wait.late(), told: vr.Told}
+		heldBase: heldBase{looks: looks{taken: vr.Taken, copied: len(vr.Next) > 0}, exchFault: vr.ExchFault, offered: len(vr.Next) > 0,
+			settling: vr.Settling, closed: vr.Closed, told: vr.Told, Events: vr.Events},
+		exitSent: vr.ExitSent, published: stateAt(states, vr.Published), publishedBy: vr.PublishedBy, sweepKind: vr.SweepKind,
+		next: vr.Next, towerOffer: len(vr.Next) > 0, towerHigh: len(vr.Next) > 0, wait: vr.Wait.late()}
 	if err := v.loadSplices(vr.Splices); err != nil {
 		return nil, err
 	}
@@ -1581,10 +1581,10 @@ func (w *Wallet) loadFrom(path string, s wSave) error {
 				ok = ok && vr.PQ != nil
 			}
 			if ok && on.still(we.c, we.q, pq, id) {
-				we.vault = &wEthVault{id: id, pq: vr.PQ.load(), states: ethStatesLoad(vr.States), openTx: vr.OpenTx, exitTx: vr.ExitTx,
-					closeTx: vr.CloseTx, closed: vr.Closed, capPending: vr.CapPending, capSats: vr.CapSats,
-					userLast: vr.UserLast, userPend: vr.UserPend, exchFault: vr.ExchFault, Events: vr.Events,
-					offered: true, wait: vr.Wait, capUnsure: vr.CapUnsure, settling: vr.Settling, unproven: vr.Unproven, capFor: vr.CapFor, told: vr.Told}
+				we.vault = &wEthVault{id: id, pq: vr.PQ.load(), states: ethStatesLoad(vr.States), openTx: vr.OpenTx, exitTx: vr.ExitTx, closeTx: vr.CloseTx,
+					heldBase:   heldBase{exchFault: vr.ExchFault, offered: true, settling: vr.Settling, closed: vr.Closed, told: vr.Told, Events: vr.Events},
+					capPending: vr.CapPending, capSats: vr.CapSats, capUnsure: vr.CapUnsure, capFor: vr.CapFor,
+					userLast: vr.UserLast, userPend: vr.UserPend, wait: vr.Wait, unproven: vr.Unproven}
 				if v := we.vault; v.capPending && v.capFor == 0 {
 					v.capFor = len(v.states) // (saved before CapFor)
 				}

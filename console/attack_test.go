@@ -255,7 +255,7 @@ func TestAttackKeptSettleSignature(t *testing.T) {
 		t.Run(chain, func(t *testing.T) {
 			s := newSplitEth(t, chain)
 			s.open()
-			s.ok(s.w.EthOrder(chain, "sell", 60_000_000))
+			s.ok(s.w.Order(chain, "sell", 60_000_000))
 			// The exchange says no, and keeps what it got.
 			var got []EthSettleReq
 			s.w.base = keepsRequests(t, s.w.base, "/v1/eth/settle", func(body []byte) {
@@ -263,27 +263,27 @@ func TestAttackKeptSettleSignature(t *testing.T) {
 				json.Unmarshal(body, &r)
 				got = append(got, r)
 			}, true)
-			if err := s.w.EthSettle(chain); err == nil {
+			if err := s.w.Settle(chain); err == nil {
 				t.Fatal("settled without the exchange")
 			}
 			if len(got) != 1 || len(got[0].UserSig) != 0 {
 				t.Fatalf("the exchange got our settle signature before giving its own: %+v", got)
 			}
-			s.ok(s.w.EthOrder(chain, "buy", 10_000_000)) // nothing was signed, so trading goes on
+			s.ok(s.w.Order(chain, "buy", 10_000_000)) // nothing was signed, so trading goes on
 		})
 	}
 	t.Run("eth, not in a block", func(t *testing.T) {
 		s := newSplitEth(t, "eth")
 		s.open()
-		s.ok(s.w.EthOrder("eth", "sell", 60_000_000))
-		s.ok(s.w.EthSettle("eth"))
+		s.ok(s.w.Order("eth", "sell", 60_000_000))
+		s.ok(s.w.Settle("eth"))
 		v := s.w.evm["eth"].vault
 		v.closeTx, v.closed = "", "" // as if the node had said it failed
 		for id := range s.x.evm["eth"].vaults {
 			s.x.evm["eth"].vaults[id].settling = false // and this exchange doesn't mind
 		}
-		s.refused(s.w.EthOrder("eth", "buy", 10_000_000), "started settling")
-		s.refused(s.w.EthCapacity("eth", 10_000_000), "started settling")
+		s.refused(s.w.Order("eth", "buy", 10_000_000), "started settling")
+		s.refused(s.w.Capacity("eth", 10_000_000), "started settling")
 		if !settlingKept.Match(s.copyFile()) {
 			t.Error("not kept in the wallet's file")
 		}
@@ -363,10 +363,10 @@ func TestAttackLastMoment(t *testing.T) {
 				s.w.UseTower(srv.URL)
 			}
 			s.open()
-			s.ok(s.w.EthOrder(how.chain, "sell", 80_000_000)) // #1: the user has 0.2 of the 1 locked
-			s.ok(s.w.EthOrder(how.chain, "buy", 70_000_000))  // #2: and 0.9
-			s.ok(s.w.Admin(how.chain, "offline", 0))          // "gone"
-			s.ok(s.w.EthExit(how.chain))
+			s.ok(s.w.Order(how.chain, "sell", 80_000_000)) // #1: the user has 0.2 of the 1 locked
+			s.ok(s.w.Order(how.chain, "buy", 70_000_000))  // #2: and 0.9
+			s.ok(s.w.Admin(how.chain, "offline", 0))       // "gone"
+			s.ok(s.w.Exit(how.chain))
 			for i := 0; i < 3; i++ {
 				s.ok(s.ee.MineEth(1, 0))
 				if tw != nil {
@@ -420,8 +420,8 @@ func TestAttackOldCopyLastMoment(t *testing.T) {
 	s := newSplitEth(t, "eth")
 	s.open()
 	early := s.copyFile()
-	s.ok(s.w.EthOrder("eth", "sell", 80_000_000)) // #1: 0.2
-	s.ok(s.w.EthOrder("eth", "buy", 70_000_000))  // #2: 0.9
+	s.ok(s.w.Order("eth", "sell", 80_000_000)) // #1: 0.2
+	s.ok(s.w.Order("eth", "buy", 70_000_000))  // #2: 0.9
 	var xv *xEthVault
 	for _, xv = range s.x.evm["eth"].vaults {
 	}
@@ -436,7 +436,7 @@ func TestAttackOldCopyLastMoment(t *testing.T) {
 	}
 	s.from2(s.copyFile(), func(w *Wallet) { w.AttachEVM("eth", s.ee.Endpoint()) }) // (still so after a restart)
 	s.ok(s.w.Admin("eth", "offline", 0))
-	s.ok(s.w.EthExit("eth"))
+	s.ok(s.w.Exit("eth"))
 	s.mine(2)
 	v = s.w.evm["eth"].vault
 	if cv, err := s.w.evm["eth"].cv(v).readVaultID(v.id); err != nil || !cv.hasBest || cv.bestNonce != 2 {
@@ -463,7 +463,7 @@ func TestAttackHalfSwap(t *testing.T) {
 		}
 		v := w.chains[chain].vault
 		w.mu.Lock()
-		h, err := w.nextHash(chain, v)
+		h, err := btcHeld{w, w.chains[chain], v}.nextHash()
 		w.mu.Unlock()
 		e.ok(err)
 		l.VaultID, l.UHash = v.id, h
@@ -529,7 +529,7 @@ func TestAttackHalfSwap(t *testing.T) {
 		} else {
 			v0 = w.chains[to].vault.latest().UserSats
 		}
-		err := w.swapAgree(to, r.Buy, v0+r.Got, tradeNote{Kind: "swap-buy", Side: "buy", Price: r.PriceTo, Sats: r.Got})
+		err := w.agreeTo(to, r.Buy, v0+r.Got, tradeNote{Kind: "swap-buy", Side: "buy", Price: r.PriceTo, Sats: r.Got})
 		w.dropNow(from)
 		w.mu.Unlock()
 		e.ok(err)
@@ -553,7 +553,7 @@ func TestAttackSmallerSale(t *testing.T) {
 			return SwapLeg{Chain: chain, VaultID: w.evm[chain].vault.key()}
 		}
 		v := w.chains[chain].vault
-		h, err := w.nextHash(chain, v)
+		h, err := btcHeld{w, w.chains[chain], v}.nextHash()
 		e.ok(err)
 		return SwapLeg{Chain: chain, VaultID: v.id, UHash: h}
 	}
@@ -584,7 +584,7 @@ func TestAttackSmallerSale(t *testing.T) {
 		w.mu.Unlock()
 		second := ask(leg(small), many/50)
 		w.mu.Lock()
-		e.ok(w.swapAgree(from, second.Sell, before-many/50, tradeNote{Kind: "swap-sell", Side: "sell", Price: second.PriceFrom, Sats: many / 50}))
+		e.ok(w.agreeTo(from, second.Sell, before-many/50, tradeNote{Kind: "swap-sell", Side: "sell", Price: second.PriceFrom, Sats: many / 50}))
 		var err error
 		if isEVM(big) {
 			we := w.evm[big]

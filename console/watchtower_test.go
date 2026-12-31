@@ -275,9 +275,9 @@ func TestTowerSettlementDropped(t *testing.T) {
 		t.Cleanup(srv.Close)
 		s.w.UseTower(srv.URL)
 		s.open()
-		s.ok(s.w.EthOrder("eth", "sell", 50_000_000))
-		s.ok(s.w.EthOrder("eth", "buy", 50_000_000))
-		s.ok(s.w.EthSettle("eth"))
+		s.ok(s.w.Order("eth", "sell", 50_000_000))
+		s.ok(s.w.Order("eth", "buy", 50_000_000))
+		s.ok(s.w.Settle("eth"))
 		s.w.Tick() // (it tells the watchtower)
 		v := s.w.evm["eth"].vault
 		if s.w.Lookout()[0].Going {
@@ -320,10 +320,10 @@ func runTowerEVM(t *testing.T, chain string, pq bool) {
 	t.Cleanup(srv.Close)
 	s.w.UseTower(srv.URL)
 	s.open()
-	s.ok(s.w.EthOrder(chain, "sell", 50_000_000))
-	s.ok(s.w.EthOrder(chain, "buy", 50_000_000))
+	s.ok(s.w.Order(chain, "sell", 50_000_000))
+	s.ok(s.w.Order(chain, "buy", 50_000_000))
 	s.ok(s.w.Admin(chain, "malicious", 0))
-	s.ok(s.w.EthExit(chain))
+	s.ok(s.w.Exit(chain))
 	// The wallet closes here.
 	away := func() {
 		s.ok(s.ee.MineEth(1, 0))

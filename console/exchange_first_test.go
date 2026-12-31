@@ -143,7 +143,7 @@ func firstCoins(t *testing.T, chains []string) {
 		e.refused(err, "you have one")
 		// And out: the coins come back to the wallet.
 		if isEVM(chain) {
-			e.ok(e.w.EthSettle(chain))
+			e.ok(e.w.Settle(chain))
 		} else {
 			e.ok(e.w.Settle(chain))
 		}

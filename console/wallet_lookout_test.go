@@ -177,7 +177,7 @@ func TestLookoutEVM(t *testing.T) {
 		s := newSplitEth(t, c.chain)
 		s.pq = c.pq
 		s.open()
-		s.ok(s.w.EthOrder(c.chain, "sell", 10_000_000))
+		s.ok(s.w.Order(c.chain, "sell", 10_000_000))
 		l := s.w.Lookout()
 		if len(l) != 1 || l[0].Going || l[0].Name != c.name {
 			t.Fatalf("%s: it asks %+v", c.chain, l)
@@ -193,7 +193,7 @@ func TestLookoutEVM(t *testing.T) {
 			s.ok(s.ee.MineEth(1, 0))
 		}
 		if c.pq { // (from an older copy of the wallet, say)
-			s.ok(s.w.EthExit(c.chain))
+			s.ok(s.w.Exit(c.chain))
 			we.vault.exitTx = ""
 		} else {
 			theirs(xe.c.exitCall(xe.addr, we.vault.id))

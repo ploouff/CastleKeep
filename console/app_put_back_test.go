@@ -243,6 +243,22 @@ func TestPutBackBehind(t *testing.T) {
 			t.Fatal("it never published what it knows")
 		}
 	})
+	t.Run("EVMRestarted", func(t *testing.T) { // the wallet too, in the meantime
+		e, copy := start(t, false)
+		for i := 0; i < 3; i++ {
+			e.ok(e.trade(third, "sell", 1_000_000))
+		}
+		share := e.agree(third)
+		e.putBack(copy)
+		e.restartWallet()
+		for i := 0; i < 3; i++ {
+			e.w.Tick()
+		}
+		if got := e.agree(third); got != share {
+			t.Fatalf("share %d, was %d", got, share)
+		}
+		e.ok(e.trade(third, "sell", 1_000_000))
+	})
 	t.Run("EVM", func(t *testing.T) {
 		e, copy := start(t, false)
 		for i := 0; i < 6; i++ {
@@ -259,7 +275,7 @@ func TestPutBackBehind(t *testing.T) {
 		if got := e.agree(third); got != share-1_000_000 {
 			t.Fatalf("share %d after one more trade", got)
 		}
-		e.ok(e.w.EthSettle(third))
+		e.ok(e.w.Settle(third))
 	})
 	t.Run("Quantum", func(t *testing.T) {
 		e := newFinish(t)

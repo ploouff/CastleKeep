@@ -933,7 +933,6 @@ func (w *Wallet) buyStep(chain string, b *wBuy) error {
 	if do == "" || err != nil {
 		return err
 	}
-	evm := isEVM(chain)
 	switch do {
 	case "first":
 		return w.firstGet(chain, b)
@@ -947,7 +946,7 @@ func (w *Wallet) buyStep(chain string, b *wBuy) error {
 			}
 			w.mu.Unlock()
 		}
-		if evm {
+		if isEVM(chain) {
 			err = w.EthOpen(chain, b.Lock, false)
 		} else {
 			err = w.Open(chain, b.Lock)
@@ -966,12 +965,7 @@ func (w *Wallet) buyStep(chain string, b *wBuy) error {
 		}
 		return err
 	case "add":
-		var err error
-		if evm {
-			err = w.EthCapacity(chain, b.Add)
-		} else {
-			err = w.Capacity(chain, b.Add)
-		}
+		err := w.Capacity(chain, b.Add)
 		if err == nil {
 			if !isUSD(chain) {
 				w.NoteEvent("capacity", chain, b.Add, 0)
@@ -1010,9 +1004,6 @@ func (w *Wallet) buyStep(chain string, b *wBuy) error {
 	}
 	if b.With != "" {
 		return w.swapFor(b.With, chain, 0, b.Sats, b.Most, 0, b.Rate)
-	}
-	if evm {
-		return w.ethOrderAt(chain, "buy", b.Sats, b.Most, b.Rate, true)
 	}
 	return w.orderAt(chain, "buy", b.Sats, b.Most, b.Rate, true)
 }
@@ -1102,14 +1093,6 @@ func (w *Wallet) buyNext(chain string, b *wBuy) string {
 		return ""
 	}
 	return "add"
-}
-
-// noVault: there's no vault at all: a deposit that failed leaves none (w.mu held).
-func (w *Wallet) noVault(chain string) bool {
-	if we := w.evm[chain]; we != nil {
-		return we.vault == nil
-	}
-	return w.chains[chain].vault == nil
 }
 
 // ------------------------------------------------------------------ the page

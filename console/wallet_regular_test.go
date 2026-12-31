@@ -184,7 +184,7 @@ func TestRegularBuys(t *testing.T) {
 
 		// The user settles: it doesn't open a new vault by itself.
 		if isEVM(chain) {
-			e.ok(e.w.EthSettle(chain))
+			e.ok(e.w.Settle(chain))
 		} else {
 			e.ok(e.w.Settle(chain))
 		}

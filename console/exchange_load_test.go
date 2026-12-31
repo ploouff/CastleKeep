@@ -149,7 +149,7 @@ func TestManyWallets(t *testing.T) {
 		all("0 agree", func(i int, w *Wallet) error { w.Tick(); return nil })
 	}
 	all("0 first sale", func(i int, w *Wallet) error { // so there is something to buy back
-		err := w.EthOrder("eth", "sell", unit)
+		err := w.Order("eth", "sell", unit)
 		if i < btc {
 			err = errors.Join(err, w.Order("btc", "sell", 10_000_000))
 		}
@@ -192,11 +192,10 @@ func TestManyWallets(t *testing.T) {
 		})
 		var mine []int
 		every(1500*time.Millisecond, func() {
-			chain, order := "eth", w.EthOrder
+			chain, order := "eth", w.Order
 			amt := int64(1+rnd.Intn(20)) * unit / 1000
 			if hasBTC && rnd.Intn(2) == 0 {
 				chain, amt = "btc", amt/50
-				order = func(chain, side string, sats int64) error { return w.Order(chain, side, sats) }
 			}
 			side := []string{"sell", "buy"}[rnd.Intn(2)]
 			switch p := rnd.Intn(10); {

@@ -387,7 +387,7 @@ func TestFeeDollars(t *testing.T) {
 	e.fees(50, 10)
 	// Moving dollars is free both ways.
 	e.paid("moving in", -800_000, 0, func() { e.moveIn(8000 * unit) })
-	e.paid("moving out", 1_000, 0, func() { e.ok(e.w.EthOrder(usdThird, "sell", 10*unit)) })
+	e.paid("moving out", 1_000, 0, func() { e.ok(e.w.Order(usdThird, "sell", 10*unit)) })
 	e.setCash(0)
 	const sats = 3_000_000
 	for _, chain := range []string{"btc", third} {
@@ -582,7 +582,7 @@ func TestFeeAgreed(t *testing.T) {
 
 	// The page showed another one.
 	e.fees(50, 10)
-	page := &walletEngine{w: e.w, id: "btc", info: e.btc.cfg.Info}
+	page := newWalletEngine(e.w, "btc", e.btc.cfg.Info, "")
 	shown := func(f int64) *int64 { return &f }
 	e.refused(page.Do(ActionReq{Action: "order", Side: "buy", Sats: sats, Fee: shown(10)}), "fee is 0.5% now, and it was 0.1% when you looked")
 	e.refused(page.Do(ActionReq{Action: "buy", Sats: sats, Fee: shown(0)}), "it took none when you looked")

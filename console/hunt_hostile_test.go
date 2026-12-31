@@ -649,7 +649,7 @@ func TestHostile(t *testing.T) {
 		case k < 5:
 			what = "order"
 			if isEVM(c) {
-				err = w.EthOrder(c, side, sats)
+				err = w.Order(c, side, sats)
 			} else {
 				err = w.Order(c, side, sats)
 			}
@@ -662,14 +662,14 @@ func TestHostile(t *testing.T) {
 		case k < 13:
 			what = "capacity"
 			if isEVM(c) {
-				err = w.EthCapacity(c, unit/10)
+				err = w.Capacity(c, unit/10)
 			} else {
 				err = w.Capacity(c, unit/10)
 			}
 		case k < 14:
 			what = "settle"
 			if isEVM(c) {
-				err = w.EthSettle(c)
+				err = w.Settle(c)
 			} else {
 				err = w.Settle(c)
 			}
@@ -881,14 +881,14 @@ func TestLies(t *testing.T) {
 		was, slack := int64(0), int64(60_000)
 		if c == "eth" {
 			was, slack = e.w.EthBalance(c), 3_000_000 // gas
-			err := e.w.EthExit(c)
+			err := e.w.Exit(c)
 			e.ok(e.ee.MineEth(1, 0))
 			e.w.Tick()
 			e.ok(e.ee.MineEth(1, 0))
 			e.w.Tick()
 			e.ok(e.ee.MineEth(1, e.ee.cfg.ExitDelay+1))
 			e.w.Tick()
-			err2 := e.w.EthClaim(c)
+			err2 := e.w.Claim(c)
 			e.ok(e.ee.MineEth(1, 0))
 			e.w.Tick()
 			if v := e.w.evm[c].vault; v.closed == "" {
@@ -989,7 +989,7 @@ func TestLies(t *testing.T) {
 				asked[c] += sats
 			}
 			if evm {
-				err = e.w.EthOrder(c, side, sats)
+				err = e.w.Order(c, side, sats)
 			} else {
 				err = e.w.Order(c, side, sats)
 			}
@@ -1004,7 +1004,7 @@ func TestLies(t *testing.T) {
 		case pick < 15:
 			what, asked[c] = "capacity", asked[c]+capacityFee(sats)
 			if evm {
-				err = e.w.EthCapacity(c, sats)
+				err = e.w.Capacity(c, sats)
 				if v := e.w.evm[c].vault; v != nil && v.capFor >= 0 && v.capSats == sats {
 					a := ask{v.key(), v.capFor}
 					asks[a] = max(asks[a], capacityFee(sats))
@@ -1015,7 +1015,7 @@ func TestLies(t *testing.T) {
 		case pick < 16:
 			what = "settle"
 			if evm {
-				err = e.w.EthSettle(c)
+				err = e.w.Settle(c)
 			} else {
 				err = e.w.Settle(c)
 			}

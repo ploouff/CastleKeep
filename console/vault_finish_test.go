@@ -148,7 +148,7 @@ var restarts = []string{"", "wallet", "exchange", "both"}
 
 func (e *finishEnv) trade(chain, side string, sats int64) error {
 	if isEVM(chain) {
-		return e.w.EthOrder(chain, side, sats)
+		return e.w.Order(chain, side, sats)
 	}
 	return e.w.Order(chain, side, sats)
 }
@@ -244,7 +244,7 @@ func (e *finishEnv) ready(chains ...string) {
 	e.mineAll()
 	for _, c := range chains {
 		if isEVM(c) {
-			e.ok(e.w.EthCapacity(c, oneCoin))
+			e.ok(e.w.Capacity(c, oneCoin))
 		} else {
 			e.ok(e.w.Capacity(c, oneCoin))
 		}
@@ -675,7 +675,7 @@ func TestFinishCapacity(t *testing.T) {
 			add := int64(1_000_000)
 			e.w.notices = nil
 			e.line.lose(path, map[bool]int{true: 2, false: 1}[path == "/v1/eth/commit"], request)
-			err := e.w.EthCapacity(third, add)
+			err := e.w.Capacity(third, add)
 			never := false
 			if path == "/v1/eth/capacity" {
 				e.unfinished(err)
@@ -701,7 +701,7 @@ func TestFinishCapacity(t *testing.T) {
 			if got := e.agree(third); got != want {
 				t.Fatalf("%s: share %s, want %s", what, fmtCoin(got, ""), fmtCoin(want, ""))
 			}
-			e.ok(e.w.EthOrder(third, "sell", 10_000))
+			e.ok(e.w.Order(third, "sell", 10_000))
 		}
 	}
 }
@@ -717,7 +717,7 @@ func TestFinishQuantum(t *testing.T) {
 		for _, who := range restarts {
 			share, next := e.agree(third), e.w.evm[third].vault.pq.book.next
 			e.line.lose("/v1/eth/commit", 2, request)
-			e.unfinished(e.w.EthOrder(third, "sell", 100_000))
+			e.unfinished(e.w.Order(third, "sell", 100_000))
 			e.restart(who)
 			e.w.Tick()
 			if got := e.agree(third); got != share-100_000 {
@@ -806,13 +806,13 @@ func TestFinishExit(t *testing.T) {
 		e.ready(third)
 		cash, trades := e.x.Cash(e.w.Account), len(e.w.hist)
 		e.line.lose("/v1/eth/commit", 1000, true)
-		e.unfinished(e.w.EthOrder(third, "sell", sats))
-		e.ok(e.w.EthExit(third))
+		e.unfinished(e.w.Order(third, "sell", sats))
+		e.ok(e.w.Exit(third))
 		e.mineAll()
 		e.ok(e.ee.MineEth(0, 86400))
 		e.x.Tick()
 		e.w.Tick()
-		e.ok(e.w.EthClaim(third))
+		e.ok(e.w.Claim(third))
 		e.mineAll()
 		if v := e.w.evm[third].vault; v.closed == "" || v.wait != nil {
 			t.Fatalf("closed %q, waiting %v", v.closed, v.wait != nil)

@@ -95,7 +95,7 @@ func TestDollarOrders(t *testing.T) {
 			if n, want := held(), orderCost(sats, low)*usdCent; n != want {
 				t.Fatalf("%d set aside, want %d", n, want)
 			}
-			e.refused(e.w.EthOrder(usdThird, "sell", usd), "set")
+			e.refused(e.w.Order(usdThird, "sell", usd), "set")
 			if q, err := e.w.BuyQuote(BuyReq{Chain: chain, Sats: coinsFor(usd/usdCent, price), With: usdThird}); err == nil || !q.NeedCash {
 				t.Fatalf("a buy with dollars that are set aside: %+v, %v", q, err)
 			}
@@ -140,7 +140,7 @@ func TestDollarOrders(t *testing.T) {
 			// Settling the dollar vault ends the orders it was going to pay for.
 			id, err = e.w.Place(chain, OrderSpec{Side: "buy", Price: low, Sats: sats, With: usdThird})
 			e.ok(err)
-			e.ok(e.w.EthSettle(usdThird))
+			e.ok(e.w.Settle(usdThird))
 			if m := e.mine1(chain, id); m.Status != "cancelled" {
 				t.Fatalf("%+v", m)
 			}
@@ -269,7 +269,7 @@ func TestSendDollars(t *testing.T) {
 	e.refused(sendErr(ask(5*unit, false)), "no dollars to send")
 	e.moveIn(100 * unit)
 	e.refused(sendErr(ask(5*unit, false)), "settle it first")
-	e.ok(w.EthSettle(usdThird))
+	e.ok(w.Settle(usdThird))
 	e.mineAll()
 	e.mineAll()
 	if e.usd() != 100*unit {

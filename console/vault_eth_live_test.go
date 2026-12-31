@@ -21,7 +21,7 @@ import (
 
 type liveSite struct {
 	*publicEnv
-	page *walletEthEngine
+	page *walletEngine
 	stop chan struct{}
 	wg   sync.WaitGroup
 }
@@ -183,8 +183,8 @@ func TestNodeSilent(t *testing.T) {
 
 	s.ok(s.w.EthOpen("eth", 10_000_000, false))
 	s.tick()
-	s.ok(s.w.EthOrder("eth", "sell", 4_000_000))
-	s.ok(s.w.EthExit("eth"))
+	s.ok(s.w.Order("eth", "sell", 4_000_000))
+	s.ok(s.w.Exit("eth"))
 	s.tick()
 	before := page.Snapshot()
 	if before.NodeDown != "" || before.Vault.Status != "exit_window" || before.WalletSats == 0 {

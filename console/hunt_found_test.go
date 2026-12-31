@@ -156,7 +156,7 @@ func TestStoppedWhileSending(t *testing.T) {
 			if _, _, n, closed := s.w.EthVault("eth"); n != 1 || closed != "" {
 				t.Fatalf("the vault was forgotten: %d states, closed %q", n, closed)
 			}
-			s.from2(s.asSent(func() error { return s.w.EthSettle("eth") }), attach)
+			s.from2(s.asSent(func() error { return s.w.Settle("eth") }), attach)
 			s.mine(1)
 			if _, _, _, closed := s.w.EthVault("eth"); closed != "settled" {
 				t.Fatalf("after settling, the vault is %q", closed)
@@ -321,11 +321,7 @@ func TestOrdersEndWithVault(t *testing.T) {
 				e.ok(err)
 				stop, err := e.alice.PlaceStop(chain, "sell", e.price/2, 1_000_000, e.price/2, false)
 				e.ok(err)
-				if isEVM(chain) {
-					e.ok(map[string]func(string) error{"settle": e.alice.EthSettle, "exit": e.alice.EthExit}[how](chain))
-				} else {
-					e.ok(map[string]func(string) error{"settle": e.alice.Settle, "exit": e.alice.Exit}[how](chain))
-				}
+				e.ok(map[string]func(string) error{"settle": e.alice.Settle, "exit": e.alice.Exit}[how](chain))
 				e.mine()
 				e.mine()
 				for _, id := range []int{open, stop} {
@@ -497,7 +493,7 @@ func TestOrdersHoldCoins(t *testing.T) {
 			evm := isEVM(chain)
 			trade := func(w *Wallet, side string, sats int64) error {
 				if evm {
-					return w.EthOrder(chain, side, sats)
+					return w.Order(chain, side, sats)
 				}
 				return w.Order(chain, side, sats)
 			}
@@ -518,7 +514,7 @@ func TestOrdersHoldCoins(t *testing.T) {
 			e.refused(trade(e.alice, "sell", oneCoin/4+1), "free to sell")
 			e.ok(trade(e.alice, "sell", oneCoin/4))
 			if evm {
-				e.refused(e.alice.EthCapacity(chain, oneCoin), "Cancel an order first")
+				e.refused(e.alice.Capacity(chain, oneCoin), "Cancel an order first")
 			} else {
 				e.refused(e.alice.Capacity(chain, oneCoin), "Cancel an order first")
 			}
@@ -1072,7 +1068,7 @@ func TestBookNoGiveaway(t *testing.T) {
 			_, err = e.bob.PlaceOrder(chain, "buy", low, sats)
 			e.ok(err)
 			if isEVM(chain) {
-				e.ok(e.alice.EthSettle(chain))
+				e.ok(e.alice.Settle(chain))
 			} else {
 				e.ok(e.alice.Settle(chain))
 			}
@@ -1275,7 +1271,7 @@ func TestCapacityNeverSent(t *testing.T) {
 				s.ok(s.w.Exit("btc"))
 			}
 			s.eng.Mine(1)
-			if vv := (&walletEngine{}).vaultView(s.w.chains["btc"], v, 0); vv.Status != "exit_window" || vv.Locked != v.gens[1].vaultAmt {
+			if vv := (&btcPage{}).vaultView(s.w.chains["btc"], v, 0); vv.Status != "exit_window" || vv.Locked != v.gens[1].vaultAmt {
 				t.Fatalf("the page says %q, %d locked", vv.Status, vv.Locked)
 			}
 			by := "exchange"
@@ -1374,8 +1370,8 @@ func TestCapacityFailedUnheard(t *testing.T) {
 	s := newSplitEth(t, "eth")
 	s.ok(s.w.EthOpen("eth", unit, false))
 	s.mine(1)
-	s.ok(s.w.EthExit("eth"))
-	s.ok(s.w.EthCapacity("eth", unit/10))
+	s.ok(s.w.Exit("eth"))
+	s.ok(s.w.Capacity("eth", unit/10))
 	s.ok(s.ee.MineEth(1, 0))
 	v, xv := s.w.evm["eth"].vault, s.x.evm["eth"].vaults[s.w.evm["eth"].vault.key()]
 	fund, lost := xv.fundTx, 0
@@ -1441,7 +1437,7 @@ func TestDiskFullOnce(t *testing.T) {
 		s := newSplitEth(t, "eth")
 		s.ok(s.w.EthOpen("eth", unit, false))
 		s.mine(1)
-		run(s.splitEnv, func() error { return s.w.EthOrder("eth", "sell", unit/10) },
+		run(s.splitEnv, func() error { return s.w.Order("eth", "sell", unit/10) },
 			func() bool { return s.x.evm["eth"].vaults[s.w.evm["eth"].vault.key()].pend != nil })
 	})
 }

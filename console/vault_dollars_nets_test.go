@@ -144,7 +144,7 @@ func dollarsTwoNetworks(t *testing.T, net string) {
 	id2, err := e.w.Place("btc", OrderSpec{Side: "buy", Price: low, Sats: sats, With: two})
 	e.ok(err)
 	left := e.agree(two)
-	e.ok(e.w.EthSettle(two))
+	e.ok(e.w.Settle(two))
 	e.mineAll()
 	if a, b := e.mine1("btc", id1), e.mine1("btc", id2); a.Status != "open" || b.Status != "cancelled" {
 		t.Fatalf("after settling %s: %s and %s", two, a.Status, b.Status)

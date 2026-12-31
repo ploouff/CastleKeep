@@ -53,10 +53,10 @@ func TestSplitSignedLocally(t *testing.T) {
 		}
 	}
 	s.open()
-	s.ok(s.w.EthCapacity("pol", oneCoin)) // the exchange signs its fund()
+	s.ok(s.w.Capacity("pol", oneCoin)) // the exchange signs its fund()
 	s.mine(1)
-	s.ok(s.w.EthOrder("pol", "sell", 30_000_000))
-	s.ok(s.w.EthSettle("pol"))
+	s.ok(s.w.Order("pol", "sell", 30_000_000))
+	s.ok(s.w.Settle("pol"))
 	s.mine(1)
 	if _, _, _, closed := s.w.EthVault("pol"); closed != "settled" {
 		t.Fatalf("vault: %q", closed)

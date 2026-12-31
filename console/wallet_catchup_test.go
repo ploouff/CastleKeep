@@ -345,8 +345,8 @@ func TestOldCopyUnregistered(t *testing.T) {
 				t.Fatalf("the vault wasn't found: %+v", v)
 			}
 			s.toldOf("found it again: 1 ETH of it is yours")
-			s.ok(s.w.EthOrder("eth", "sell", unit/10))
-			s.ok(s.w.EthSettle("eth"))
+			s.ok(s.w.Order("eth", "sell", unit/10))
+			s.ok(s.w.Settle("eth"))
 			s.mine(1)
 			if _, _, _, closed := s.w.EthVault("eth"); closed != "settled" {
 				t.Fatalf("closed %q", closed)
@@ -382,7 +382,7 @@ func TestOldCopyHalfRegistered(t *testing.T) {
 			if v := s.w.evm["eth"].vault; v == nil || v.key() != key || len(v.states) != 1 {
 				t.Fatalf("the vault wasn't found: %+v", v)
 			}
-			s.ok(s.w.EthSettle("eth"))
+			s.ok(s.w.Settle("eth"))
 		})
 	}
 }
@@ -400,18 +400,18 @@ func TestOldCopyGuess(t *testing.T) {
 	v.id = new(big.Int).Add(guess, big.NewInt(1000)) // the guess was wrong
 	old := s.copyFile()
 	s.mine(1)
-	s.ok(s.w.EthOrder("eth", "sell", unit/10))
+	s.ok(s.w.Order("eth", "sell", unit/10))
 	// The file is opened while its node hasn't seen the block yet, then has.
 	s.from2(old, func(w *Wallet) { w.AttachEVM("eth", s.ee.Endpoint()) })
 	we := s.w.evm["eth"]
 	s.w.mu.Lock()
-	s.ok(s.w.ethSureOf(we, we.vault, true))
+	s.ok(s.w.sureOf(evmHeld{s.w, we, we.vault}, true))
 	s.w.mu.Unlock()
 	s.w.Tick()
 	if v := we.vault; v == nil || v.id.Cmp(guess) != 0 || len(v.states) != 2 || v.openWhy != "" {
 		t.Fatalf("the vault wasn't taken over: %+v", v)
 	}
-	s.ok(s.w.EthOrder("eth", "sell", unit/10))
+	s.ok(s.w.Order("eth", "sell", unit/10))
 }
 
 // TestOldCopyLeaving: a copy from before the vault was registered, opened while
@@ -426,8 +426,8 @@ func TestOldCopyLeaving(t *testing.T) {
 			s.ok(s.w.EthOpen("eth", unit, pq))
 			old := s.copyFile()
 			s.mine(1)
-			s.ok(s.w.EthOrder("eth", "sell", unit/10))
-			s.ok(s.w.EthExit("eth"))
+			s.ok(s.w.Order("eth", "sell", unit/10))
+			s.ok(s.w.Exit("eth"))
 			s.mine(1)
 			s.from2(old, func(w *Wallet) { w.AttachEVM("eth", s.ee.Endpoint()) })
 			s.w.Tick()
@@ -486,7 +486,7 @@ func TestOldCopyCapacity(t *testing.T) {
 			s.ok(s.w.EthOpen("eth", unit, false))
 			s.mine(1)
 			old := s.copyFile()
-			s.ok(s.w.EthCapacity("eth", unit/2))
+			s.ok(s.w.Capacity("eth", unit/2))
 			if mined {
 				s.ok(s.ee.MineEth(1, 0))
 			}
@@ -497,8 +497,8 @@ func TestOldCopyCapacity(t *testing.T) {
 			if l := s.w.evm["eth"].vault.latest(); l.Index != 1 || l.ExchSats != unit/2+capacityFee(unit/2) {
 				t.Fatalf("the buying capacity isn't in the newest state: %+v", l)
 			}
-			s.ok(s.w.EthOrder("eth", "sell", unit/10))
-			s.ok(s.w.EthSettle("eth"))
+			s.ok(s.w.Order("eth", "sell", unit/10))
+			s.ok(s.w.Settle("eth"))
 		})
 	}
 }
@@ -521,7 +521,7 @@ func TestOldCopyOffer(t *testing.T) {
 				s.w.Tick()
 				old := s.copyFile()
 				v := s.vault()
-				h, err := s.w.nextHash("btc", v)
+				h, err := btcHeld{s.w, s.w.chains["btc"], v}.nextHash()
 				s.ok(err)
 				off, err := s.x.order(OrderReq{VaultID: v.id, Side: "sell", Sats: oneCoin / 10, UHash: h})
 				s.ok(err)
@@ -578,7 +578,7 @@ func TestOldCopyOffer(t *testing.T) {
 		if p := s.x.evm["eth"].vaults[id].pend; p != nil {
 			t.Fatalf("the offer is still out: %+v", p)
 		}
-		s.ok(s.w.EthOrder("eth", "sell", unit/10))
+		s.ok(s.w.Order("eth", "sell", unit/10))
 	})
 }
 
@@ -853,10 +853,10 @@ func TestOldCopyEthereum(t *testing.T) {
 			s.ok(s.w.EthOpen("eth", unit, pq))
 			unregistered := s.copyFile()
 			s.mine(1)
-			s.ok(s.w.EthOrder("eth", "sell", unit/10))
+			s.ok(s.w.Order("eth", "sell", unit/10))
 			early := s.copyFile()
-			s.ok(s.w.EthOrder("eth", "sell", unit/10))
-			s.ok(s.w.EthCapacity("eth", unit))
+			s.ok(s.w.Order("eth", "sell", unit/10))
+			s.ok(s.w.Capacity("eth", unit))
 			capacity := s.copyFile()
 			s.ee.MineEth(1, 0) // (the wallet doesn't sign the new split yet)
 			s.x.Tick()
@@ -877,7 +877,7 @@ func TestOldCopyEthereum(t *testing.T) {
 			for what, data := range map[string][]byte{"no vault": empty, "not registered": unregistered, "early": early, "capacity": capacity} {
 				back(data)
 				s.w.Tick()
-				s.ok(s.w.EthOrder("eth", "sell", unit/100))
+				s.ok(s.w.Order("eth", "sell", unit/100))
 				left -= unit / 100
 				check(what, left)
 				if v := s.w.evm["eth"].vault; pq && v.pq.book.next < len(v.states) {
@@ -886,7 +886,7 @@ func TestOldCopyEthereum(t *testing.T) {
 			}
 			back(empty)
 			s.refused(s.w.EthOpen("eth", unit/10, false), "just found it again")
-			s.ok(s.w.EthSettle("eth"))
+			s.ok(s.w.Settle("eth"))
 			s.mine(1)
 			back(early)
 			s.mine(1)
@@ -1072,7 +1072,7 @@ func TestOldCopyLeftUnregistered(t *testing.T) {
 			key := s.w.evm["eth"].vault.key()
 			s.ok(s.ee.MineEth(1, 0)) // nobody tells the exchange
 			old := s.copyFile()
-			s.ok(s.w.EthExit("eth"))
+			s.ok(s.w.Exit("eth"))
 			s.ok(s.ee.MineEth(1, 0))
 			if v := s.x.evm["eth"].vaults[key]; v != nil {
 				t.Fatalf("the exchange has %+v", v)
@@ -1085,10 +1085,10 @@ func TestOldCopyLeftUnregistered(t *testing.T) {
 			if v == nil || v.key() != key || v.closed != "" {
 				t.Fatalf("the copy lost the vault: %+v", v)
 			}
-			s.refused(s.w.EthClaim("eth"), "")
+			s.refused(s.w.Claim("eth"), "")
 			s.skipDay()
 			before := s.w.EthBalance("eth")
-			s.ok(s.w.EthClaim("eth"))
+			s.ok(s.w.Claim("eth"))
 			s.mine(1)
 			if got := s.w.EthBalance("eth") - before; got < unit-1_000_000 {
 				t.Fatalf("got %d back of %d", got, int64(unit))
@@ -1207,7 +1207,7 @@ func TestOldCopyExchangeAway(t *testing.T) {
 			s.ok(s.w.EthOpen("eth", unit, pq))
 			old := s.copyFile()
 			s.mine(1)
-			s.ok(s.w.EthOrder("eth", "sell", unit/10))
+			s.ok(s.w.Order("eth", "sell", unit/10))
 			s.x.evm["eth"].mode = "offline"
 			s.from2(old, func(w *Wallet) { w.AttachEVM("eth", s.ee.Endpoint()) })
 			s.w.Tick()
@@ -1217,8 +1217,8 @@ func TestOldCopyExchangeAway(t *testing.T) {
 			if v := s.w.evm["eth"].vault; len(v.states) != 2 || v.openWhy != "" {
 				t.Fatalf("%d states, waiting for %q", len(v.states), v.openWhy)
 			}
-			s.ok(s.w.EthOrder("eth", "sell", unit/10))
-			s.ok(s.w.EthSettle("eth"))
+			s.ok(s.w.Order("eth", "sell", unit/10))
+			s.ok(s.w.Settle("eth"))
 		})
 	}
 }
@@ -1277,7 +1277,7 @@ func TestOldCopyOtherCapacity(t *testing.T) {
 	v.capPending, v.capUnsure, v.capSats = true, true, unit/20 // as while asking for it
 	old := s.copyFile()
 	v.capPending, v.capUnsure = false, false
-	s.ok(s.w.EthCapacity("eth", unit/10))
+	s.ok(s.w.Capacity("eth", unit/10))
 	s.from2(old, func(w *Wallet) { w.AttachEVM("eth", s.ee.Endpoint()) })
 	s.w.Tick()
 	s.mine(1)
@@ -1285,7 +1285,7 @@ func TestOldCopyOtherCapacity(t *testing.T) {
 	if v = s.w.evm["eth"].vault; len(v.states) != 2 || v.capPending || v.latest().ExchSats != unit/10+capacityFee(unit/10) {
 		t.Fatalf("still waiting (%v): %+v", v.capPending, v.latest())
 	}
-	s.ok(s.w.EthOrder("eth", "sell", unit/10))
+	s.ok(s.w.Order("eth", "sell", unit/10))
 }
 
 // TestTooManyRequests: a server that is asked too often turns requests away
@@ -1464,10 +1464,10 @@ func runUnasked(t *testing.T, chain string, pq bool) {
 		if n := s.w.unfinishedNote(chain); !strings.Contains(n, "never asked for") || !strings.Contains(n, "Request an exit") {
 			t.Fatalf("the page says %q", n)
 		}
-		s.refused(s.w.EthOrder(chain, "sell", 1000), "never asked for")
+		s.refused(s.w.Order(chain, "sell", 1000), "never asked for")
 		s.ok(s.w.Admin(chain, "offline", 0))
 		was := s.w.EthBalance(chain)
-		s.ok(s.w.EthExit(chain))
+		s.ok(s.w.Exit(chain))
 		s.mine(1)
 		s.mine(1)
 		s.finish()
@@ -1505,7 +1505,7 @@ func runUnasked(t *testing.T, chain string, pq bool) {
 			s, back, adds := start(t)
 			we := s.w.evm[chain]
 			ask := s.w.capAsk(we, we.vault, 1, small)
-			s.ok(s.w.EthCapacity(chain, small))
+			s.ok(s.w.Capacity(chain, small))
 			asking := s.copyFile()
 			settle(s)
 			want := oneCoin - capacityFee(small)
@@ -1524,7 +1524,7 @@ func runUnasked(t *testing.T, chain string, pq bool) {
 	t.Run("AskedBeforeTheUpdate", func(t *testing.T) {
 		// The wallet's file and the exchange are from before requests were signed.
 		s, back, _ := start(t)
-		s.ok(s.w.EthCapacity(chain, small))
+		s.ok(s.w.Capacity(chain, small))
 		file := s.copyFile()
 		old := regexp.MustCompile(`,?\s*"CapFor":\s*1`).ReplaceAll(file, nil)
 		if bytes.Equal(old, file) {
@@ -1551,13 +1551,13 @@ func runUnasked(t *testing.T, chain string, pq bool) {
 		}))
 		defer srv.Close()
 		s.w.base = srv.URL
-		s.refused(s.w.EthCapacity(chain, small), "No.")
+		s.refused(s.w.Capacity(chain, small), "No.")
 		s.w.base = real
 		back(s.copyFile())
 		settle(s)
 		if l := s.w.evm[chain].vault.latest(); l.Index != 1 || l.UserSats != oneCoin-capacityFee(small) || l.ExchSats != small+capacityFee(small) {
 			t.Fatalf("the buying capacity isn't in the newest state: %+v", l)
 		}
-		s.ok(s.w.EthOrder(chain, "sell", small/2))
+		s.ok(s.w.Order(chain, "sell", small/2))
 	})
 }

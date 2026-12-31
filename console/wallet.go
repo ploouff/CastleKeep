@@ -8,14 +8,12 @@ package main
 
 import (
 	"encoding/hex"
-	"fmt"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/btcsuite/btcd/btcec/v2"
 	"github.com/btcsuite/btcd/btcutil"
-	"github.com/btcsuite/btcd/chaincfg/chainhash"
 	"github.com/btcsuite/btcd/wire"
 )
 
@@ -28,7 +26,7 @@ type wChain struct {
 }
 
 type wVault struct {
-	looks  // is the newest state in the file the newest there is? (wallet_catchup.go)
+	heldBase
 	id     string
 	key    *btcec.PrivateKey
 	def    *vaultDef
@@ -38,11 +36,9 @@ type wVault struct {
 
 	spliceTx       *wire.MsgTx
 	spliceFinished bool
-	exchFault      string // set when the exchange broke the protocol
 
 	// unfinished steps (vault_finish.go)
 	next    []byte     // the secret for the next state: the exchange gets its hash with each request; saved
-	offered bool       // the exchange may hold an offer made with next, to drop before the next request
 	wait    *tradeNote // the newest state's commit is sent, but its answer isn't in; what to write down then; saved
 	waitWhy string     // why not
 
@@ -53,18 +49,13 @@ type wVault struct {
 	splices    []*wSplice // splices signed and sent without an answer; saved
 
 	exitSent    bool
-	exitSeen    bool   // an exit request for it is on the chain, or waiting
-	told        string // what vaultNews said last (wallet_lookout.go); saved
-	settling    bool   // both sides signed to settle it (errSettling); saved
+	exitSeen    bool // an exit request for it is on the chain, or waiting
 	settleTx    *wire.MsgTx
 	closeTx     *wire.MsgTx // whatever closed the vault (settlement, pay-back or a published state)
-	closeSure   bool        // and that's in a block
 	published   *pstate
 	publishedBy string
-	closed      string
 	sweepKind   string
 	sweepSure   bool // the penalty sweep is in a block
-	Events      []string
 }
 
 // Wallet is one user's wallet program, at one exchange. For each further
@@ -179,9 +170,8 @@ func (w *Wallet) forgetNodes() {
 	}
 }
 
-func (v *wVault) log(f string, a ...any) { v.Events = append(v.Events, fmt.Sprintf(f, a...)) }
-func (v *wVault) gen() *vgen             { return v.gens[len(v.gens)-1] }
-func (v *wVault) latest() *pstate        { return v.states[len(v.states)-1] }
+func (v *wVault) gen() *vgen      { return v.gens[len(v.gens)-1] }
+func (v *wVault) latest() *pstate { return v.states[len(v.states)-1] }
 
 // WalletScript is the wallet's address for receiving coins: a new one each
 // time coins have arrived at the last (wallet_addresses.go).
@@ -366,7 +356,7 @@ func (w *Wallet) open(chain string, sats int64, hidden bool) error {
 		return err
 	}
 	before := wc.vault
-	wc.vault = &wVault{looks: looks{sure: true}, id: keys.VaultID, key: vk, def: def, gens: []*vgen{g}, states: []*pstate{s0}, fund: fund}
+	wc.vault = &wVault{heldBase: heldBase{looks: looks{sure: true}}, id: keys.VaultID, key: vk, def: def, gens: []*vgen{g}, states: []*pstate{s0}, fund: fund}
 	kind := "a new vault"
 	if hidden {
 		kind = "a new hidden-key vault"
@@ -415,159 +405,6 @@ func (wc *wChain) buildDeposit(script []byte, sats int64) (*wire.MsgTx, error) {
 	}
 }
 
-// ------------------------------------------------------------------ trading
-
-// Order places a buy or sell. The wallet checks that the exchange's offer is
-// exactly the trade asked for, and that its signature on our copy of the new
-// state is valid, before signing anything. It then hands over its secret for
-// the old state and checks the exchange's secret in return.
-func (w *Wallet) Order(chain, side string, sats int64) error {
-	return w.OrderAt(chain, side, sats, 0)
-}
-
-// OrderAt is Order with the worst price to trade at, if worst isn't 0: an offer
-// above it (a buy) or below it (a sale) is turned down. The page and bots send
-// it, since the price can move after it was shown.
-func (w *Wallet) OrderAt(chain, side string, sats, worst int64) error {
-	if isEVM(chain) {
-		return w.ethOrderAt(chain, side, sats, worst, anyFee, false)
-	}
-	return w.orderAt(chain, side, sats, worst, anyFee, false)
-}
-
-// orderAt is OrderAt for Bitcoin and Litecoin. agreed is the most the fee's rate
-// may be (feeNow); step: it's the trade of a one-step buy (wallet_buy.go).
-func (w *Wallet) orderAt(chain, side string, sats, worst, agreed int64, step bool) error {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	_, v, err := w.openVault(chain)
-	if err != nil {
-		return err
-	}
-	if v.exchFault != "" {
-		return userErr("Not trading: %s", v.exchFault)
-	}
-	if err := w.finishFirst(chain); err != nil {
-		return err
-	}
-	rate, err := w.feeNow(chain, false, agreed)
-	if err != nil {
-		return err
-	}
-	uh, err := w.nextHash(chain, v)
-	if err != nil {
-		return err
-	}
-	var off StateOffer
-	if err := w.ask(&v.offered, "/v1/order", OrderReq{v.id, side, sats, uh, rate}, &off); err != nil {
-		return err
-	}
-	want := v.latest().UserSats - sats
-	if side == "buy" {
-		want = v.latest().UserSats + sats
-	}
-	if err := worsePrice(side, off.Price, worst, step); err != nil {
-		w.dropNow(chain)
-		return err
-	}
-	err = w.utxoAgree(chain, v, off, want, tradeNote{Kind: "now", Side: side, Price: off.Price, Sats: sats, Fee: feeOf(tradeCost(side == "buy", sats, off.Price), rate), Buy: step})
-	if err != nil {
-		w.dropNow(chain) // (only an offer that wasn't signed)
-	}
-	return err
-}
-
-// utxoAgree finishes a Bitcoin/Litecoin state the exchange offered: check
-// the split is exactly want for us and the exchange's signature on our copy
-// is valid, sign its copy, hand over our old secret, and check its old
-// secret in return. The offer was made with the hash of v.next. An error from
-// before anything was handed over leaves everything as it was; after that the
-// trade is unfinished until the answer is in (vault_finish.go), and note is
-// what to write down then. (w.mu held.)
-func (w *Wallet) utxoAgree(chain string, v *wVault, off StateOffer, want int64, note tradeNote) error {
-	if v.settling {
-		return errSettling
-	}
-	g := v.gen()
-	st, err := v.def.takeOffer(g, g.num, off, split{len(v.states), want, g.vaultAmt - want}, v.next)
-	if err != nil {
-		return err
-	}
-	st.userSigE = v.def.signState(theUser, g, st, v.key)
-	// A separate watchtower must hold the new state before we hand over our
-	// secret for the old one. Otherwise, after an exit, it could still publish
-	// the old state for us, and the exchange would take our share with that
-	// secret. If it can't be reached, stop here: nothing has been given up.
-	if err := w.towerBefore(v, st); err != nil {
-		return userErr("Your watchtower couldn't be reached, so the trade was stopped before anything was handed over. Start it again and retry. (%v)", err)
-	}
-	// The new state goes into the file first: once the exchange may have our
-	// old secret, publishing the old state would cost us our share.
-	v.states = append(v.states, st)
-	v.next, v.offered, v.towerOffer, v.wait = nil, false, false, &note
-	if err := w.saveSafe(); err != nil { // wallet_catchup.go
-		v.states = v.states[:len(v.states)-1]
-		v.next, v.offered, v.towerOffer, v.wait, v.copied = st.uSecret, true, true, nil, true
-		return laterErr{err}
-	}
-	err = askTwice(func() error { return w.utxoFinish(chain, v) })
-	if isUnfinished(err) {
-		v.wait.Late = true
-	}
-	return err
-}
-
-// Settle asks the exchange to co-sign the latest split, checks its
-// signature on a transaction the wallet built itself, then broadcasts.
-func (w *Wallet) Settle(chain string) error {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	wc, v, err := w.openVault(chain)
-	if err != nil {
-		return err
-	}
-	if err := w.spliceStuck(chain, v); err != nil {
-		return err
-	}
-	req := SettleReq{VaultID: v.id}
-	var nonce *musigNonce
-	if v.def.musig {
-		// A fresh nonce for this settlement only; it is never saved.
-		if nonce, err = newMusigNonce(v.key); err != nil {
-			return err
-		}
-		req.UserNonce = nonce.pub()
-	}
-	var sr SettleResp
-	if err := w.call("/v1/settle", req, &sr); err != nil {
-		return err
-	}
-	full, err := v.def.takeSettle(v.gen(), v.latest(), v.key, nonce, sr)
-	if err != nil {
-		return err
-	}
-	return w.post(wc, full, func() func() {
-		v.settleTx, v.closeTx, v.closed, v.settling = full, full, "settled", true
-		return v.reopen
-	})
-}
-
-// Exit broadcasts the pre-signed exit request.
-func (w *Wallet) Exit(chain string) error {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	wc, v, err := w.openVault(chain)
-	if err != nil {
-		return err
-	}
-	w.spliceSeen(wc, v) // which vault output there is to exit from
-	err = v.sendExit(wc)
-	if n := len(v.gens); err != nil && !v.sure && w.sureOf(wc, v, true) == nil && len(v.gens) > n {
-		err = v.sendExit(wc) // the file didn't have the newest deposit
-	}
-	return err
-}
-
 // leaving: the chain, or the node's list of waiting transactions, has an exit
 // request for one of the vault's outputs.
 func (v *wVault) leaving(c *chainConn) bool {
@@ -604,26 +441,6 @@ func (v *wVault) sendExit(wc *wChain) error {
 	return why
 }
 
-// Claim broadcasts the pre-signed pay-back of deposits (after the delay).
-func (w *Wallet) Claim(chain string) error {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	wc, v, err := w.openVault(chain)
-	if err != nil {
-		return err
-	}
-	for _, g := range v.gens {
-		if wc.c.isSeen(g.exitTx) {
-			tx := v.def.signedRefund(g)
-			return w.post(wc, tx, func() func() {
-				v.closeTx, v.closed = tx, "claimed"
-				return v.reopen
-			})
-		}
-	}
-	return userErr("Request an exit first.")
-}
-
 // Cheat publishes the user's copy of whichever state paid the user most
 // (a demo of a cheating user; the exchange holds the secret to punish it).
 func (w *Wallet) Cheat(chain string) error {
@@ -655,87 +472,6 @@ func (w *Wallet) Cheat(chain string) error {
 
 // ------------------------------------------------------------------ capacity (splice)
 
-// Capacity asks the exchange to add its own coins. The wallet checks the
-// splice (same vault script, exactly sats more, spends our vault once) and
-// every exchange signature before signing. Our secret for the last state
-// before the splice is only handed over once the splice confirms.
-func (w *Wallet) Capacity(chain string, sats int64) error {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	wc, v, err := w.openVault(chain)
-	if err != nil {
-		return err
-	}
-	if v.settling {
-		return errSettling
-	}
-	if err := w.spliceStuck(chain, v); err != nil {
-		return err
-	}
-	// The secrets the last splice still has to swap come first (Tick usually
-	// did it already): afterwards nobody asks for them any more.
-	if w.finishSplice(wc, v); v.spliceTx != nil && !v.spliceFinished && v.exchFault == "" && wc.c.confs(v.spliceTx) > 0 {
-		return userErr("Your wallet is still finishing the last buying capacity with the exchange. Try again in a moment.")
-	}
-	uh, err := w.nextHash(chain, v)
-	if err != nil {
-		return err
-	}
-	req := CapacityReq{VaultID: v.id, Sats: sats, UHash: uh, Proto: safeProto}
-	var nonce *musigNonce
-	if v.def.musig {
-		// A fresh nonce for this splice only; it is never saved.
-		if nonce, err = newMusigNonce(v.key); err != nil {
-			return err
-		}
-		req.UserNonce = nonce.pub()
-	}
-	var off CapacityOffer
-	if err := w.ask(&v.offered, "/v1/capacity", req, &off); err != nil {
-		return err
-	}
-	v.offered = false // the exchange's signatures here are worth nothing until it sends the splice
-	g := v.gen()
-	var before []chainhash.Hash
-	for _, c := range v.splices {
-		before = append(before, c.tx.TxHash())
-	}
-	ng, st, tx, fetch, err := v.def.takeSplice(g, v.latest().split(), sats, off, v.next, before, wc.coinAt)
-	if err != nil {
-		return err
-	}
-	// The splice spends the vault: through the key path on a MuSig2 vault (our
-	// partial signature), otherwise through the 2-of-2 script. The exchange
-	// adds its own half and sends it.
-	c := &wSplice{gen: ng, st: st, tx: tx, sats: sats}
-	if v.def.musig {
-		ks, err := v.def.vaultSpend(tx, 0, fetch)
-		if err != nil {
-			return err
-		}
-		mine, err := ks.sign(v.key, nonce, off.SpliceNonce)
-		if err != nil {
-			return userErr("The exchange's MuSig2 nonce doesn't work: %v", err)
-		}
-		c.partial = encodePartial(mine)
-	} else {
-		c.sig = v.def.vaultPath(g).signIn(tx, 0, fetch, v.key)
-	}
-	ng.exitSigU, ng.refundSigU = v.def.signGen(ng, v.key)
-	st.userSigE = v.def.signState(theUser, ng, st, v.key)
-	// Saved before it's sent: once the exchange has it, the coins may move to
-	// the new vault output, and only these signatures get them out of there.
-	v.splices, v.next = append(v.splices, c), nil
-	if err := w.saveSafe(); err != nil {
-		v.splices, v.next = v.splices[:len(v.splices)-1], st.uSecret
-		w.save()
-		return err
-	}
-	err = askTwice(func() error { return w.spliceFinish(wc, v) })
-	c.late = isUnfinished(err)
-	return err
-}
-
 // finishSplice swaps the secrets for the last pre-splice state, once the
 // splice is confirmed.
 func (w *Wallet) finishSplice(wc *wChain, v *wVault) {
@@ -758,10 +494,7 @@ func (w *Wallet) finishSplice(wc *wChain, v *wVault) {
 		return
 	}
 	v.spliceFinished = true
-	if !prev.end(theExchange, cr.RSecretPrev) {
-		v.exchFault = fmt.Sprintf("the exchange didn't hand over its secret for state #%d", prev.Index)
-		v.log("Problem: %s. Request an exit.", v.exchFault)
-	}
+	v.gotSecret(prev, cr.RSecretPrev)
 }
 
 // coinAt asks the wallet's own node about a coin (takeSplice).
@@ -806,7 +539,7 @@ func (w *Wallet) tick() {
 			wc.pruneSpent()
 		}
 		if v := wc.vault; v != nil {
-			w.sureOf(wc, v, false) // wallet_catchup.go
+			w.sureOf(btcHeld{w, wc, v}, false)
 			w.finishSplice(wc, v)
 			w.watch(wc, v)
 			if v.closed != "" {

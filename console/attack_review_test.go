@@ -58,9 +58,9 @@ func TestAttackSameBook(t *testing.T) {
 	we := s.w.evm["eth"]
 	s.ok(s.w.EthOpen("eth", unit/2, true))
 	s.mine(1)
-	s.ok(s.w.EthOrder("eth", "sell", unit/10))
+	s.ok(s.w.Order("eth", "sell", unit/10))
 	first := we.vault
-	s.ok(s.w.EthSettle("eth"))
+	s.ok(s.w.Settle("eth"))
 	s.mine(1)
 
 	xe := s.x.evm["eth"]
@@ -90,7 +90,7 @@ func TestAttackSameBook(t *testing.T) {
 	if v == nil || v.id.Cmp(second.id) != 0 || !bytes.Equal(v.pq.book.Key(), second.pq.book.Key()) {
 		t.Fatalf("not found again: %+v", v)
 	}
-	s.ok(s.w.EthOrder("eth", "sell", unit/10))
+	s.ok(s.w.Order("eth", "sell", unit/10))
 }
 
 // A vault opened before that was closed has its keys from the old recipe, and
@@ -114,7 +114,7 @@ func TestOldBookFoundAgain(t *testing.T) {
 	if v == nil || v.pq == nil || !bytes.Equal(v.pq.book.Key(), mine) {
 		t.Fatalf("not found: %+v", v)
 	}
-	s.ok(s.w.EthOrder("eth", "sell", unit/10))
+	s.ok(s.w.Order("eth", "sell", unit/10))
 }
 
 // The number in the recipe goes up with every vault, also when the node says
@@ -409,14 +409,14 @@ func TestAttackOldPrice(t *testing.T) {
 	e.ok(e.w.Open("btc", oneCoin))
 	e.ok(e.w.EthOpen(third, oneCoin, false))
 	e.mineAll()
-	e.ok(e.w.EthCapacity(third, oneCoin))
+	e.ok(e.w.Capacity(third, oneCoin))
 	e.ok(e.w.Capacity("btc", oneCoin))
 	e.mineAll()
 	e.mineAll()
 	try := func() map[string]error {
 		out := map[string]error{
 			"btc sale": e.w.Order("btc", "sell", oneCoin/100),
-			"eth sale": e.w.EthOrder(third, "sell", oneCoin/100),
+			"eth sale": e.w.Order(third, "sell", oneCoin/100),
 		}
 		out["swap"] = e.w.Swap("btc", third, oneCoin/1000)
 		out["swap back"] = e.w.Swap(third, "btc", oneCoin/100)

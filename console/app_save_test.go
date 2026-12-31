@@ -165,7 +165,7 @@ func runSave(t *testing.T, chain string) {
 	// Before the restart: Alice sells some straight to the exchange, then
 	// puts a sell order in the book that nobody has matched yet.
 	if isEVM(chain) {
-		e.ok(e.alice.EthOrder(e.chain, "sell", 10_000_000))
+		e.ok(e.alice.Order(e.chain, "sell", 10_000_000))
 	} else {
 		e.ok(e.alice.Order(chain, "sell", 10_000_000))
 	}
@@ -211,7 +211,7 @@ func runSave(t *testing.T, chain string) {
 	if isEVM(chain) {
 		t.Run("SettleAfterRestart", func(t *testing.T) {
 			e.t = t
-			e.ok(e.alice.EthSettle(e.chain))
+			e.ok(e.alice.Settle(e.chain))
 			e.mine()
 			if _, _, _, closed := e.alice.EthVault(e.chain); closed != "settled" {
 				t.Fatalf("Alice's vault: %q", closed)

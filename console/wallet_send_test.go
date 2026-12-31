@@ -201,7 +201,7 @@ func TestSendEthereum(t *testing.T) {
 		t.Fatalf("only %s wei left after Max", left)
 	}
 	t.Logf("left after Max with a vault open: %s wei", left)
-	s.ok(w.EthExit("eth"))
+	s.ok(w.Exit("eth"))
 	s.mine(1)
 	s.finish()
 	if _, _, _, closed := w.EthVault("eth"); closed == "" {
@@ -234,7 +234,7 @@ func TestLockKeepsFee(t *testing.T) {
 		s.ok(w.EthOpen("eth", most, pq))
 		s.mine(1)
 		s.ok(s.x.setMode("eth", "offline"))
-		s.ok(w.EthExit("eth"))
+		s.ok(w.Exit("eth"))
 		s.mine(1)
 		s.finish()
 		if _, _, _, closed := w.EthVault("eth"); closed == "" {

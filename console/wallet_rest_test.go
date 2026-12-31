@@ -37,7 +37,9 @@ func TestWalletBusy(t *testing.T) {
 		{"an order that wasn't answered", func(w, _ *Wallet) { w.asked = []wAsked{{}} }, true},
 		{"an EVM vault that's opening", func(w, _ *Wallet) { w.evm = map[string]*wEth{"eth": {vault: &wEthVault{}}} }, true},
 		{"one with an exit", func(w, _ *Wallet) { w.evm = map[string]*wEth{"eth": {vault: &wEthVault{exitTx: "0x1"}}} }, false},
-		{"a closed one", func(w, _ *Wallet) { w.evm = map[string]*wEth{"eth": {vault: &wEthVault{closed: "settled"}}} }, false},
+		{"a closed one", func(w, _ *Wallet) {
+			w.evm = map[string]*wEth{"eth": {vault: &wEthVault{heldBase: heldBase{closed: "settled"}}}}
+		}, false},
 	} {
 		if got := w(c.f).Busy(); got != c.want {
 			t.Errorf("%s: busy is %v", c.name, got)

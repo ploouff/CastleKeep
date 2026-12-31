@@ -68,10 +68,10 @@ func TestAttackRefusingAddress(t *testing.T) {
 				s := newSplitEth(t, "eth")
 				s.pq = pq
 				s.open()
-				s.ok(s.w.EthOrder("eth", "sell", 40_000_000))
+				s.ok(s.w.Order("eth", "sell", 40_000_000))
 				xe := s.x.evm["eth"]
 				setCode(s, xe.addr, code)
-				s.ok(s.w.EthSettle("eth"))
+				s.ok(s.w.Settle("eth"))
 				s.mine(1)
 				s.within("settled with an exchange that "+what, -40_000_000)
 				c := s.w.evm["eth"].cv(s.w.evm["eth"].vault)
@@ -95,12 +95,12 @@ func TestAttackRefusingAddress(t *testing.T) {
 			s := newSplitEth(t, "eth")
 			s.pq = pq
 			s.open()
-			s.ok(s.w.EthCapacity("eth", oneCoin)) // so an exit pays both sides
+			s.ok(s.w.Capacity("eth", oneCoin)) // so an exit pays both sides
 			s.mine(1)
 			setCode(s, s.x.evm["eth"].addr, codes["refuses"])
 			defer setCode(s, s.x.evm["eth"].addr, "0x")
 			s.ok(s.w.Admin("eth", "offline", 0))
-			s.ok(s.w.EthExit("eth"))
+			s.ok(s.w.Exit("eth"))
 			s.mine(1)
 			s.finish()
 			s.within("exit with an exchange that refuses its coins", 0)
@@ -110,10 +110,10 @@ func TestAttackRefusingAddress(t *testing.T) {
 			s.pq = pq
 			s.asBefore(putOld(t, s.ee))
 			s.open()
-			s.ok(s.w.EthOrder("eth", "sell", 40_000_000))
+			s.ok(s.w.Order("eth", "sell", 40_000_000))
 			setCode(s, s.x.evm["eth"].addr, codes["refuses"])
 			defer setCode(s, s.x.evm["eth"].addr, "0x")
-			s.w.EthSettle("eth")
+			s.w.Settle("eth")
 			s.mine(1)
 			we := s.w.evm["eth"]
 			if cv, err := we.cv(we.vault).readVaultID(we.vault.id); err != nil || cv.closed {
@@ -137,7 +137,7 @@ func TestContractVersions(t *testing.T) {
 			main, old = putOld(t, s.ee)
 			s.asBefore(main, old)
 			s.open()
-			s.ok(s.w.EthOrder("eth", "sell", 40_000_000))
+			s.ok(s.w.Order("eth", "sell", 40_000_000))
 			dir := t.TempDir()
 			xf, wf := filepath.Join(dir, "exchange.json"), filepath.Join(dir, "wallet.json")
 			s.x.SaveTo(xf)
@@ -191,10 +191,10 @@ func TestContractVersions(t *testing.T) {
 		t.Run("Settle"+name, func(t *testing.T) {
 			s, main, old := update(t, nil)
 			onOld(s, main, old)
-			s.ok(s.w.EthOrder("eth", "buy", 10_000_000))
-			s.ok(s.w.EthCapacity("eth", oneCoin/2))
+			s.ok(s.w.Order("eth", "buy", 10_000_000))
+			s.ok(s.w.Capacity("eth", oneCoin/2))
 			s.mine(1)
-			s.ok(s.w.EthOrder("eth", "sell", 5_000_000))
+			s.ok(s.w.Order("eth", "sell", 5_000_000))
 			// Once more, now from files this version wrote.
 			b, _ := json.Marshal(s.w.record())
 			var rec wSave
@@ -202,7 +202,7 @@ func TestContractVersions(t *testing.T) {
 			if e := rec.EVM["eth"]; e.Ver != contractsVer || !strings.EqualFold(e.OldContract, main) || !strings.EqualFold(e.OldPQ, old) {
 				t.Fatalf("saved as %+v", e)
 			}
-			s.ok(s.w.EthSettle("eth"))
+			s.ok(s.w.Settle("eth"))
 			s.mine(1)
 			s.within("settled on the first contract", -35_000_000-capacityFee(oneCoin/2))
 			s.ok(s.w.EthOpen("eth", oneCoin/10, pq))
@@ -223,9 +223,9 @@ func TestContractVersions(t *testing.T) {
 			srv := httptest.NewServer(tw.Handler())
 			t.Cleanup(srv.Close)
 			s.w.UseTower(srv.URL)
-			s.ok(s.w.EthOrder("eth", "buy", 40_000_000))
+			s.ok(s.w.Order("eth", "buy", 40_000_000))
 			s.ok(s.w.Admin("eth", "malicious", 0))
-			s.ok(s.w.EthExit("eth"))
+			s.ok(s.w.Exit("eth"))
 			for i := 0; i < 3; i++ { // the wallet is away; the exchange sends old state #1
 				s.ok(s.ee.MineEth(1, 0))
 				s.x.Tick()

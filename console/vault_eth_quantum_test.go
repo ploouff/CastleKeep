@@ -214,11 +214,11 @@ func TestSplitQuantumPages(t *testing.T) {
 	path := filepath.Join(dir, "wallet.json")
 	s.w.SaveTo(path)
 	s.open()
-	s.ok(s.w.EthOrder("eth", "sell", 10_000_000))
+	s.ok(s.w.Order("eth", "sell", 10_000_000))
 	backup, err := os.ReadFile(path) // pages 0 and 1 used
 	s.ok(err)
-	s.ok(s.w.EthOrder("eth", "sell", 10_000_000))
-	s.ok(s.w.EthOrder("eth", "sell", 10_000_000))
+	s.ok(s.w.Order("eth", "sell", 10_000_000))
+	s.ok(s.w.Order("eth", "sell", 10_000_000))
 	we, v := s.w.evm["eth"], s.w.evm["eth"].vault
 	if v.pq.book.next != 4 {
 		t.Fatalf("pages used: %d, want 4", v.pq.book.next)
@@ -259,7 +259,7 @@ func TestSplitQuantumPages(t *testing.T) {
 	// settle an old state, and the exchange signs only the newest: the wallet
 	// signs nothing.
 	nv.sure = true
-	s.refused(nw.EthSettle("eth"), "settle signature doesn't check out")
+	s.refused(nw.Settle("eth"), "settle signature doesn't check out")
 	if nv.pq.book.next != 2 || nv.settling {
 		t.Fatalf("it signed without the exchange's signature: page %d, settling %v", nv.pq.book.next, nv.settling)
 	}
@@ -285,7 +285,7 @@ func TestSplitQuantumPages(t *testing.T) {
 	// The exit request needs no page from the counter: it always uses the
 	// last one, so even the restored wallet can leave with the exchange gone.
 	s.ok(s.w.Admin("eth", "offline", 0))
-	s.ok(nw.EthExit("eth"))
+	s.ok(nw.Exit("eth"))
 	s.ok(s.ee.MineEth(1, 0))
 	cv, err := we.q.readVaultID(v.id)
 	s.ok(err)
@@ -303,11 +303,11 @@ func TestQuantumLastPages(t *testing.T) {
 	we := s.w.evm["eth"]
 	v, xv := we.vault, s.x.evm["eth"].vaults[we.vault.key()]
 	v.pq.book.next, xv.pq.book.next = pqExitPage-1, pqExitPage-1
-	s.refused(s.w.EthOrder("eth", "sell", 10_000_000), "nearly all used")
+	s.refused(s.w.Order("eth", "sell", 10_000_000), "nearly all used")
 	user := v.latest().UserSats
 	before, err := we.c.coinsOf(we.addr)
 	s.ok(err)
-	s.ok(s.w.EthSettle("eth"))
+	s.ok(s.w.Settle("eth"))
 	s.ok(s.ee.MineEth(1, 0))
 	s.w.Tick()
 	after, err := we.c.coinsOf(we.addr)

@@ -21,7 +21,7 @@ import (
 
 // openReady is a public test network with the contracts on it and coins in
 // the wallet, and the page that shows the vault.
-func openReady(t *testing.T, exitSecs int64) (*publicEnv, *walletEthEngine) {
+func openReady(t *testing.T, exitSecs int64) (*publicEnv, *walletEngine) {
 	t.Helper()
 	s := newPublicEnv(t, exitSecs)
 	s.faucet(s.xe.addr, oneCoin)
@@ -32,7 +32,7 @@ func openReady(t *testing.T, exitSecs int64) (*publicEnv, *walletEthEngine) {
 		}
 		s.tick()
 	}
-	return s, &walletEthEngine{w: s.w, id: "eth", info: publicInfo(evmChains[0], exitSecs)}
+	return s, newWalletEngine(s.w, "eth", publicInfo(evmChains[0], exitSecs), "")
 }
 
 func (s *publicEnv) states() int {
@@ -128,7 +128,7 @@ func TestDepositNodeBehind(t *testing.T) {
 			if s.states() != 1 || page.Snapshot().Vault.Status != "open" {
 				t.Fatalf("the node caught up, but the vault isn't open (fault %q)", s.we.vault.exchFault)
 			}
-			s.ok(s.w.EthOrder("eth", "sell", 1_000_000))
+			s.ok(s.w.Order("eth", "sell", 1_000_000))
 		})
 	}
 }
@@ -143,7 +143,7 @@ func TestDepositStuckBefore(t *testing.T) {
 		if s.states() != 1 || s.we.vault.exchFault != "" {
 			t.Fatalf("still stuck: %d states, %q", s.states(), s.we.vault.exchFault)
 		}
-		s.ok(s.w.EthOrder("eth", "sell", 1_000_000))
+		s.ok(s.w.Order("eth", "sell", 1_000_000))
 	})
 	t.Run("Exchange forgot its offer", func(t *testing.T) {
 		s, _ := openReady(t, 3600)
@@ -154,7 +154,7 @@ func TestDepositStuckBefore(t *testing.T) {
 		if s.states() != 1 || len(s.xe.vaults[id].states) != 1 {
 			t.Fatalf("still stuck: %d states", s.states())
 		}
-		s.ok(s.w.EthOrder("eth", "sell", 1_000_000))
+		s.ok(s.w.Order("eth", "sell", 1_000_000))
 	})
 	t.Run("Signed, then the exchange forgot", func(t *testing.T) {
 		s, _ := openReady(t, 3600)
@@ -254,10 +254,10 @@ func TestEVMFailedWhenMined(t *testing.T) {
 		s, page := openReady(t, 120)
 		s.ok(s.w.EthOpen("eth", 10_000_000, false))
 		s.tick()
-		s.ok(s.w.EthOrder("eth", "sell", 4_000_000))
+		s.ok(s.w.Order("eth", "sell", 4_000_000))
 		// The exchange's exit request gets into the block before the settlement.
 		s.automine(false)
-		s.ok(s.w.EthSettle("eth"))
+		s.ok(s.w.Settle("eth"))
 		_, err := s.xe.c.sendAs(map[string]string{"from": s.xe.addr, "to": s.xe.c.contract, "gas": "0x30d40",
 			"maxPriorityFeePerGas": "0x2540be400", "maxFeePerGas": "0x4a817c800",
 			"data": calldata("requestExit(uint256)", wordInt(s.we.vault.id))}, nil, &TxInfo{}, "", "")
@@ -274,7 +274,7 @@ func TestEVMFailedWhenMined(t *testing.T) {
 		}
 		nodeCall(t, s.url, "evm_increaseTime", 121)
 		s.mine()
-		s.ok(s.w.EthClaim("eth"))
+		s.ok(s.w.Claim("eth"))
 		s.tick()
 		if v := page.Snapshot().Vault; v.Status != "closed" {
 			t.Fatalf("after the claim: %+v", v)
@@ -294,12 +294,12 @@ func TestWatchtowersTryAgain(t *testing.T) {
 			s, page := openReady(t, 3600)
 			s.ok(s.w.EthOpen("eth", 10_000_000, false))
 			s.tick()
-			s.ok(s.w.EthCapacity("eth", 5_000_000))
+			s.ok(s.w.Capacity("eth", 5_000_000))
 			s.tick()
-			s.ok(s.w.EthOrder("eth", "sell", 1_000_000))
+			s.ok(s.w.Order("eth", "sell", 1_000_000))
 			_, err := s.w.AddCash()
 			s.ok(err)
-			s.ok(s.w.EthOrder("eth", "buy", 4_000_000))
+			s.ok(s.w.Order("eth", "buy", 4_000_000))
 			tick := s.x.Tick
 			if xv := s.xe.vaults[s.we.vault.key()]; who == "exchange" {
 				xv.exchLast, xv.exchPend = xv.latest().Index, never
@@ -307,7 +307,7 @@ func TestWatchtowersTryAgain(t *testing.T) {
 				tick = s.w.Tick
 				s.we.vault.userLast, s.we.vault.userPend = s.we.vault.latest().Index, never
 			}
-			s.ok(s.w.EthExit("eth"))
+			s.ok(s.w.Exit("eth"))
 			for i := 0; i < 3; i++ {
 				tick()
 			}

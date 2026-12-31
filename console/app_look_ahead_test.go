@@ -147,7 +147,7 @@ func TestNodeDown(t *testing.T) {
 	round()
 	round()
 	ok(w.Order("btc", "sell", unit/10))
-	ok(w.EthOrder("eth", "sell", unit/10))
+	ok(w.Order("eth", "sell", unit/10))
 
 	line.cut()
 	stop, stopped := make(chan bool), make(chan bool)
@@ -175,7 +175,7 @@ func TestNodeDown(t *testing.T) {
 	}
 	for i := 0; i < 4; i++ {
 		at := time.Now()
-		ok(w.EthOrder("eth", []string{"sell", "buy"}[i%2], unit/100))
+		ok(w.Order("eth", []string{"sell", "buy"}[i%2], unit/100))
 		if d := time.Since(at); d > 5*time.Second {
 			t.Errorf("a trade on Ethereum took %s while the Bitcoin node was silent", d)
 		}
@@ -210,7 +210,7 @@ func TestNodeDown(t *testing.T) {
 	x.mu.Unlock()
 	close(stop)
 	<-stopped
-	ok(w.EthOrder("eth", "sell", unit/100))
+	ok(w.Order("eth", "sell", unit/100))
 }
 
 // TestTurns: every vault gets its turn, soon enough.

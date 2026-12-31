@@ -57,110 +57,46 @@ func (x *Exchange) evmAdminView(xe *xEth, out *XStateResp) {
 	}
 }
 
-// walletEthEngine lets the usual page drive the wallet's Ethereum.
-type walletEthEngine struct {
-	w      *Wallet
-	id     string // eth, pol, base, bnb or avax
-	info   ChainInfo
-	chains string
-	eventLog
-	copied   int
-	copiedOf *wEthVault // whose Events they are
-	lastNote string     // public test networks: the last setup note shown
+// evmPage is the page's view of an EVM chain, Solana or a network's dollars
+// (app_page_engine.go).
+type evmPage struct {
+	*walletEngine
+	lastNote string // public test networks: the last setup note shown
 }
 
-func (e *walletEthEngine) Info() ChainInfo     { return e.info }
-func (e *walletEthEngine) Start()              {}
-func (e *walletEthEngine) Stop()               {}
-func (e *walletEthEngine) UseAccount(*Account) {}
+func (e *evmPage) height() int64 { return e.w.evm[e.id].c.height() }
+func (e *evmPage) public() bool  { return e.info.Public }
 
-func (e *walletEthEngine) Do(r ActionReq) error {
-	defer e.w.Save()
-	w := e.w
-	var err error
-	ok := ""
-	var before, got int64 // for the history (wallet_history.go)
-	if r.Action == "settle" || r.Action == "exit" || r.Action == "claim" {
-		if v := e.Snapshot().Vault; v != nil {
-			before = v.UserSats // (also before the opening balance is signed)
-		}
-	}
-	if err := w.feeShown(e.id, r); err != nil { // exchange_fee.go
-		e.add(w.evm[e.id].c.height(), "bad", "Refused", err.Error(), "")
-		return err
-	}
-	switch r.Action {
-	case "starter":
-		if got, err = w.Starter(e.id); err == nil {
-			ok = "Received " + fmtCoin(got, e.info.Ticker) + " of starter coins from the server. " + e.nextBlock()
-		}
-	case "send":
-		ok, err = w.bothSend(e.id, e.info.Ticker, r, map[bool]string{true: "It confirms in a few seconds.", false: "Mine a block to confirm it."}[e.info.Public])
-	case "faucet":
-		if isUSD(e.id) {
-			err = userErr("Dollars come from your money on the exchange: move some in.")
-			break
-		}
-		if e.info.Public {
-			if bal := w.EthBalance(e.id); bal > 0 {
-				ok = "Your address holds " + fmtCoin(bal, e.info.Ticker)
-			} else {
-				err = userErr("Nothing has arrived at %s yet. Coins from a faucet show up in a block or two (a few seconds).", w.EthAddress(e.id))
-			}
-			break
-		}
-		if err = call(e.chains, "/faucet", FaucetReq{Chain: e.id, Addr: w.evm[e.id].addr, Sats: unit}, nil); err == nil {
-			ok = "Received 1 test " + e.info.Ticker
-		}
-	case "mine":
-		if e.info.Public {
-			err = userErr("Blocks come by themselves on this network; there's nothing to mine.")
-			break
-		}
-		if err = call(e.chains, "/mine", MineReq{Chain: netOf(e.id), N: r.N, Secs: r.Secs}, nil); err == nil {
-			w.tickExchanges()
-			w.Tick()
-			ok = "Moved the " + e.info.Name + " test chain forward"
-		}
-	case "lock":
-		if err = w.EthOpen(e.id, r.Sats, r.PQ); err == nil {
-			kind := ""
-			if r.PQ {
-				kind = " into a quantum-resistant vault"
-			}
-			ok = "Locked " + fmtCoin(r.Sats, e.info.Ticker) + kind + ". " + e.nextBlock() + "; your wallet then agrees state #0 with the exchange"
-		}
-	case "order":
-		if r.Side == "sell" && isUSD(r.To) {
-			ok, err = w.SellToDollars(e.id, r.To, r.Sats, r.Price)
-		} else if isUSD(e.id) {
-			if err = w.EthOrder(e.id, r.Side, r.Sats); err == nil {
-				ok = map[string]string{"buy": "Moved " + fmtCoin(r.Sats, "USD") + " into your vault", "sell": "Moved " + fmtCoin(r.Sats, "USD") + " to the exchange"}[r.Side]
-			}
-		} else if err = w.OrderAt(e.id, r.Side, r.Sats, r.Price); err == nil {
-			ok = "Order filled: " + r.Side + " " + fmtCoin(r.Sats, e.info.Ticker) + ". Both signatures checked"
-		}
-	case "settle":
-		if err = w.EthSettle(e.id); err == nil {
-			ok = "Settled: both signed the settle message for the latest state"
-		}
-	case "exit":
-		if err = w.EthExit(e.id); err == nil {
-			ok = "You requested an exit"
-		}
-	case "claim":
-		if err = w.EthClaim(e.id); err == nil {
-			ok = "Paid out after the window"
-		}
-	case "capacity":
-		if err = w.EthCapacity(e.id, r.Sats); err == nil {
-			ok = "The exchange is locking " + fmtCoin(r.Sats, e.info.Ticker) + ". " + map[bool]string{true: "It confirms in the next block, in a few seconds", false: "Mine a block to confirm it"}[e.info.Public]
-		}
-	default:
-		ok, err = w.bothDo(e.id, e.info.Ticker, r) // wallet_both.go
-	}
-	return w.bothDone(&e.eventLog, e.w.evm[e.id].c.height(), e.id, r, ok, err, before, got)
+func (e *evmPage) soon() string {
+	return map[bool]string{true: "It confirms in the next block, in a few seconds", false: "Mine a block to confirm it"}[e.info.Public]
 }
+
+func (e *evmPage) starters() string { return e.soon() }
+
+func (e *evmPage) faucet() (string, error) {
+	if isUSD(e.id) {
+		return "", userErr("Dollars come from your money on the exchange: move some in.")
+	}
+	if !e.info.Public {
+		return "Received 1 test " + e.info.Ticker, call(e.chains, "/faucet", FaucetReq{Chain: e.id, Addr: e.w.evm[e.id].addr, Sats: unit}, nil)
+	}
+	bal := e.w.EthBalance(e.id)
+	if bal <= 0 {
+		return "", userErr("Nothing has arrived at %s yet. Coins from a faucet show up in a block or two (a few seconds).", e.w.EthAddress(e.id))
+	}
+	return "Your address holds " + e.coins(bal), nil
+}
+
+func (e *evmPage) mine(r ActionReq) (string, error) {
+	return "Moved the " + e.info.Name + " test chain forward", call(e.chains, "/mine", MineReq{Chain: netOf(e.id), N: r.N, Secs: r.Secs}, nil)
+}
+
+func (e *evmPage) lock(r ActionReq) (string, error) {
+	into := map[bool]string{true: " into a quantum-resistant vault"}[r.PQ]
+	return "Locked " + e.coins(r.Sats) + into + ". " + e.soon() + "; your wallet then agrees state #0 with the exchange", e.w.EthOpen(e.id, r.Sats, r.PQ)
+}
+
+func (e *evmPage) own(ActionReq) (string, error, bool) { return "", nil, false }
 
 // nodeDown is the page's note while a network's node doesn't answer.
 func nodeDown(name string, old time.Duration) string {
@@ -176,7 +112,7 @@ func nodeDown(name string, old time.Duration) string {
 // warm asks a public node what Snapshot is about to need, all at once and
 // without holding the wallet's lock, so a slow node doesn't hold up anything
 // else. Snapshot then finds the answers in the cache.
-func (e *walletEthEngine) warm() {
+func (e *evmPage) warm() {
 	we := e.w.evm[e.id]
 	if !we.c.public {
 		return
@@ -194,7 +130,7 @@ func (e *walletEthEngine) warm() {
 	allAtOnce(reads)
 }
 
-func (e *walletEthEngine) Snapshot() (out Snapshot) {
+func (e *evmPage) look() (out Snapshot) {
 	e.warm()
 	s := e.w.bothSnapshot(e.id, e.info, e.info.Public) // wallet_both.go
 	e.w.mu.Lock()
@@ -233,12 +169,7 @@ func (e *walletEthEngine) Snapshot() (out Snapshot) {
 		s.Events = e.shown()
 		return s
 	}
-	if e.copiedOf != v { // a new vault: its steps start at the beginning
-		e.copied, e.copiedOf = 0, v
-	}
-	for ; e.copied < len(v.Events); e.copied++ {
-		e.add(s.Height, "sign", v.Events[e.copied], "", "")
-	}
+	e.news(s.Height, v.held())
 	s.Events = e.shown()
 	c = we.cv(v)
 	cv, _ := c.readVaultID(v.id)
@@ -372,13 +303,4 @@ func (we *wEth) ownWaiting(vaultTx string) int {
 		}
 	}
 	return len(seen)
-}
-
-// nextBlock says how the next block comes: by itself on a public test
-// network, or with the mine button on a local one.
-func (e *walletEthEngine) nextBlock() string {
-	if e.info.Public {
-		return "It confirms in the next block, in a few seconds"
-	}
-	return "Mine a block"
 }

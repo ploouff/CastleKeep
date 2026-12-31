@@ -234,11 +234,11 @@ func TestReorgEthereum(t *testing.T) {
 	s.ok(err)
 	s.ok(s.w.EthOpen("eth", unit, false))
 	s.mine(1)
-	s.ok(s.w.EthOrder("eth", "sell", unit/10))
+	s.ok(s.w.Order("eth", "sell", unit/10))
 	_, err = s.ee.call("evm_revert", snap)
 	s.ok(err)
-	s.refused(s.w.EthOrder("eth", "sell", unit/10), "was replaced by another")
-	s.refused(s.w.EthCapacity("eth", unit/10), "was replaced by another")
+	s.refused(s.w.Order("eth", "sell", unit/10), "was replaced by another")
+	s.refused(s.w.Capacity("eth", unit/10), "was replaced by another")
 	if _, exch, n, _ := s.w.EthVault("eth"); n != 2 || exch != unit/10 {
 		t.Fatalf("%d states, the exchange's side %d", n, exch)
 	}

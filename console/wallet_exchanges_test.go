@@ -160,7 +160,7 @@ func TestTwoExchanges(t *testing.T) {
 	if a, b := north.evm["eth"].vault.id, south.evm["eth"].vault.id; a.Cmp(b) != 0 {
 		t.Logf("(guessed different numbers: %s and %s)", a, b)
 	}
-	if south.EthExit("eth") == nil {
+	if south.Exit("eth") == nil {
 		t.Fatal("an exit before the vault's number was certain")
 	}
 	e.mineAll()
@@ -172,7 +172,7 @@ func TestTwoExchanges(t *testing.T) {
 
 	// Trades and cash at each are apart.
 	e.ok(north.Order("btc", "sell", unit/10))
-	e.ok(south.EthOrder("eth", "sell", unit/20))
+	e.ok(south.Order("eth", "sell", unit/20))
 	e.ok(south.Order("btc", "sell", unit/100))
 	pb, pe := e.btc.cfg.DefaultPrice, e.ee.cfg.DefaultPrice
 	nc, _, _ := north.seeCash()
@@ -242,16 +242,16 @@ func TestTwoExchanges(t *testing.T) {
 
 	// Settle at one, exit alone at the other.
 	e.ok(north.Settle("btc"))
-	e.ok(south.EthExit("eth"))
+	e.ok(south.Exit("eth"))
 	e.mineAll()
 	e.ok(e.ee.MineEth(0, 86400))
 	e.mineAll()
-	e.ok(south.EthClaim("eth"))
+	e.ok(south.Claim("eth"))
 	e.mineAll()
 	if north.chains["btc"].vault.closed == "" || south.chains["btc"].vault.closed != "" || south.evm["eth"].vault.closed == "" || north.evm["eth"].vault.closed != "" {
 		t.Fatal("the wrong vault closed")
 	}
-	e.ok(north.EthOrder("eth", "sell", unit/100))
+	e.ok(north.Order("eth", "sell", unit/100))
 }
 
 func TestTwoExchangesPrices(t *testing.T) {

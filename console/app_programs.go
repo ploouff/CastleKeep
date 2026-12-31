@@ -285,7 +285,7 @@ func walletEngines(w *Wallet, cfgs map[string]UTXOConfig, eps map[string]*EthEnd
 		if _, ok := cfgs[id]; !ok {
 			continue
 		}
-		we := &walletEngine{w: w, id: id, info: cfgs[id].Info, chains: chains}
+		we := newWalletEngine(w, id, cfgs[id].Info, chains)
 		we.info.Model = "Separate programs: your wallet holds only your keys and checks every signature from the exchange server. " + we.info.Model
 		we.info.DualFund, we.info.TestCash = true, true
 		if cfgs[id].Network == "signet" {
@@ -302,7 +302,7 @@ func walletEngines(w *Wallet, cfgs map[string]UTXOConfig, eps map[string]*EthEnd
 		if eps[c.ID] == nil {
 			continue
 		}
-		ee := &walletEthEngine{w: w, id: c.ID, info: evmConfig(c, "", "", "").Info, chains: chains}
+		ee := newWalletEngine(w, c.ID, evmConfig(c, "", "", "").Info, chains)
 		if eps[c.ID].Public {
 			ee.info = publicInfo(c, eps[c.ID].ExitDelay)
 		}
@@ -317,8 +317,8 @@ func walletEngines(w *Wallet, cfgs map[string]UTXOConfig, eps map[string]*EthEnd
 		engines = append(engines, ee)
 	}
 	for _, e := range engines {
-		if ee, ok := e.(*walletEthEngine); ok && w.evm[usdOn(ee.id)] != nil {
-			engines = append(engines, &walletEthEngine{w: w, id: usdOn(ee.id), info: usdInfo(ee.info), chains: chains}) // vault_dollars.go
+		if usd := usdOn(e.Info().ID); w.evm[usd] != nil {
+			engines = append(engines, newWalletEngine(w, usd, usdInfo(e.Info()), chains)) // vault_dollars.go
 		}
 	}
 	return engines
@@ -374,118 +374,69 @@ func pageMux(w *Wallet, engines []Engine) http.Handler {
 	return mux
 }
 
-// walletEngine lets the usual page drive the separate wallet program.
-type walletEngine struct {
-	w      *Wallet
-	id     string
-	info   ChainInfo
-	chains string
-	eventLog
-	copied   int     // vault events already copied into the log
-	copiedOf *wVault // whose Events they are
-
+// btcPage is the page's view of Bitcoin and Litecoin (app_page_engine.go).
+type btcPage struct {
+	*walletEngine
 	good   Snapshot // the last one the node answered everything for
 	goodAt time.Time
 }
 
-func (e *walletEngine) Info() ChainInfo     { return e.info }
-func (e *walletEngine) Start()              {}
-func (e *walletEngine) Stop()               {}
-func (e *walletEngine) UseAccount(*Account) {}
+func (e *btcPage) public() bool { return e.info.Signet }
 
-func (e *walletEngine) Do(r ActionReq) error {
-	defer e.w.Save()
-	w := e.w
-	var err error
-	ok := ""
-	var before, got int64 // for the history (wallet_history.go)
-	if r.Action == "settle" || r.Action == "exit" || r.Action == "claim" {
-		before, _, _, _, _ = w.Vault(e.id)
-	}
-	if err := w.feeShown(e.id, r); err != nil { // exchange_fee.go
-		e.add(e.height(), "bad", "Refused", err.Error(), "")
-		return err
-	}
-	switch r.Action {
-	case "speedup":
-		ok, err = w.SpeedUp(e.id)
-	case "send":
-		ok, err = w.bothSend(e.id, e.info.Ticker, r, map[bool]string{true: "It confirms in the next block (about 10 minutes).", false: "Mine a block to confirm it."}[e.info.Signet])
-	case "starter":
-		if got, err = w.Starter(e.id); err == nil {
-			ok = "Received " + fmtCoin(got, e.info.Ticker) + " of starter coins from the server. They can be locked once they're in a block"
-			if e.info.Signet {
-				ok += " (about 10 minutes)"
-			}
-		}
-	case "faucet":
-		if e.info.Signet {
-			var got int64
-			if got, err = w.CheckCoins(e.id); err == nil && got == 0 {
-				err = userErr("Nothing new has arrived at %s yet. Coins from a faucet show up within a few seconds; they confirm in the next block (about 10 minutes).", w.Address(e.id))
-			} else if err == nil {
-				ok = "Found " + fmtCoin(got, e.info.Ticker) + " sent to your address"
-			}
-			break
-		}
-		var f FaucetResp
-		if err = call(e.chains, "/faucet", FaucetReq{Chain: e.id, Script: w.WalletScript(e.id), Sats: unit}, &f); err == nil {
-			w.AddCoins(e.id, f.Op, f.Amt)
-			ok = "Received 1 test " + e.info.Ticker
-		}
-	case "mine":
-		if err = call(e.chains, "/mine", MineReq{Chain: e.id, N: r.N}, nil); err == nil {
-			w.tickExchanges() // let the exchange's watchtower look now
-			w.Tick()
-			ok = fmt.Sprintf("Mined %d block(s)", r.N)
-		}
-	case "lock":
-		if r.Hidden {
-			if err = w.OpenHidden(e.id, r.Sats); err == nil {
-				ok = "Locked " + fmtCoin(r.Sats, e.info.Ticker) + " into a hidden-key vault. The exchange signed the exit request and pay-back before the deposit was sent"
-			}
-		} else if err = w.Open(e.id, r.Sats); err == nil {
-			ok = "Locked " + fmtCoin(r.Sats, e.info.Ticker) + ". The exchange signed the exit request and pay-back before the deposit was sent"
-		}
-	case "order":
-		if r.Side == "sell" && isUSD(r.To) {
-			ok, err = w.SellToDollars(e.id, r.To, r.Sats, r.Price)
-		} else if err = w.OrderAt(e.id, r.Side, r.Sats, r.Price); err == nil {
-			ok = "Order filled: " + r.Side + " " + fmtCoin(r.Sats, e.info.Ticker) + ". Signatures and secrets checked"
-		}
-	case "settle":
-		if err = w.Settle(e.id); err == nil {
-			ok = "Settled: your share is on its way to your wallet"
-		}
-	case "exit":
-		if err = w.Exit(e.id); err == nil {
-			ok = "You broadcast the exit request"
-		}
-	case "claim":
-		if err = w.Claim(e.id); err == nil {
-			ok = "You claimed alone: deposits paid back"
-		}
-	case "capacity":
-		if err = w.Capacity(e.id, r.Sats); err == nil {
-			ok = "The exchange is adding " + fmtCoin(r.Sats, e.info.Ticker) + ". " + map[bool]string{true: "It confirms in the next block (about 10 minutes)", false: "Mine a block to confirm it"}[e.info.Signet]
-		}
-	case "cheat":
-		if err = w.Cheat(e.id); err == nil {
-			ok = "You published an older state"
-		}
-	default:
-		ok, err = w.bothDo(e.id, e.info.Ticker, r) // wallet_both.go
-	}
-	return w.bothDone(&e.eventLog, e.height(), e.id, r, ok, err, before, got)
+func (e *btcPage) soon() string {
+	return map[bool]string{true: "It confirms in the next block (about 10 minutes)", false: "Mine a block to confirm it"}[e.info.Signet]
 }
 
-func (e *walletEngine) height() int64 {
+func (e *btcPage) starters() string {
+	return "They can be locked once they're in a block" + map[bool]string{true: " (about 10 minutes)"}[e.info.Signet]
+}
+
+func (e *btcPage) faucet() (string, error) {
+	if e.info.Signet {
+		got, err := e.w.CheckCoins(e.id)
+		if err == nil && got == 0 {
+			err = userErr("Nothing new has arrived at %s yet. Coins from a faucet show up within a few seconds; they confirm in the next block (about 10 minutes).", e.w.Address(e.id))
+		}
+		return "Found " + e.coins(got) + " sent to your address", err
+	}
+	var f FaucetResp
+	err := call(e.chains, "/faucet", FaucetReq{Chain: e.id, Script: e.w.WalletScript(e.id), Sats: unit}, &f)
+	if err == nil {
+		e.w.AddCoins(e.id, f.Op, f.Amt)
+	}
+	return "Received 1 test " + e.info.Ticker, err
+}
+
+func (e *btcPage) mine(r ActionReq) (string, error) {
+	return fmt.Sprintf("Mined %d block(s)", r.N), call(e.chains, "/mine", MineReq{Chain: e.id, N: r.N}, nil)
+}
+
+func (e *btcPage) lock(r ActionReq) (string, error) {
+	into, open := "", e.w.Open
+	if r.Hidden {
+		into, open = " into a hidden-key vault", e.w.OpenHidden
+	}
+	return "Locked " + e.coins(r.Sats) + into + ". The exchange signed the exit request and pay-back before the deposit was sent", open(e.id, r.Sats)
+}
+
+func (e *btcPage) own(r ActionReq) (string, error, bool) {
+	switch r.Action {
+	case "speedup":
+		ok, err := e.w.SpeedUp(e.id)
+		return ok, err, true
+	case "cheat":
+		return "You published an older state", e.w.Cheat(e.id), true
+	}
+	return "", nil, false
+}
+
+func (e *btcPage) height() int64 {
 	e.w.mu.Lock()
 	defer e.w.mu.Unlock()
 	return e.w.chains[e.id].c.height()
 }
 
-func (e *walletEngine) Snapshot() Snapshot {
+func (e *btcPage) look() Snapshot {
 	s := e.w.bothSnapshot(e.id, e.info, e.info.Signet) // wallet_both.go
 	s.HiddenReady = true
 	if e.info.Signet || e.w.findsCoins(e.id) {
@@ -528,12 +479,7 @@ func (e *walletEngine) Snapshot() Snapshot {
 	}
 	s.Earlier = e.w.oldNote(wc)
 	if v := wc.vault; v != nil {
-		if e.copiedOf != v { // a new vault: its steps start at the beginning
-			e.copied, e.copiedOf = 0, v
-		}
-		for ; e.copied < len(v.Events); e.copied++ {
-			e.add(s.Height, "sign", v.Events[e.copied], "", "")
-		}
+		e.news(s.Height, v.held())
 		s.Vault = e.vaultView(wc, v, s.Height)
 	}
 	s.Events = e.shown()
@@ -555,7 +501,7 @@ func (e *walletEngine) Snapshot() Snapshot {
 	return s
 }
 
-func (e *walletEngine) vaultView(wc *wChain, v *wVault, height int64) *VaultView {
+func (e *btcPage) vaultView(wc *wChain, v *wVault, height int64) *VaultView {
 	c, g, l := wc.c, v.gen(), v.latest()
 	var exitG *vgen // which vault output an exit was requested from
 	for i, gg := range v.gens {

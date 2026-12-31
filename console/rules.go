@@ -46,6 +46,9 @@ func (s split) after(side string, sats int64) split {
 	return split{s.Index + 1, s.User - sats, s.Exch + sats}
 }
 
+// giving is the split that follows if the user's side of it is user.
+func (s split) giving(user int64) split { return split{s.Index + 1, user, s.total() - user} }
+
 // grown is the split that follows once the exchange added sats of its own, for
 // a fee out of the user's share.
 func (s split) grown(sats, fee int64) split {

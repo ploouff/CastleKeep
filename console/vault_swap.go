@@ -250,38 +250,22 @@ func (w *Wallet) swapFor(from, to string, sats, got, worst, least, agreed int64)
 	if err := w.towerSend(true); err != nil {
 		return userErr("Your watchtower couldn't be reached, so the swap wasn't started. Start it again and retry. (%v)", err)
 	}
-	// Each side: its vault id, and for Bitcoin/Litecoin its next secret's hash.
-	type side struct {
-		leg     SwapLeg
-		before  int64 // our share now
-		offered *bool
+	// Each side: its vault, and for Bitcoin/Litecoin its next secret's hash.
+	prep := func(chain string) (v heldVault, leg SwapLeg, err error) {
+		if v, err = w.here(chain); err != nil {
+			return
+		}
+		if err = mayTrade(v); err != nil {
+			return
+		}
+		hash, err := v.nextHash()
+		return v, SwapLeg{Chain: chain, VaultID: v.vid(), UHash: hash}, err
 	}
-	prep := func(chain string) (side, error) {
-		if isEVM(chain) {
-			we, v, err := w.ethVault(chain)
-			if err != nil {
-				return side{}, err
-			}
-			if len(v.states) == 0 || v.exchFault != "" || v.capPending {
-				return side{}, userErr("Your %s vault isn't ready to trade.", we.ticker)
-			}
-			return side{leg: SwapLeg{Chain: chain, VaultID: v.key()}, before: v.latest().UserSats, offered: &v.offered}, nil
-		}
-		_, v, err := w.openVault(chain)
-		if err != nil {
-			return side{}, err
-		}
-		if v.exchFault != "" {
-			return side{}, userErr("Not trading: %s", v.exchFault)
-		}
-		uh, err := w.nextHash(chain, v)
-		return side{leg: SwapLeg{Chain: chain, VaultID: v.id, UHash: uh}, before: v.latest().UserSats, offered: &v.offered}, err
-	}
-	sf, err := prep(from)
+	vf, legFrom, err := prep(from)
 	if err != nil {
 		return err
 	}
-	st, err := prep(to)
+	vt, legTo, err := prep(to)
 	if err != nil {
 		return err
 	}
@@ -320,9 +304,8 @@ func (w *Wallet) swapFor(from, to string, sats, got, worst, least, agreed int64)
 		if _, want, _, fee = swapSums(from, sats, got, prices[0], prices[1], rate); least > 0 && want < least {
 			return underLeast{want, least, w.tickerOf(to)}
 		}
-		*sf.offered = true
-		err := w.ask(st.offered, "/v1/swap", SwapReq{Account: w.Account, From: sf.leg, To: st.leg, Sats: sats, Proto: centProto, PriceFrom: prices[0], PriceTo: prices[1], Got: got, Fee: rate}, &r)
-		*sf.offered = *st.offered
+		err := w.ask(&vt.held().offered, "/v1/swap", SwapReq{Account: w.Account, From: legFrom, To: legTo, Sats: sats, Proto: centProto, PriceFrom: prices[0], PriceTo: prices[1], Got: got, Fee: rate}, &r)
+		vf.held().offered = vt.held().offered
 		if err == nil {
 			break
 		}
@@ -334,42 +317,14 @@ func (w *Wallet) swapFor(from, to string, sats, got, worst, least, agreed int64)
 	if r.PriceFrom != prices[0] || r.PriceTo != prices[1] || r.Proceeds != orderCost(sats, prices[0]) || r.Got != want {
 		return userErr("The exchange's swap doesn't match its own prices. Refusing.")
 	}
-	if (isEVM(to) && r.Buy.Eth == nil) || (!isEVM(to) && r.Buy.UTXO == nil) {
+	if !vt.has(r.Buy) {
 		return userErr("The exchange's swap is missing the buying side.")
 	}
-	if (isEVM(from) && r.Sell.Eth == nil) || (!isEVM(from) && r.Sell.UTXO == nil) {
+	if !vf.has(r.Sell) {
 		return userErr("The exchange's swap is missing the selling side.")
 	}
 	return w.swapStart(&wSwap{From: from, To: to, Sats: sats, Got: r.Got, PriceFrom: prices[0], PriceTo: prices[1], Fee: fee,
-		Sell: r.Sell, Want: sf.before - sats, Buy: r.Buy, WantBuy: st.before + r.Got, SellFirst: r.SellFirst, OneStep: got > 0 || least > 0})
-}
-
-// swapAgree finishes one side of a swap, or an order book fill.
-func (w *Wallet) swapAgree(chain string, off SwapOfferLeg, want int64, note tradeNote) error {
-	if isEVM(chain) {
-		we, v, err := w.ethVault(chain)
-		if err != nil {
-			return err
-		}
-		if v.exchFault != "" {
-			return userErr("Not trading: %s", v.exchFault)
-		}
-		if off.Eth == nil {
-			return userErr("The exchange's offer is missing the new state.")
-		}
-		return w.ethAgree(we, v, *off.Eth, want, v.lockedNow(), note)
-	}
-	_, v, err := w.openVault(chain)
-	if err != nil {
-		return err
-	}
-	if v.exchFault != "" {
-		return userErr("Not trading: %s", v.exchFault)
-	}
-	if off.UTXO == nil {
-		return userErr("The exchange's offer is missing the new state.")
-	}
-	return w.utxoAgree(chain, v, *off.UTXO, want, note)
+		Sell: r.Sell, Want: vf.now().User - sats, Buy: r.Buy, WantBuy: vt.now().User + r.Got, SellFirst: r.SellFirst, OneStep: got > 0 || least > 0})
 }
 
 // swapMoved is the exchange's answer when a price moved between the wallet's

@@ -163,7 +163,7 @@ func TestSharedEVMClaim(t *testing.T) {
 	if _, _, n, _ := s.w.EthVault("eth"); n != 1 {
 		t.Fatalf("Alice's vault wasn't registered (%d states)", n)
 	}
-	s.ok(s.w.EthOrder("eth", "sell", 10_000_000))
+	s.ok(s.w.Order("eth", "sell", 10_000_000))
 }
 
 // The gateway passes on only the node calls the programs use, and a wallet

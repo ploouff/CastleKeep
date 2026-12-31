@@ -73,7 +73,7 @@ func TestSentAgainAfterRestart(t *testing.T) {
 	s.w = w2
 	s.w.Tick()
 	s.mine(1)
-	page := &walletEngine{w: s.w, id: "btc", info: s.eng.cfg.Info}
+	page := newWalletEngine(s.w, "btc", s.eng.cfg.Info, "")
 	if v := page.Snapshot().Vault; v.Status != "closed" {
 		t.Fatalf("the settlement was lost with the node's memory: the vault is %q", v.Status)
 	}

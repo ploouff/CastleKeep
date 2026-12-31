@@ -501,7 +501,7 @@ type looks struct {
 	sure    bool // it does: the vault was opened in this run, or the exchange said so since
 	looked  time.Time
 	lookErr error
-	held    string    // why it doesn't publish its state, as last logged
+	holds   string    // why it doesn't publish its state, as last logged
 	shown   time.Time // when it last asked whether the exchange needs to be shown its state (app_put_back.go)
 	copied  bool      // the server's copy may hold a state that wasn't agreed after all (saveSafe)
 	behind  bool      // the file was from before the newest state; the wallet has caught up since
@@ -559,8 +559,8 @@ func (w *Wallet) catchUp(wc *wChain, v *wVault) error {
 			break
 		}
 	}
-	var r LookResp
-	if err := w.call("/v1/vault/look", LookReq{Account: w.Account, Chain: wc.id, VaultID: v.id, Have: have, Gens: len(v.gens)}, &r); tooOld(err) {
+	r, err := btcHeld{w, wc, v}.lookUp(have)
+	if tooOld(err) {
 		v.sure = true
 		return nil
 	} else if err != nil {
@@ -852,7 +852,7 @@ func (w *Wallet) letGo(wc *wChain, v *wVault) error {
 		return nil
 	}
 	v.next, v.offered, v.towerOffer = s, true, has
-	return w.dropUTXO(wc.id, v) // (or the next request does it)
+	return btcHeld{w, wc, v}.drop() // (or the next request does it)
 }
 
 // settleOnly: the wallet has no secret for the newest state, so it can't
@@ -862,24 +862,6 @@ const settleOnly = "It can't trade in this vault any more: press Settle to get y
 // stuck: see settleOnly.
 func (v *wVault) stuck() bool {
 	return len(v.states) > 0 && v.closed == "" && (v.latest().uSecret == nil || v.blocked)
-}
-
-// sureOf is catchUp with a message for the user, and a pause between tries
-// while the exchange doesn't answer (unless now is set).
-func (w *Wallet) sureOf(wc *wChain, v *wVault, now bool) error {
-	if v.sure || v.closed != "" || len(v.states) == 0 {
-		return w.letGo(wc, v)
-	}
-	if !now && time.Since(v.looked) < lookAgain {
-		return v.lookErr
-	}
-	err := w.catchUp(wc, v)
-	v.looked, v.lookErr = time.Now(), err
-	if err == nil {
-		w.tookOver(wc.id, v.looks, v.stuck())
-		err = w.letGo(wc, v)
-	}
-	return err
 }
 
 // ownWords are the watchtower's answers that carry this wallet's own marks.
@@ -958,8 +940,8 @@ func (w *Wallet) unsure() bool {
 
 // hold logs why nothing is published, once.
 func (v *wVault) hold(f string, a ...any) {
-	if msg := fmt.Sprintf(f, a...); msg != v.held {
-		v.held = msg
+	if msg := fmt.Sprintf(f, a...); msg != v.holds {
+		v.holds = msg
 		v.log("%s", msg)
 	}
 }
@@ -1074,7 +1056,7 @@ func (w *Wallet) vaultFrom(wc *wChain, id string, r LookResp) (*wVault, error) {
 	if usualTerms(def.delay, def.d2, wc.cfg.ExitDelay, wc.cfg.PenaltyDelay, def.exchPay) != nil {
 		return nil, errors.New("its rules aren't the usual ones")
 	}
-	v := &wVault{looks: looks{sure: true}, id: id, key: k, def: def}
+	v := &wVault{heldBase: heldBase{looks: looks{sure: true}}, id: id, key: k, def: def}
 	if err := w.takeOver(wc, v, r); err != nil {
 		return nil, err
 	}
@@ -1092,11 +1074,7 @@ func (w *Wallet) ethCatchUp(we *wEth, v *wEthVault) error {
 		return nil
 	}
 	have := len(v.states) - 1
-	if have < 0 && !v.mined {
-		return nil // its number is still a guess (ethRegister)
-	}
-	var r LookResp
-	err := w.call("/v1/vault/look", LookReq{Account: w.Account, Chain: we.id, VaultID: v.key(), Have: have}, &r)
+	r, err := evmHeld{w, we, v}.lookUp(have)
 	if refused(err) && have < 0 && strings.Contains(err.Error(), unknownVault) || tooOld(err) {
 		v.sure = true // not registered yet: ethRegister does that
 		return nil
@@ -1159,22 +1137,6 @@ func (w *Wallet) ethTakeOver(we *wEth, v *wEthVault, r LookResp) error {
 		v.log("State #%d: %s", s.Index, s.Label)
 	}
 	return nil
-}
-
-// ethSureOf is sureOf for an EVM vault.
-func (w *Wallet) ethSureOf(we *wEth, v *wEthVault, now bool) error {
-	if v.sure || v.closed != "" {
-		return nil
-	}
-	if !now && time.Since(v.looked) < lookAgain {
-		return v.lookErr
-	}
-	err := w.ethCatchUp(we, v)
-	v.looked, v.lookErr = time.Now(), err
-	if err == nil && len(v.states) > 0 {
-		w.tookOver(we.id, v.looks, false)
-	}
-	return err
 }
 
 // ethFind looks for an open vault at the exchange that this wallet's file
@@ -1275,7 +1237,7 @@ func (w *Wallet) ethFindVault(we *wEth) error {
 
 // ethVaultFrom also says how much of the vault is the user's.
 func (w *Wallet) ethVaultFrom(we *wEth, pq bool, id *big.Int, r LookResp) (*wEthVault, int64, error) {
-	v := &wEthVault{looks: looks{sure: true}, id: id, userLast: -1, openTx: "found", mined: true}
+	v := &wEthVault{heldBase: heldBase{looks: looks{sure: true}}, id: id, userLast: -1, openTx: "found", mined: true}
 	c := we.c.at(id)
 	if pq {
 		c = we.q.at(id)

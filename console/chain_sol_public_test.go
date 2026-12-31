@@ -228,11 +228,11 @@ func TestSolanaPublic(t *testing.T) {
 	}
 	ok(w.EthOpen(solID, unit/2, false))
 	until("state #0", 30*time.Second, states(1))
-	ok(w.EthOrder(solID, "sell", unit/10))
-	ok(w.EthCapacity(solID, unit/10))
+	ok(w.Order(solID, "sell", unit/10))
+	ok(w.Capacity(solID, unit/10))
 	until("the exchange's coins", 30*time.Second, states(3))
-	ok(w.EthOrder(solID, "buy", unit/20))
-	ok(w.EthSettle(solID))
+	ok(w.Order(solID, "buy", unit/20))
+	ok(w.Settle(solID))
 	until("the settlement", 30*time.Second, func() bool { tick(); _, _, _, closed := w.EthVault(solID); return closed == "settled" })
 	have := 5*unit - unit/20 - capacityFee(unit/10)
 	until("the payment", 10*time.Second, func() bool {
@@ -256,8 +256,8 @@ func TestSolanaPublic(t *testing.T) {
 	_, err = w.AddCash()
 	ok(err)
 	move(250_25)
-	ok(w.EthOrder(xu.id, "sell", 50*unit))
-	ok(w.EthSettle(xu.id))
+	ok(w.Order(xu.id, "sell", 50*unit))
+	ok(w.Settle(xu.id))
 	until("the dollars in the wallet", 30*time.Second, func() bool { tick(); return wu.c.coins(wu.addr) == 200*unit+25*usdCent })
 	_, to := solKey()
 	q, err := w.Send(SendReq{Chain: xu.id, Address: to.String(), Sats: 25 * usdCent, All: false}, true)
@@ -275,19 +275,19 @@ func TestSolanaPublic(t *testing.T) {
 	ok(w.EthOpen(solID, unit/2, false))
 	until("state #0 of the second vault", 30*time.Second, states(1))
 	ok(w.Admin(solID, "offline", 0))
-	ok(w.EthExit(xu.id))
-	ok(w.EthExit(solID))
+	ok(w.Exit(xu.id))
+	ok(w.Exit(solID))
 	until("the exits", 30*time.Second, func() bool {
 		tick()
 		cv, err := we.c.readVaultID(we.vault.id)
 		cu, err2 := wu.c.readVaultID(wu.vault.id)
 		return err == nil && cv.exitStart != 0 && err2 == nil && cu.exitStart != 0
 	})
-	if err := w.EthClaim(solID); err == nil || !strings.Contains(err.Error(), "window is still running") {
+	if err := w.Claim(solID); err == nil || !strings.Contains(err.Error(), "window is still running") {
 		t.Fatalf("too early: %v", err)
 	}
-	until("the exit window", 100*time.Second, func() bool { tick(); return w.EthClaim(solID) == nil })
+	until("the exit window", 100*time.Second, func() bool { tick(); return w.Claim(solID) == nil })
 	until("the payout", 30*time.Second, func() bool { tick(); _, _, _, closed := w.EthVault(solID); return closed == "finalized" })
-	until("the exit window of the dollars", 30*time.Second, func() bool { tick(); return w.EthClaim(xu.id) == nil })
+	until("the exit window of the dollars", 30*time.Second, func() bool { tick(); return w.Claim(xu.id) == nil })
 	until("the dollars after the exit", 30*time.Second, func() bool { tick(); return wu.c.coins(wu.addr) == 300*unit })
 }

@@ -336,30 +336,6 @@ func (w *Wallet) seeCash() (cents int64, up, ok bool) {
 	return *w.cashSeen, up, true
 }
 
-// inVaults is the wallet's side of its open vaults at this exchange (w.mu held).
-func (w *Wallet) inVaults() map[string]int64 {
-	out := map[string]int64{}
-	for id, wc := range w.chains {
-		if v := wc.vault; v != nil && v.closed == "" {
-			out[id] = v.latest().UserSats
-		}
-	}
-	for id, we := range w.evm {
-		v := we.vault
-		if v == nil || v.closed != "" {
-			continue
-		}
-		if len(v.states) > 0 {
-			out[id] = v.latest().UserSats
-		} else if we.holds(v) {
-			if cv, err := we.cv(v).readVaultID(v.id); err == nil {
-				out[id] = cv.amount
-			}
-		}
-	}
-	return out
-}
-
 // anyOpen says whether the wallet has an open vault for this coin at any
 // exchange; pq asks for a quantum-resistant one (w.mu held).
 func (w *Wallet) anyOpen(chain string, pq bool) bool {
@@ -719,11 +695,8 @@ func (p *exchangePages) page(key string) http.Handler {
 		// The same coins, at another exchange.
 		engines = nil
 		for _, e := range p.engines {
-			switch e := e.(type) {
-			case *walletEngine:
-				engines = append(engines, &walletEngine{w: w, id: e.id, info: e.info, chains: e.chains})
-			case *walletEthEngine:
-				engines = append(engines, &walletEthEngine{w: w, id: e.id, info: e.info, chains: e.chains})
+			if e, ok := e.(*walletEngine); ok {
+				engines = append(engines, newWalletEngine(w, e.id, e.info, e.chains))
 			}
 		}
 	}

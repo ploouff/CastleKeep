@@ -53,8 +53,8 @@ func TestSolanaLowRent(t *testing.T) {
 func TestSolanaRentBack(t *testing.T) {
 	s := newSolSplit(t)
 	s.open()
-	s.ok(s.w.EthOrder(solID, "sell", 60_000_000))
-	s.ok(s.w.EthSettle(solID))
+	s.ok(s.w.Order(solID, "sell", 60_000_000))
+	s.ok(s.w.Settle(solID))
 	s.mine(1)
 	me := s.w.EthAddress(solID)
 	count := func() int {
@@ -130,7 +130,7 @@ func TestSolanaLockMost(t *testing.T) {
 	s.mine(1)
 	// With nothing else left it still gets out alone.
 	s.ok(s.w.Admin(solID, "offline", 0))
-	s.ok(s.w.EthExit(solID))
+	s.ok(s.w.Exit(solID))
 	s.mine(1)
 	s.finish()
 	s.within("everything back", 0)
@@ -164,7 +164,7 @@ func TestSolanaTooOld(t *testing.T) {
 			if v := s.sol().vault; v == nil || len(v.states) != 1 {
 				t.Fatal("the deposit wasn't sent again")
 			}
-			s.ok(s.w.EthOrder(solID, "sell", 1_000_000))
+			s.ok(s.w.Order(solID, "sell", 1_000_000))
 			continue
 		}
 		s.ok(s.ee.MineEth(solBlocksOld+5, 0))
@@ -230,7 +230,7 @@ func TestSolanaNumbers(t *testing.T) {
 // TestSolanaPage drives Solana the way the page does.
 func TestSolanaPage(t *testing.T) {
 	s := newSolSplit(t)
-	e := &walletEthEngine{w: s.w, id: solID, info: evmConfig(solChain(), "", "", "").Info}
+	e := newWalletEngine(s.w, solID, evmConfig(solChain(), "", "", "").Info, "")
 	do := func(r ActionReq) {
 		t.Helper()
 		s.ok(e.Do(r))
